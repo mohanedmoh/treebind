@@ -149,6 +149,7 @@ var wantSettings = map[string]string{
 	"http.sslVerify":            wantTrue,
 	"http.proxy":                "",
 	"http.extraHeader":          "",
+	"http.followRedirects":      "initial",
 	"submodule.recurse":         wantFalse,
 	"fetch.recurseSubmodules":   wantFalse,
 	"diff.ignoreSubmodules":     "all",

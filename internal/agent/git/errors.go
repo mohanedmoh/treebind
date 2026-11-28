@@ -61,6 +61,9 @@ type Error struct {
 	// standard error, of those that say the volume cannot be written to (see
 	// VolumeRefused), and zero otherwise. errors.Is matches it.
 	Errno syscall.Errno
+	// Auth is set when a command that failed says that the host refused its credentials, or asked for credentials
+	// that it was not given (see AuthenticationFailed).
+	Auth bool
 	// Stderr is the last lines of the standard error, on one line, with the
 	// credentials of any URL removed.
 	Stderr string
@@ -144,6 +147,42 @@ func volumeErrno(stderr string) syscall.Errno {
 		}
 	}
 	return 0
+}
+
+// AuthenticationFailed reports whether err is the Error of a command that the Git host did not let in: it refused the
+// token or the key, as for one that is wrong, expired or revoked, or one without access to the repository, or it
+// asked for a credential that the agent does not have for it, as for a private repository without a token or a host
+// that a redirect leads to (docs/adr/0049). A host that cannot be reached, or a repository that it says is not there,
+// is not one: a host can say "not found" for a repository that a token cannot see, and that stays a failed fetch.
+func AuthenticationFailed(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	return ok && e.Auth
+}
+
+// authenticationFailed says whether the standard error of a command that failed holds the words in which Git or ssh
+// say that the host did not let it in, with LC_ALL=C. A line that Git starts with "remote:" was sent by the
+// repository, and is not read: a host could make any reason of a failure appear with it.
+func authenticationFailed(stderr string) bool {
+	for line := range strings.Lines(stderr) {
+		if strings.HasPrefix(line, "remote:") {
+			continue
+		}
+		switch {
+		// https: the host refused the credential that it was given (401 after the helper answered).
+		case strings.HasPrefix(line, "fatal: Authentication failed for "),
+			// https: the host asked for a credential, and the helper gave none for it, and no one can be asked.
+			strings.HasPrefix(line, "fatal: could not read Username for "),
+			strings.HasPrefix(line, "fatal: could not read Password for "),
+			// https: what Git says when it gets the status itself, as a push without the access to write can.
+			strings.Contains(line, "The requested URL returned error: 401"),
+			strings.Contains(line, "The requested URL returned error: 403"),
+			// ssh: user@host: Permission denied (publickey).
+			strings.Contains(line, ": Permission denied ("),
+			strings.Contains(line, "Too many authentication failures"):
+			return true
+		}
+	}
+	return false
 }
 
 // quote shows an argument that is not a known subcommand, shortened, because a

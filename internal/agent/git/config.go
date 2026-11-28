@@ -76,6 +76,9 @@ var fixedSettings = []setting{
 	{"http.sslVerify", "true", "the certificate of a Git host is always verified"},
 	{"http.proxy", "", "an empty value sends nothing through a proxy that the config names"},
 	{"http.extraHeader", "", "an empty value resets the headers that the config adds to every request"},
+	{"http.followRedirects", "initial", "a redirect is followed only for the first request, as Git does by default, and " +
+		"a config cannot make Git follow one in the middle of a fetch or a push; the token is only given to the host of " +
+		"the repository whatever the redirect (docs/adr/0049)"},
 	{"submodule.recurse", falseValue, "commands do not enter submodules"},
 	{"fetch.recurseSubmodules", falseValue, "a fetch does not fetch submodules"},
 	{"diff.ignoreSubmodules", "all", "status does not run Git inside a submodule"},
@@ -113,6 +116,12 @@ func (r *Runner) configArgs() []string {
 	args := make([]string, 0, 2*(len(fixedSettings)+1))
 	for _, s := range fixedSettings {
 		args = append(args, "-c", s.key+"="+s.value)
+	}
+	if r.origin != "" {
+		// After the empty credential.helper of the fixed settings, which drops every helper that a config names, so
+		// that this is the only one. Git runs it through the shell with the operation after it: the path of the
+		// helper has only the characters of safePath, and nothing else is in the command.
+		args = append(args, "-c", "credential.helper="+r.token.Helper+" "+CredentialCommand)
 	}
 	// Git skips its ownership check when GIT_DIR is set, which the Runner always
 	// does, so this value is only reached by a command that finds its repository
@@ -164,6 +173,10 @@ func (r *Runner) environment() []string {
 		// Read after http.sslCAInfo, so it beats a repository config, which an
 		// empty setting cannot (it breaks https to every host).
 		env = append(env, "GIT_SSL_CAINFO="+r.caBundle)
+	}
+	if r.origin != "" {
+		// What the credential helper reads: the file of the token and the one origin it is for. Neither is secret.
+		env = append(env, envTokenFile+"="+r.token.File, envTokenOrigin+"="+r.origin)
 	}
 	if r.identity != (Identity{}) {
 		// The author and the committer are one, and the environment beats user.name and user.email of the
