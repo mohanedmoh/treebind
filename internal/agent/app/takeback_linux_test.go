@@ -25,7 +25,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
@@ -83,6 +85,53 @@ func TestFinishesTheTakeBackBeforeTheCheckout(t *testing.T) {
 	}
 	if os.SameFile(before, after) {
 		t.Error("the config is the file it was before the take-back was finished, want a copy")
+	}
+}
+
+// What the copies hold is checked at once, before the checkout is tried: a config that a member of the group changed through a
+// handle that it opened while the directory was open, after the volume check, is refused with GitDirUnsafe.
+func TestRefusesTheCheckoutWhenTheCopiesOfTheTakeBackHoldWhatTheAgentDidNotPutThere(t *testing.T) {
+	claim := t.TempDir()
+	where, err := layout.New(claim, "dashboards")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := where.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(where.GitDir, "config")
+	if err := os.WriteFile(config, []byte("[core]\n\tbare = false\n"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	walkForFSGroup(t, claim)
+	if taken, err := where.TakeBack(context.Background()); err != nil || taken == nil {
+		t.Fatalf("TakeBack() = %+v, %v, want the state directory closed", taken, err)
+	}
+	if err := os.WriteFile(config, []byte("[core]\n\tbare = false\n\tsshCommand = /tmp/planted\n"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+
+	var tried atomic.Bool
+	r := start(t, func(o *Options) {
+		withRepository(func(ctx context.Context, opts checkout.Options) (checkout.Result, error) {
+			tried.Store(true)
+			return cloned(ctx, opts)
+		})(o)
+		o.Config.MountPath = claim
+	})
+
+	eventually(t, "the checkout refused in the report", func() bool {
+		got, found := checkoutCheck(t, r)
+		return found && got.Outcome == outcomeFailed
+	})
+	// It stays refused at every try.
+	time.Sleep(20 * time.Millisecond)
+	got, _ := checkoutCheck(t, r)
+	if got.Outcome != outcomeFailed || got.Reason != checkout.ReasonGitDirUnsafe || !strings.Contains(got.Message, "sshcommand") {
+		t.Errorf("checkout = %+v, want it refused with GitDirUnsafe for the setting", got)
+	}
+	if tried.Load() {
+		t.Error("the checkout was tried against a Git directory that the copies showed to hold a planted setting")
 	}
 }
 

@@ -623,6 +623,14 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 		return failedCheckout(fmt.Errorf("the take-back of %s cannot copy its files: %w", options.Layout.StateDir, err)),
 			checkout.Result{}
 	}
+	// The copies of a take-back hold what the files held when they were copied, also what a handle that was opened while
+	// the directory was open wrote after the volume check. Every Runner looks again before each command, and so does the
+	// checkout; this says it before anything else is done, and at every try, with the reason of a refusal.
+	if err := git.VerifyGitDir(options.Layout.GitDir, options.Layout.WorkTree); err != nil {
+		if refusal, ok := checkout.Refusal(err); ok {
+			return failedCheckout(refusal), checkout.Result{}
+		}
+	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
 	cleared, err := clearLocks(ctx, options.Layout.GitDir, a.fence)

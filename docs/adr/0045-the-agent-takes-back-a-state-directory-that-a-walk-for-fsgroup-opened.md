@@ -77,7 +77,9 @@ the first refuses, and copies each file outside the object store into a new file
 with the same content, the mode closed and the same times (the index compares its time with the times of the files), synced. It
 exchanges the copy with the file (`renameat2` with `RENAME_EXCHANGE`, a plain rename where the file system has none), so that the
 place is never empty, and removes the old file, which is in the marker by then. A handle that was opened before writes to that
-file, which is no longer in the state directory. At the end it removes the marker. A take-back that is refused or cut off leaves
+file, which is no longer in the state directory. At the end it removes the marker. A copy holds what a handle wrote before it was made, so
+the content check of ADR 0019 runs again before the checkout is tried, at every try, as it does before every Git command, and
+refuses it with `GitDirUnsafe`. A take-back that is refused or cut off leaves
 the marker, and the next one goes through everything again and removes the copies that the one before left there.
 
 The objects are not copied: they are what the repository is and can be large, and a copy would need their size again in room.
