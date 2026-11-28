@@ -47,6 +47,9 @@ type UnsafeError struct {
 	// application owns, and false for the state directory and the Git directory, which the
 	// agent owns. What puts it right is not the same.
 	OnTheWay bool
+	// Inside is true for a file or directory inside the state directory that a take-back found and that a walk of the
+	// kubelet does not make (docs/adr/0045).
+	Inside bool
 }
 
 func (e *UnsafeError) Error() string { return e.Path + " " + e.Problem }
