@@ -632,7 +632,8 @@ const (
 	// and a checkout or an update would write it there.
 	ReasonReservedPath = "ReservedPath"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot
-	// be reached, the key is refused, or the repository does not exist.
+	// be reached, its host key is not trusted, or the repository does not exist. A host
+	// that refused the credentials is ReasonAuthenticationFailed.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host did not let the sync agent in: it
 	// refused the token or the SSH key, as for one that is wrong, expired, revoked or
@@ -687,8 +688,8 @@ const (
 	// a rule, a file that is too large, a secret that it found. A person puts it right.
 	ReasonPushRejected = "PushRejected"
 	// ReasonPushFailed means the push could not be made: the repository did not answer, the
-	// key was refused, the volume refused, or the lock could not be checked. The agent tries
-	// again with a growing wait.
+	// volume refused, or the lock could not be checked. The agent tries again with a growing
+	// wait. A host that refused the credentials is ReasonAuthenticationFailed.
 	ReasonPushFailed = "PushFailed"
 
 	// ConditionAgentUnreachable is the type of the condition that says whether the

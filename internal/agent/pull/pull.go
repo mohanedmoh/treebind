@@ -94,7 +94,8 @@ const (
 	// ReasonBranchGone means the repository has no such branch any more.
 	ReasonBranchGone = "BranchGone"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot be
-	// reached, the key is refused, or the repository does not exist. A fetch that the volume
+	// reached, its host key is not trusted, or the repository does not exist. A host that refused
+	// the credentials is ReasonAuthenticationFailed. A fetch that the volume
 	// could not take is ReasonPullFailed.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host refused the token or the key, or asked for a credential that the

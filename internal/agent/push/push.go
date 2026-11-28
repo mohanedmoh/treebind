@@ -55,8 +55,9 @@ const (
 	// ReasonPushRejected means that the repository refused the push: a protected branch, a hook, a rule, a file
 	// that is too large, a secret that it found. The message has its words. A person puts it right.
 	ReasonPushRejected = "PushRejected"
-	// ReasonPushFailed means that the push could not be made: the repository did not answer, the key was
-	// refused, the volume refused, or the writer lock could not be checked. The agent tries again with a growing
+	// ReasonPushFailed means that the push could not be made: the repository did not answer, the volume
+	// refused, or the writer lock could not be checked (a host that refused the credentials is
+	// ReasonAuthenticationFailed). The agent tries again with a growing
 	// wait.
 	ReasonPushFailed = "PushFailed"
 	// ReasonAuthenticationFailed means that the Git host refused the token or the key, or one without the access to

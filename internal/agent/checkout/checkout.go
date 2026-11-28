@@ -84,7 +84,8 @@ const (
 	// own state, and a checkout would write it there.
 	ReasonReservedPath = "ReservedPath"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot
-	// be reached, the key is refused, or the repository does not exist.
+	// be reached, its host key is not trusted, or the repository does not exist. A host that
+	// refused the credentials is ReasonAuthenticationFailed.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host did not let the agent in: it refused the token or the key, as for
 	// one that is wrong, expired, revoked or without access to the repository, or it asked for a credential that the
