@@ -188,10 +188,12 @@ func (r *TreebindReconciler) followTheApplication(
 		return min(recheck, tooYoung)
 	}
 
-	term := pod.Spec.Affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution[0]
+	// The pods that the replacement will be placed beside are the ones that the template selects, which a pod of an older
+	// revision may not: the StatefulSet replaces such a pod by itself.
+	term := statefulSet.Spec.Template.Spec.Affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution[0]
 	selector, err := metav1.LabelSelectorAsSelector(term.LabelSelector)
 	if err != nil {
-		log.Error(err, "Could not read the affinity of the sync pod", "pod", key.Name)
+		log.Error(err, "Could not read the affinity of the sync pod", "statefulSet", statefulSet.Name)
 		return recheck
 	}
 	appPods := &corev1.PodList{}
