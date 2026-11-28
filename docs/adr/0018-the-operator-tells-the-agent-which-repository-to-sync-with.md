@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-11-14
 - Issue: #32
+- Extended by: [0049](0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md), which adds `TREEBIND_TOKEN_FILE`, the file of the token
+  of `auth.tokenSecretRef`, refused for an address that is not `https://`
 
 ## Context
 

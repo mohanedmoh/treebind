@@ -114,6 +114,7 @@ checks of a GitOps controller act on, and a Git host that is down should not tur
 | Reason of `Synced` `False` | `Ready` |
 | :-- | :-- |
 | `FetchFailed`, `PushFailed` | Stays `True`: the Git host did not answer, and the agent asks again with a wait that grows |
+| `AuthenticationFailed` | `False` with `NotSynced`: the Git host refused the token or the key, or asked for one that the Treebind does not give. The agent asks again with a wait that grows, and the first try that passes after the Secret is put right clears it ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)) |
 | `NonFastForward` and `Blocked`, for a Treebind that syncs in both directions | Stays `True`: the next pull brings the commits that the push lacked, and the next scan commits the edit that was in the way of the update |
 | Any other, `SyncFailed` too, and `Blocked` for a Treebind that only pulls | `False` with `NotSynced`: a file, a branch, the volume, a limit of the spec or a rule of the repository has to change |
 

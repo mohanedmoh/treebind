@@ -26,8 +26,9 @@ the operator makes, and stay (see [deleting a Treebind](deleting-a-treebind.md))
 
 ## What it can never do
 
-- **Read a Secret.** No role of the operator reaches Secrets, by name or through a wildcard. The SSH key of a
-  repository is mounted into the sync pod by the pod spec, and the operator never sees it.
+- **Read a Secret.** No role of the operator reaches Secrets, by name or through a wildcard. The SSH key or the https
+  token of a repository is mounted into the sync pod by the pod spec, and the operator never sees it
+  ([credentials](credentials.md)).
 - **Write a claim or a volume.** The most that any role gives on them is a read.
 - **Mint a token for any account but its own.**
 

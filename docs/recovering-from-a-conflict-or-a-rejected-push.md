@@ -147,9 +147,9 @@ same with its message. The three are not the same:
 | :-- | :-- |
 | `PushRejected` | The host answered and refused: a protected branch, a hook, a rule, a file that is too large, a secret that it found. The message has what Git said and then the words of the host |
 | `NonFastForward` | The repository has commits on the branch that the checkout lacks, so the push would not be a fast-forward, and it is not forced |
-| `PushFailed` | The push could not be made: the host did not answer, the key was refused, the volume refused, or the writer lock could not be checked |
+| `PushFailed` | The push could not be made: the host did not answer, the volume refused, or the writer lock could not be checked. A key or a token that the host refused is `AuthenticationFailed` ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)) |
 
-`FetchFailed` is the same kind of reason for the pull: the repository cannot be reached, the key is refused, or the host key is not in
+`FetchFailed` is the same kind of reason for the pull: the repository cannot be reached, or the host key is not in
 the known hosts ([pulling](pull.md#when-it-does-not-work)). It comes from the `Pull` check, or from the `Checkout` check on a first
 start.
 
