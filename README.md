@@ -14,10 +14,9 @@ Declare a `Treebind`. It pulls changes from Git, commits what your application w
 
 [Quickstart](docs/quickstart.md) · [Examples](#examples) · [Documentation](#documentation) · [Discussions](https://github.com/mohanedmoh/treebind/discussions)
 
-</div>
+⭐ **If Treebind is useful to you, [star it on GitHub](https://github.com/mohanedmoh/treebind).** It helps other people find it.
 
-> [!WARNING]
-> **Alpha (`v1alpha1`).** Do not use it with data you cannot lose. The API group, `treebind.example.org`, is a placeholder and will change before a stable release. See [status and limitations](#status-and-limitations).
+</div>
 
 ## Why Treebind
 
@@ -111,7 +110,7 @@ Each example is a complete, tested walk-through that starts where the quickstart
 
 ## Status and limitations
 
-Treebind is alpha, and its releases are pre-releases. Read this before you use it with anything that matters.
+Treebind is alpha, and its releases are pre-releases. Do not use it with data you cannot lose. Read this before you use it with anything that matters.
 
 - **The API will change.** The group `treebind.example.org` is a placeholder ([#15](https://github.com/mohanedmoh/treebind/issues/15)), and when it changes you will create every Treebind again.
 - **Tested on kind.** The tests run on kind clusters of one node with `local-path` storage. `v0.0.1-alpha.5` was also tried by hand on a cluster of two nodes, with local and NFS volumes. **No storage class is listed as supported yet** ([storage support](docs/storage-support.md)).
