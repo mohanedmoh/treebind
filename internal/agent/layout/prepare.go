@@ -50,6 +50,9 @@ type UnsafeError struct {
 	// Inside is true for a file or directory inside the state directory that a take-back found and that a walk of the
 	// kubelet does not make (docs/adr/0045).
 	Inside bool
+	// Remedy, when it is not empty, says what puts it right, where that is not what puts right any other entry of its
+	// directory.
+	Remedy string
 }
 
 func (e *UnsafeError) Error() string { return e.Path + " " + e.Problem }

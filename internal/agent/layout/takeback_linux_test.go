@@ -1,3 +1,5 @@
+//go:build linux
+
 /*
 Copyright The Treebind Authors.
 
@@ -17,6 +19,7 @@ limitations under the License.
 package layout
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -41,13 +44,17 @@ var stateFiles = map[string]fs.FileMode{
 	".treebind/git/objects/ab/cdef01": 0o444,
 	".treebind/git/objects/pack/p.pk": 0o444,
 	".treebind/lock/1":                0o644,
-	".treebind/updating":              0o600,
-	".treebind/maintaining":           0o600,
+	// A branch whose name ends as the copies of the take-back once did, and one whose name is as long as a name can be.
+	".treebind/git/refs/heads/release.taking-back":      0o664,
+	".treebind/git/logs/refs/heads/release.taking-back": 0o664,
+	".treebind/git/refs/heads/" + longName:              0o664,
+	".treebind/updating":                                0o600,
+	".treebind/maintaining":                             0o600,
 }
 
 // stateDirs are the directories inside the Git directory that Git makes, with the umask of the agent.
 var stateDirs = []string{
-	".treebind/git/refs/heads", ".treebind/git/logs", ".treebind/git/objects/ab", ".treebind/git/objects/pack",
+	".treebind/git/refs/heads", ".treebind/git/logs", ".treebind/git/logs/refs/heads", ".treebind/git/objects/ab", ".treebind/git/objects/pack",
 	".treebind/git/hooks", ".treebind/git/info",
 }
 
@@ -57,6 +64,12 @@ const (
 	plantedRefRel = gitDirRel + "/refs/heads/planted"
 	anotherName   = "another name"
 )
+
+// stepMarked is the step of a take-back after it made its marker.
+const stepMarked = "marked"
+
+// longName is a name of 255 bytes, the most that a name can have.
+var longName = strings.Repeat("n", 255)
 
 // mtime is the time of the files of the fixture, so that a test can tell whether a file kept it.
 var mtime = time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
@@ -147,16 +160,34 @@ func takenBack(mode fs.FileMode) fs.FileMode {
 	return walked &^ (0o070 | fs.ModeSetgid)
 }
 
-func mustTakeBack(t *testing.T, l Layout) *TakenBack {
+// mustClose runs the first half of a take-back, which closes the state directory and leaves the copies of its files for later.
+func mustClose(t *testing.T, l Layout) *TakenBack {
 	t.Helper()
-	taken, err := l.TakeBack()
-	if err != nil {
-		t.Fatalf("TakeBack() = %v, want the state directory taken back", err)
-	}
-	if taken == nil {
-		t.Fatal("TakeBack() = nil, want the state directory taken back")
+	taken, err := l.TakeBack(context.Background())
+	if err != nil || taken == nil || !taken.Pending {
+		t.Fatalf("TakeBack() = %+v, %v, want the state directory closed and its files still to copy", taken, err)
 	}
 	return taken
+}
+
+// mustFinish runs the second half, which the agent runs under the writer lock.
+func mustFinish(t *testing.T, l Layout) *TakenBack {
+	t.Helper()
+	taken, err := l.FinishTakeBack(context.Background(), nil)
+	if err != nil || taken == nil || taken.Pending {
+		t.Fatalf("FinishTakeBack() = %+v, %v, want the take-back finished", taken, err)
+	}
+	if _, err := os.Lstat(filepath.Join(l.StateDir, TakeBackMarkerName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the marker is there after the take-back was finished: %v", err)
+	}
+	return taken
+}
+
+// mustTakeBack runs both halves.
+func mustTakeBack(t *testing.T, l Layout) {
+	t.Helper()
+	mustClose(t, l)
+	mustFinish(t, l)
 }
 
 // A walk of the kubelet opens every file and directory of the state directory to the group. The agent takes it back: every
@@ -170,7 +201,22 @@ func TestTakeBackClosesWhatTheWalkOfTheKubeletOpened(t *testing.T) {
 		t.Fatal("Prepare() after the walk = nil, want the state directory refused, or the test does not test the take-back")
 	}
 
-	taken := mustTakeBack(t, l)
+	closed := mustClose(t, l)
+	half := snapshot(t, root)
+	for rel, was := range before {
+		if now := half[rel]; now.mode != takenBack(was.mode) || now.inode != was.inode {
+			t.Errorf("%s is %v (inode %d) after the first half, want %v and the same file (inode %d)",
+				rel, now.mode, now.inode, takenBack(was.mode), was.inode)
+		}
+	}
+	if err := l.Prepare(); err != nil {
+		t.Errorf("Prepare() after the first half = %v, want nil", err)
+	}
+	if again := mustClose(t, l); again.Directories != 0 {
+		t.Errorf("TakeBack() after the first half = %+v, want nothing closed again", *again)
+	}
+
+	taken := mustFinish(t, l)
 	after := snapshot(t, root)
 	for rel, was := range before {
 		now, ok := after[rel]
@@ -205,14 +251,20 @@ func TestTakeBackClosesWhatTheWalkOfTheKubeletOpened(t *testing.T) {
 	if err := git.VerifyGitDir(l.GitDir, l.WorkTree); err != nil {
 		t.Errorf("VerifyGitDir() after the take-back = %v, want nil", err)
 	}
-	if taken.Group != os.Getgid() || taken.Renewed == 0 || taken.Directories == 0 {
-		t.Errorf("TakeBack() = %+v, want the group of the walk and what was closed and renewed", *taken)
+	if closed.Group != os.Getgid() || closed.Directories == 0 || taken.Renewed == 0 {
+		t.Errorf("TakeBack() = %+v and FinishTakeBack() = %+v, want the group of the walk and what was closed and renewed",
+			*closed, *taken)
 	}
-	if !strings.Contains(taken.String(), fmt.Sprint(os.Getgid())) {
-		t.Errorf("TakenBack.String() = %q, want the group named", taken.String())
+	for _, text := range []string{closed.String(), taken.String()} {
+		if !strings.Contains(text, fmt.Sprint(os.Getgid())) {
+			t.Errorf("TakenBack.String() = %q, want the group named", text)
+		}
 	}
-	if again, err := l.TakeBack(); again != nil || err != nil {
+	if again, err := l.TakeBack(context.Background()); again != nil || err != nil {
 		t.Errorf("TakeBack() of a private state directory = %+v, %v, want nothing done", again, err)
+	}
+	if again, err := l.FinishTakeBack(context.Background(), nil); again != nil || err != nil {
+		t.Errorf("FinishTakeBack() with nothing to finish = %+v, %v, want nothing done", again, err)
 	}
 }
 
@@ -250,10 +302,11 @@ func TestTakeBackLeavesAHandleThatWasOpenedForWritingWithNothingToWriteTo(t *tes
 // directory, and keeps refusing until a person puts it right. The application's file stays as the walk left it.
 func TestTakeBackRefusesWhatTheWalkOfTheKubeletDoesNotMake(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		plant   func(t *testing.T, root string, l Layout, app string)
-		path    string
-		problem string
+		name     string
+		plant    func(t *testing.T, root string, l Layout, app string)
+		path     string
+		problem  string
+		mentions string
 	}{
 		{
 			name: "a link in the Git directory to a file of the application",
@@ -274,7 +327,7 @@ func TestTakeBackRefusesWhatTheWalkOfTheKubeletDoesNotMake(t *testing.T) {
 			plant: func(t *testing.T, root string, l Layout, app string) {
 				mustLink(t, app, filepath.Join(l.GitDir, "refs/heads/planted"))
 			},
-			path: plantedRefRel, problem: anotherName,
+			path: plantedRefRel, problem: anotherName, mentions: "-inum",
 		},
 		{
 			name: "a file of the Git directory linked out of the state directory",
@@ -288,14 +341,21 @@ func TestTakeBackRefusesWhatTheWalkOfTheKubeletDoesNotMake(t *testing.T) {
 			plant: func(t *testing.T, root string, l Layout, app string) {
 				mustLink(t, filepath.Join(l.GitDir, "objects/ab/cdef01"), filepath.Join(root, "app", "object"))
 			},
-			path: ".treebind/git/objects/ab/cdef01", problem: "outside",
+			path: ".treebind/git/objects/ab/cdef01", problem: "outside", mentions: "-inum",
 		},
 		{
 			name: "two names for one file outside the objects",
 			plant: func(t *testing.T, root string, l Layout, app string) {
 				mustLink(t, filepath.Join(l.GitDir, "config"), filepath.Join(l.GitDir, "logs/planted"))
 			},
-			path: gitDirRel + "/", problem: anotherName,
+			path: gitDirRel + "/", problem: anotherName, mentions: "also ",
+		},
+		{
+			name: "an object with a second name outside the object store",
+			plant: func(t *testing.T, root string, l Layout, app string) {
+				mustLink(t, filepath.Join(l.GitDir, "objects/ab/cdef01"), filepath.Join(l.GitDir, "refs/heads/planted"))
+			},
+			path: gitDirRel + "/", problem: anotherName, mentions: "also ",
 		},
 		{
 			name: "a named pipe in the Git directory",
@@ -347,7 +407,7 @@ func TestTakeBackRefusesWhatTheWalkOfTheKubeletDoesNotMake(t *testing.T) {
 			appBefore := modeOf(t, app)
 
 			for attempt := range 2 {
-				taken, err := l.TakeBack()
+				taken, err := l.TakeBack(context.Background())
 				var unsafe *UnsafeError
 				if taken != nil || !errors.As(err, &unsafe) {
 					t.Fatalf("TakeBack() #%d = %+v, %v, want an *UnsafeError", attempt+1, taken, err)
@@ -357,6 +417,9 @@ func TestTakeBackRefusesWhatTheWalkOfTheKubeletDoesNotMake(t *testing.T) {
 				}
 				if !unsafe.Inside {
 					t.Errorf("TakeBack() #%d = %+v, want it said to be inside the state directory", attempt+1, *unsafe)
+				}
+				if !strings.Contains(unsafe.Problem, tc.mentions) {
+					t.Errorf("TakeBack() #%d = %v, want it to say %q", attempt+1, err, tc.mentions)
 				}
 			}
 			if got := modeOf(t, app); got != appBefore {
@@ -427,7 +490,7 @@ func TestTakeBackLeavesAStateDirectoryThatIsOpenForAnotherReason(t *testing.T) {
 			}
 			before := snapshot(t, root)
 
-			if taken, err := l.TakeBack(); taken != nil || err != nil {
+			if taken, err := l.TakeBack(context.Background()); taken != nil || err != nil {
 				t.Errorf("TakeBack() = %+v, %v, want nothing done", taken, err)
 			}
 			after := snapshot(t, root)
@@ -452,7 +515,7 @@ func TestTakeBackLeavesAStateDirectoryThatIsOpenForAnotherReason(t *testing.T) {
 		effectiveUID = func() int { return uid() + 1 }
 		t.Cleanup(func() { effectiveUID = uid })
 
-		if taken, err := l.TakeBack(); taken != nil || err != nil {
+		if taken, err := l.TakeBack(context.Background()); taken != nil || err != nil {
 			t.Errorf("TakeBack() = %+v, %v, want nothing done", taken, err)
 		}
 		wantUnsafe(t, l.Prepare(), ".treebind", "belongs to another user")
@@ -466,7 +529,7 @@ func TestTakeBackLeavesAStateDirectoryThatIsOpenForAnotherReason(t *testing.T) {
 		}
 		mustSymlink(t, "elsewhere", l.StateDir)
 
-		if taken, err := l.TakeBack(); taken != nil || err != nil {
+		if taken, err := l.TakeBack(context.Background()); taken != nil || err != nil {
 			t.Errorf("TakeBack() = %+v, %v, want nothing done", taken, err)
 		}
 		if got := modeOf(t, filepath.Join(root, "elsewhere")); got&0o070 == 0 {
@@ -476,44 +539,60 @@ func TestTakeBackLeavesAStateDirectoryThatIsOpenForAnotherReason(t *testing.T) {
 
 	t.Run("a claim without a state directory", func(t *testing.T) {
 		_, l := claim(t, "")
-		if taken, err := l.TakeBack(); taken != nil || err != nil {
+		if taken, err := l.TakeBack(context.Background()); taken != nil || err != nil {
 			t.Errorf("TakeBack() = %+v, %v, want nothing done", taken, err)
 		}
 	})
 }
 
-// A take-back that is cut off, by a kill of the agent or a lost node, is finished by the next one, from wherever it was cut
-// off: the state directory is taken back whole, with no file of the take-back left in it.
+// A take-back that is cut off, by a kill of the agent or a lost node, in either half, is finished by the next one, from
+// wherever it was cut off: the state directory is taken back whole, with no file of the take-back left in it.
 func TestTakeBackFinishesOneThatWasCutOff(t *testing.T) {
-	for _, step := range []string{
-		"closed",
-		"marked",
-		"directory .treebind/git",
-		"aside .treebind/git/config",
-		"renewed .treebind/git/config",
-		"directory .treebind/git/objects/pack",
-		"aside .treebind/updating",
-		"closed .treebind/git/objects/pack/p.pk",
-		"walked",
+	for _, tc := range []struct {
+		finish bool
+		step   string
+	}{
+		{false, "closed"},
+		{false, stepMarked},
+		{false, "directory .treebind/git"},
+		{false, "directory .treebind/git/objects/pack"},
+		{false, "closed .treebind/git/objects/pack/p.pk"},
+		{false, "closed .treebind/git/config"},
+		{false, "walked"},
+		{true, stepMarked},
+		{true, "aside .treebind/git/config"},
+		{true, "renewed .treebind/git/config"},
+		{true, "aside .treebind/updating"},
+		{true, "walked"},
 	} {
-		t.Run(step, func(t *testing.T) {
+		half := map[bool]string{false: "the first half", true: "the second half"}[tc.finish]
+		t.Run(half+" at "+tc.step, func(t *testing.T) {
 			root, l := startedClaim(t)
 			before := snapshot(t, root)
 			kubeletFSGroup(t, root, false)
+			if tc.finish {
+				mustClose(t, l)
+			}
 
 			cutOff := errors.New("cut off")
 			reached := false
 			takeBackStep = func(s string) error {
-				if s == step {
+				if s == tc.step {
 					reached = true
 					return cutOff
 				}
 				return nil
 			}
-			taken, err := l.TakeBack()
+			var taken *TakenBack
+			var err error
+			if tc.finish {
+				taken, err = l.FinishTakeBack(context.Background(), nil)
+			} else {
+				taken, err = l.TakeBack(context.Background())
+			}
 			takeBackStep = nil
 			if !reached || !errors.Is(err, cutOff) || taken != nil {
-				t.Fatalf("TakeBack() cut off at %q = %+v, %v (reached %v), want the cut", step, taken, err, reached)
+				t.Fatalf("cut off at %q = %+v, %v (reached %v), want the cut", tc.step, taken, err, reached)
 			}
 
 			mustTakeBack(t, l)
@@ -536,4 +615,132 @@ func TestTakeBackFinishesOneThatWasCutOff(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What is under the name of the marker, or in it, has to be what a take-back makes there. Anything else is refused as unsafe,
+// with what puts it right, and not as a volume that cannot be written to.
+func TestTakeBackRefusesWhatIsNotItsMarker(t *testing.T) {
+	marker := func(l Layout) string { return filepath.Join(l.StateDir, TakeBackMarkerName) }
+	for _, tc := range []struct {
+		name  string
+		plant func(t *testing.T, l Layout)
+		path  func(l Layout) string
+	}{
+		{"a file", func(t *testing.T, l Layout) { mustWriteFile(t, marker(l), "", 0o664) }, marker},
+		{"a link", func(t *testing.T, l Layout) { mustSymlink(t, l.GitDir, marker(l)) }, marker},
+		{"a directory of another user", func(t *testing.T, l Layout) {
+			mustMkdir(t, marker(l), 0o775)
+			ownerOfMarker(t, marker(l))
+		}, marker},
+		{"a directory in the marker", func(t *testing.T, l Layout) {
+			mustMkdir(t, filepath.Join(marker(l), "1"), 0o775)
+		}, func(l Layout) string { return filepath.Join(marker(l), "1") }},
+		{"a link in the marker", func(t *testing.T, l Layout) {
+			mustMkdir(t, marker(l), 0o775)
+			mustSymlink(t, "/etc/treebind/ssh/ssh-privatekey", filepath.Join(marker(l), "2"))
+		}, func(l Layout) string { return filepath.Join(marker(l), "2") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, l := startedClaim(t)
+			kubeletFSGroup(t, root, false)
+			tc.plant(t, l)
+
+			taken, err := l.TakeBack(context.Background())
+			var unsafe *UnsafeError
+			if taken != nil || !errors.As(err, &unsafe) || unsafe.Path != tc.path(l) || unsafe.Remedy == "" {
+				t.Fatalf("TakeBack() = %+v, %v, want %s refused as unsafe, with a remedy", taken, err, tc.path(l))
+			}
+		})
+	}
+}
+
+// ownerOfMarker makes the marker look as if another user owned it.
+func ownerOfMarker(t *testing.T, path string) {
+	t.Helper()
+	ownerOfEntry = func(p string, owner uint32) uint32 {
+		if p == path {
+			return owner + 1
+		}
+		return owner
+	}
+	t.Cleanup(func() { ownerOfEntry = func(_ string, owner uint32) uint32 { return owner } })
+}
+
+// A take-back that began has to end before the state directory is used: with the marker there, a state directory that the
+// take-back cannot go through is refused here, and not left to Prepare, which does not look at the marker.
+func TestTakeBackRefusesWhileOneThatBeganCannotGoOn(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spoil func(t *testing.T, l Layout)
+	}{
+		{"the Git directory open to others", func(t *testing.T, l Layout) {
+			if err := os.Chmod(l.GitDir, 0o705); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"the directory of the lock a link", func(t *testing.T, l Layout) {
+			if err := os.Rename(l.LockDir, l.LockDir+"-moved"); err != nil {
+				t.Fatal(err)
+			}
+			mustSymlink(t, l.LockDir+"-moved", l.LockDir)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, l := startedClaim(t)
+			kubeletFSGroup(t, root, false)
+			cutOff := errors.New("cut off")
+			takeBackStep = func(s string) error {
+				if s == stepMarked {
+					return cutOff
+				}
+				return nil
+			}
+			_, err := l.TakeBack(context.Background())
+			takeBackStep = nil
+			if !errors.Is(err, cutOff) {
+				t.Fatalf("TakeBack() = %v, want the cut", err)
+			}
+			tc.spoil(t, l)
+
+			taken, err := l.TakeBack(context.Background())
+			var unsafe *UnsafeError
+			if taken != nil || !errors.As(err, &unsafe) || !strings.Contains(unsafe.Problem, "has not ended") || unsafe.Remedy == "" {
+				t.Errorf("TakeBack() = %+v, %v, want the unfinished take-back refused, with a remedy", taken, err)
+			}
+		})
+	}
+}
+
+// The second half writes only once the fence says that the agent holds the writer lock, and stops at the next file when it is
+// told to stop: what it did not do is done by the next.
+func TestFinishTakeBackWritesOnlyBehindTheFenceAndStopsWhenTold(t *testing.T) {
+	t.Run("the fence", func(t *testing.T) {
+		root, l := startedClaim(t)
+		kubeletFSGroup(t, root, false)
+		mustClose(t, l)
+		before := snapshot(t, root)
+		lost := errors.New("the writer lock is lost")
+
+		taken, err := l.FinishTakeBack(context.Background(), func(context.Context) error { return lost })
+		if taken != nil || !errors.Is(err, lost) {
+			t.Fatalf("FinishTakeBack() = %+v, %v, want the fence's error", taken, err)
+		}
+		after := snapshot(t, root)
+		for rel, was := range before {
+			if after[rel] != was {
+				t.Errorf("%s changed behind a fence that failed: %+v, then %+v", rel, was, after[rel])
+			}
+		}
+		mustFinish(t, l)
+	})
+	t.Run("told to stop", func(t *testing.T) {
+		root, l := startedClaim(t)
+		kubeletFSGroup(t, root, false)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if taken, err := l.TakeBack(ctx); taken != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("TakeBack() when told to stop = %+v, %v, want it stopped", taken, err)
+		}
+		mustTakeBack(t, l)
+	})
 }
