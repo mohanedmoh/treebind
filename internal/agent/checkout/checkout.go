@@ -573,9 +573,13 @@ func fail(reason, format string, args ...any) *Error {
 	return e
 }
 
-// AuthenticationHint is what the message of an AuthenticationFailed adds to the words of Git.
-const AuthenticationHint = "; the Git host did not let the agent in: put a token or a key that it accepts in the Secret " +
-	"that spec.repository.auth names, and the next try reads it, without a restart"
+// AuthenticationHint is what the message of an AuthenticationFailed adds to the words of Git. It covers the three causes
+// that the words of Git tell apart only by the host they name: a credential that the host refused, a repository that
+// asks for one and a Treebind that gives none, and a host that a redirect led to, which gets no credential.
+const AuthenticationHint = "; the Git host did not let the agent in: when spec.repository.auth names a Secret, put a " +
+	"token or a key in it that the host accepts, and the next try reads it without a restart; when it names none, the " +
+	"repository needs one; when the host in the words of Git is not the one of spec.repository.url, the host redirected " +
+	"there, which gets no credential, and spec.repository.url is what to correct"
 
 // Unauthenticated returns the error with ReasonAuthenticationFailed when the Git command underneath it was not let
 // in by the host (git.AuthenticationFailed), and as it is otherwise. The pull and the push turn their failures that

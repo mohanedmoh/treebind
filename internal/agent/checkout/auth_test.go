@@ -35,6 +35,13 @@ func TestAFetchThatTheHostDidNotLetInIsAnAuthenticationFailure(t *testing.T) {
 		t.Errorf("fail = %+v, want AuthenticationFailed with the words of Git and the hint", got)
 	}
 
+	// The hint covers a Treebind with a Secret, one without any, and a host that a redirect led to.
+	for _, want := range []string{"spec.repository.auth", "names none", "spec.repository.url", "without a restart"} {
+		if !strings.Contains(got.Message, want) {
+			t.Errorf("the message %q does not say %q", got.Message, want)
+		}
+	}
+
 	unreachable := &git.Error{Subcommand: "fetch", ExitCode: 128, Stderr: "fatal: unable to access: Could not resolve host: h"}
 	if got := fail(ReasonFetchFailed, "the branch main cannot be fetched: %v", unreachable); got.Reason != ReasonFetchFailed {
 		t.Errorf("a host that cannot be reached gave %s, want FetchFailed", got.Reason)
