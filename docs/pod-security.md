@@ -191,9 +191,14 @@ For your application's pod:
 - When the take-back refuses, the check `GitDir` fails with `GitDirUnsafe`, and the
   message names the file and what a walk does not make of it: a link, a file of another
   user, a file with a second name (a hard link) outside the object store or outside
-  `.treebind`. Someone put it there while the directory was open. Remove it, or the
-  other name, or empty `.treebind/git` for the agent to make it again, which loses the
-  commits that were not pushed. A `.treebind` that is open to the group in another
+  `.treebind`. Someone put it there while the directory was open. For a hard link the
+  message names the other names in `.treebind` and gives the `find -inum` that lists the
+  ones outside it: remove the name that was planted and keep the one that Git or the
+  agent made, which for the config, `HEAD`, a ref or an object is its name in
+  `.treebind/git`. Anything else that it names, remove. For an entry in `.treebind/git`
+  you can instead empty `.treebind/git` for the agent to make it again, which loses the
+  commits that were not pushed; for one in `.treebind/lock`, remove it while no sync pod
+  of the claim runs. A `.treebind` that is open to the group in another
   way, such as `0770` or `2775`, is refused as before. To close one by hand, run, as
   UID 65532 (or the user the agent runs as), in a pod that mounts the claim:
 

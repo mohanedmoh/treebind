@@ -142,18 +142,24 @@ takes the directory back before it checks it
 
 - It does that only when `.treebind`, `.treebind/git` and `.treebind/lock` are its user's and each has mode `0700` or exactly
   the `2770` of a walk. Any other mode open to the group or others is refused as above.
-- It closes `.treebind` first, writes the marker `.treebind/taking-back`, and then goes through everything in it without
-  following a link, and closes each directory and file to the group, as `chmod -R g-rwxs` does.
+- It closes `.treebind` first, makes the marker, the directory `.treebind/taking-back`, and then goes through everything in
+  `.treebind` without following a link, and closes each directory and file to the group, as `chmod -R g-rwxs` does. The
+  check waits for it, and nothing else runs on the directory meanwhile.
 - It refuses a link, a file that is not a regular file or a directory, a file of another user, and a file with a second name
   (a hard link): outside the object store at all, and in it when the other name is outside `.treebind`. A Git that was killed
-  while it wrote an object leaves two names for one file in the object store, and those are taken.
-- It copies every file outside the object store into a new one with the same content and times, so that a file that someone
-  held open while the directory was open is no longer the one in `.treebind`. The objects are not copied.
-- It removes the marker. A take-back that is cut off is finished at the next check, and one that refused goes on refusing
-  until what it named is removed.
+  while it wrote an object leaves two names for one file in the object store, and those are taken. The message of a hard link
+  names the other names in `.treebind`, and gives the `find <mount> -xdev -inum <number>` that lists the ones outside it.
+  Remove the name that was planted, and keep the one that Git or the agent made.
+- Once the agent holds the writer lock, and before the checkout runs Git, it copies every file outside the object store into
+  a new one with the same content and times, made in the marker, so that a file that someone held open while the directory
+  was open is no longer the one in `.treebind`. The objects are not copied. Then it removes the marker, and the message of the
+  check `Checkout` ends with `the agent finished taking back .treebind ...`.
+- A take-back that is cut off is finished at the next check, and one that refused goes on refusing until what it named is
+  removed. While the marker is there, a `.treebind` that the take-back cannot go through is refused, and so is anything
+  under the name of the marker that a take-back does not make.
 
 The message of the check `GitDir` then begins with `the agent took back .treebind, which a walk for an fsGroup had opened to
-group ...;`, and the content check above follows as always. While the directory was open, a member of the group could have
+group ...;`, and the content check above follows as always, and again before every Git command, after the copies too. While the directory was open, a member of the group could have
 changed the refs, the index or the objects, which the content check does not look at, and could have made the branch point
 to a commit of its own, which the agent would push. A walk while the agent runs is not noticed until it starts again; on a
 `local` volume the kubelet does not walk a volume that a pod on the node has mounted already, but other volume types can.

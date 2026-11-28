@@ -38,35 +38,47 @@ again is not enough on its own:
 
 ## Decision
 
-The GitDir check takes the state directory back before it checks it (`layout.Layout.TakeBack`), and then runs the checks of
-ADRs 0016 and 0019 as always. The message of the check, in the log and the status report, begins with what the take-back did
-(the group of the walk, how many directories and files it closed and how many files it renewed), whether the check passes or
-not.
+The agent takes the state directory back in two halves. The first closes it, in the volume check, before the GitDir check
+(`layout.Layout.TakeBack`), which then runs the checks of ADRs 0016 and 0019 as always. The second copies its files, once the
+agent holds the writer lock and before the checkout runs Git (`layout.Layout.FinishTakeBack`), behind the fence of the lock. The
+message of the GitDir check, in the log and the status report, begins with what the first half did (the group of the walk, and
+how many directories and files it closed), whether the check passes or not, and the message of the checkout ends with how many
+files the second half copied.
 
 **What is taken back.** The state directory, the Git directory and the directory of the lock are each a real directory of the
 agent's user (looked at without following a link, and opened without following one, and the one opened is the one looked at),
 each either private (0700, or 2700 under a setgid root) or exactly 2770, and at least one of them 2770; or the marker of a
-take-back that was cut off, `.treebind/taking-back`, is there. The group may be any: the agent cannot know the `fsGroup` of
-another pod. Anything else is left as it is and refused as before: open to others, without setgid (0770), not writable by the
-group (2750), sticky, or of another user.
+take-back that has not ended, the directory `.treebind/taking-back`, is there. The group may be any: the agent cannot know the
+`fsGroup` of another pod. Anything else is left as it is and refused as before: open to others, without setgid (0770), not
+writable by the group (2750), sticky, or of another user. With the marker there, anything else is refused by the take-back
+itself, because a take-back that began has to end before the state directory is used, and Prepare does not look at the marker.
 
-**What it does**, in this order:
+**The first half**, in this order:
 
 1. It closes the state directory to 0700, so that nobody in the group can open anything in it by its path from then on, and
-   writes the marker, synced.
+   makes the marker, a directory of the agent with mode 0700, synced. What is under the name of the marker and is not such a
+   directory, and what is in it and is not a file that a take-back makes there, is refused as unsafe.
 2. It goes through the state directory top down with `openat` and `fstatat` and `O_NOFOLLOW`, closes each directory (`g-rwxs`)
    before it reads it, and refuses, with `GitDirUnsafe`, a link, a file that is not a regular file or a directory, an entry of
    another user, one on another file system, and a regular file with more than one name outside the object store, where
-   neither Git nor the agent makes one. In the object store a file with more than one name is accepted only when all its
-   names are found in the state directory, and it is closed only then, so that the mode of a file of the application that was
-   linked in is never changed.
-3. It closes each file to the group, and copies each file outside the object store into a new file beside it with the same
-   content, the mode closed and the same times (the index compares its time with the times of the files), synced, and
-   exchanges the two (`renameat2` with `RENAME_EXCHANGE`, a plain rename where the file system has none). When the file that it
-   took the place of is not the one it copied, another writer replaced it in between, and its file is put back. A handle that
-   was opened before writes to the old file, which is no longer in the state directory.
-4. It removes the marker. A take-back that is refused or cut off leaves it, and the next one goes through everything again and
-   removes the copies that the one before left.
+   neither Git nor the agent makes one, naming its other names in the state directory and how to find the ones outside it. In
+   the object store a file with more than one name is accepted only when all its names are found there, and it is closed only
+   then, so that the mode of a file of the application that was linked in is never changed.
+3. It closes each file to the group, and writes `closed` into the marker. A check that finds the marker with `closed` in it and
+   nothing opened again does not go through the state directory again.
+
+It is waited for: it runs in the volume check but not under the timeout of the checks, which gives up on a check and leaves it
+running, so that no take-back goes on while the agent goes on or while the next one runs. One runs at a time, and it stops at
+the next file when the agent is told to stop.
+
+**The second half** runs once the agent holds the writer lock, so that no other agent writes in the state directory, and calls
+the fence first. It goes through the state directory as the first does, closes again what a walk opened since and refuses what
+the first refuses, and copies each file outside the object store into a new file in the marker, under a short name of its own,
+with the same content, the mode closed and the same times (the index compares its time with the times of the files), synced. It
+exchanges the copy with the file (`renameat2` with `RENAME_EXCHANGE`, a plain rename where the file system has none), so that the
+place is never empty, and removes the old file, which is in the marker by then. A handle that was opened before writes to that
+file, which is no longer in the state directory. At the end it removes the marker. A take-back that is refused or cut off leaves
+the marker, and the next one goes through everything again and removes the copies that the one before left there.
 
 The objects are not copied: they are what the repository is and can be large, and a copy would need their size again in room.
 
@@ -105,14 +117,17 @@ The objects are not copied: they are what the repository is and can be large, an
   an application's pod with an `fsGroup` while the agent ran left `.treebind` at 0700; a CSI volume can be walked at every
   mount of a pod. Taking the directory back while the agent runs would have to wait for its Git commands and its loops, and
   is left to a follow-up.
-- A copy of a file by the take-back and a write of the same file by a second agent at the same moment can lose that write. With
-  one sync pod at a time it does not happen, and the writer lock is only taken after the check.
+- The copies are made under the writer lock, so a Git of another agent, such as one that writes `index.lock`, is never copied
+  over. The first half only changes modes, which no Git depends on, and may run while another agent holds the lock.
+- A take-back of a large state directory on a slow volume takes as long as it takes, and the volume check waits for it; a
+  volume that does not answer holds it, as it would hold the checks that follow.
 - On a kind cluster with a `local` PersistentVolume, after an application's pod with `runAsUser: 1000` and `fsGroup: 65532`
   opened `.treebind` to 2770, the agent of this change took it back and passed `GitDir`. A handle that the application had
-  opened for writing on the config before wrote `core.sshCommand` into the copy that was no longer in the directory
-  (`config.taking-back (deleted)`), and the config stayed as it was. A link that the application planted, and then a hard
+  opened for writing on the config before wrote `core.sshCommand` into the file that was no longer in the directory (then
+  `config.taking-back (deleted)`, the name of the copy at the time), and the config stayed as it was. A link that the application planted, and then a hard
   link to the index, were refused one after the other, without a change to the mode of the application's file, and the
   agent went on once both were removed.
-- `spec.agent.fsGroup` (#96) now works for the sync pod too: its own walk opens `.treebind` before the agent starts, and the
-  agent takes it back at once. With `Always` that is a short window at every start of the sync pod, while the application is
-  already running; with `OnRootMismatch` only the first start walks. The operator still does not apply it.
+- `spec.agent.fsGroup` (#96) could now be applied to the sync pod: its own walk opens `.treebind` before the agent starts, and
+  the agent takes it back at once. With `Always` that is a short window at every start of the sync pod, while the application
+  is already running; with `OnRootMismatch` only the first start walks. The operator does not apply it yet: that, and the
+  change policy it would set, are #96.
