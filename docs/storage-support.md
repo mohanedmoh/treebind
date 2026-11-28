@@ -119,16 +119,44 @@ application tolerates. A `spec.agent.nodeSelector` that the application's node d
 
 ### When the application moves
 
-The affinity holds when the sync pod is scheduled, and not afterwards. **The sync pod does not follow an application
-that moves to another node** ([#113](https://github.com/mohanedmoh/treebind/issues/113)): it stays, with the volume
-mounted, and an application pod on another node cannot mount it (for a volume that is attached to one node at a time,
-`kubectl describe pod` shows `Multi-Attach error`). A rollout can do that, and so can an application that is scaled to
-zero and comes back elsewhere while the sync pod runs on. Delete the sync pod, and its replacement is scheduled beside a
-selected pod:
+The scheduler looks at the affinity when it places the sync pod, and not afterwards. A sync pod that stays keeps the
+volume on its node, and an application pod on another node cannot mount it: for a volume that is attached to one node at
+a time, `kubectl describe pod` shows `Multi-Attach error`. A rollout can do that, and so can an application that is
+scaled to zero and comes back elsewhere while the sync pod runs on.
+
+**The operator then deletes the sync pod**, and the StatefulSet makes a new one, which the affinity places beside the
+application ([ADR 0047](adr/0047-the-operator-deletes-the-sync-pod-when-the-application-has-moved-to-another-node.md)). It
+does so when all of these hold, and looks about every 30 seconds:
+
+- **No selected pod is left on the node of the sync pod**, terminating or not, but for pods that have ended
+  (`Succeeded`, or `Failed` as an evicted pod is). Such a pod holds the volume there.
+- **A selected pod has been on another node for 30 seconds**, and is not terminating. A pod that has no node yet is not
+  followed.
+- **The sync pod has run for 2 minutes.** So it is replaced at most once in 2 minutes for this reason.
+- **The sync pod is not terminating**, and its node is not known to be not ready (`SyncPodNodeNotReady`): the operator
+  never forces a delete.
+
+The delete is the gentle one, with the grace period of the pod and the pod's UID, so a newer pod is never deleted
+instead. The agent is told to stop and finishes the update that it applies, and what was not committed or pushed yet is
+on the volume, where the new sync pod takes it up. The event `SyncPodFollowsApplication` on the Treebind names the pod and
+the nodes ([events](metrics-and-events.md#the-event-of-a-sync-pod-that-follows-the-application)):
 
 ```sh
-kubectl -n <namespace> delete pod <treebind>-sync-0
+kubectl events -n <namespace> --for treebind/<name>
 ```
+
+**Use `strategy: type: Recreate` for a Deployment with a `ReadWriteOnce` claim.** With the default `RollingUpdate` and one
+replica, the new pod is made first, and the old one is removed only when the new one is ready. On another node the new
+one cannot mount the volume that the old one holds, so it is never ready and the rollout stops, with or without Treebind;
+the sync pod stays beside the old pod meanwhile. With `Recreate` the old pod is gone before the new one is made, and the
+sync pod follows the new one. A StatefulSet ends its pod before it makes the new one, and needs nothing.
+
+What it does not do:
+
+- A selected pod that is stuck terminating on the node of the sync pod, as on a node that is lost, keeps the sync pod
+  there.
+- A selector that also selects pods that do not mount the claim, on other nodes, can move the sync pod away from the
+  application, at most once in 2 minutes. Name only pods that mount the claim.
 
 ### ReadWriteOncePod
 
@@ -136,4 +164,6 @@ Only one pod of the cluster can use a `ReadWriteOncePod` claim, so the sync pod 
 wherever they run, and Treebind cannot sync such a claim while the application uses it. Use a `ReadWriteOnce` claim.
 With `appSelector`, and a selector that names the pod that uses the claim, the sync pod is not scheduled before that pod,
 so it does not take the claim first and leave the application `Pending`: it stays `Pending` itself. Without
-`appSelector`, whichever pod is scheduled first has the claim, and the other is `Pending`.
+`appSelector`, whichever pod is scheduled first has the claim, and the other is `Pending`. While a sync pod has the claim,
+the scheduler gives the application's pod no node, and the operator does not delete the sync pod for a pod without one:
+the new sync pod could take the claim again, and could never run beside the application.

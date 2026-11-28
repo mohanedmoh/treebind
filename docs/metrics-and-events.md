@@ -57,6 +57,19 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
   condition that changed: `Synced` or `Conflict`. `kubectl get events` shows them too. The API server keeps an event for an
   hour by default (its flag `--event-ttl`), so the history is for Prometheus.
 
+### The event of a sync pod that follows the application
+
+One event is not of a condition. When the operator deletes the sync pod of a Treebind with `spec.placement.appSelector`
+because the application has moved to another node, so that the replacement runs beside it
+([when the application moves](storage-support.md#when-the-application-moves)), it records on the Treebind:
+
+| Type | Reason | Action | Message |
+| :-- | :-- | :-- | :-- |
+| `Normal` | `SyncPodFollowsApplication` | `DeleteSyncPod` | The sync pod, its node, and the nodes of the application |
+
+Its related object is the sync pod that was deleted. `Ready` then follows the new pod as always: `SyncPodNotReady` until it
+is ready.
+
 ## Metrics
 
 The operator serves them on its metrics endpoint, with the metrics of controller-runtime: port 8443, HTTPS, and only for a

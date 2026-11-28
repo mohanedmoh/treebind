@@ -387,9 +387,11 @@ spec:
                       gets a required pod affinity to them, so that it runs on their node: it is
                       Pending while there is none. A claim that is not there counts as one that
                       one node mounts. Sync pods are never counted as the application's. The
-                      affinity holds when the sync pod is scheduled; the sync pod does not follow
-                      an application that moves to another node later. Without appSelector the
-                      scheduler puts the sync pod anywhere.
+                      affinity holds when the sync pod is scheduled. When no selected pod is left
+                      on its node and one has been on another node for 30 seconds, the operator
+                      deletes the sync pod, at most once in 2 minutes, so that its replacement
+                      runs beside the application. Without appSelector the scheduler puts the
+                      sync pod anywhere.
                     properties:
                       matchExpressions:
                         description: matchExpressions is a list of label selector
