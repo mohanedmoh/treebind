@@ -426,7 +426,7 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 	}
 	// What spec.agent says of the pod, before the passwd file, whose init container takes the resources of the sync
 	// container (docs/adr/0044).
-	withAgentPodSpec(&template, treebind.Spec.Agent)
+	withAgentPodSpec(&template, treebind.Spec.Agent, agent.ArbitraryUserID)
 	// Only when the operator is told to, or spec.agent names a user that the image has no entry for, so that a pod
 	// template stays the one it was (docs/adr/0042).
 	if agent.ArbitraryUserID || needsPasswdFile(treebind.Spec.Agent) {

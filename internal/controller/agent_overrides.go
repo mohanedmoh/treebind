@@ -98,7 +98,7 @@ func needsPasswdFile(agent *treebindv1alpha1.AgentSpec) bool {
 // field that is not set, or a collection that is empty, changes nothing, so that the template of a Treebind without
 // spec.agent is the one it was. fsGroup is not applied yet (#96): the agent takes back its own directory after the
 // kubelet has walked the claim for one (docs/adr/0045), and applying it waits for the choice of its change policy.
-func withAgentPodSpec(template *corev1.PodTemplateSpec, agent *treebindv1alpha1.AgentSpec) {
+func withAgentPodSpec(template *corev1.PodTemplateSpec, agent *treebindv1alpha1.AgentSpec, platformGivesTheUser bool) {
 	if agent == nil {
 		return
 	}
@@ -129,6 +129,12 @@ func withAgentPodSpec(template *corev1.PodTemplateSpec, agent *treebindv1alpha1.
 	case agent.RunAsUser != nil:
 		group := imageGroupID
 		spec.SecurityContext.RunAsGroup = &group
+	}
+	// A pod with a group and no user does not start: the runtime refuses it. So a group that is set alone gets the image's
+	// user, unless the platform gives the pods their users, where it gives this one too.
+	if agent.RunAsGroup != nil && agent.RunAsUser == nil && !platformGivesTheUser {
+		user := imageUserID
+		spec.SecurityContext.RunAsUser = &user
 	}
 }
 
