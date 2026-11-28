@@ -41,7 +41,13 @@ import (
 // and never forces a delete.
 //
 // What decides is read from the API server at each pass, and nothing is kept between passes: an operator that restarts,
-// or another replica that takes the lead, decides the same from the same pods.
+// or another replica that takes the lead, decides the same from the same pods. The waits compare the times on the pods,
+// which the API server and the scheduler write, with the clock of the operator, so they are as right as those clocks
+// agree.
+//
+// A pass that fails, or a spec that the operator refuses (an http address, user 0), does not get here, and a pass after
+// a claim that cannot be read for now comes after the growing delay of a failed pass: the sync pod does not follow the
+// application meanwhile (docs/adr/0047).
 
 const (
 	// ReasonSyncPodFollowsApplication is the reason of the event that the operator records on a Treebind when it deleted

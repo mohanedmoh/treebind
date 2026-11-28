@@ -65,7 +65,7 @@ because the application has moved to another node, so that the replacement runs 
 
 | Type | Reason | Action | Message |
 | :-- | :-- | :-- | :-- |
-| `Normal` | `SyncPodFollowsApplication` | `DeleteSyncPod` | The sync pod, its node, and the nodes of the application |
+| `Normal` | `SyncPodFollowsApplication` | `DeleteSyncPod` | The sync pod, its node, and the nodes of the application, as many as fit in the 1024 bytes of a note, with how many more there are |
 
 Its related object is the sync pod that was deleted. `Ready` then follows the new pod as always: `SyncPodNotReady` until it
 is ready.

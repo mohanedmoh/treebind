@@ -56,9 +56,15 @@ pod when all of these hold:
 
 With pods on several other nodes, the sync pod is deleted all the same, and the scheduler picks one of their nodes.
 
-**Nothing is kept between passes.** Each condition is read from the pods, and the times are those of the API server, so
-an operator that restarts, or another replica that takes the lead, decides the same. Two that overlap delete one pod at
-most, by its UID, and the second finds it terminating.
+**Nothing is kept between passes.** Each condition is read from the pods, so an operator that restarts, or another
+replica that takes the lead, decides the same. Two that overlap delete one pod at most, by its UID, and the second finds
+it terminating. The waits compare the times on the pods, the creation that the API server writes and the `PodScheduled`
+condition that the scheduler writes, with the clock of the operator: they are 30 seconds and 2 minutes only as far as
+those clocks agree, and a skew makes them longer or shorter by as much. The clocks of a cluster are kept in step for
+its certificates and leases already.
+
+**Only the StatefulSet's pod.** The operator gets the pod by the name that the StatefulSet gives it, and leaves one of
+that name that the StatefulSet does not control, whatever its labels and its affinity.
 
 **The delete is gentle and of that pod.** It has the UID of the pod that was read as a precondition, so that a newer pod
 of the same name, which the StatefulSet may have made since, is never deleted. It has the grace period of the pod, and
@@ -69,8 +75,21 @@ claim that one node mounts (ADR 0046). For any other, nothing changes: the opera
 no pass sooner. The template, the hash that the agent is given and the annotation of the StatefulSet do not change.
 
 **How often it looks.** Nothing watches the pods of the application, so a pass of such a Treebind is asked for again
-about every 30 seconds, and sooner when the sync pod or a selected pod becomes old enough before then: one get of the
-sync pod and, when it may move, one list of the selected pods.
+about every 30 seconds, and sooner when the sync pod or a selected pod becomes old enough before then. Each pass reads
+the claim, as every pass of a Treebind with `appSelector` does (ADR 0046), gets the sync pod and, when it may move, lists
+the selected pods: about three reads every 30 seconds for each such Treebind, from the API server.
+
+**When it does not look.** The sync pod does not follow the application while the operator cannot do the rest of a
+pass, and a person may delete it by hand meanwhile:
+
+- A pass that fails, as when the operator may not read the claim or cannot update the StatefulSet: `Ready` is `False`
+  with `ReconcileFailed`, and the pass is tried again with a growing delay, up to about 16 minutes.
+- A spec that the operator refuses, an `http://` address (`UnsupportedRepositoryScheme`) or user 0
+  (`UnsupportedAgentUser`): it leaves the StatefulSet as it is, and its pod where it is, until the spec is put right.
+- A claim that cannot be read for now: that pass looks, and the next one comes with the growing delay of a failed pass.
+
+Following from the StatefulSet that is there in those cases was the other choice. It would act for a spec that is
+refused or not applied, and it is a person who puts those right.
 
 **The operator may `list` and `delete` pods**, beside `get`. It lists from the API server and not from a cache, with the
 selector of the affinity and a field selector that leaves out ended pods, and watches no pod: a watch would need a cache
@@ -79,8 +98,8 @@ many. The role cannot name the pods, so it may list and delete any pod where it 
 pod of a Treebind, by its name and UID.
 
 **People are told.** An event of the type `Normal` and the reason `SyncPodFollowsApplication`, with the action
-`DeleteSyncPod`, on the Treebind, names the pod, its node and the nodes of the application, and the log of the operator
-says the same. `Ready` follows the StatefulSet as always: `SyncPodNotReady` while the new pod starts. A read or a delete
+`DeleteSyncPod`, on the Treebind, names the pod, its node and as many nodes of the application as fit in the 1024 bytes
+that `events.k8s.io` takes in a note, with how many more there are, and the log of the operator names them all. `Ready` follows the StatefulSet as always: `SyncPodNotReady` while the new pod starts. A read or a delete
 that fails is logged and changes no condition, because the sync runs on, and the next pass tries again.
 
 ## Consequences

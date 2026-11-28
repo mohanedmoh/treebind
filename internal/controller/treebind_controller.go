@@ -58,11 +58,13 @@ type TreebindReconciler struct {
 	// Metrics holds the metrics of the Treebinds, which the status poller shares. The reconcile records in it the
 	// conditions that it owns, Ready and SpecSupported (metrics.go).
 	Metrics *Metrics
-	// APIReader reads the sync pod and the claim from the API server and not from the cache, so that the operator needs
-	// only get on them and not a watch of every one (docs/rbac.md). The reconcile reads the pod only while it is not
+	// APIReader reads the sync pod, the pods of the application and the claim from the API server and not from the
+	// cache, so that the operator watches none of them (docs/rbac.md). The reconcile gets the sync pod while it is not
 	// ready, to say whether the scheduler cannot place it, its node is not ready or its container was killed for
-	// memory, and the claim only of a Treebind with an appSelector, for its access modes. SetupWithManager requires it,
-	// and a reconciler without one, as a test makes, reads neither.
+	// memory; and, for a Treebind whose sync pod has the affinity of appSelector, at every pass, ready or not, with a
+	// list of the pods that the affinity selects, to see whether it has to follow the application (follow.go). It gets
+	// the claim only of a Treebind with an appSelector, for its access modes. SetupWithManager requires it, and a
+	// reconciler without one, as a test makes, reads none of them.
 	APIReader client.Reader
 	// Recorder records an event on the Treebind when the operator deletes its sync pod so that it follows the application
 	// to another node (follow.go). A reconciler without one records none.
