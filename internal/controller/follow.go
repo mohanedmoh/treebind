@@ -150,6 +150,32 @@ func scheduledAt(pod *corev1.Pod) time.Time {
 	return pod.CreationTimestamp.Time
 }
 
+// eventNoteLimit is the most bytes that events.k8s.io takes in the note of an event: a longer one is refused, and the
+// event is lost.
+const eventNoteLimit = 1024
+
+// followNote is the note of the event of a sync pod on the node that was deleted to follow the application to the nodes.
+// It names as many of the nodes as fit in eventNoteLimit, and how many more there are.
+func followNote(pod, node string, nodes []string) string {
+	note := ""
+	for shown := len(nodes); shown >= 0; shown-- {
+		where := strings.Join(nodes[:shown], ", ")
+		switch more := len(nodes) - shown; {
+		case more > 0 && shown > 0:
+			where = fmt.Sprintf("%s and %d more", where, more)
+		case more > 0:
+			where = fmt.Sprintf("%d nodes", more)
+		}
+		note = fmt.Sprintf("Deleted the sync pod %s on the node %s, where no pod that spec.placement.appSelector selects "+
+			"runs, so that its replacement runs beside the application on %s and the volume can move there",
+			pod, node, where)
+		if len(note) <= eventNoteLimit {
+			return note
+		}
+	}
+	return note
+}
+
 // followsTheApplication says whether the sync pod of the Treebind may have to follow its application: it has an
 // appSelector, and the template of the StatefulSet has the affinity that it gives on a claim that one node mounts. For
 // any other Treebind the operator reads no pod for it.
@@ -177,6 +203,11 @@ func (r *TreebindReconciler) followTheApplication(
 		if !apierrors.IsNotFound(err) && ctx.Err() == nil {
 			log.Error(err, "Could not read the sync pod to see whether it has to follow the application", "pod", key.Name)
 		}
+		return recheck
+	}
+	// A pod of that name that the StatefulSet does not control is not the sync pod, whatever its labels and its affinity,
+	// and is never deleted.
+	if !metav1.IsControlledBy(pod, statefulSet) {
 		return recheck
 	}
 	now := r.clock()
@@ -228,9 +259,7 @@ func (r *TreebindReconciler) followTheApplication(
 		}
 		return recheck
 	}
-	note := fmt.Sprintf("Deleted the sync pod %s on the node %s, where no pod that spec.placement.appSelector selects "+
-		"runs, so that its replacement runs beside the application on %s and the volume can move there",
-		pod.Name, pod.Spec.NodeName, strings.Join(decision.nodes, ", "))
+	note := followNote(pod.Name, pod.Spec.NodeName, decision.nodes)
 	log.Info("Deleted the sync pod to follow the application", "pod", pod.Name, "node", pod.Spec.NodeName,
 		"applicationNodes", decision.nodes)
 	if r.Recorder != nil {

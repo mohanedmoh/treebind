@@ -20,6 +20,9 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
@@ -339,8 +343,8 @@ var _ = Describe("The sync pod following the application", func() {
 		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
 	}
 	// runSyncPod makes the pod that the StatefulSet controller would make, on the node, running and ready, and the
-	// StatefulSet report it ready.
-	runSyncPod := func(node string) *corev1.Pod {
+	// StatefulSet report it ready. controlled gives it the StatefulSet as its controller, as that controller does.
+	runSyncPod := func(node string, controlled bool) *corev1.Pod {
 		GinkgoHelper()
 		statefulSet := &appsv1.StatefulSet{}
 		Expect(k8sClient.Get(ctx, syncKey, statefulSet)).To(Succeed())
@@ -351,6 +355,9 @@ var _ = Describe("The sync pod following the application", func() {
 			Spec: *statefulSet.Spec.Template.Spec.DeepCopy(),
 		}
 		pod.Spec.NodeName = node
+		if controlled {
+			Expect(controllerutil.SetControllerReference(statefulSet, pod, k8sClient.Scheme())).To(Succeed())
+		}
 		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
 		setStatus(pod, corev1.PodRunning, true)
 		statefulSet.Status.Replicas, statefulSet.Status.ReadyReplicas = 1, 1
@@ -428,7 +435,7 @@ var _ = Describe("The sync pod following the application", func() {
 		createClaim(corev1.ReadWriteOnce)
 		createTreebind(appSelector())
 		reconcileOnce()
-		running := runSyncPod(nodeOfSync)
+		running := runSyncPod(nodeOfSync, true)
 		runAppPod("grafana-new", otherNode, corev1.PodPending)
 
 		result := reconcileOnce()
@@ -447,11 +454,24 @@ var _ = Describe("The sync pod following the application", func() {
 		Expect(recorded()).To(BeEmpty())
 	})
 
+	It("leaves a pod of the name of the sync pod that the StatefulSet does not control", func() {
+		createClaim(corev1.ReadWriteOnce)
+		createTreebind(appSelector())
+		reconcileOnce()
+		runSyncPod(nodeOfSync, false)
+		runAppPod("grafana-new", otherNode, corev1.PodPending)
+
+		reconcileOnce()
+
+		Expect(syncPod().DeletionTimestamp).To(BeNil(), "a pod that is not the StatefulSet's was deleted")
+		Expect(recorded()).To(BeEmpty())
+	})
+
 	It("leaves the sync pod while a pod of the application still runs on its node, as in a rolling update", func() {
 		createClaim(corev1.ReadWriteOnce)
 		createTreebind(appSelector())
 		reconcileOnce()
-		runSyncPod(nodeOfSync)
+		runSyncPod(nodeOfSync, true)
 		runAppPod("grafana-old", nodeOfSync, corev1.PodRunning)
 		runAppPod("grafana-new", otherNode, corev1.PodPending)
 
@@ -467,7 +487,7 @@ var _ = Describe("The sync pod following the application", func() {
 		createClaim(corev1.ReadWriteOncePod)
 		createTreebind(appSelector())
 		reconcileOnce()
-		runSyncPod(nodeOfSync)
+		runSyncPod(nodeOfSync, true)
 		runAppPod("grafana-waiting", "", corev1.PodPending)
 		runAppPod("grafana-done", otherNode, corev1.PodSucceeded)
 
@@ -482,7 +502,7 @@ var _ = Describe("The sync pod following the application", func() {
 		createClaim(corev1.ReadWriteOnce)
 		createTreebind(appSelector())
 		reconcileOnce()
-		runSyncPod(nodeOfSync)
+		runSyncPod(nodeOfSync, true)
 		runAppPod("grafana-new", otherNode, corev1.PodPending)
 
 		result := reconcileOnce()
@@ -496,10 +516,10 @@ var _ = Describe("The sync pod following the application", func() {
 		createClaim(corev1.ReadWriteOnce)
 		createTreebind(appSelector())
 		reconcileOnce()
-		stale := runSyncPod(nodeOfSync)
+		stale := runSyncPod(nodeOfSync, true)
 		Expect(k8sClient.Delete(ctx, stale, client.GracePeriodSeconds(0))).To(Succeed())
 		Eventually(func() bool { return apierrors.IsNotFound(k8sClient.Get(ctx, podKey, &corev1.Pod{})) }).Should(BeTrue())
-		newer := runSyncPod(otherNode)
+		newer := runSyncPod(otherNode, true)
 		runAppPod("grafana-new", thirdNode, corev1.PodPending)
 		reader.staleSyncPod = stale
 
@@ -515,7 +535,7 @@ var _ = Describe("The sync pod following the application", func() {
 			createClaim(accessMode)
 			createTreebind(selector)
 			reconcileOnce()
-			runSyncPod(nodeOfSync)
+			runSyncPod(nodeOfSync, true)
 			runAppPod("grafana-new", otherNode, corev1.PodRunning)
 			reader.podGets, reader.podLists = 0, 0
 
@@ -530,3 +550,40 @@ var _ = Describe("The sync pod following the application", func() {
 		Entry("with appSelector on a claim that many nodes mount", appSelector(), corev1.ReadWriteMany),
 	)
 })
+
+// events.k8s.io refuses a note of more than 1024 bytes, and the event would be lost: the nodes that the note names are
+// cut short, with how many more there are.
+func TestTheNoteOfTheEventFitsWhateverTheNodes(t *testing.T) {
+	long := func(i int) string { return fmt.Sprintf("%03d-%s", i, strings.Repeat("n", 249)) }
+	more := regexp.MustCompile(`and (\d+) more`)
+	for name, nodes := range map[string][]string{
+		"one node":           {otherNode},
+		"a few short nodes":  {otherNode, thirdNode},
+		"many long nodes":    {long(1), long(2), long(3), long(4), long(5)},
+		"one very long node": {long(1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			note := followNote(strings.Repeat("p", 63), strings.Repeat("s", 253), nodes)
+
+			if len(note) > maxEventNote {
+				t.Errorf("the note has %d bytes, more than %d", len(note), maxEventNote)
+			}
+			shown := 0
+			for _, node := range nodes {
+				if strings.Contains(note, node) {
+					shown++
+				}
+			}
+			if shown == 0 {
+				t.Errorf("the note %q names none of the nodes", note)
+			}
+			rest := 0
+			if match := more.FindStringSubmatch(note); match != nil {
+				rest, _ = strconv.Atoi(match[1])
+			}
+			if shown+rest != len(nodes) {
+				t.Errorf("the note names %d nodes and %d more, of %d: %q", shown, rest, len(nodes), note)
+			}
+		})
+	}
+}
