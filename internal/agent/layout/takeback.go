@@ -96,18 +96,17 @@ var (
 // It checks the modes and the links and not what is in the files: the content check of the Git directory comes after it
 // (docs/adr/0019). A take-back that was refused, or cut off, leaves the marker, and the next one goes through everything again.
 func (l Layout) TakeBack() (*TakenBack, error) {
+	// Until it is clear that there is something to take back, a claim or a directory that cannot be looked at is left to
+	// Prepare, which says what is wrong with it as it always did.
 	rootFd, err := unix.Open(l.Root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, &fs.PathError{Op: "open", Path: l.Root, Err: err}
+		return nil, nil
 	}
 	defer func() { _ = unix.Close(rootFd) }()
 
 	var state unix.Stat_t
 	if err := unix.Fstatat(rootFd, config.StateDirName, &state, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		if errors.Is(err, unix.ENOENT) {
-			return nil, nil
-		}
-		return nil, &fs.PathError{Op: "lstat", Path: l.StateDir, Err: err}
+		return nil, nil
 	}
 	me := uint32(effectiveUID())
 	if !ownPrivateOrWalked(&state, me) {
@@ -131,7 +130,7 @@ func (l Layout) TakeBack() (*TakenBack, error) {
 		case errors.Is(err, unix.ENOENT):
 			continue
 		case err != nil:
-			return nil, &fs.PathError{Op: "lstat", Path: filepath.Join(l.StateDir, name), Err: err}
+			return nil, nil
 		case !ownPrivateOrWalked(&dir, me):
 			return nil, nil
 		case dir.Mode&^unix.S_IFMT == walkedMode:

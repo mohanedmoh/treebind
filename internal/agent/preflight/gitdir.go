@@ -37,6 +37,10 @@ const gitDirDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/git
 // config key, a hook or another file that the agent does not make, because the Git
 // directory is where a hook or a config key would run code with the agent's credentials.
 // A claim that cannot be written to fails like the writable check says it does.
+//
+// A state directory that a walk of the kubelet for an fsGroup opened to a group is taken
+// back first (docs/adr/0045), and the message says so, whatever the outcome: the content
+// check that follows is what tells whether what is in it can be used.
 func checkGitDir(path, subPath string) Result {
 	where, err := layout.New(path, subPath)
 	if err != nil {
@@ -51,19 +55,38 @@ func checkGitDir(path, subPath string) Result {
 	}
 
 	var unsafe *layout.UnsafeError
-	switch err := where.Prepare(); {
-	case err == nil:
-		return checkContent(where)
+	taken, err := where.TakeBack()
+	switch {
 	case errors.As(err, &unsafe):
 		return Result{
+			Check:   CheckGitDir,
+			Outcome: Failed,
+			Reason:  ReasonGitDirUnsafe,
+			Message: fmt.Sprintf("the agent is taking back %s, which a walk for an fsGroup opened to a group, and found %s. "+
+				"Git is not run against it. %s; see %s", where.StateDir, unsafe, remedy(unsafe), gitDirDocsURL),
+		}
+	case err != nil:
+		return writeFailure(CheckGitDir, failedIn(where, err), "take back the state directory in", err)
+	}
+
+	var result Result
+	switch err := where.Prepare(); {
+	case err == nil:
+		result = checkContent(where)
+	case errors.As(err, &unsafe):
+		result = Result{
 			Check:   CheckGitDir,
 			Outcome: Failed,
 			Reason:  ReasonGitDirUnsafe,
 			Message: fmt.Sprintf("%s. Git is not run against it. %s; see %s", unsafe, remedy(unsafe), gitDirDocsURL),
 		}
 	default:
-		return writeFailure(CheckGitDir, failedIn(where, err), "make the Git directory in", err)
+		result = writeFailure(CheckGitDir, failedIn(where, err), "make the Git directory in", err)
 	}
+	if taken != nil {
+		result.Message = taken.String() + ". " + result.Message
+	}
+	return result
 }
 
 // checkContent looks at what is in the Git directory, which Prepare found to be the agent's
@@ -103,10 +126,16 @@ func checkContent(where layout.Layout) Result {
 
 // remedy says what puts an unsafe directory right. The agent owns the state directory and
 // the Git directory, so they have to be its own and private. The application owns the way
-// to the synced directory, so only a link or a file there is in the way.
+// to the synced directory, so only a link or a file there is in the way. What a take-back
+// found inside the state directory was put there by someone else while it was open.
 func remedy(unsafe *layout.UnsafeError) string {
-	if unsafe.OnTheWay {
+	switch {
+	case unsafe.OnTheWay:
 		return "Replace it with a real directory"
+	case unsafe.Inside:
+		return "Find out how it got there, then remove it, or the other name of the file, or empty the Git directory for " +
+			"the agent to make it again, which loses the commits that were not pushed. The take-back goes on when the agent " +
+			"checks again"
 	}
 	return fmt.Sprintf("Remove it, or make it a directory of %s with mode 0700", identity())
 }
