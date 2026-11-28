@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-11-13
 - Issue: #45
+- Extended by: [0045](0045-the-agent-takes-back-a-state-directory-that-a-walk-for-fsgroup-opened.md), which takes back a state directory that a walk for an `fsGroup` opened
+  instead of refusing it
 
 ## Context
 

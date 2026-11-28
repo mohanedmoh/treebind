@@ -122,12 +122,11 @@ replaced once when you set or change one.
 - **A change of the user** on a claim that the agent has used is refused by the
   agent with `GitDirUnsafe`, because its state directory belongs to the user before:
   see [when the user ID changes](#when-the-user-id-changes).
-- **`fsGroup`** is not applied ([#313](https://github.com/mohanedmoh/treebind/issues/313)).
+- **`fsGroup`** is not applied yet ([#96](https://github.com/mohanedmoh/treebind/issues/96)).
   For a volume that supports it, the kubelet gives every file of the claim the group,
-  with group read and write, also the agent's own `.treebind`, and the agent refuses
-  its state directory once it is open to the group: see
-  [what the volume needs](#what-the-volume-needs) for the same walk from the
-  application's pod, and the repair.
+  with group read and write, also the agent's own `.treebind`, which the agent then
+  takes back at its start: see [what the volume needs](#what-the-volume-needs) for the
+  same walk from the application's pod.
 - **What the API server refuses**, such as a label value that a label cannot have,
   makes `Ready` `False` with `ReconcileFailed` and the API server's words. A pod that
   is refused only when it is made, for a priority class that does not exist or a
@@ -170,21 +169,40 @@ For your application's pod:
   setting has no effect, so set the owner, the group and the mode on the storage
   side instead.
 - Set `fsGroupChangePolicy: OnRootMismatch` beside it. Where Kubernetes applies
-  `fsGroup`, it otherwise walks the whole claim at every start of the pod and gives
-  every file the group with group read and write, the agent's `.treebind` too, which
-  then has mode `2770`. The agent refuses it at its next start, and the sync stops:
-  the check `GitDir` fails with `GitDirUnsafe` and `open to group or others`
-  ([#313](https://github.com/mohanedmoh/treebind/issues/313)). With `OnRootMismatch`
-  Kubernetes skips the walk once the root of the volume has the group and its mode,
-  but the first mount of a root that does not match still walks once.
-- To repair a `.treebind` that a walk has opened, run once, as UID 65532 (or the
-  user the agent runs as), in a pod that mounts the claim:
+  `fsGroup` (a `local` PersistentVolume and most block volumes), it otherwise walks
+  the whole claim at every start of the pod and gives every file the group with
+  group read and write, the agent's `.treebind` too, which then has mode `2770`.
+  With `OnRootMismatch` Kubernetes skips the walk once the root of the volume has the
+  group and its mode, but the first mount of a root that does not match still walks
+  once.
+- After a walk, the agent takes `.treebind` back at its next start
+  ([#313](https://github.com/mohanedmoh/treebind/issues/313),
+  [ADR 0045](adr/0045-the-agent-takes-back-a-state-directory-that-a-walk-for-fsgroup-opened.md)):
+  it closes it to the group again, as `chmod -R g-rwxs` would, without following a
+  link, copies the files outside the object store into new ones, and then checks what
+  is in the Git directory as always. The message of the check `GitDir` begins with
+  `the agent took back .treebind, which a walk for an fsGroup had opened to group ...`.
+  It does that only when the directories have exactly the mode that a walk gives
+  them. While `.treebind` was open, a member of the group could change what is in it,
+  and the content check does not catch everything: it could have moved the branch to
+  a commit of its own, which the agent would push. Keep the walk rare with
+  `OnRootMismatch`, and give the Treebind a `subPath`, so that the application does not
+  mount `.treebind` at all ([where the agent keeps its Git directory](git-directory.md)).
+- When the take-back refuses, the check `GitDir` fails with `GitDirUnsafe`, and the
+  message names the file and what a walk does not make of it: a link, a file of another
+  user, a file with a second name (a hard link) outside the object store or outside
+  `.treebind`. Someone put it there while the directory was open. Remove it, or the
+  other name, or empty `.treebind/git` for the agent to make it again, which loses the
+  commits that were not pushed. A `.treebind` that is open to the group in another
+  way, such as `0770` or `2775`, is refused as before. To close one by hand, run, as
+  UID 65532 (or the user the agent runs as), in a pod that mounts the claim:
 
   ```sh
   chmod -R g-rwxs "$MOUNT/.treebind"
   ```
 
   The check `GitDir` then passes, and the agent goes on by itself.
+- A walk while the agent runs is not noticed until the agent starts again.
 - Give the application a umask of 0002 as well, or have it create files with
   group write. With the default 0022 the agent cannot change what the
   application creates, even with the same group.
@@ -221,6 +239,6 @@ and to nothing else
 
 ## What is still to come
 
-- `spec.agent.fsGroup` (FR-28, [#96](https://github.com/mohanedmoh/treebind/issues/96)),
-  once the agent keeps its state directory private on a claim that the kubelet has
-  given to a group ([#313](https://github.com/mohanedmoh/treebind/issues/313)).
+- `spec.agent.fsGroup` (FR-28, [#96](https://github.com/mohanedmoh/treebind/issues/96)).
+  The agent now takes back a state directory that a walk opened
+  ([#313](https://github.com/mohanedmoh/treebind/issues/313)), so the operator can apply it.

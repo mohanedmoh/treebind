@@ -113,9 +113,8 @@ that cannot be written to fails the check with `ReadOnlyVolume`, `NotWritable` o
 as the check `Writable` does. The result is in the agent's log, once for each change, and in its
 status report, which [the status page](agent-status.md) shows how to read by hand. The operator
 shows a failed check in the condition `Synced`, `False` with the reason of the check
-([the conditions](agent-status.md#synced)). A `.treebind` with mode `2770` and `open to group or
-others` in the message is most often the walk of an `fsGroup`:
-[what the volume needs](pod-security.md#what-the-volume-needs) says how to stop it and how to repair it.
+([the conditions](agent-status.md#synced)). A `.treebind` with mode `2770` is most often the walk of an `fsGroup`, and the agent takes
+it back before the check (below).
 
 The checkout looks as well, before it starts and before each command. When it finds such a file
 it stops with the same reason, `GitDirUnsafe`, and the name of the file, and runs no more Git. It
@@ -133,6 +132,32 @@ config. The agent checks again, carries on, and reopens the checkout as it was. 
 empty `.treebind/git`. The agent then makes it again and makes the checkout as on a first start,
 which takes the files in the synced directory when they match the branch and refuses them with
 `DirectoryNotEmpty` when they do not. The commits that were not pushed are lost with it.
+
+## After a walk for an fsGroup
+
+A pod that mounts the claim with an `fsGroup` makes the kubelet, on the volumes to which it applies it, give every file of
+the claim the group, with group read and write, `.treebind` too, which then has mode `2770`. At its next start the agent
+takes the directory back before it checks it
+([ADR 0045](adr/0045-the-agent-takes-back-a-state-directory-that-a-walk-for-fsgroup-opened.md)):
+
+- It does that only when `.treebind`, `.treebind/git` and `.treebind/lock` are its user's and each has mode `0700` or exactly
+  the `2770` of a walk. Any other mode open to the group or others is refused as above.
+- It closes `.treebind` first, writes the marker `.treebind/taking-back`, and then goes through everything in it without
+  following a link, and closes each directory and file to the group, as `chmod -R g-rwxs` does.
+- It refuses a link, a file that is not a regular file or a directory, a file of another user, and a file with a second name
+  (a hard link): outside the object store at all, and in it when the other name is outside `.treebind`. A Git that was killed
+  while it wrote an object leaves two names for one file in the object store, and those are taken.
+- It copies every file outside the object store into a new one with the same content and times, so that a file that someone
+  held open while the directory was open is no longer the one in `.treebind`. The objects are not copied.
+- It removes the marker. A take-back that is cut off is finished at the next check, and one that refused goes on refusing
+  until what it named is removed.
+
+The message of the check `GitDir` then begins with `the agent took back .treebind, which a walk for an fsGroup had opened to
+group ...`, and the content check above follows as always. While the directory was open, a member of the group could have
+changed the refs, the index or the objects, which the content check does not look at, and could have made the branch point
+to a commit of its own, which the agent would push. A walk while the agent runs is not noticed until it starts again.
+[What the volume needs](pod-security.md#what-the-volume-needs) says how to keep the walk from happening and how to close
+`.treebind` by hand.
 
 ## When Git was stopped in the middle of a write
 
