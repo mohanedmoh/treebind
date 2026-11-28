@@ -39,11 +39,15 @@ import (
 //   - the events of a change of Synced and Conflict, which the recorder of the events.k8s.io API creates, and
 //     patches when it counts one again (docs/adr/0038);
 //   - a Get of the sync pod by its name, past the cache, while it is not ready, to say whether its container
-//     was killed for memory: get, and no list or watch;
+//     was killed for memory: get;
+//   - for a Treebind whose sync pod has the affinity of appSelector, a Get of the sync pod, a List of the pods that
+//     the affinity selects in its namespace, past the cache, and a Delete of the sync pod by its UID when the
+//     application moved to another node (docs/adr/0047): get, list and delete, and no watch;
 //   - a Get of the claim of a Treebind with an appSelector by its name, past the cache, for its access modes
 //     (docs/adr/0046): get, and no list or watch.
 //
-// It deletes nothing: the garbage collector removes what a deleted Treebind owns.
+// It deletes nothing but a sync pod, which its StatefulSet makes again: the garbage collector removes what a
+// deleted Treebind owns.
 const (
 	treebindsGroup = "treebind.example.org"
 	verbUpdate     = "update"
@@ -65,7 +69,7 @@ var managerGrants = map[string][]string{
 	"/services":                              {verbCreate, verbGet, verbList, verbUpdate, verbWatch},
 	"/" + configMaps:                         {verbCreate, verbPatch},
 	"events.k8s.io/events":                   {verbCreate, verbPatch},
-	"/pods":                                  {verbGet},
+	"/pods":                                  {verbDelete, verbGet, verbList},
 	"/" + claims:                             {verbGet},
 }
 

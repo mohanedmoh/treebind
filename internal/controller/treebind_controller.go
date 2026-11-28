@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -63,6 +64,9 @@ type TreebindReconciler struct {
 	// memory, and the claim only of a Treebind with an appSelector, for its access modes. SetupWithManager requires it,
 	// and a reconciler without one, as a test makes, reads neither.
 	APIReader client.Reader
+	// Recorder records an event on the Treebind when the operator deletes its sync pod so that it follows the application
+	// to another node (follow.go). A reconciler without one records none.
+	Recorder events.EventRecorder
 
 	// now is time.Now unless a test replaces it.
 	now func() time.Time
@@ -86,15 +90,17 @@ func (r *TreebindReconciler) clock() time.Time {
 // What the operator may do is what its code does and no more (NFR-5): it reads Treebinds and writes their
 // status, and it creates and updates the StatefulSet and the Service that a Treebind owns, which the garbage
 // collector deletes with it. The finalizers verb is for the owner reference of what it creates, which sets
-// blockOwnerDeletion. It gets the sync pod by its name, and lists and watches no pod, to say why the pod is not ready.
-// It gets the claim of a Treebind with an appSelector by its name, for its access modes (placement.go).
+// blockOwnerDeletion. It gets the sync pod by its name, to say why the pod is not ready. For a Treebind whose sync pod
+// has the affinity of appSelector it gets the sync pod, lists the pods that the affinity selects in the namespace, and
+// deletes the sync pod when the application has moved to another node (follow.go); it watches no pod. It gets the claim
+// of a Treebind with an appSelector by its name, for its access modes (placement.go).
 // The ConfigMap of the keys is in statuskeys.go. rbac_exact_test.go holds each list.
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds,verbs=get;list;watch
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds/status,verbs=update
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;delete
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get
 
 // awaitingReportMessage is the message of the Synced and Conflict conditions
@@ -179,6 +185,12 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, ensureErr
 		}
 	}
+	// A sync pod that the affinity put beside the application stays where it is when the application moves, and holds a
+	// volume that one node mounts on its node (follow.go).
+	var followAgain time.Duration
+	if ensureErr == nil && followsTheApplication(treebind, statefulSet) {
+		followAgain = r.followTheApplication(ctx, treebind, statefulSet)
+	}
 
 	changed = addAwaitingReportConditions(treebind) || changed
 	var ready metav1.Condition
@@ -228,6 +240,9 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// Without a reader of the pod a pass sooner learns nothing new.
 	if r.APIReader != nil && slices.Contains(syncPodNotReadyReasons, ready.Reason) {
 		after = min(after, jittered(syncPodRecheck))
+	}
+	if followAgain > 0 {
+		after = min(after, followAgain)
 	}
 	return ctrl.Result{RequeueAfter: after}, nil
 }
