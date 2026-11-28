@@ -120,14 +120,19 @@ func AnyFailed(results []Result) bool {
 // returns one result for each. subPath is the directory of the claim that is synced,
 // or empty for the whole claim. A check is skipped when one before it failed, because
 // a directory that is not usable cannot be tested, and the result says which failure
-// caused it. The checks share Timeout, whatever the context allows.
+// caused it. The checks share Timeout, whatever the context allows, but for the take-back
+// of a state directory that a walk for an fsGroup opened, which comes before the GitDir
+// check, is waited for and has a Timeout of its own after it (docs/adr/0045).
 func Volume(ctx context.Context, path, subPath string) []Result {
 	return volume(ctx, path, subPath, procMountInfo)
 }
 
+// checkTimeout is Timeout, and shorter in tests.
+var checkTimeout = Timeout
+
 // volume is Volume with the mount table passed in, so that a test can give it one.
-func volume(ctx context.Context, path, subPath, mountInfo string) []Result {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
+func volume(parent context.Context, path, subPath, mountInfo string) []Result {
+	ctx, cancel := context.WithTimeout(parent, checkTimeout)
 	defer cancel()
 
 	mount := run(ctx, CheckMount, func() Result { return checkMount(path, mountInfo) })
@@ -138,7 +143,16 @@ func volume(ctx context.Context, path, subPath, mountInfo string) []Result {
 	if writable.Outcome == Failed {
 		return []Result{mount, writable, notTried(CheckGitDir, writable)}
 	}
-	gitDir := run(ctx, CheckGitDir, func() Result { return checkGitDir(path, subPath) })
+	// The take-back runs here and not in a check that is given up on at the timeout: one that went on after it would
+	// change the state directory while the agent goes on, or while the next take-back runs. It is waited for, and stops at
+	// the next file when the agent is told to stop.
+	taken, refused := takeBack(parent, path, subPath)
+	if refused != nil {
+		return []Result{mount, writable, *refused}
+	}
+	ctx, cancel = context.WithTimeout(parent, checkTimeout)
+	defer cancel()
+	gitDir := run(ctx, CheckGitDir, func() Result { return checkGitDirAfter(path, subPath, taken) })
 	return []Result{mount, writable, gitDir}
 }
 

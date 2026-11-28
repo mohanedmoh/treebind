@@ -401,8 +401,9 @@ type AgentSpec struct {
 
 	// fsGroup is the group ID that owns the mounted volume, so the sync
 	// container can write to a claim that the application's user created.
-	// It is not applied yet: the agent refuses its own state directory once the
-	// kubelet has given it to the group.
+	// It is not applied yet, and the SpecSupported condition reports it. The
+	// agent takes its state directory back after the kubelet has given the claim
+	// to the group.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	FSGroup *int64 `json:"fsGroup,omitempty"`

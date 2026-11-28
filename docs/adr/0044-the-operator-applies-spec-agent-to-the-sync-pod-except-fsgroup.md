@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-11-28
 - Issue: #96
+- Superseded in part by: [0045](0045-the-agent-takes-back-a-state-directory-that-a-walk-for-fsgroup-opened.md), which has the agent take back a state directory that a walk
+  opened, against what is said here of a repair by the agent
 - Supersedes: the part of [ADR 0003](0003-reserved-placement-and-agent-fields.md) that reports every field of
   `spec.agent` as not implemented
 

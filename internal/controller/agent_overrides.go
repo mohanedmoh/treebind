@@ -96,8 +96,8 @@ func needsPasswdFile(agent *treebindv1alpha1.AgentSpec) bool {
 // pod may run, its priority, the Secrets to pull the image with, and its user and group. It adds to the pod security
 // context and never takes from it: runAsNonRoot, the seccomp profile and the security context of the container stay. A
 // field that is not set, or a collection that is empty, changes nothing, so that the template of a Treebind without
-// spec.agent is the one it was. fsGroup is not applied: the agent refuses its own directory after the kubelet has
-// walked the claim for one (docs/adr/0044).
+// spec.agent is the one it was. fsGroup is not applied yet (#96): the agent takes back its own directory after the
+// kubelet has walked the claim for one (docs/adr/0045), and applying it waits for the choice of its change policy.
 func withAgentPodSpec(template *corev1.PodTemplateSpec, agent *treebindv1alpha1.AgentSpec) {
 	if agent == nil {
 		return

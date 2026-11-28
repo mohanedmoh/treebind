@@ -269,8 +269,8 @@ func unimplementedFields(spec *treebindv1alpha1.TreebindSpec) []string {
 	}
 
 	// The rest of spec.agent is applied to the sync pod (agent_overrides.go). The claims of the resources have no
-	// counterpart in the pod, and fsGroup is held back because the agent refuses its own directory after the kubelet
-	// has walked the claim for one (docs/adr/0044).
+	// counterpart in the pod, and fsGroup is held back until the operator sets it with the change policy that it
+	// needs (#96): the agent takes back its own directory after the kubelet has walked the claim (docs/adr/0045).
 	if agent := spec.Agent; agent != nil {
 		if agent.Resources != nil && len(agent.Resources.Claims) > 0 {
 			fields = append(fields, "spec.agent.resources.claims")

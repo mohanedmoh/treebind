@@ -610,6 +610,27 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 // runCheckout runs the checkout once and turns what came of it into a result of the check, and
 // returns what it made.
 func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (preflight.Result, checkout.Result) {
+	// A take-back of a state directory that a walk for an fsGroup opened closed it in the volume check, and copies its
+	// files now, when the writer lock is held and no other agent writes there, and before any Git runs (docs/adr/0045).
+	finished, err := options.Layout.FinishTakeBack(ctx, a.fence)
+	if unsafe, ok := errors.AsType[*layout.UnsafeError](err); ok {
+		return preflight.Result{
+			Check: CheckCheckout, Outcome: preflight.Failed, Reason: checkout.ReasonGitDirUnsafe,
+			Message: shortened(preflight.TakeBackRefusal(options.Layout, unsafe)),
+		}, checkout.Result{}
+	}
+	if err != nil {
+		return failedCheckout(fmt.Errorf("the take-back of %s cannot copy its files: %w", options.Layout.StateDir, err)),
+			checkout.Result{}
+	}
+	// The copies of a take-back hold what the files held when they were copied, also what a handle that was opened while
+	// the directory was open wrote after the volume check. Every Runner looks again before each command, and so does the
+	// checkout; this says it before anything else is done, and at every try, with the reason of a refusal.
+	if err := git.VerifyGitDir(options.Layout.GitDir, options.Layout.WorkTree); err != nil {
+		if refusal, ok := checkout.Refusal(err); ok {
+			return failedCheckout(refusal), checkout.Result{}
+		}
+	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
 	cleared, err := clearLocks(ctx, options.Layout.GitDir, a.fence)
@@ -633,6 +654,9 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	}
 	if note := clearedNote(cleared); note != "" {
 		message += "; " + note
+	}
+	if finished != nil {
+		message += "; " + finished.String()
 	}
 	return preflight.Result{Check: CheckCheckout, Outcome: preflight.Passed, Message: message}, made
 }
