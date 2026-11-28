@@ -100,9 +100,19 @@ The objects are not copied: they are what the repository is and can be large, an
   the agent could fetch, and refuse to push, or reset the branch to the remote and commit the work tree again, when the branch
   is ahead of the remote. That is a change of the pull and the push and is left to a follow-up.
 - A walk while an agent runs is not noticed until its next start: the Runner checks what is in the Git directory before each
-  command and not the modes. Until the agent starts again, the group has what it had before this record.
+  command and not the modes. Until the agent starts again, the group has what it had before this record. On a `local`
+  volume the kubelet changes the ownership only at the first mount on the node, and a kind cluster showed that the start of
+  an application's pod with an `fsGroup` while the agent ran left `.treebind` at 0700; a CSI volume can be walked at every
+  mount of a pod. Taking the directory back while the agent runs would have to wait for its Git commands and its loops, and
+  is left to a follow-up.
 - A copy of a file by the take-back and a write of the same file by a second agent at the same moment can lose that write. With
   one sync pod at a time it does not happen, and the writer lock is only taken after the check.
+- On a kind cluster with a `local` PersistentVolume, after an application's pod with `runAsUser: 1000` and `fsGroup: 65532`
+  opened `.treebind` to 2770, the agent of this change took it back and passed `GitDir`. A handle that the application had
+  opened for writing on the config before wrote `core.sshCommand` into the copy that was no longer in the directory
+  (`config.taking-back (deleted)`), and the config stayed as it was. A link that the application planted, and then a hard
+  link to the index, were refused one after the other, without a change to the mode of the application's file, and the
+  agent went on once both were removed.
 - `spec.agent.fsGroup` (#96) now works for the sync pod too: its own walk opens `.treebind` before the agent starts, and the
   agent takes it back at once. With `Always` that is a short window at every start of the sync pod, while the application is
   already running; with `OnRootMismatch` only the first start walks. The operator still does not apply it.

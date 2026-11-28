@@ -153,9 +153,10 @@ takes the directory back before it checks it
   until what it named is removed.
 
 The message of the check `GitDir` then begins with `the agent took back .treebind, which a walk for an fsGroup had opened to
-group ...`, and the content check above follows as always. While the directory was open, a member of the group could have
+group ...;`, and the content check above follows as always. While the directory was open, a member of the group could have
 changed the refs, the index or the objects, which the content check does not look at, and could have made the branch point
-to a commit of its own, which the agent would push. A walk while the agent runs is not noticed until it starts again.
+to a commit of its own, which the agent would push. A walk while the agent runs is not noticed until it starts again; on a
+`local` volume the kubelet does not walk a volume that a pod on the node has mounted already, but other volume types can.
 [What the volume needs](pod-security.md#what-the-volume-needs) says how to keep the walk from happening and how to close
 `.treebind` by hand.
 
