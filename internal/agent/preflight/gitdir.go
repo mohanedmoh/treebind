@@ -84,7 +84,7 @@ func checkGitDir(path, subPath string) Result {
 		result = writeFailure(CheckGitDir, failedIn(where, err), "make the Git directory in", err)
 	}
 	if taken != nil {
-		result.Message = taken.String() + ". " + result.Message
+		result.Message = taken.String() + "; " + result.Message
 	}
 	return result
 }
