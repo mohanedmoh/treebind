@@ -150,19 +150,26 @@ func volumeErrno(stderr string) syscall.Errno {
 }
 
 // AuthenticationFailed reports whether err is the Error of a command that the Git host did not let in: it refused the
-// token or the key, as for one that is wrong, expired or revoked, or one without access to the repository, or it
+// token or the key, as for one that is wrong, expired or revoked, or a push with one that has no access to write, or it
 // asked for a credential that the agent does not have for it, as for a private repository without a token or a host
-// that a redirect leads to (docs/adr/0049). A host that cannot be reached, or a repository that it says is not there,
-// is not one: a host can say "not found" for a repository that a token cannot see, and that stays a failed fetch.
+// that a redirect leads to (docs/adr/0049). A host that cannot be reached, a repository that it says is not there, and
+// a 403 of a fetch are not one: a host can say "not found" for a repository that a token cannot see, and a 403 of a
+// fetch is as well a rate limit, an abuse block, an allow list of addresses or a firewall, which a new token does not
+// put right. Those stay a failed fetch.
 func AuthenticationFailed(err error) bool {
 	e, ok := errors.AsType[*Error](err)
 	return ok && e.Auth
 }
 
-// authenticationFailed says whether the standard error of a command that failed holds the words in which Git or ssh
-// say that the host did not let it in, with LC_ALL=C. A line that Git starts with "remote:" was sent by the
+// readOnlyKey is what GitHub says over ssh to a push with a deploy key that has no access to write. ssh passes it on
+// from the host without "remote:", and it is only read for a push.
+const readOnlyKey = "ERROR: The key you are authenticating with has been marked as read only."
+
+// authenticationFailed says whether the standard error of the subcommand that failed holds the words in which Git or
+// ssh say that the host did not let it in, with LC_ALL=C. A line that Git starts with "remote:" was sent by the
 // repository, and is not read: a host could make any reason of a failure appear with it.
-func authenticationFailed(stderr string) bool {
+func authenticationFailed(sub, stderr string) bool {
+	push := sub == subcommandPush
 	for line := range strings.Lines(stderr) {
 		if strings.HasPrefix(line, "remote:") {
 			continue
@@ -173,12 +180,15 @@ func authenticationFailed(stderr string) bool {
 			// https: the host asked for a credential, and the helper gave none for it, and no one can be asked.
 			strings.HasPrefix(line, "fatal: could not read Username for "),
 			strings.HasPrefix(line, "fatal: could not read Password for "),
-			// https: what Git says when it gets the status itself, as a push without the access to write can.
+			// https: what Git says when it gets the status itself.
 			strings.Contains(line, "The requested URL returned error: 401"),
-			strings.Contains(line, "The requested URL returned error: 403"),
+			// https: a push with a credential that the host took and that has no access to write. Only for a push.
+			push && strings.Contains(line, "The requested URL returned error: 403"),
 			// ssh: user@host: Permission denied (publickey).
 			strings.Contains(line, ": Permission denied ("),
-			strings.Contains(line, "Too many authentication failures"):
+			strings.Contains(line, "Too many authentication failures"),
+			// ssh, GitHub: a deploy key without write access. Only for a push.
+			push && strings.HasPrefix(line, readOnlyKey):
 			return true
 		}
 	}

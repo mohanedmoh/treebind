@@ -126,6 +126,8 @@ type gitServer struct {
 	// the request has passed the check of the token.
 	redirect  func(*http.Request) string
 	afterAuth bool
+	// forbid, when it is set and returns a text, answers 403 with it once the request has passed the check of the token.
+	forbid func(*http.Request) string
 
 	mu     sync.Mutex
 	logins []login
@@ -163,6 +165,12 @@ func newGitServer(t *testing.T, host string, ca testCA, root string) *gitServer 
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
+		}
+		if s.forbid != nil {
+			if text := s.forbid(req); text != "" {
+				http.Error(w, text, http.StatusForbidden)
+				return
+			}
 		}
 		if s.redirect != nil && s.afterAuth {
 			if to := s.redirect(req); to != "" {
@@ -654,29 +662,111 @@ exec sh -c "$cmd"`, strings.TrimSpace(string(execPath))))
 }
 
 func TestTheWordsOfAnAuthenticationFailure(t *testing.T) {
-	cases := map[string]bool{
-		"fatal: Authentication failed for 'https://github.com/o/r.git/'\n":                                    true,
-		"fatal: could not read Username for 'https://github.com': terminal prompts disabled\n":                true,
-		"fatal: could not read Password for 'https://x-access-token@h': terminal prompts disabled\n":          true,
-		"fatal: unable to access 'https://h/r.git/': The requested URL returned error: 403\n":                 true,
-		"error: RPC failed; HTTP 401 curl 22 The requested URL returned error: 401\n":                         true,
-		"git@github.com: Permission denied (publickey).\r\nfatal: Could not read from remote repository.\n":   true,
-		"Received disconnect from 1.2.3.4 port 22:2: Too many authentication failures\n":                      true,
-		"remote: fatal: Authentication failed for 'https://elsewhere/'\nfatal: the remote end hung up\n":      false,
-		"Host key verification failed.\r\nfatal: Could not read from remote repository.\n":                    false,
-		"fatal: unable to access 'https://h/r.git/': Could not resolve host: h\n":                             false,
-		"remote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found\n":          false,
-		"error: unable to create file a.txt: Permission denied\n":                                             false,
-		"fatal: unable to access 'https://h/r.git/': The requested URL returned error: 500\n":                 false,
-		"ssh: connect to host h port 22: Connection refused\r\nfatal: Could not read from remote repository.": false,
+	const (
+		status403 = "fatal: unable to access 'https://h/r.git/': The requested URL returned error: 403\n"
+		readOnly  = "ERROR: The key you are authenticating with has been marked as read only.\r\n" +
+			"fatal: Could not read from remote repository.\n"
+	)
+	// Each case is the subcommand that failed, and what it wrote.
+	cases := []struct {
+		sub, stderr string
+		want        bool
+	}{
+		{cmdFetch, "fatal: Authentication failed for 'https://github.com/o/r.git/'\n", true},
+		{cmdLsRemote, "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n", true},
+		{cmdFetch, "fatal: could not read Password for 'https://x-access-token@h': terminal prompts disabled\n", true},
+		{cmdFetch, "error: RPC failed; HTTP 401 curl 22 The requested URL returned error: 401\n", true},
+		{cmdLsRemote, "git@github.com: Permission denied (publickey).\r\nfatal: Could not read from remote repository.\n", true},
+		{cmdFetch, "Received disconnect from 1.2.3.4 port 22:2: Too many authentication failures\n", true},
+		// A 403 of a push is a credential without the access to write. A 403 of a fetch can as well be a rate limit, an
+		// abuse block, an allow list of addresses or a firewall, which a new token does not put right.
+		{cmdPush, status403, true},
+		{cmdFetch, status403, false},
+		{cmdLsRemote, status403, false},
+		// GitHub's words for a deploy key without write access, which ssh passes on without "remote:".
+		{cmdPush, readOnly, true},
+		{cmdFetch, readOnly, false},
+		{cmdPush, "remote: ERROR: The key you are authenticating with has been marked as read only.\n", false},
+		{cmdFetch, "remote: fatal: Authentication failed for 'https://elsewhere/'\nfatal: the remote end hung up\n", false},
+		{cmdLsRemote, "Host key verification failed.\r\nfatal: Could not read from remote repository.\n", false},
+		{cmdFetch, "fatal: unable to access 'https://h/r.git/': Could not resolve host: h\n", false},
+		{cmdFetch, "remote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found\n", false},
+		{cmdCheckout, "error: unable to create file a.txt: Permission denied\n", false},
+		{cmdPush, "fatal: unable to access 'https://h/r.git/': The requested URL returned error: 500\n", false},
+		{cmdFetch, "ssh: connect to host h port 22: Connection refused\r\nfatal: Could not read from remote repository.", false},
 	}
-	for stderr, want := range cases {
-		if got := authenticationFailed(stderr); got != want {
-			t.Errorf("authenticationFailed(%q) = %v, want %v", stderr, got, want)
+	for _, c := range cases {
+		if got := authenticationFailed(c.sub, c.stderr); got != c.want {
+			t.Errorf("authenticationFailed(%s, %q) = %v, want %v", c.sub, c.stderr, got, c.want)
 		}
 	}
 	if AuthenticationFailed(errors.New("fatal: Authentication failed for 'x'")) {
 		t.Error("an error that is not a Git command's is an authentication failure")
+	}
+}
+
+func TestA403IsAnAuthenticationFailureOnlyForAPush(t *testing.T) {
+	f := newTokenFixture(t)
+	runner := f.runner()
+	// The host takes the token and forbids the rest: every request of a fetch, and the push only.
+	forbidden := func(push bool) func(*http.Request) string {
+		return func(req *http.Request) string {
+			if !push || req.URL.Query().Get("service") == "git-receive-pack" || strings.HasSuffix(req.URL.Path, "/git-receive-pack") {
+				return "forbidden"
+			}
+			return ""
+		}
+	}
+	f.server.afterAuth, f.server.forbid = true, forbidden(false)
+	err := f.run(runner, cmdLsRemote, "--", f.url())
+	wantGitFailure(t, err, "403")
+	if AuthenticationFailed(err) {
+		t.Errorf("a 403 of a fetch, which a rate limit or an allow list also gives, is an authentication failure: %v", err)
+	}
+
+	f.server.forbid = forbidden(true)
+	f.repo.write("d.txt", "d\n")
+	f.repo.plain(cmdAdd, "d.txt")
+	f.repo.plain(cmdCommit, "-q", "-m", "fourth")
+	err = f.run(runner, cmdPush, "--porcelain", "--", f.url(), "HEAD:refs/heads/main")
+	wantGitFailure(t, err, "403")
+	if !AuthenticationFailed(err) {
+		t.Errorf("a 403 of a push, a token without the access to write, is not an authentication failure: %v", err)
+	}
+	f.wantNoToken(tokenRight, runner)
+}
+
+func TestADeployKeyThatIsReadOnlyIsAnAuthenticationFailureOfThePush(t *testing.T) {
+	r := newRepo(t, outsideWork)
+	url, _ := r.remote()
+	execPath, err := exec.Command(r.git, "--exec-path").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An ssh that serves a fetch and refuses a push as GitHub does for a deploy key without write access: on the
+	// standard error of ssh, not through Git's sideband, so that Git does not start the line with "remote:".
+	program := filepath.Join(r.root, "fake", sshName)
+	r.scriptAt(program, fmt.Sprintf(`cmd=
+for a in "$@"; do cmd=$a; done
+case "$cmd" in
+git-receive-pack*)
+  echo "ERROR: The key you are authenticating with has been marked as read only." >&2
+  exit 1;;
+esac
+PATH='%s':"$PATH"
+exec sh -c "$cmd"`, strings.TrimSpace(string(execPath))))
+	runner := r.runner(func(o *Options) { o.SSH = SSH{Program: program} })
+
+	if _, err := r.run(runner, cmdLsRemote, "--", url); err != nil {
+		t.Fatal(err)
+	}
+	r.write("e.txt", "e\n")
+	r.plain(cmdAdd, "e.txt")
+	r.plain(cmdCommit, "-q", "-m", "fifth")
+	_, err = r.run(runner, cmdPush, "--porcelain", "--", url, "HEAD:refs/heads/main")
+	wantGitFailure(t, err, "marked as read only")
+	if !AuthenticationFailed(err) {
+		t.Errorf("a read-only deploy key is not an authentication failure of the push: %v", err)
 	}
 }
 
