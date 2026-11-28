@@ -638,6 +638,35 @@ var _ = Describe("Treebind schema", func() {
 			map[string]any{"matchLabels": map[string]any{}, "matchExpressions": []any{}}),
 	)
 
+	DescribeTable("takes a token only alone and only for an https repository",
+		func(name, url string, auth *treebindv1alpha1.AuthSpec, refusal string) {
+			tb := newTreebind(name)
+			tb.Spec.Repository.URL = url
+			tb.Spec.Repository.Auth = auth
+
+			err := k8sClient.Create(ctx, tb)
+			if refusal == "" {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Delete(ctx, tb)).To(Succeed())
+				return
+			}
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
+			Expect(err).To(MatchError(ContainSubstring(refusal)))
+		},
+		Entry("a token for an https repository", "schema-token-https", "https://github.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef()}, ""),
+		Entry("a token beside known hosts", "schema-token-hosts", "https://github.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef(), KnownHostsConfigMapRef: knownHostsRef()}, ""),
+		Entry("a token and an ssh key", "schema-token-ssh-key", "https://github.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef(), SSHKeySecretRef: sshKeyRef()},
+			"auth.tokenSecretRef and auth.sshKeySecretRef must not both be set"),
+		Entry("a token for an ssh repository", "schema-token-ssh-url", sshRepositoryURL,
+			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef(), KnownHostsConfigMapRef: knownHostsRef()},
+			"auth.tokenSecretRef needs an https:// url"),
+		Entry("a token for an http repository", "schema-token-http", "http://git.example.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef()}, "auth.tokenSecretRef needs an https:// url"),
+	)
+
 	It("tells the user what an ssh repository is missing", func() {
 		tb := newTreebind("schema-ssh-message")
 		tb.Spec.Repository.URL = sshRepositoryURL

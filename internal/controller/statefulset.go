@@ -49,6 +49,7 @@ const (
 	defaultMountPath    = "/work"
 	sshMountPath        = "/etc/treebind/ssh"
 	knownHostsMountPath = "/etc/treebind/known-hosts"
+	tokenMountPath      = "/etc/treebind/token"
 
 	// managedByLabel is on every object that the operator makes, the sync pod included, with managedByOperator.
 	managedByLabel    = "app.kubernetes.io/managed-by"
@@ -58,6 +59,7 @@ const (
 	dataVolumeName       = "data"
 	sshVolumeName        = "ssh-key"
 	knownHostsVolumeName = "known-hosts"
+	tokenVolumeName      = "token"
 
 	// The status endpoint of the agent (docs/adr/0011). The probes and the
 	// environment name the same port, so that they cannot disagree.
@@ -298,6 +300,20 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 			})
 			mounts = append(mounts, corev1.VolumeMount{Name: sshVolumeName, MountPath: sshMountPath, ReadOnly: true})
 		}
+		if ref := auth.TokenSecretRef; ref != nil {
+			// Mounted as a directory and never with a subPath, so that the kubelet updates the file when the Secret
+			// changes, and with the mode of the SSH key for the same reason (docs/adr/0049, docs/adr/0007).
+			mode := sshKeyFileMode
+			volumes = append(volumes, corev1.Volume{
+				Name: tokenVolumeName,
+				VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+					SecretName:  ref.Name,
+					Items:       []corev1.KeyToPath{{Key: ref.Key, Path: ref.Key}},
+					DefaultMode: &mode,
+				}},
+			})
+			mounts = append(mounts, corev1.VolumeMount{Name: tokenVolumeName, MountPath: tokenMountPath, ReadOnly: true})
+		}
 		if ref := auth.KnownHostsConfigMapRef; ref != nil {
 			volumes = append(volumes, corev1.Volume{
 				Name: knownHostsVolumeName,
@@ -382,6 +398,9 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 		}
 		if ref := auth.KnownHostsConfigMapRef; ref != nil {
 			env = append(env, corev1.EnvVar{Name: agentconfig.EnvKnownHostsFile, Value: path.Join(knownHostsMountPath, ref.Key)})
+		}
+		if ref := auth.TokenSecretRef; ref != nil {
+			env = append(env, corev1.EnvVar{Name: agentconfig.EnvTokenFile, Value: path.Join(tokenMountPath, ref.Key)})
 		}
 	}
 	env = append(env,

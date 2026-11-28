@@ -311,3 +311,37 @@ var _ = Describe("repository.url", func() {
 		}
 	})
 })
+
+func TestTheAgentIsToldTheFileOfTheTokenAndNeverTheToken(t *testing.T) {
+	treebind := newTreebind(testTreebindName)
+	treebind.Spec.Repository.URL = "https://git.example.com/acme/dashboards.git"
+	treebind.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{
+		TokenSecretRef: &treebindv1alpha1.KeySelector{Name: testTokenName, Key: "gitlab-token"},
+	}
+
+	config, env, err := agentConfigOf(t, treebind)
+
+	if err != nil {
+		t.Fatalf("the agent refuses the environment of its own pod: %v", err)
+	}
+	if want := "/etc/treebind/token/gitlab-token"; config.TokenFile != want || env[agentconfig.EnvTokenFile] != want {
+		t.Errorf("the agent reads the token from %q, want %q, the key in the mounted Secret", config.TokenFile, want)
+	}
+	container, _ := agentContainer(t, treebind)
+	for _, variable := range container.Env {
+		if variable.ValueFrom != nil && variable.ValueFrom.SecretKeyRef != nil {
+			t.Errorf("%s comes from a Secret: the token must reach the agent as a file, never as a variable", variable.Name)
+		}
+	}
+	for _, mount := range container.VolumeMounts {
+		if mount.Name == tokenVolumeName && (mount.SubPath != "" || mount.SubPathExpr != "") {
+			t.Errorf("the token is mounted with a subPath, which the kubelet never updates")
+		}
+	}
+
+	// A Treebind without a token has no such variable, so that its pod template does not change.
+	plain := newTreebind(testTreebindName)
+	if _, env, _ := agentConfigOf(t, plain); env[agentconfig.EnvTokenFile] != "" {
+		t.Errorf("%s is set for a Treebind without a token", agentconfig.EnvTokenFile)
+	}
+}

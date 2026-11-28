@@ -93,9 +93,21 @@ type AuthSpec struct {
 	// repository url uses ssh://, because host keys are always verified.
 	// +optional
 	KnownHostsConfigMapRef *KeySelector `json:"knownHostsConfigMapRef,omitempty"`
+
+	// tokenSecretRef points to the Secret key that holds a token for an https://
+	// repository, such as a fine-grained personal access token of GitHub or a
+	// project access token of GitLab. The agent gives it as the password of the
+	// user x-access-token, and only to the host, the scheme and the port of url,
+	// and reads it again at every sync, so a rotated Secret is used without a
+	// restart. It is not set together with sshKeySecretRef, and only with an
+	// https:// url.
+	// +optional
+	TokenSecretRef *KeySelector `json:"tokenSecretRef,omitempty"`
 }
 
 // RepositorySpec describes the Git repository to sync with.
+// +kubebuilder:validation:XValidation:rule="!has(self.auth) || !has(self.auth.tokenSecretRef) || !has(self.auth.sshKeySecretRef)",message="auth.tokenSecretRef and auth.sshKeySecretRef must not both be set: a repository takes a token over https:// or a key over ssh://"
+// +kubebuilder:validation:XValidation:rule="!has(self.auth) || !has(self.auth.tokenSecretRef) || (isURL(self.url) && url(self.url).getScheme() == 'https')",message="auth.tokenSecretRef needs an https:// url: a token is never sent over another transport"
 // +kubebuilder:validation:XValidation:rule="!isURL(self.url) || url(self.url).getScheme() != 'ssh' || (has(self.auth) && has(self.auth.sshKeySecretRef) && has(self.auth.knownHostsConfigMapRef))",message="an ssh:// repository needs auth.sshKeySecretRef and auth.knownHostsConfigMapRef; host keys are always verified"
 type RepositorySpec struct {
 	// url is the address of the repository, for example
