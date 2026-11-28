@@ -90,6 +90,7 @@ its section here is for the page that the last column names.
 | `NonFastForward` | `Push` | stays `True` for a `bidirectional` Treebind | [A push that the host refused](#a-push-that-the-host-refused): the next pull puts it right |
 | `PushFailed` | `Push` | stays `True` | [A push that the host refused](#a-push-that-the-host-refused): the host or the key |
 | `FetchFailed` | `Checkout`, `Pull` | stays `True` | [A push that the host refused](#a-push-that-the-host-refused): the host or the key |
+| `AuthenticationFailed` | `Checkout`, `Pull`, `Push` | `False` | [Credentials](credentials.md#when-the-host-does-not-let-the-agent-in): the token or the key |
 | `Blocked` | `Pull` | stays `True`; `False` for a Treebind that only pulls | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
 | `TooManyDeletions` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
 | `TooManyCommits` | `Pull`, `Commit` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |

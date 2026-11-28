@@ -125,6 +125,8 @@ var failedStepReasons = map[string]string{
 	treebindv1alpha1.ReasonReservedPath:   "the branch has a file where the agent keeps its own state",
 	treebindv1alpha1.ReasonFetchFailed: "the repository could not be asked: the host cannot be reached, the key is " +
 		"refused, or the repository does not exist",
+	treebindv1alpha1.ReasonAuthenticationFailed: "the Git host did not let the agent in: it refused the token or " +
+		"the key of spec.repository.auth, or asked for a credential that the Treebind does not give it",
 	treebindv1alpha1.ReasonCheckoutFailed: "the checkout could not be made on the volume",
 	treebindv1alpha1.ReasonPathNotFound:   "the branch has no directory at spec.repository.path",
 	treebindv1alpha1.ReasonPathMismatch: "the checkout was made for another directory of the repository than " +

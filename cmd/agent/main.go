@@ -41,6 +41,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/commit"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/lock"
 	"github.com/mohanedmoh/treebind/internal/agent/maintain"
 	"github.com/mohanedmoh/treebind/internal/agent/passwd"
@@ -135,6 +136,10 @@ var newWatcher = func(options watch.Options) (app.Watcher, error) {
 func main() {
 	umask.Set()
 
+	if len(os.Args) > 1 && os.Args[1] == git.CredentialCommand {
+		// Git asks for the token of an https:// repository (docs/adr/0049). The umask does not matter: nothing is written.
+		os.Exit(git.ServeCredential(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
+	}
 	if len(os.Args) > 1 {
 		os.Exit(runCommand(os.Args[1:], os.Stderr))
 	}

@@ -622,6 +622,12 @@ const (
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot
 	// be reached, the key is refused, or the repository does not exist.
 	ReasonFetchFailed = "FetchFailed"
+	// ReasonAuthenticationFailed means the Git host did not let the sync agent in: it
+	// refused the token or the SSH key, as for one that is wrong, expired, revoked or
+	// without access to the repository, or it asked for a credential that the Treebind
+	// does not give it. It is the reason of the checkout, the pull and the push, and it
+	// clears at the first try that the host lets in, as after the Secret is rotated.
+	ReasonAuthenticationFailed = "AuthenticationFailed"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
 	// ReasonPathNotFound means the branch has no directory at spec.repository.path, or has

@@ -86,6 +86,11 @@ const (
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot
 	// be reached, the key is refused, or the repository does not exist.
 	ReasonFetchFailed = "FetchFailed"
+	// ReasonAuthenticationFailed means the Git host did not let the agent in: it refused the token or the key, as for
+	// one that is wrong, expired, revoked or without access to the repository, or it asked for a credential that the
+	// agent does not have for it (docs/adr/0049). It is the reason of the pull and the push for the same cause, and it
+	// clears at the first command that the host lets in, as after the Secret was rotated.
+	ReasonAuthenticationFailed = "AuthenticationFailed"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
 	// ReasonGitDirUnsafe means the Git directory holds something that the agent did not put
@@ -561,7 +566,24 @@ func fail(reason, format string, args ...any) *Error {
 	if refusal, ok := Refusal(e.Err); ok {
 		return refusal
 	}
+	if reason == ReasonFetchFailed {
+		return Unauthenticated(e)
+	}
 	return e
+}
+
+// AuthenticationHint is what the message of an AuthenticationFailed adds to the words of Git.
+const AuthenticationHint = "; the Git host did not let the agent in: put a token or a key that it accepts in the Secret " +
+	"that spec.repository.auth names, and the next try reads it, without a restart"
+
+// Unauthenticated returns the error with ReasonAuthenticationFailed when the Git command underneath it was not let
+// in by the host (git.AuthenticationFailed), and as it is otherwise. The pull and the push turn their failures that
+// did not reach the repository into the same reason with it.
+func Unauthenticated(e *Error) *Error {
+	if !git.AuthenticationFailed(e.Err) {
+		return e
+	}
+	return &Error{Reason: ReasonAuthenticationFailed, Message: e.Message + AuthenticationHint, Err: e.Err}
 }
 
 // Refusal returns the *Error, with ReasonGitDirUnsafe, for an error that is a refusal to run

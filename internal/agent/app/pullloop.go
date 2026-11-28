@@ -430,10 +430,13 @@ func pullResult(result pull.Result, err error) (preflight.Result, bool) {
 // they have, and costs one question. Refused is only the fence now, a lock that could not be checked, which is
 // a volume that does not answer (docs/adr/0026). A directory that is not one, and a checkout that is for another,
 // are refused after the fetch and before the repository's tip is held, so that the next pull fetches again, and
-// the wait grows for them (docs/adr/0036).
+// the wait grows for them (docs/adr/0036). A host that refused the credentials is asked again with the same wait as
+// one that did not answer, so that a token that is wrong is not tried at every interval, and the first try after the
+// Secret was rotated clears it (docs/adr/0049).
 func backsOff(reason string) bool {
 	switch reason {
-	case pull.ReasonFetchFailed, pull.ReasonPullFailed, pull.ReasonRefused, pull.ReasonPathNotFound, pull.ReasonPathMismatch:
+	case pull.ReasonFetchFailed, pull.ReasonAuthenticationFailed, pull.ReasonPullFailed, pull.ReasonRefused,
+		pull.ReasonPathNotFound, pull.ReasonPathMismatch:
 		return true
 	}
 	return false
