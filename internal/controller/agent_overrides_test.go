@@ -186,8 +186,8 @@ func TestTheAgentOverridesReachTheSyncPod(t *testing.T) {
 		t.Errorf("pod security context %+v, want runAsUser %d and runAsGroup %d", security, *agent.RunAsUser, *agent.RunAsGroup)
 	}
 	if security.FSGroup != nil || security.FSGroupChangePolicy != nil {
-		t.Errorf("fsGroup %v and its policy %v are set: the agent refuses its own directory after the kubelet's walk "+
-			"(docs/adr/0044), so fsGroup is not applied", security.FSGroup, security.FSGroupChangePolicy)
+		t.Errorf("fsGroup %v and its policy %v are set: fsGroup is not applied yet (#96), and its change policy waits "+
+			"for that (docs/adr/0045)", security.FSGroup, security.FSGroupChangePolicy)
 	}
 	if security.RunAsNonRoot == nil || !*security.RunAsNonRoot || security.SeccompProfile == nil ||
 		security.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
