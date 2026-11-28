@@ -88,8 +88,8 @@ const (
 	// refused the credentials is ReasonAuthenticationFailed.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host did not let the agent in: it refused the token or the key, as for
-	// one that is wrong, expired, revoked or without access to the repository, or it asked for a credential that the
-	// agent does not have for it (docs/adr/0049). It is the reason of the pull and the push for the same cause, and it
+	// one that is wrong, expired or revoked, or a push with one that has no write access, or it asked for a credential
+	// that the agent does not have for it (docs/adr/0049). A 403 of a fetch is ReasonFetchFailed. It is the reason of the pull and the push for the same cause, and it
 	// clears at the first command that the host lets in, as after the Secret was rotated.
 	ReasonAuthenticationFailed = "AuthenticationFailed"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.

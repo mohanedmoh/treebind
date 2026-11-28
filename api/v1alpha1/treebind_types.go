@@ -636,9 +636,10 @@ const (
 	// that refused the credentials is ReasonAuthenticationFailed.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host did not let the sync agent in: it
-	// refused the token or the SSH key, as for one that is wrong, expired, revoked or
-	// without access to the repository, or it asked for a credential that the Treebind
-	// does not give it. It is the reason of the checkout, the pull and the push, and it
+	// refused the token or the SSH key, as for one that is wrong, expired or revoked, or a
+	// push with one that has no write access, or it asked for a credential that the
+	// Treebind does not give it. A 403 of a fetch is FetchFailed: it can as well be a
+	// rate limit or an allow list. It is the reason of the checkout, the pull and the push, and it
 	// clears at the first try that the host lets in, as after the Secret is rotated.
 	ReasonAuthenticationFailed = "AuthenticationFailed"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
