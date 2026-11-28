@@ -88,9 +88,18 @@ printf '%s' "$TOKEN" | kubectl -n apps create secret generic dashboards-token --
 unset TOKEN
 ```
 
-The sync pod is not restarted. The Secret is mounted as a directory, never with a `subPath`, so the kubelet updates the file, within
-about a minute, and the agent reads the token, or ssh reads the key, again at every command. Revoke the old token at the host once the
-next sync has passed. The same holds for the key of `sshKeySecretRef` and for the known hosts of `knownHostsConfigMapRef`.
+The sync pod is not restarted. The Secret is mounted as a directory, never with a `subPath`, so the kubelet updates the file in the
+pod, and the agent reads the token, or ssh reads the key, again at every command. The kubelet does not do it at once: it can take a
+few minutes, by its sync period and how long it keeps the Secret in its cache. Before you revoke the old token:
+
+1. Wait for the kubelet: five minutes after the Secret was applied covers its defaults. The agent never shows the token, and the
+   agent image has no tool to read the file with, so the time is what to go by.
+2. See a sync pass after that: in [the report](agent-status.md#see-what-the-operator-sees), `checkedAt` is later than the wait and
+   the `Pull` check, and the `Push` check of a `bidirectional` Treebind, are `Passed`; `Synced` is `True`.
+3. Revoke the old token at the host. A sync that fails with `AuthenticationFailed` after that is a pod that still had the old one:
+   it clears by itself once the kubelet has updated the file.
+
+The same holds for the key of `sshKeySecretRef` and for the known hosts of `knownHostsConfigMapRef`.
 
 ## When the host does not let the agent in
 
@@ -98,11 +107,20 @@ next sync has passed. The same holds for the key of `sshKeySecretRef` and for th
 revoked is seen ([the status](agent-status.md#ready)). The `Checkout`, `Pull` or `Push` check has what Git said. It means one of:
 
 - the token or the key is wrong, expired or revoked;
-- the token has no access to the repository, or no access to write for a push (`403`);
+- a push with a token or a key that has no access to write: a `403` of a push over https, or, on GitHub, a deploy key that is marked
+  read only;
 - the repository asks for a credential and the Treebind gives none, as a private repository with no `auth`;
 - the host redirected to another host, which asked for a credential that the agent does not give it.
 
-Put a token or a key that the host takes in the Secret. The agent asks again with a wait that grows, up to ten minutes, and the first
-try that passes clears the reason, with no restart. Two causes are not `AuthenticationFailed`, because Git cannot tell them apart from
-others: GitHub answers *Repository not found* for a private repository that the token cannot see, and that is `FetchFailed`; and a host
-key that is not in the known hosts is `FetchFailed` too.
+Put a token or a key that the host takes in the Secret, give the Treebind one when it has none, or, when the host in the message is
+not the one of `spec.repository.url`, correct the address: the host redirected there, and the agent gives no credential to another
+host. The agent asks again by itself. A pull or a push waits longer each time, up to ten minutes; a checkout that was never made, on a
+first start, tries again at least every minute. The first try that passes clears the reason, with no restart.
+
+These are not `AuthenticationFailed`, because Git cannot tell them apart from other failures:
+
+- GitHub answers *Repository not found* for a private repository that the token cannot see: `FetchFailed`.
+- A `403` of a fetch: `FetchFailed`. It can be a token that the host forbids, and it can as well be a rate limit, an abuse block, an
+  allow list of addresses or a firewall, which a new token would not put right. The message has the host's words.
+- A host key that is not in the known hosts: `FetchFailed`.
+- A push with an ssh key that has no write access on another host than GitHub: what that host says, `PushRejected` or `PushFailed`.

@@ -5,7 +5,7 @@
 - Issue: #58, #79
 - Extends: [0013](0013-git-runs-only-through-a-runner-with-a-fixed-configuration.md),
   [0018](0018-the-operator-tells-the-agent-which-repository-to-sync-with.md),
-  [0007](0007-the-ssh-key-is-mounted-readable-by-the-agent.md),
+  [0007](0007-ssh-key-is-mounted-readable-by-the-agent.md),
   [0004](0004-treebind-status-conditions.md)
 - Implements: the shape of `spec.repository.auth.tokenSecretRef` that
   [0041](0041-what-the-breaking-release-before-beta-changes-in-the-api.md) decided
@@ -104,15 +104,28 @@ with `LC_ALL=C`, and not a line that Git starts with `remote:`, which the host c
 | :-- | :-- |
 | `fatal: Authentication failed for` | https: the host refused the token (401 after the helper answered) |
 | `fatal: could not read Username for`, `... Password for` | https: the host asked for a credential and there was none for it: a private repository without a token, or a host that a redirect led to |
-| `The requested URL returned error: 401` or `403` | https: Git got the status itself, as for a token without the access to write |
+| `The requested URL returned error: 401` | https: Git got the status itself |
+| `The requested URL returned error: 403`, of a push only | https: a token that the host took and that has no access to write |
 | `: Permission denied (` | ssh: `user@host: Permission denied (publickey).`, a key that the host refuses |
 | `Too many authentication failures` | ssh |
+| `ERROR: The key you are authenticating with has been marked as read only.`, at the start of a line, of a push only | ssh, GitHub: a deploy key without write access. ssh passes the host's words on without `remote:`, so the line is read; it can only make a push that failed say this reason |
+
+**A 403 is read only for a push.** For a push it is a credential without the access to write, which a person puts right with
+another token. For a fetch a 403 is as well a rate limit, an abuse block, an allow list of addresses or a firewall in front of the
+host, which a new token does not put right, and which the host words in its own way. Calling it `AuthenticationFailed` would turn `Ready`
+`False` and tell the person to replace a token that works, even on a public repository with no token at all. So a 403 of a fetch
+stays `FetchFailed`, which keeps `Ready` `True` and retries; the cost is that a fetch with a token that the host knows and forbids is
+not named as an authentication failure. A push of another host than GitHub with an ssh key that has no write access says what that
+host says, and is `PushRejected` or `PushFailed`.
 
 `git.AuthenticationFailed(err)` says it. The checkout, the pull and the push give the reason `AuthenticationFailed` in place of
 `FetchFailed` and `PushFailed` for such an error, with what Git said and how to put it right. It is in the API, and `Synced` is `False`
-with it. It is a reason that waits for a person, so `Ready` is `False` with `NotSynced`, which is the alert that R-32 asks for. The agent
-asks again with the wait that grows, as for `FetchFailed`, so that a token that is refused is not tried at every interval, and the first
-try that the host lets in clears it: no restart, because the token and the ssh key are read again at every command.
+with it. It is a reason that waits for a person, so `Ready` is `False` with `NotSynced`, which is the alert that R-32 asks for. The message
+says what to put right for each cause: the Secret that `spec.repository.auth` names, a credential that a Treebind without one needs, or
+`spec.repository.url` when the host in Git's words is another than its own. The agent asks again as for `FetchFailed`: a pull or a push
+with the wait that grows to ten minutes, and a checkout that has not been made yet, on a first start, with the wait of the checkout,
+which grows to one minute and stays there. The first try that the host lets in clears it: no restart, because the token and the ssh
+key are read again at every command.
 
 These stay `FetchFailed`: a host that cannot be reached, a host key that is not trusted (`Host key verification failed.`, #80), a
 certificate that is not trusted, and a repository that the host says is not there. GitHub answers 404 for a private repository that a

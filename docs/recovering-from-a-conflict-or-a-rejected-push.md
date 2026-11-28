@@ -140,14 +140,15 @@ their owner. `MOUNT` is where the claim is mounted in that pod, `SUB` is `spec.t
 
 ## A push that the host refused
 
-`Synced` is `False` with `PushRejected`, `NonFastForward` or `PushFailed`, and the `Push` check, which comes after `Commit`, says the
-same with its message. The three are not the same:
+`Synced` is `False` with `PushRejected`, `NonFastForward`, `PushFailed` or `AuthenticationFailed`, and the `Push` check, which comes
+after `Commit`, says the same with its message. The four are not the same:
 
 | Reason | What it means |
 | :-- | :-- |
 | `PushRejected` | The host answered and refused: a protected branch, a hook, a rule, a file that is too large, a secret that it found. The message has what Git said and then the words of the host |
 | `NonFastForward` | The repository has commits on the branch that the checkout lacks, so the push would not be a fast-forward, and it is not forced |
-| `PushFailed` | The push could not be made: the host did not answer, the volume refused, or the writer lock could not be checked. A key or a token that the host refused is `AuthenticationFailed` ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)) |
+| `PushFailed` | The push could not be made: the host did not answer, the volume refused, or the writer lock could not be checked |
+| `AuthenticationFailed` | The host refused the token or the key, or the push had one without the access to write: a `403` over https, or a GitHub deploy key marked read only ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)) |
 
 `FetchFailed` is the same kind of reason for the pull: the repository cannot be reached, or the host key is not in
 the known hosts ([pulling](pull.md#when-it-does-not-work)). It comes from the `Pull` check, or from the `Checkout` check on a first
@@ -156,7 +157,8 @@ start.
 ### What the agent does by itself
 
 - **It asks again.** After `PushRejected` and `NonFastForward` it tries the push again after the interval, give or take a fifth. After
-  `PushFailed` it waits longer each time, up to ten minutes. A pull that fails for `FetchFailed` waits the same way
+  `PushFailed` and `AuthenticationFailed` it waits longer each time, up to ten minutes. A pull that fails for `FetchFailed` or
+  `AuthenticationFailed` waits the same way
   ([pulling](pull.md#when-it-does-not-work)). It goes on at the first try that works, with no restart.
 - **It keeps committing.** What the application writes is committed as before, and the commits wait on the branch of the checkout, in
   the Git directory, and are pushed together when the host takes them. Nothing is put on a side branch for a push that is refused, and
