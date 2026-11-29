@@ -214,6 +214,12 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 		if err != nil {
 			return Result{}, s.fail("%s cannot be looked at: %v", path, err)
 		}
+		// A file or a link that is a directory now, and is still listed, is a repository of its own, which Git would stage
+		// as a submodule. It is left out as one that is untracked is.
+		if kind == TypeChanged && seen.Mode.IsDir() {
+			result.leave(paths.NestedRepository)
+			continue
+		}
 		// A removal is a change whatever the file was: nothing of it is read.
 		if kind != Deleted && seen.Mode.IsRegular() && seen.Present {
 			reason, database, err := LookDatabase(root, path)
@@ -290,18 +296,47 @@ func kindOf(inCommit, inDirectory string) (Kind, bool) {
 // Observe looks at a file of a work tree as a scan does, so that what is seen later can be compared with what a scan
 // saw. The path is one that a scan lists.
 func Observe(workTree, path string) (Seen, error) {
-	return look(os.Lstat, filepath.Join(workTree, filepath.FromSlash(path)))
+	return look(os.Lstat, workTree, path)
 }
 
 // observe looks at a file as Git listed it.
 func (s *Scanner) observe(path string) (Seen, error) {
-	return look(s.lstat, filepath.Join(s.o.Layout.WorkTree, filepath.FromSlash(path)))
+	return look(s.lstat, s.o.Layout.WorkTree, path)
 }
 
-// look looks at a file without following a link. A file that is not there, or whose directory is not, is seen
-// absent: it was removed between the listing and the look.
-func look(lstat func(string) (fs.FileInfo, error), name string) (Seen, error) {
-	info, err := lstat(name)
+// BeyondLink reports whether a directory on the way to the path is a link. Git takes nothing behind a link for a file
+// of the work tree, and the agent does not follow it, wherever it leads.
+func BeyondLink(workTree, path string) (bool, error) {
+	return beyondLink(os.Lstat, workTree, path)
+}
+
+func beyondLink(lstat func(string) (fs.FileInfo, error), workTree, path string) (bool, error) {
+	for i, c := range []byte(path) {
+		if c != '/' {
+			continue
+		}
+		info, err := lstat(filepath.Join(workTree, filepath.FromSlash(path[:i])))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// look looks at a file without following a link, the file or a directory on the way to it. A file that is not there,
+// or whose directory is not or is a link now, is seen absent.
+func look(lstat func(string) (fs.FileInfo, error), workTree, path string) (Seen, error) {
+	beyond, err := beyondLink(lstat, workTree, path)
+	if err != nil || beyond {
+		return Seen{}, err
+	}
+	info, err := lstat(filepath.Join(workTree, filepath.FromSlash(path)))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return Seen{}, nil
 	}

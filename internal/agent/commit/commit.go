@@ -34,6 +34,9 @@ limitations under the License.
 //   - Only what was judged settled is committed (docs/adr/0052). A file that is not as the scan saw it is not
 //     staged, the content of the others is hashed before they are staged, and what the index then holds is compared
 //     with those hashes. What differs is taken out of the index again, and the file settles once more.
+//   - Git stages none of a list that has a path it cannot take, so a file that has gone since it was looked at is
+//     dropped and the rest is tried again. A removal behind a directory that is a link now is staged without git add,
+//     which refuses it.
 //   - The files that are in the commit are the ones that the index differs by from HEAD, which is how many
 //     files the message says and also how nothing to commit is told: a file that was changed back is no change.
 //   - The message is kept verbatim, so that it is stored as the template rendered it: the default cleanup of Git
@@ -129,6 +132,9 @@ type Result struct {
 	// judged settled with any more: it was written, removed or made again, or it is a database that came into use. They
 	// are to settle again.
 	Unsettled []string
+	// LeftForDatabase are the paths of the changes that were given and are not committed because of a SQLite database:
+	// one that came into use since the scan, or a file beside one. Their files need not have changed.
+	LeftForDatabase []string
 	// Warning says what did not work after a commit that did: it could not be counted by the breaker, so that the limit may be
 	// exceeded by it. It is empty when there is nothing to say.
 	Warning string
@@ -185,6 +191,8 @@ type Committer struct {
 	// beforeAdd is called between the look at what the files hold and the command that stages them, when it is set. It is
 	// for a test that writes a file at that moment, as an application does.
 	beforeAdd func()
+	// readTimeout is how long the reading of the files of one commit may take.
+	readTimeout time.Duration
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that
@@ -211,7 +219,12 @@ func New(o Options) (*Committer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
-	return &Committer{o: o, git: runner}, nil
+	// The files are read for their hashes and then by git add, so the reading is given as long as a command is.
+	readTimeout := o.Git.Timeout
+	if readTimeout == 0 {
+		readTimeout = git.DefaultTimeout
+	}
+	return &Committer{o: o, git: runner, readTimeout: readTimeout}, nil
 }
 
 // Commit commits the changes, which are the paths of a scan. It makes one commit, or none when they come to
@@ -250,11 +263,11 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	}
 	// What the files hold is read before the lock is checked, so that the check is still immediately before the first
 	// write however long the reading takes.
-	held, list, unsettled, err := c.look(given)
+	held, settled, unsettled, err := c.look(ctx, given)
 	if err != nil {
 		return Result{}, c.fail(err, "nothing was committed, because a file that had settled cannot be read: %v", err)
 	}
-	if len(list) == 0 {
+	if len(settled) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled}, nil
 	}
 	if c.o.Fence != nil {
@@ -262,7 +275,7 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 			return Result{}, c.fail(err, "nothing was committed, because the writer lock could not be checked: %v", err)
 		}
 	}
-	result, err := c.write(ctx, list, held)
+	result, err := c.write(ctx, settled, held)
 	if err != nil {
 		c.undo(ctx)
 		failure := c.fail(err, "the changes of the directory cannot be committed: %v", err)
@@ -315,14 +328,12 @@ func (c *Committer) pathsOf(changes []scan.Change) (given []scan.Change, gone in
 
 // write stages the paths, takes out of the index what is not what was judged settled, commits the rest, and returns
 // what it made.
-func (c *Committer) write(ctx context.Context, list []string, held map[string]content) (Result, error) {
+func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[string]content) (Result, error) {
 	if _, err := c.git.Run(ctx, "reset", "--quiet"); err != nil {
 		return Result{}, err
 	}
-	if c.beforeAdd != nil {
-		c.beforeAdd()
-	}
-	if err := c.stage(ctx, list); err != nil {
+	list, dropped, err := c.add(ctx, settled, held)
+	if err != nil {
 		return Result{}, err
 	}
 	against, err := c.parent(ctx)
@@ -334,12 +345,13 @@ func (c *Committer) write(ctx context.Context, list []string, held map[string]co
 		return Result{}, err
 	}
 	// What is staged now is what was given, and each of it is held against what the file held when it settled.
-	files, unsettled, err := c.check(ctx, against, held)
+	files, unsettled, forDatabase, err := c.check(ctx, against, held)
 	if err != nil {
 		return Result{}, err
 	}
+	unsettled = append(dropped, unsettled...)
 	if files == 0 {
-		return Result{Outcome: NothingToCommit, Left: taken, Unsettled: unsettled}, nil
+		return Result{Outcome: NothingToCommit, Left: taken, Unsettled: unsettled, LeftForDatabase: forDatabase}, nil
 	}
 	message, err := commitmsg.Render(c.o.MessageTemplate, commitmsg.Data{Count: files})
 	if err != nil {
@@ -359,7 +371,8 @@ func (c *Committer) write(ctx context.Context, list []string, held map[string]co
 		}
 		return Result{}, err
 	}
-	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Unsettled: unsettled, Warning: warning}, nil
+	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Unsettled: unsettled,
+		LeftForDatabase: forDatabase, Warning: warning}, nil
 }
 
 // keepOnly takes out of the index every staged path that is not one of the list, except the removal of a file that the

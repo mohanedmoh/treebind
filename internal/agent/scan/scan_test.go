@@ -552,3 +552,39 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 		t.Error("New with no filter succeeded")
 	}
 }
+
+func TestAFileBehindADirectoryThatBecameALinkIsSeenAbsent(t *testing.T) {
+	w := newWorld(t, "", map[string]string{fileC: "c\n", "other/c.txt": "other\n"})
+	if err := os.RemoveAll(w.path("dir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other", w.path("dir")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := w.scan()
+
+	wantKinds(t, got, map[string]Kind{"dir": Added, fileC: Deleted})
+	if seen := changes(t, got)[fileC].Seen; seen != (Seen{}) {
+		t.Errorf("%s is seen as %+v, want absent: the link is not followed", fileC, seen)
+	}
+	if seen, err := Observe(w.l.WorkTree, fileC); err != nil || seen != (Seen{}) {
+		t.Errorf("Observe = %+v, %v, want absent", seen, err)
+	}
+}
+
+func TestARepositoryThatTookTheNameOfAFileIsLeftOutAsANestedRepository(t *testing.T) {
+	w := newWorld(t, "", map[string]string{fileA: "a\n"})
+	if err := os.Remove(w.path(fileA)); err != nil {
+		t.Fatal(err)
+	}
+	w.write(fileA+"/x", "x\n")
+	w.f.Plain(w.path(fileA), "init", "-q")
+	w.f.Plain(w.path(fileA), "add", "-A")
+	w.f.Plain(w.path(fileA), "commit", "-q", "-m", "nested")
+
+	got := w.scan()
+
+	wantKinds(t, got, map[string]Kind{})
+	wantLeft(t, got, map[paths.Reason]int{paths.NestedRepository: 1})
+}

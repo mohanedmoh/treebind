@@ -18,9 +18,13 @@ package commit
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -260,7 +264,10 @@ func TestADatabaseThatComesIntoUseBetweenTheLookAndTheAddIsNotCommitted(t *testi
 			if got.Outcome != Committed || got.Files != 1 {
 				t.Errorf("result = %+v, want only the other file committed", got)
 			}
-			w.wantUnsettled(got, "app.db")
+			w.wantUnsettled(got)
+			if !slices.Equal(got.LeftForDatabase, []string{"app.db"}) {
+				t.Errorf("left for a database = %q, want app.db", got.LeftForDatabase)
+			}
 			w.wantCommitted("A " + fileNew)
 			w.wantNothingStaged()
 		})
@@ -278,4 +285,202 @@ func TestADatabaseThatIsNotInUseIsCommitted(t *testing.T) {
 		t.Errorf("result = %+v, want the database committed and its journal left out", got)
 	}
 	w.wantCommitted("A app.db")
+}
+
+func TestANewFileThatIsGoneBeforeTheAddIsLeftToSettleAndTheRestIsCommitted(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write(fileNew, "short lived\n")
+	w.write(fileA, "changed\n")
+	listed := w.changes()
+	calls := 0
+
+	got := w.commitSeen(listed, func() {
+		if calls++; calls == 1 {
+			remove(w, fileNew)
+		}
+	})
+
+	if got.Outcome != Committed || got.Files != 1 {
+		t.Errorf("result = %+v, want the other file committed", got)
+	}
+	w.wantUnsettled(got, fileNew)
+	w.wantCommitted("M " + fileA)
+	w.wantNothingStaged()
+}
+
+func TestTheAddIsNotTriedForEverWhileFilesKeepGoing(t *testing.T) {
+	w := newWorld(t, "", base)
+	names := []string{"n1", "n2", "n3", "n4", "n5"}
+	for _, name := range names {
+		w.write(name, "x\n")
+	}
+	calls := 0
+	w.committer.beforeAdd = func() {
+		remove(w, names[calls])
+		calls++
+	}
+	before := w.head()
+
+	_, err := w.committer.Commit(context.Background(), w.changes())
+
+	var failure *Error
+	if !errors.As(err, &failure) || failure.Reason != ReasonCommitFailed {
+		t.Fatalf("error = %v, want a CommitFailed", err)
+	}
+	if calls != stageAttempts || w.head() != before {
+		t.Errorf("the add was tried %d times, want %d and no commit", calls, stageAttempts)
+	}
+	w.wantNothingStaged()
+}
+
+// outside makes a directory beside the claim with a file of the name, as a link of an application can point to.
+func outside(t *testing.T, name string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("not of the volume\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestADirectoryThatBecameALinkIsCommittedAsItsFilesRemovedAndTheLink(t *testing.T) {
+	for name, target := range map[string]func(w *world) string{
+		"to a directory outside the volume": func(w *world) string { return outside(w.t, "c.txt") },
+		"to a directory of the volume":      func(w *world) string { w.write("other/c.txt", "c, other\n"); return "other" },
+		"to nothing":                        func(*world) string { return "missing" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "", base)
+			to := target(w)
+			w.removeAll(dirName)
+			link(w, to, dirName)
+
+			got := w.commit()
+
+			if got.Outcome != Committed || len(got.Unsettled) != 0 {
+				t.Errorf("result = %+v, want it committed", got)
+			}
+			for _, want := range []string{"A " + dirName, "D " + dirFile} {
+				if !slices.Contains(w.committed(), want) {
+					t.Errorf("the commit changed %q, want %q in it", w.committed(), want)
+				}
+			}
+			if c := w.content(dirName); c != to {
+				t.Errorf("the link is committed as %q, want its target and nothing behind it", c)
+			}
+			if left := w.changes(); len(left) != 0 {
+				t.Errorf("a scan after the commit finds %+v", left)
+			}
+		})
+	}
+}
+
+func TestADirectoryThatBecomesALinkBetweenTheLookAndTheAddDoesNotFailTheCommit(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write(dirFile, "changed\n")
+	w.write(fileNew, "new\n")
+	to := outside(t, "c.txt")
+	calls := 0
+
+	got := w.commitSeen(w.changes(), func() {
+		if calls++; calls == 1 {
+			w.removeAll(dirName)
+			link(w, to, dirName)
+		}
+	})
+
+	if got.Outcome != Committed || got.Files != 1 {
+		t.Errorf("result = %+v, want the other file committed", got)
+	}
+	w.wantUnsettled(got, dirFile)
+	w.wantCommitted("A " + fileNew)
+}
+
+func TestAStopIsHeardWhileTheFilesAreRead(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write(fileNew, "new\n")
+	listed := w.changes()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := w.committer.Commit(ctx, listed)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want the stop", err)
+	}
+	if n := w.fenced.Load(); n != 0 {
+		t.Errorf("the writer lock was checked %d times, want the commit given up while the files are read", n)
+	}
+}
+
+func TestTheTimeToReadTheFilesIsBounded(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write(fileNew, "new\n")
+	w.committer.readTimeout = time.Nanosecond
+
+	_, err := w.committer.Commit(context.Background(), w.changes())
+
+	var failure *Error
+	if !errors.As(err, &failure) || failure.Reason != ReasonCommitFailed || !strings.Contains(failure.Message, "cannot be read within 1ns") {
+		t.Errorf("error = %v, want a CommitFailed that says how long the reading may take", err)
+	}
+	if n := w.fenced.Load(); n != 0 {
+		t.Errorf("the writer lock was checked %d times after the files could not be read", n)
+	}
+}
+
+func TestTheReadingOfTheFilesIsPromisedToWhatWatchesTheAgent(t *testing.T) {
+	var begun, ended atomic.Int32
+	w := newWorld(t, "", base, func(o *Options) {
+		o.Git.Running = func(time.Duration) func() {
+			begun.Add(1)
+			return func() { ended.Add(1) }
+		}
+	})
+	var atTheFence [2]int32
+	w.fence = func(context.Context) error {
+		atTheFence = [2]int32{begun.Load(), ended.Load()}
+		return nil
+	}
+	w.write(fileNew, "new\n")
+
+	w.commit()
+
+	// No command of Git has run when the lock is checked: what was promised and kept is the reading.
+	if atTheFence != [2]int32{1, 1} {
+		t.Errorf("at the check of the lock %v promises were made and kept, want 1 and 1", atTheFence)
+	}
+}
+
+func TestWhatIsHeldAgainstTheContentOfTheFilesIsReadAsItComesAndNotAsAWhole(t *testing.T) {
+	// A limit on the output of a command that is above the names of the files, which keepOnly holds, and far below the names
+	// and the ids of their content, which are what the check reads.
+	w := newWorld(t, "", base, func(o *Options) { o.Git.MaxOutput = 4 << 10 })
+	for i := range 100 {
+		w.write(fmt.Sprintf("many/%03d.txt", i), "x\n")
+	}
+
+	got := w.commit()
+
+	if got.Outcome != Committed || got.Files != 100 {
+		t.Errorf("result = %+v, want 100 files committed", got)
+	}
+}
+
+func TestARepositoryThatTookTheNameOfAFileAfterTheScanIsNotCommitted(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write(fileA, "changed\n")
+	before := w.head()
+
+	got := w.commitSeen(w.changes(), func() {
+		w.removeAll(fileA)
+		w.write(fileA+"/x", "x\n")
+		w.f.Plain(w.path(fileA), "init", "-q")
+		w.f.Plain(w.path(fileA), "add", "-A")
+		w.f.Plain(w.path(fileA), "commit", "-q", "-m", "nested")
+	})
+
+	if got.Outcome != NothingToCommit || w.head() != before {
+		t.Errorf("result = %+v, want nothing committed", got)
+	}
 }
