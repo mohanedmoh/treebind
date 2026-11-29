@@ -667,3 +667,62 @@ func TestNamesTheDatabasesInUseThatAScanLeftOut(t *testing.T) {
 		t.Errorf("message = %q, want %q", got.Message, want)
 	}
 }
+
+func TestAScanComesSoonAfterAFileWasLeftToSettleAgain(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.NothingToCommit, Unsettled: []string{fileOne}}, nil
+	}
+	// With an interval that is long, the file settles at its own time, and a scan after the commit is at the interval
+	// unless the commit asks for one sooner.
+	start(t, w.with(func(o *Options) { o.ScanInterval = time.Minute }))
+	w.scanner.awaitBegun(t)
+	same := found(changed(fileOne, scan.Modified, 1))
+	if got := w.next(t, same); got != settleFor { // seen at 0s, and settles at 5s: the next scan is then
+		t.Fatalf("the second scan began at %v, want %v", got, settleFor)
+	}
+	// This scan commits, and the file is to settle again.
+	if after := w.next(t, same); after != settleFor+scanGap {
+		t.Errorf("the scan after the commit began at %v, want %v, the gap after it and not the interval", after, settleFor+scanGap)
+	}
+}
+
+func TestSaysWhichFilesWereLeftForADatabaseUntilNoDatabaseIsInUse(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1, LeftForDatabase: []string{"app.db"}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	done := "committed 1 file as " + shortOf(testCommit)
+	want := done + "; 1 file that had settled was left out because of a SQLite database that is in use: app.db"
+	if got, _ := commitCheck(t, r); got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+	inUse := scanAnswer{result: scan.Result{InUse: []scan.Database{{Path: "app.db", Beside: "app.db-wal"}}}}
+	w.next(t, inUse)
+	if got, _ := commitCheck(t, r); got.Message != want {
+		t.Errorf("message = %q while the database is in use, want %q", got.Message, want)
+	}
+	w.next(t, found())
+	if got, _ := commitCheck(t, r); got.Message != done {
+		t.Errorf("message = %q once no database is in use, want %q", got.Message, done)
+	}
+}
+
+func TestStopsSayingThatAFileWaitsOnceItIsNoChangeAnyMore(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.NothingToCommit, Unsettled: []string{fileOne}}, nil
+	}
+	r := start(t, w.with())
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	w.next(t, found())
+
+	if got, _ := commitCheck(t, r); got.Outcome != outcomePassed || got.Message != "nothing was committed" {
+		t.Errorf("commit = %+v, want it to say no more than that nothing was committed", got)
+	}
+}
