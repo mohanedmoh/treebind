@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/subtree"
@@ -115,10 +116,21 @@ func (c *checkout) remoteHasBranches(ctx context.Context) (bool, error) {
 // fetch fetches the branch and returns the commit that the checkout is to be at: the tip, which it keeps in refs/remotes/origin,
 // or, for a directory of the repository, the snapshot of the directory at the tip, which the tip is kept beside in a ref of its
 // own. The URL is on the command line and not in the config; the tags and the FETCH_HEAD file, which names the URL, are left out.
-func (c *checkout) fetch(ctx context.Context) (string, error) {
-	into := remotePrefix + c.branch
+// remoteTip is what the repository says that the branch is at. A fetch of the one that the checkout holds already brings nothing
+// and needs no room, so that a start on a volume with little room opens a checkout whose commits wait to be pushed.
+func (c *checkout) fetch(ctx context.Context, remoteTip string) (string, error) {
+	into, holds := remotePrefix+c.branch, remotePrefix+c.branch
 	if c.projector != nil {
-		into = subtree.FetchRef(c.branch)
+		into, holds = subtree.FetchRef(c.branch), subtree.RealRef(c.branch)
+	}
+	held, _, err := c.try(ctx, "rev-parse", "--verify", "--quiet", holds+"^{commit}")
+	if err != nil {
+		return "", fail(ReasonCheckoutFailed, "the checkout in %s cannot be read: %v", c.Layout.GitDir, err)
+	}
+	if held != remoteTip {
+		if err := c.room(c.Layout.GitDir, diskspace.Need{}, "the branch "+c.branch+" was not fetched"); err != nil {
+			return "", err
+		}
 	}
 	refspec := "+" + headsPrefix + c.branch + ":" + into
 	if _, err := c.git.RunTimeout(ctx, c.FetchTimeout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
@@ -137,6 +149,20 @@ func (c *checkout) fetch(ctx context.Context) (string, error) {
 		return "", fail(ReasonFetchFailed, "the branch %s was fetched but cannot be read: %v", c.branch, err)
 	}
 	return strings.TrimSpace(string(out.Stdout)), nil
+}
+
+// room refuses a step for which the volume of dir has too little room, with what the step writes beside the reserve.
+func (c *checkout) room(dir string, writes diskspace.Need, what string) *Error {
+	err := diskspace.Check(c.Free, dir, writes)
+	if err == nil {
+		return nil
+	}
+	return &Error{Reason: ReasonInsufficientSpace, Message: what + ": " + err.Error() + diskspace.Remedy, Err: err}
+}
+
+// roomForFiles is room for the files of the commit that the first checkout writes.
+func (c *checkout) roomForFiles(ctx context.Context, tip string) *Error {
+	return c.room(c.Layout.WorkTree, Writes(ctx, c.git, c.Layout, "", tip), "the files of the branch "+c.branch+" were not written")
 }
 
 // checkReserved refuses a commit that has a file at the root with the name of the agent's

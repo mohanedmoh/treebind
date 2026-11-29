@@ -1,0 +1,210 @@
+/*
+Copyright The Treebind Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package pull
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
+	"github.com/mohanedmoh/treebind/internal/agent/git"
+)
+
+// volume is a volume that has what the test says free, for the Free of the options.
+type volume struct{ free diskspace.Free }
+
+func (v *volume) probe(string) (diskspace.Free, error) { return v.free, nil }
+
+// room gives the volume the reserve and the bytes more.
+func (v *volume) room(more int64) {
+	v.free = diskspace.Free{Bytes: diskspace.Reserve + more, Files: 1 << 20, CountsFiles: true}
+}
+
+// full leaves the volume less than the reserve.
+func (v *volume) full() { v.free = diskspace.Free{Bytes: diskspace.Reserve - 1} }
+
+func (w *world) has(commit string) bool {
+	_, err := w.f.PlainErr(w.l.WorkTree, []string{"GIT_DIR=" + w.l.GitDir}, "cat-file", "-e", commit)
+	return err == nil
+}
+
+func (w *world) use(t *testing.T, v *volume, change ...func(*Options)) {
+	t.Helper()
+	w.puller = puller(t, w.f, w.l, append(change, func(o *Options) { o.Free = v.probe })...)
+}
+
+func exists(w *world, name string) bool {
+	_, err := os.Lstat(filepath.Join(w.l.WorkTree, filepath.FromSlash(name)))
+	return err == nil
+}
+
+func TestPullDoesNotFetchWithoutTheRoomAndGoesOnOnceThereIs(t *testing.T) {
+	for _, c := range []struct{ name, path string }{{"the whole repository", ""}, {"a directory of the repository", dirPath}} {
+		t.Run(c.name, func(t *testing.T) {
+			var w *world
+			if c.path == "" {
+				w = newWorld(t, subPath)
+			} else {
+				w = newDirectoryWorld(t, subPath).world
+			}
+			v := &volume{}
+			v.full()
+			w.use(t, v, func(o *Options) { o.Path = c.path })
+			tip := w.f.Publish(branchMain, map[string]string{fileC: contentC, dirPath + "/" + fileC: contentC})
+			before := w.head()
+
+			_, err := w.pull(t)
+
+			got := errorOf(t, err, ReasonInsufficientSpace)
+			if !strings.Contains(got.Message, "was not fetched") || !strings.Contains(got.Message, "MiB free") {
+				t.Errorf("message = %q", got.Message)
+			}
+			if w.has(tip) || w.head() != before {
+				t.Error("something was fetched or applied")
+			}
+			// A refusal is not a write that the volume refused: the next pull asks again at its interval.
+			if git.VolumeRefused(err) {
+				t.Errorf("%v reads as a write that failed", err)
+			}
+
+			v.room(1 << 20)
+			if result, err := w.pull(t); err != nil || result.Outcome != Advanced {
+				t.Fatalf("with room again: %+v, %v", result, err)
+			}
+		})
+	}
+}
+
+func TestPullWithNothingNewNeedsNoRoom(t *testing.T) {
+	w := newWorld(t, subPath)
+	v := &volume{}
+	v.full()
+	w.use(t, v)
+
+	if result, err := w.pull(t); err != nil || result.Outcome != UpToDate {
+		t.Errorf("a pull that writes nothing: %+v, %v", result, err)
+	}
+}
+
+// The half-written checkout of R-30: the objects of a file that compresses well fit, and the file does not.
+func TestPullDoesNotBeginAnUpdateWhoseFilesDoNotFit(t *testing.T) {
+	w := newWorld(t, subPath)
+	v := &volume{}
+	v.room(512 << 10)
+	w.use(t, v)
+	tip := w.f.Publish(branchMain, map[string]string{"big.bin": strings.Repeat("x", 1<<20)})
+	before := w.head()
+	fenced := false
+	w.puller.o.Fence = func(context.Context) error { fenced = true; return nil }
+
+	_, err := w.pull(t)
+
+	got := errorOf(t, err, ReasonInsufficientSpace)
+	if !strings.Contains(got.Message, "was not applied") || got.Cut {
+		t.Errorf("error = %q, cut %t", got.Message, got.Cut)
+	}
+	if !w.has(tip) {
+		t.Error("the fetch, which had the room, did not happen")
+	}
+	if cut, err := UpdateCutOff(w.l); cut || err != nil {
+		t.Errorf("an update is recorded as begun: %t, %v", cut, err)
+	}
+	if w.head() != before || exists(w, "big.bin") || fenced {
+		t.Error("something of the update was written")
+	}
+
+	v.room(2 << 20)
+	if result, err := w.pull(t); err != nil || result.Outcome != Advanced || !exists(w, "big.bin") {
+		t.Fatalf("with room again: %+v, %v", result, err)
+	}
+}
+
+func TestPullCountsWhatAReplacedFileGrowsByAndNotItsSize(t *testing.T) {
+	w := newWorld(t, subPath)
+	w.f.Publish(branchMain, map[string]string{"big.bin": strings.Repeat("x", 1<<20)})
+	if _, err := w.pull(t); err != nil {
+		t.Fatal(err)
+	}
+	v := &volume{}
+	v.room(64 << 10)
+	w.use(t, v)
+	w.f.Publish(branchMain, map[string]string{"big.bin": strings.Repeat("y", 1<<20)})
+
+	if result, err := w.pull(t); err != nil || result.Outcome != Advanced {
+		t.Errorf("an update that replaces a file by one of its size: %+v, %v", result, err)
+	}
+}
+
+func TestPullCountsTheFilesThatAnUpdateAdds(t *testing.T) {
+	w := newWorld(t, subPath)
+	v := &volume{free: diskspace.Free{Bytes: 1 << 30, Files: diskspace.ReserveFiles + 1, CountsFiles: true}}
+	w.use(t, v)
+	w.f.Publish(branchMain, map[string]string{"one": "1\n", "two": "2\n"})
+
+	_, err := w.pull(t)
+
+	if got := errorOf(t, err, ReasonInsufficientSpace); !strings.Contains(got.Message, "more files") || exists(w, "one") {
+		t.Errorf("message = %q", got.Message)
+	}
+}
+
+func TestPullDoesNotResolveAConflictWithoutTheRoom(t *testing.T) {
+	w := newWorld(t, subPath)
+	v := &volume{}
+	v.room(1 << 20)
+	policy := func(o *Options) {
+		o.Policy, o.Git.Identity = FollowRemote, git.Identity{Name: "bot", Email: "bot@example.org"}
+	}
+	w.use(t, v, policy)
+	w.local(t, map[string]string{fileA: mine})
+	w.f.Publish(branchMain, map[string]string{fileB: bChanged})
+	head := w.head()
+	// The fetch happens with room, and what is left then is less than the reserve.
+	w.puller.o.Free = func(string) (diskspace.Free, error) {
+		free := v.free
+		v.full()
+		return free, nil
+	}
+
+	_, err := w.pull(t)
+
+	got := errorOf(t, err, ReasonInsufficientSpace)
+	if !got.Conflict || w.head() != head {
+		t.Errorf("conflict %t, head moved %t", got.Conflict, w.head() != head)
+	}
+	if refs := w.f.InCheckout(w.l, "for-each-ref", "refs/treebind"); refs != "" {
+		t.Errorf("refs were made: %s", refs)
+	}
+}
+
+func TestPullSaysAWriteThatAFullVolumeRefusesAsNoRoomAndAReadOnlyOneNot(t *testing.T) {
+	w := newWorld(t, subPath)
+	for errno, reason := range map[syscall.Errno]string{
+		syscall.ENOSPC: ReasonInsufficientSpace, syscall.EDQUOT: ReasonInsufficientSpace, syscall.EROFS: ReasonPullFailed,
+		syscall.EIO: ReasonPullFailed,
+	} {
+		err := w.puller.fail(ReasonPullFailed, "cannot write: %v", &os.PathError{Op: "write", Path: "x", Err: errno})
+		if err.Reason != reason || !errors.Is(err, errno) {
+			t.Errorf("%v: reason %s, want %s", errno, err.Reason, reason)
+		}
+	}
+}

@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/subtree"
@@ -94,6 +95,9 @@ const (
 	ReasonAuthenticationFailed = "AuthenticationFailed"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
+	// ReasonInsufficientSpace means the volume has too little room: the step was not run, or the volume refused a write for
+	// it (docs/adr/0051). It is the reason of the pull, the commit and the push for the same cause.
+	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
 	// ReasonGitDirUnsafe means the Git directory holds something that the agent did not put
 	// there, such as a config key, a hook, a file in info or the alternates of the object
 	// store, which could make Git run a program or read from another place (docs/adr/0019), or
@@ -144,6 +148,9 @@ type Options struct {
 	// FetchTimeout is how long the first fetch and the checkout may take.
 	// DefaultFetchTimeout when it is zero.
 	FetchTimeout time.Duration
+	// Free says what the volume has free, which is asked before a fetch and before the files are written. diskspace.Of when
+	// nil.
+	Free diskspace.Probe
 }
 
 // Result is what Open made.
@@ -383,7 +390,7 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 		return c.result(ctx, outcome)
 	}
 
-	tip, err := c.fetch(ctx)
+	tip, err := c.fetch(ctx, remote.tip)
 	if err != nil {
 		// A directory that the branch does not have is a refusal that leaves nothing, as a directory that holds data is: the history
 		// that was fetched for it is not kept for a mistake in a name.
@@ -396,6 +403,11 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 		return Result{}, c.refuse(err)
 	}
 	if empty {
+		// Taken back as a refusal is, before a file or the marker is written: the directory is still not the agent's, and what
+		// was fetched gives its room back.
+		if err := c.roomForFiles(ctx, tip); err != nil {
+			return Result{}, c.refuse(err)
+		}
 		return c.populate(ctx, tip)
 	}
 	return c.adopt(ctx, tip)
@@ -464,7 +476,7 @@ func (c *checkout) reopen(ctx context.Context, remote remoteState) (Result, erro
 		// The repository has no commits: there is nothing to compare with.
 		return c.result(ctx, Reopened)
 	}
-	if _, err := c.fetch(ctx); err != nil {
+	if _, err := c.fetch(ctx, remote.tip); err != nil {
 		return Result{}, err
 	}
 	_, related, err := c.try(ctx, "merge-base", headsPrefix+c.branch, remotePrefix+c.branch)
@@ -495,7 +507,7 @@ func (c *checkout) resume(ctx context.Context, sha string, remote remoteState) (
 				"the unfinished checkout in %s names a commit that is gone, and the repository has none to put in its place",
 				c.Layout.GitDir)
 		}
-		tip, err := c.fetch(ctx)
+		tip, err := c.fetch(ctx, remote.tip)
 		if err != nil {
 			return Result{}, err
 		}
@@ -503,6 +515,10 @@ func (c *checkout) resume(ctx context.Context, sha string, remote remoteState) (
 			return Result{}, c.refuse(err)
 		}
 		sha = tip
+	}
+	// Nothing is taken back here: files of the unfinished checkout may be there, and the marker says that they are the agent's.
+	if err := c.roomForFiles(ctx, sha); err != nil {
+		return Result{}, err
 	}
 	// A crash leaves the lock of the index. Only one agent writes here (NFR-1).
 	if err := os.Remove(filepath.Join(c.Layout.GitDir, "index.lock")); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -566,6 +582,11 @@ func fail(reason, format string, args ...any) *Error {
 	}
 	if refusal, ok := Refusal(e.Err); ok {
 		return refusal
+	}
+	// A write that a full volume refused is neither a host that cannot be reached nor a checkout that is wrong.
+	if (reason == ReasonFetchFailed || reason == ReasonCheckoutFailed) && diskspace.Exhausted(e.Err) {
+		e.Reason = ReasonInsufficientSpace
+		return e
 	}
 	if reason == ReasonFetchFailed {
 		return Unauthenticated(e)

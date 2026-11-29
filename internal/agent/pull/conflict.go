@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
+	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 )
@@ -127,6 +128,12 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 		if err := p.allowCommit(ctx); err != nil {
 			return Result{}, err
 		}
+	}
+
+	// Asked here and not only of the update that follows: the commit and the refs of a resolution are written first, and one
+	// that is refused for room at every interval would add to what fills the volume.
+	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, head, tip), "nothing was resolved"); err != nil {
+		return Result{}, err
 	}
 
 	// The first write, and everything before it only read.

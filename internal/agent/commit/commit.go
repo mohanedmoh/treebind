@@ -56,6 +56,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
@@ -67,6 +68,9 @@ const (
 	// be checked, or the volume refused a write. The files are still there, and the next scan finds them again. A
 	// Git directory that holds more than the agent put there has its own reason, the one of the checkout.
 	ReasonCommitFailed = "CommitFailed"
+	// ReasonInsufficientSpace is the reason of a commit that was not made for want of room, or that a full volume refused
+	// (docs/adr/0051). It is the reason of the checkout for the same cause.
+	ReasonInsufficientSpace = checkout.ReasonInsufficientSpace
 
 	// listFile is the file in the state directory that holds the paths of a commit for Git to read.
 	listFile = "commit-paths"
@@ -144,6 +148,8 @@ type Options struct {
 	// Gate is the breaker that bounds the commits of an hour (docs/adr/0035). It is asked before anything is written, and
 	// told when a commit was made. With none, nothing is bounded.
 	Gate breaker.Gate
+	// Free says what the volume has free, which is asked before anything is written. diskspace.Of when nil.
+	Free diskspace.Probe
 }
 
 // Committer commits into one checkout. It is not safe for concurrent use: the agent commits one at a time,
@@ -202,6 +208,11 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if len(list) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone}, nil
 	}
+	// The files stay where they are, and the scans give them again until there is room.
+	if err := diskspace.Check(c.o.Free, c.o.Layout.GitDir, c.writes(changes)); err != nil {
+		return Result{}, &Error{Reason: ReasonInsufficientSpace, Err: err,
+			Message: "nothing was committed: " + err.Error() + diskspace.Remedy}
+	}
 	if err := c.allow(ctx); err != nil {
 		return Result{}, err
 	}
@@ -233,6 +244,22 @@ func (c *Committer) allow(ctx context.Context) error {
 		return &Error{Reason: breaker.ReasonTooManyCommits, Message: held.Error(), Err: err}
 	}
 	return c.fail(err, "nothing was committed, because the commits of the last hour cannot be counted: %v", err)
+}
+
+// writes is the most that the objects of the changes take: a file of its own for each, which is no larger than the file it is
+// of, but for what compression adds to a file that does not compress, which the reserve covers.
+func (c *Committer) writes(changes []scan.Change) diskspace.Need {
+	var need diskspace.Need
+	for _, change := range changes {
+		info, err := os.Lstat(filepath.Join(c.o.Layout.WorkTree, filepath.FromSlash(change.Path)))
+		if err != nil || info.IsDir() {
+			// A file that is gone adds no object.
+			continue
+		}
+		need.Bytes += diskspace.Blocks(info.Size())
+		need.Files++
+	}
+	return need
 }
 
 // pathsOf is the literal pathspecs of the changes, and how many were left out because the file is gone. A path
@@ -351,5 +378,9 @@ func (c *Committer) fail(err error, format string, args ...any) *Error {
 	if refusal, ok := checkout.Refusal(err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
 	}
-	return &Error{Reason: ReasonCommitFailed, Message: fmt.Sprintf(format, args...), Err: err}
+	reason := ReasonCommitFailed
+	if diskspace.Exhausted(err) {
+		reason = ReasonInsufficientSpace
+	}
+	return &Error{Reason: reason, Message: fmt.Sprintf(format, args...), Err: err}
 }

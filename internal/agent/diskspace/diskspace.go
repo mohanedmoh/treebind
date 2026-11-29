@@ -39,7 +39,21 @@ const (
 	// ReserveFiles is how many more files the volume has to be able to hold beside what a step writes. A fetch of fewer than
 	// 100 objects leaves each in a file of its own, in a directory that may be new.
 	ReserveFiles = 256
+
+	// Remedy ends the message of a step that was not run for want of room.
+	Remedy = ". Nothing was written. Make the claim larger or remove files from it, and the step is tried again by itself"
+
+	// block is what the smallest file takes on a volume.
+	block = 4096
 )
+
+// Blocks is what a file of the size takes on a volume, in whole blocks of 4 KiB.
+func Blocks(size int64) int64 {
+	if size > math.MaxInt64-block {
+		return size
+	}
+	return (size + block - 1) / block * block
+}
 
 // Free is what the file system of a directory has free for a user who is not root.
 type Free struct {

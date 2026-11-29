@@ -1,0 +1,122 @@
+/*
+Copyright The Treebind Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package checkout
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
+)
+
+// withRoom is a Probe of a volume that has the reserve and the bytes more, whichever it says when it is asked.
+func withRoom(more *int64) diskspace.Probe {
+	return func(string) (diskspace.Free, error) {
+		return diskspace.Free{Bytes: diskspace.Reserve + *more}, nil
+	}
+}
+
+func TestTheFirstCheckoutWaitsForRoom(t *testing.T) {
+	for name, short := range map[string]struct {
+		room    int64
+		message string
+	}{
+		"for the fetch": {-1, "was not fetched"},
+		"for the files": {512 << 10, "were not written"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(branchMain, map[string]string{"big.bin": strings.Repeat("x", 1<<20)})
+			l := f.layout(subPath)
+			more := short.room
+			o := f.options(l, branchMain)
+			o.Free = withRoom(&more)
+
+			_, err := Open(context.Background(), o)
+
+			if got := errorOf(t, err, ReasonInsufficientSpace); !strings.Contains(got.Message, short.message) {
+				t.Errorf("message = %q", got.Message)
+			}
+			if exists(filepath.Join(l.WorkTree, "big.bin")) {
+				t.Error("a file was written")
+			}
+
+			more = 2 << 20
+			made, err := Open(context.Background(), o)
+			if err != nil || made.Outcome != Cloned || !exists(filepath.Join(l.WorkTree, "big.bin")) {
+				t.Fatalf("with room again: %+v, %v", made, err)
+			}
+		})
+	}
+}
+
+func TestACheckoutWithNothingNewReopensWithoutTheRoom(t *testing.T) {
+	for _, path := range []string{"", "dir"} {
+		t.Run("path "+path, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(branchMain, map[string]string{"dir/a": "a\n"})
+			o := f.options(f.layout(subPath), branchMain)
+			o.Path = path
+			if _, err := Open(context.Background(), o); err != nil {
+				t.Fatal(err)
+			}
+			more := int64(-1)
+			o.Free = withRoom(&more)
+
+			// The commits of the checkout that are not pushed must not wait for room that no step of theirs needs.
+			if made, err := Open(context.Background(), o); err != nil || made.Outcome != Reopened {
+				t.Fatalf("nothing new: %+v, %v", made, err)
+			}
+
+			f.publish(branchMain, map[string]string{"dir/b": "b\n"})
+			_, err := Open(context.Background(), o)
+			wantReason(t, err, ReasonInsufficientSpace)
+		})
+	}
+}
+
+func TestAFetchThatAFullVolumeRefusesIsNotAFailureOfTheRepository(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, map[string]string{"a": "a\n"})
+	o := f.options(f.layout(subPath), branchMain)
+	stand := filepath.Join(tempDir(t), "git")
+	script := `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = fetch ]; then
+    echo 'fatal: cannot create file: No space left on device' >&2
+    exit 128
+  fi
+done
+exec '` + f.git + `' "$@"
+`
+	if err := os.WriteFile(stand, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o.Git.Git = stand
+
+	_, err := Open(context.Background(), o)
+
+	got := errorOf(t, err, ReasonInsufficientSpace)
+	if !strings.Contains(got.Message, "No space left on device") || !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("error = %v", err)
+	}
+}

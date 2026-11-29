@@ -358,7 +358,7 @@ exec '` + gittest.Binary(t) + `' "$@"
 	return binary
 }
 
-func TestPullSaysAFetchThatTheVolumeHasNoRoomForAsAFailureOfThePullAndNotOfTheRepository(t *testing.T) {
+func TestPullSaysAFetchThatTheVolumeHasNoRoomForAsNoRoomAndNotAsAFailureOfTheRepository(t *testing.T) {
 	for _, c := range []struct{ name, path string }{{"the whole repository", ""}, {"a directory of the repository", dirPath}} {
 		t.Run(c.name, func(t *testing.T) {
 			var w *world
@@ -373,7 +373,7 @@ func TestPullSaysAFetchThatTheVolumeHasNoRoomForAsAFailureOfThePullAndNotOfTheRe
 
 			_, err := w.pull(t)
 
-			got := errorOf(t, err, ReasonPullFailed)
+			got := errorOf(t, err, ReasonInsufficientSpace)
 			if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(got.Message, "because the volume cannot be written") ||
 				!strings.Contains(got.Message, "No space left on device") {
 				t.Errorf("error = %v, want one that says the volume could not be written, with what Git said", err)

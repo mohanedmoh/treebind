@@ -44,6 +44,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/subtree"
@@ -96,7 +97,7 @@ const (
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot be
 	// reached, its host key is not trusted, or the repository does not exist. A host that refused
 	// the credentials is ReasonAuthenticationFailed. A fetch that the volume
-	// could not take is ReasonPullFailed.
+	// could not take is ReasonInsufficientSpace, or ReasonPullFailed when it is read-only.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host refused the token or the key, or asked for a credential that the
 	// agent does not have for it. It is the reason of the checkout for the same cause (docs/adr/0049).
@@ -127,6 +128,9 @@ const (
 	// ReasonPullFailed means the agent could not pull for another reason: Git failed on the
 	// volume, or the checkout is not what a pull expects.
 	ReasonPullFailed = "PullFailed"
+	// ReasonInsufficientSpace means the volume has too little room: nothing was fetched or applied, or the volume refused a
+	// write for it. It is the reason of the checkout for the same cause (docs/adr/0051).
+	ReasonInsufficientSpace = checkout.ReasonInsufficientSpace
 )
 
 // Error is a pull that could not be done. The message is for people and holds no credential:
@@ -204,6 +208,9 @@ type Options struct {
 	// branch at the commit it came from, and the next update is refused for them (docs/adr/0028).
 	// DefaultDrain when it is zero.
 	Drain time.Duration
+
+	// Free says what the volume has free, which is asked before a fetch, an update and a resolution. diskspace.Of when nil.
+	Free diskspace.Probe
 }
 
 // Result is what a pull that worked did.
@@ -457,6 +464,9 @@ func (p *Puller) remoteTip(ctx context.Context) (string, error) {
 // fetch fetches the branch into refs/remotes/origin, as the checkout does, and returns the commit
 // it is at. The URL is on the command line, and the tags and FETCH_HEAD, which names it, are left out.
 func (p *Puller) fetch(ctx context.Context) (string, error) {
+	if err := p.roomToFetch(); err != nil {
+		return "", err
+	}
 	refspec := "+" + headsPrefix + p.o.Branch + ":" + remotePrefix + p.o.Branch
 	if _, err := p.git.RunTimeout(ctx, p.o.FetchTimeout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
 		"--", p.o.URL, refspec); err != nil {
@@ -472,6 +482,9 @@ func (p *Puller) fetch(ctx context.Context) (string, error) {
 // fetchDirectory fetches the branch into the ref that a fetch brings the tip to, and makes the snapshot of the directory at it, which
 // is the one that the checkout is compared with, and then holds the tip. It returns the snapshot and the tip it is of.
 func (p *Puller) fetchDirectory(ctx context.Context) (snapshot, source string, err error) {
+	if err := p.roomToFetch(); err != nil {
+		return "", "", err
+	}
 	refspec := "+" + headsPrefix + p.o.Branch + ":" + subtree.FetchRef(p.o.Branch)
 	if _, err := p.git.RunTimeout(ctx, p.o.FetchTimeout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
 		"--", p.o.URL, refspec); err != nil {
@@ -487,9 +500,23 @@ func (p *Puller) fetchDirectory(ctx context.Context) (snapshot, source string, e
 	return projection.Snapshot, projection.Real, nil
 }
 
-// fetchFailed is the error of a fetch that failed. A fetch that the volume did not take, because it is full, over its quota or
-// read-only, is PullFailed, as any other write that the volume refuses: the repository answered, and the volume waits for a
-// person. FetchFailed is for a repository that could not be asked, which the agent waits for by itself.
+// roomToFetch refuses a fetch on a volume that has less than the reserve: what a fetch brings is not known before it.
+func (p *Puller) roomToFetch() error {
+	return p.room(p.o.Layout.GitDir, diskspace.Need{}, "the branch "+p.o.Branch+" was not fetched")
+}
+
+// room refuses a step for which the volume of dir has too little room, with what the step writes beside the reserve.
+func (p *Puller) room(dir string, writes diskspace.Need, what string) error {
+	err := diskspace.Check(p.o.Free, dir, writes)
+	if err == nil {
+		return nil
+	}
+	return &Error{Reason: ReasonInsufficientSpace, Message: what + ": " + err.Error() + diskspace.Remedy, Err: err}
+}
+
+// fetchFailed is the error of a fetch that failed. A fetch that the volume did not take, because it is full or over its quota, is
+// InsufficientSpace, and one that a read-only volume refused PullFailed, as any other write that the volume refuses: the
+// repository answered, and the volume waits for a person. FetchFailed is for a repository that could not be asked, which the agent waits for by itself.
 func (p *Puller) fetchFailed(err error) *Error {
 	if git.VolumeRefused(err) {
 		return p.fail(ReasonPullFailed, "the branch %s cannot be fetched, because the volume cannot be written: %v", p.o.Branch, err)
@@ -526,6 +553,10 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 		return Result{}, p.fail(ReasonPullFailed, "the files of the update cannot be listed: %v", refused.Err)
 	}
 	if err := p.checkDeletions(ctx, from, to); err != nil {
+		return Result{}, err
+	}
+	// An update that does not fit is not begun, so that the files are not left half written (R-30).
+	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, from, to), "the update was not applied"); err != nil {
 		return Result{}, err
 	}
 	// Immediately before the first write, so that the lock is checked as late as it can be, and before
@@ -721,6 +752,9 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 	}
 	if refusal, ok := checkout.Refusal(e.Err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
+	}
+	if (reason == ReasonPullFailed || reason == ReasonFetchFailed) && diskspace.Exhausted(e.Err) {
+		e.Reason = ReasonInsufficientSpace
 	}
 	if reason == ReasonFetchFailed && git.AuthenticationFailed(e.Err) {
 		e.Reason, e.Message = ReasonAuthenticationFailed, e.Message+checkout.AuthenticationHint
