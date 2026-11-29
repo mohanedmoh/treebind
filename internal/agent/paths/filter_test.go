@@ -120,8 +120,6 @@ func TestFilterLeavesOutWhatTheSpecCannotBringBack(t *testing.T) {
 	}
 }
 
-// The state directory is left out in any case, as the volume may fold case, and only when
-// it is in the work tree.
 // The files that make the host or a clone run or fetch something are left out at the top of the synced directory in any
 // case, whatever the spec includes, and nowhere else (docs/adr/0053).
 func TestFilterLeavesOutWhatTheHostOrACloneRuns(t *testing.T) {
@@ -146,6 +144,34 @@ func TestFilterLeavesOutWhatTheHostOrACloneRuns(t *testing.T) {
 	})
 }
 
+// A name that a Windows file system reads as one of them is one of them, as for .git: with dots or spaces after it, with a
+// stream after a ':', or as its short name (core.protectNTFS). A clone on Windows checks it out under the name.
+func TestFilterLeavesOutTheNamesThatNTFSReadsAsRepositoryControl(t *testing.T) {
+	runFilterTests(t, newTestFilter(t, nil, nil, Options{}), []filterTest{
+		{".gitmodules ", RepositoryControl},
+		{".gitmodules.", RepositoryControl},
+		{".gitmodules . ", RepositoryControl},
+		{".gitmodules::$INDEX_ALLOCATION", RepositoryControl},
+		{".gitmodules:stream", RepositoryControl},
+		{`.gitmodules\x`, RepositoryControl},
+		{"gitmod~1", RepositoryControl},
+		{"GITMOD~4", RepositoryControl},
+		{"gi7eba~9", RepositoryControl},
+		{".github./workflows/x.yml", RepositoryControl},
+		{"GITHUB~1/workflows/x.yml", RepositoryControl},
+		{"gitlab~1.yml", RepositoryControl},
+		{"gitea~1/workflows/x.yaml", RepositoryControl},
+		{"forgej~2/workflows/x.yaml", RepositoryControl},
+		{"gitmod~5", Synced},
+		{"gitmod~1x", Synced},
+		{"gitmod~0", Synced},
+		{".gitmodulesx", Synced},
+		{"a/gitmod~1", Synced},
+	})
+}
+
+// The state directory is left out in any case, as the volume may fold case, and only when
+// it is in the work tree.
 func TestFilterStateDirectory(t *testing.T) {
 	for _, tt := range []struct {
 		stateDir string

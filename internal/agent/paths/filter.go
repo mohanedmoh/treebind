@@ -186,9 +186,46 @@ var (
 // spec.paths.exclude.
 var controlNames = []string{".gitmodules", ".github", ".gitlab", ".gitlab-ci.yml", ".gitea", ".forgejo"}
 
+// gitmodulesShortName is the start of the short name that Windows can give .gitmodules when the regular one is taken, which
+// Git refuses as .gitmodules too (is_ntfs_dotgitmodules): gi7eba~ and a digit from 1 to 9.
+const gitmodulesShortName = "gi7eba~"
+
 // controlName reports whether the first segment of a path is one of controlNames, in any case, for a directory as for a
-// file. It is only the top: a host and a clone read these names nowhere else.
-func controlName(segment string) bool { return slices.Contains(controlNames, foldASCII(segment)) }
+// file. It is only the top: a host and a clone read these names nowhere else. A name that a Windows file system reads as one
+// of them is one of them, as gitName says for .git: with dots or spaces after it, with anything after a ':' or a '\', or as
+// its short name, the first six letters after the dot, a '~' and a digit from 1 to 4, with the extension of the name if it
+// has one (gitmod~1, github~1, gitlab~1.yml).
+func controlName(segment string) bool {
+	name := foldASCII(segment)
+	if i := strings.IndexAny(name, `:\`); i >= 0 {
+		name = name[:i]
+	}
+	name = strings.TrimRight(name, ". ")
+	if slices.Contains(controlNames, name) {
+		return true
+	}
+	if digit, ok := strings.CutPrefix(name, gitmodulesShortName); ok {
+		return len(digit) == 1 && digit[0] >= '1' && digit[0] <= '9'
+	}
+	return slices.ContainsFunc(controlNames, func(control string) bool { return shortNameOf(name, control) })
+}
+
+// shortNameOf reports whether a name, folded and without the dots and spaces at its end, is a short name of the control name:
+// the first six characters of what follows its dot and comes before its extension, a '~', a digit from 1 to 4, and the
+// extension, cut to three characters, when it has one.
+func shortNameOf(name, control string) bool {
+	base, extension, hasExtension := strings.Cut(strings.TrimPrefix(control, "."), ".")
+	base = base[:min(len(base), 6)]
+	rest, ok := strings.CutPrefix(name, base+"~")
+	if !ok || rest == "" || rest[0] < '1' || rest[0] > '4' {
+		return false
+	}
+	rest = rest[1:]
+	if hasExtension {
+		return rest == "."+extension[:min(len(extension), 3)]
+	}
+	return rest == ""
+}
 
 // envPrefix starts the name of an environment file for one setting, such as .env.local.
 const envPrefix = ".env."
