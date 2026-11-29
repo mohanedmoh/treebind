@@ -153,16 +153,16 @@ The operators before this release accepted `spec.agent` and ignored it. From thi
 Read `spec.agent` of your Treebinds before the upgrade: `kubectl get treebinds -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}: {.spec.agent}{"\n"}{end}'`.
 
 The chart of 0.0.1-alpha.5 and before took any value and ignored what it did not read. From this release on Helm refuses a
-key that the chart does not have, such as a mistyped one, and a value of the wrong type, such as `"true"` in quotes for a
-switch. An upgrade whose values have one is refused and names it, and the release stays as it was. The values of the release
-before are among them when you give the upgrade none of your own, or give it `--reuse-values` or `--reset-then-reuse-values`.
-With `--reuse-values`, setting the key to `null` does not take it away. Write the values of the release to a file, remove or
-correct in it what the message names, and upgrade with that file and `--reset-values`:
+key that the chart does not have, such as a mistyped one, and a value of the wrong type, such as `"true"` in quotes for
+`metrics.secure`. An upgrade whose values have one is refused and names it, and the release stays as it was. The values of
+the release before are among them when you give the upgrade none of your own, or give it `--reuse-values` or
+`--reset-then-reuse-values`. With `--reuse-values`, setting the key to `null` does not take it away. Write the values of
+the release to a file, remove or correct in it what the message names, and upgrade with that file and `--reset-values`:
 
 ```sh
-helm get values treebind --namespace treebind-system -o yaml > values.yaml
+helm get values treebind --namespace treebind-system -o yaml > treebind-release-values.yaml
 helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
-  --namespace treebind-system --reset-values -f values.yaml
+  --namespace treebind-system --reset-values -f treebind-release-values.yaml
 ```
 
 ## The cluster has to allow the call
