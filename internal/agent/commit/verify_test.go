@@ -1,0 +1,247 @@
+/*
+Copyright The Treebind Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package commit
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/scan"
+)
+
+// commitSeen commits what a scan saw, and calls between, when it is set, after the committer has looked at the files and
+// before it stages them.
+func (w *world) commitSeen(listed []scan.Change, between func()) Result {
+	w.t.Helper()
+	w.committer.beforeAdd = between
+	defer func() { w.committer.beforeAdd = nil }()
+	got, err := w.committer.Commit(context.Background(), listed)
+	if err != nil {
+		w.t.Fatalf("the commit failed: %v", err)
+	}
+	return got
+}
+
+// content is what the commit at HEAD holds of a file.
+func (w *world) content(name string) string {
+	w.t.Helper()
+	out, err := w.f.PlainErr(w.l.WorkTree, []string{"GIT_DIR=" + w.l.GitDir, "GIT_WORK_TREE=" + w.l.WorkTree},
+		"cat-file", "blob", "HEAD:"+name)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return out
+}
+
+// rewriteKeepingTimes writes other content of the same size over a file and puts its modification time back, as
+// rsync -t does.
+func (w *world) rewriteKeepingTimes(name, content string) {
+	w.t.Helper()
+	before, err := os.Stat(w.path(name))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if int(before.Size()) != len(content) {
+		w.t.Fatalf("the new content of %s has %d bytes, want the %d that it has", name, len(content), before.Size())
+	}
+	w.write(name, content)
+	if err := os.Chtimes(w.path(name), time.Time{}, before.ModTime()); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) wantUnsettled(got Result, want ...string) {
+	w.t.Helper()
+	if !slices.Equal(got.Unsettled, want) {
+		w.t.Errorf("unsettled = %q, want %q", got.Unsettled, want)
+	}
+}
+
+func (w *world) wantNothingStaged() {
+	w.t.Helper()
+	if staged := w.staged(); len(staged) != 0 {
+		w.t.Errorf("the index holds %q beyond HEAD", staged)
+	}
+}
+
+func TestAFileThatIsWrittenBetweenTheLookAndTheAddIsNotCommittedAndTheRestIs(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write(fileA, "settled\n")
+	w.write(fileNew, "done\n")
+
+	got := w.commitSeen(w.changes(), func() { w.write(fileA, "half of what the appli") })
+
+	if got.Outcome != Committed || got.Files != 1 {
+		t.Errorf("result = %+v, want the one file that did not change committed", got)
+	}
+	w.wantUnsettled(got, fileA)
+	w.wantCommitted("A " + fileNew)
+	if c := w.content(fileA); c != base[fileA] {
+		t.Errorf("the commit holds %q of %s, want what it held before", c, fileA)
+	}
+	if message := w.git("log", "-1", "--format=%B"); message != "treebind: sync 1 file(s)" {
+		t.Errorf("message = %q, want the count of the files that are in the commit", message)
+	}
+	w.wantNothingStaged()
+
+	// What the application finished writing is committed by a later turn.
+	w.write(fileA, "the whole of it\n")
+	if next := w.commit(); next.Outcome != Committed || len(next.Unsettled) != 0 {
+		t.Errorf("the next commit = %+v, want the file committed", next)
+	}
+	if c := w.content(fileA); c != "the whole of it\n" {
+		t.Errorf("the commit holds %q", c)
+	}
+}
+
+func TestOtherContentOfTheSameSizeAndModificationTimeIsNotCommitted(t *testing.T) {
+	t.Run("written between the look and the add", func(t *testing.T) {
+		w := newWorld(t, "", base)
+		w.write(fileA, "settled\n")
+		listed := w.changes()
+		before := w.head()
+
+		got := w.commitSeen(listed, func() { w.rewriteKeepingTimes(fileA, "SETTLED\n") })
+
+		if got.Outcome != NothingToCommit || got.Files != 0 || got.Commit != "" {
+			t.Errorf("result = %+v, want nothing committed", got)
+		}
+		w.wantUnsettled(got, fileA)
+		if w.head() != before {
+			t.Error("a commit was made")
+		}
+		w.wantNothingStaged()
+	})
+
+	t.Run("written between the scan and the commit", func(t *testing.T) {
+		w := newWorld(t, "", base)
+		w.write(fileA, "settled\n")
+		listed := w.changes()
+		before := w.head()
+		// The change time of the file is what tells, so let the clock of the volume move on.
+		time.Sleep(20 * time.Millisecond)
+		w.rewriteKeepingTimes(fileA, "SETTLED\n")
+
+		got := w.commitSeen(listed, nil)
+
+		if got.Outcome != NothingToCommit {
+			t.Errorf("result = %+v, want nothing committed", got)
+		}
+		w.wantUnsettled(got, fileA)
+		if w.head() != before {
+			t.Error("a commit was made")
+		}
+	})
+}
+
+func TestAFileThatIsRemovedMadeAgainOrRetargetedBetweenTheLookAndTheAddIsNotCommitted(t *testing.T) {
+	for name, c := range map[string]struct {
+		prepare, between func(w *world)
+	}{
+		"removed, the first half of a save": {
+			prepare: func(w *world) { w.write(fileA, "changed\n") },
+			between: func(w *world) { remove(w, fileA) },
+		},
+		"a deleted file that is back": {
+			prepare: func(w *world) { remove(w, fileA) },
+			between: func(w *world) { w.write(fileA, "half") },
+		},
+		"a link that points elsewhere": {
+			prepare: func(w *world) { remove(w, fileA); link(w, fileB, fileA) },
+			between: func(w *world) { remove(w, fileA); link(w, fileC, fileA) },
+		},
+		"a file that became a link": {
+			prepare: func(w *world) { w.write(fileA, "changed\n") },
+			between: func(w *world) { remove(w, fileA); link(w, fileB, fileA) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "", base)
+			c.prepare(w)
+			before := w.head()
+
+			got := w.commitSeen(w.changes(), func() { c.between(w) })
+
+			if got.Outcome != NothingToCommit {
+				t.Errorf("result = %+v, want nothing committed", got)
+			}
+			w.wantUnsettled(got, fileA)
+			if w.head() != before {
+				t.Error("a commit was made")
+			}
+			w.wantNothingStaged()
+		})
+	}
+}
+
+func remove(w *world, name string) {
+	w.t.Helper()
+	if err := os.Remove(w.path(name)); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func link(w *world, target, name string) {
+	w.t.Helper()
+	if err := os.Symlink(target, w.path(name)); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func TestTheFirstCommitOfARepositoryLeavesOutAFileThatIsWritten(t *testing.T) {
+	w := newWorld(t, "", nil)
+	w.write(fileA, "settled\n")
+	w.write(fileNew, "done\n")
+
+	got := w.commitSeen(w.changes(), func() { w.write(fileA, "and more is writt") })
+
+	if got.Outcome != Committed || got.Files != 1 {
+		t.Errorf("result = %+v, want one file in the first commit", got)
+	}
+	w.wantUnsettled(got, fileA)
+	w.wantCommitted("A " + fileNew)
+}
+
+func TestDeletionsRenamesLinksAndLineEndingsAreCommittedAsTheyAre(t *testing.T) {
+	const windows = "one\r\ntwo\r\n\r\n"
+	w := newWorld(t, "", base)
+	if err := os.Rename(w.path(fileA), w.path("renamed.txt")); err != nil {
+		t.Fatal(err)
+	}
+	remove(w, fileB)
+	w.write(fileNew, windows)
+	w.write("empty.txt", "")
+	w.write("large.bin", strings.Repeat("large file\n", 2<<20)) // above the threshold at which Git streams a blob
+	link(w, "renamed.txt", "link")
+
+	got := w.commitSeen(w.changes(), nil)
+
+	if got.Outcome != Committed || got.Files != 7 || len(got.Unsettled) != 0 {
+		t.Errorf("result = %+v, want seven files and none left to settle", got)
+	}
+	w.wantCommitted("D "+fileA, "D "+fileB, "A renamed.txt", "A "+fileNew, "A empty.txt", "A large.bin", "A link")
+	if c := w.content(fileNew); c != windows {
+		t.Errorf("the commit holds %q, want the bytes of the file", c)
+	}
+	if left := w.changes(); len(left) != 0 {
+		t.Errorf("a scan after the commit finds %+v", left)
+	}
+}

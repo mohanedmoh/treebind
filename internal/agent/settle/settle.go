@@ -66,6 +66,14 @@ func New(settle time.Duration) *Tracker {
 	return &Tracker{settle: settle, since: map[string]entry{}}
 }
 
+// Restart makes the files wait for their quiet period again, whatever the next scan sees of them: it is as if they
+// had not been seen. It is for a file that was found, when it was to be committed, not to be what it had settled as.
+func (t *Tracker) Restart(paths ...string) {
+	for _, path := range paths {
+		delete(t.since, path)
+	}
+}
+
 // Len is how many files the tracker holds a change of.
 func (t *Tracker) Len() int { return len(t.since) }
 

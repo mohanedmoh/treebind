@@ -430,6 +430,8 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 		return false
 	}
 	s.waiting = err == nil && result.Outcome == commit.Deferred
+	// A file that was not what it had settled as waits for the whole of its quiet period once more.
+	s.tracker.Restart(result.Unsettled...)
 	checked := commitResult(result, err, cleared)
 	if failure, ok := errors.AsType[*commit.Error](err); ok && failure.Reason == commit.ReasonInsufficientSpace {
 		// What a Git that was stopped left among the objects can be what keeps the volume full, and nothing else would remove it.
@@ -468,17 +470,15 @@ func commitResult(result commit.Result, err error, cleared []string) preflight.R
 			checked.Message = fmt.Sprintf("committed %s as %s", plural(result.Files, "file", "files"), shortOf(result.Commit))
 		default:
 			checked.Message = "the files that had settled came to nothing to commit: they were changed back, or are gone"
+			if len(result.Unsettled) > 0 {
+				checked.Message = "nothing was committed"
+			}
+		}
+		if note := unsettledNote(result.Unsettled); note != "" {
+			checked.Message += "; " + note
 		}
 		if result.Warning != "" {
 			checked.Message += "; " + result.Warning
-		}
-		if len(result.Left) > 0 {
-			verb := "were not committed with the others and are tried again"
-			if len(result.Left) == 1 {
-				verb = "was not committed with the others and is tried again"
-			}
-			checked.Message += fmt.Sprintf("; %s that had settled %s at the next scan: %s",
-				plural(len(result.Left), "file", "files"), verb, named(result.Left))
 		}
 		if result.Gone > 0 {
 			if result.Gone == 1 {
@@ -492,6 +492,28 @@ func commitResult(result commit.Result, err error, cleared []string) preflight.R
 		checked.Message += "; " + note
 	}
 	return checked
+}
+
+// unsettledNote says which of the files that had settled were not committed because they had changed since, or
+// nothing when all were.
+func unsettledNote(files []string) string {
+	switch len(files) {
+	case 0:
+		return ""
+	case 1:
+		return "1 file that had settled changed before it could be committed and waits to settle again: " + files[0]
+	}
+	return fmt.Sprintf("%d files that had settled changed before they could be committed and wait to settle again: %s",
+		len(files), firstOf(files))
+}
+
+// firstOf names the first few of the paths of a list, and says how many more there are.
+func firstOf(list []string) string {
+	const most = 3
+	if len(list) <= most {
+		return strings.Join(list, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(list[:most], ", "), len(list)-most)
 }
 
 // report puts the result of a scan in the report and in the log, which has a line when what it says changes
@@ -553,13 +575,4 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
-}
-
-// named names the first few of the paths of a list, and says how many more there are.
-func named(list []string) string {
-	const most = 3
-	if len(list) <= most {
-		return strings.Join(list, ", ")
-	}
-	return fmt.Sprintf("%s and %d more", strings.Join(list[:most], ", "), len(list)-most)
 }

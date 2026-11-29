@@ -248,10 +248,21 @@ func kindOf(inCommit, inDirectory string) (Kind, bool) {
 	return Modified, true
 }
 
-// observe looks at a file as Git listed it, without following a link. A file that is not there, or whose
-// directory is not, is seen absent: it was removed between the listing and the look.
+// Observe looks at a file of a work tree as a scan does, so that what is seen later can be compared with what a scan
+// saw. The path is one that a scan lists.
+func Observe(workTree, path string) (Seen, error) {
+	return look(os.Lstat, filepath.Join(workTree, filepath.FromSlash(path)))
+}
+
+// observe looks at a file as Git listed it.
 func (s *Scanner) observe(path string) (Seen, error) {
-	info, err := s.lstat(filepath.Join(s.o.Layout.WorkTree, filepath.FromSlash(path)))
+	return look(s.lstat, filepath.Join(s.o.Layout.WorkTree, filepath.FromSlash(path)))
+}
+
+// look looks at a file without following a link. A file that is not there, or whose directory is not, is seen
+// absent: it was removed between the listing and the look.
+func look(lstat func(string) (fs.FileInfo, error), name string) (Seen, error) {
+	info, err := lstat(name)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return Seen{}, nil
 	}

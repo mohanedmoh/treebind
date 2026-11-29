@@ -26,11 +26,14 @@ limitations under the License.
 //     take in a1.txt), and a list of thousands of names does not fit in the arguments of a command. The Runner
 //     has no standard input, so the file is in the state directory of the agent, which the scan leaves out.
 //   - A path that was added and is gone by now is left out, because Git refuses the whole list for one that
-//     matches nothing. What changes after the scan is for the next scan.
+//     matches nothing.
 //   - Only the paths that were given are committed. A literal path takes in everything below a directory of its name,
 //     and the files of a directory when a file takes its place, so whatever else is staged is taken out of the index.
 //     The one exception is the removal of a file below a given file that took the name of its directory: a tree
 //     cannot hold both, and a removal discloses nothing. A given path that this took out is in Result.Left.
+//   - Only what was judged settled is committed (docs/adr/0052). A file that is not as the scan saw it is not
+//     staged, the content of the others is hashed before they are staged, and what the index then holds is compared
+//     with those hashes. What differs is taken out of the index again, and the file settles once more.
 //   - The files that are in the commit are the ones that the index differs by from HEAD, which is how many
 //     files the message says and also how nothing to commit is told: a file that was changed back is no change.
 //   - The message is kept verbatim, so that it is stored as the template rendered it: the default cleanup of Git
@@ -100,9 +103,9 @@ type Outcome string
 const (
 	// Committed means a commit was made.
 	Committed Outcome = "Committed"
-	// NothingToCommit means the changes that were given came to nothing: they were all gone, or were changed
-	// back, or could not be staged without paths that were not given (Result.Left), so that the index equals HEAD.
-	// It is not a failure, and nothing was committed.
+	// NothingToCommit means the changes that were given came to nothing: they were all gone, were changed back, could
+	// not be staged without paths that were not given (Result.Left), or are not what they were judged settled with
+	// (Result.Unsettled), so that the index equals HEAD. It is not a failure, and nothing was committed.
 	NothingToCommit Outcome = "NothingToCommit"
 	// Deferred means nothing was looked at and nothing was committed, because an update of the checkout was cut off and
 	// a pull has not put it right yet (pull.UpdateCutOff). It is not a failure: the changes are given again by the scans
@@ -122,6 +125,10 @@ type Result struct {
 	// Left are the paths of the changes that were given and are not in the commit, because Git could not stage them
 	// without paths that were not given. It is not an error, and the files are still changes at the next scan.
 	Left []string
+	// Unsettled are the paths of the changes that were given and are not committed, because the file is not what it was
+	// judged settled with any more: it was written, removed or made again, or it is a database that came into use. They
+	// are to settle again.
+	Unsettled []string
 	// Warning says what did not work after a commit that did: it could not be counted by the breaker, so that the limit may be
 	// exceeded by it. It is empty when there is nothing to say.
 	Warning string
@@ -175,6 +182,9 @@ type Committer struct {
 	ids map[scan.Seen]string
 	// refused is the last commit that a full volume refused while it was written, and is nil when the last one was not (see held).
 	refused *refusedTry
+	// beforeAdd is called between the look at what the files hold and the command that stages them, when it is set. It is
+	// for a test that writes a file at that moment, as an application does.
+	beforeAdd func()
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that
@@ -219,11 +229,11 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if cut {
 		return Result{Outcome: Deferred}, nil
 	}
-	list, gone, err := c.pathsOf(changes)
+	given, gone, err := c.pathsOf(changes)
 	if err != nil {
 		return Result{}, c.fail(err, "the changes cannot be committed: %v", err)
 	}
-	if len(list) == 0 {
+	if len(given) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone}, nil
 	}
 	room, measured := diskspace.RoomOf(c.o.Free, c.o.Layout.GitDir)
@@ -238,12 +248,21 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if err := c.allow(ctx); err != nil {
 		return Result{}, err
 	}
+	// What the files hold is read before the lock is checked, so that the check is still immediately before the first
+	// write however long the reading takes.
+	held, list, unsettled, err := c.look(given)
+	if err != nil {
+		return Result{}, c.fail(err, "nothing was committed, because a file that had settled cannot be read: %v", err)
+	}
+	if len(list) == 0 {
+		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled}, nil
+	}
 	if c.o.Fence != nil {
 		if err := c.o.Fence(ctx); err != nil {
 			return Result{}, c.fail(err, "nothing was committed, because the writer lock could not be checked: %v", err)
 		}
 	}
-	result, err := c.write(ctx, list)
+	result, err := c.write(ctx, list, held)
 	if err != nil {
 		c.undo(ctx)
 		failure := c.fail(err, "the changes of the directory cannot be committed: %v", err)
@@ -252,6 +271,8 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	}
 	c.refused = nil
 	result.Gone = gone
+	result.Unsettled = append(result.Unsettled, unsettled...)
+	slices.Sort(result.Unsettled)
 	return result, nil
 }
 
@@ -271,9 +292,9 @@ func (c *Committer) allow(ctx context.Context) error {
 	return c.fail(err, "nothing was committed, because the commits of the last hour cannot be counted: %v", err)
 }
 
-// pathsOf is the literal pathspecs of the changes, and how many were left out because the file is gone. A path
+// pathsOf is the changes that have something to stage, and how many were left out because the file is gone. A path
 // that is not a clean path of the synced directory is refused, because it is not what a scan lists.
-func (c *Committer) pathsOf(changes []scan.Change) (list []string, gone int, err error) {
+func (c *Committer) pathsOf(changes []scan.Change) (given []scan.Change, gone int, err error) {
 	for _, change := range changes {
 		p := change.Path
 		if p == "" || strings.ContainsRune(p, 0) || path.IsAbs(p) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
@@ -287,15 +308,19 @@ func (c *Committer) pathsOf(changes []scan.Change) (list []string, gone int, err
 				continue
 			}
 		}
-		list = append(list, literal+p)
+		given = append(given, change)
 	}
-	return list, gone, nil
+	return given, gone, nil
 }
 
-// write stages the paths and commits them, and returns what it made.
-func (c *Committer) write(ctx context.Context, list []string) (Result, error) {
+// write stages the paths, takes out of the index what is not what was judged settled, commits the rest, and returns
+// what it made.
+func (c *Committer) write(ctx context.Context, list []string, held map[string]content) (Result, error) {
 	if _, err := c.git.Run(ctx, "reset", "--quiet"); err != nil {
 		return Result{}, err
+	}
+	if c.beforeAdd != nil {
+		c.beforeAdd()
 	}
 	if err := c.stage(ctx, list); err != nil {
 		return Result{}, err
@@ -304,12 +329,17 @@ func (c *Committer) write(ctx context.Context, list []string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	files, taken, err := c.keepOnly(ctx, against, list)
+	_, taken, err := c.keepOnly(ctx, against, list)
+	if err != nil {
+		return Result{}, err
+	}
+	// What is staged now is what was given, and each of it is held against what the file held when it settled.
+	files, unsettled, err := c.check(ctx, against, held)
 	if err != nil {
 		return Result{}, err
 	}
 	if files == 0 {
-		return Result{Outcome: NothingToCommit, Left: taken}, nil
+		return Result{Outcome: NothingToCommit, Left: taken, Unsettled: unsettled}, nil
 	}
 	message, err := commitmsg.Render(c.o.MessageTemplate, commitmsg.Data{Count: files})
 	if err != nil {
@@ -329,7 +359,7 @@ func (c *Committer) write(ctx context.Context, list []string) (Result, error) {
 		}
 		return Result{}, err
 	}
-	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Warning: warning}, nil
+	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Unsettled: unsettled, Warning: warning}, nil
 }
 
 // keepOnly takes out of the index every staged path that is not one of the list, except the removal of a file that the

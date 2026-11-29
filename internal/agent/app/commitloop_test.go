@@ -607,18 +607,40 @@ func TestCommitsWhatTheApplicationWritesOnARealRepository(t *testing.T) {
 	})
 }
 
-func TestSaysWhichFilesThatHadSettledWereNotCommittedWithTheOthers(t *testing.T) {
+func TestSaysWhichFilesChangedBeforeTheyCouldBeCommittedAndLetsThemSettleAgain(t *testing.T) {
 	w := newWorld()
 	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
-		return commit.Result{Outcome: commit.NothingToCommit, Left: []string{"a", "b", "c", "d"}}, nil
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 3, Unsettled: []string{fileOne}}, nil
 	}
 	r := start(t, w.with())
 
 	w.settle(t, changed(fileOne, scan.Modified, 1))
 
 	got, _ := commitCheck(t, r)
-	want := "the files that had settled came to nothing to commit: they were changed back, or are gone; " +
-		"4 files that had settled were not committed with the others and are tried again at the next scan: a, b, c and 1 more"
+	if want := "committed 3 files as " + shortOf(testCommit) + "; 1 file that had settled changed before it could be committed " +
+		"and waits to settle again: " + fileOne; got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+
+	// The next scan sees what the last one saw, and the file waits all the same.
+	w.next(t, found(changed(fileOne, scan.Modified, 1)))
+	if check, _ := changesCheck(t, r); !strings.Contains(check.Message, "0 settled, 1 waiting") {
+		t.Errorf("changes = %q, want the file waiting for its quiet period again", check.Message)
+	}
+}
+
+func TestDoesNotSayThatFilesWereChangedBackWhenTheyAllChangedBeforeTheCommit(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.NothingToCommit, Unsettled: []string{"a", "b", "c", "d", "e"}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	got, _ := commitCheck(t, r)
+	want := "nothing was committed; 5 files that had settled changed before they could be committed and wait to settle " +
+		"again: a, b, c and 2 more"
 	if got.Outcome != outcomePassed || got.Message != want {
 		t.Errorf("commit = %+v, want it passed with the message %q", got, want)
 	}

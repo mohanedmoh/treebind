@@ -188,3 +188,20 @@ func TestASettleTimeThatIsNotPositiveSettlesAtOnce(t *testing.T) {
 		t.Errorf("Next = %v, want 0", o.Next)
 	}
 }
+
+func TestAFileThatIsToSettleAgainStartsItsQuietPeriodAgainThoughItLooksTheSame(t *testing.T) {
+	// The commit step found other content than the file had when it settled, and what the volume says of the file may
+	// not tell the two apart.
+	tr := New(quiet)
+	both := []scan.Change{file("a.txt", 1), file("b.txt", 1)}
+	tr.Observe(start, both)
+	tr.Observe(start.Add(quiet), both)
+
+	tr.Restart("a.txt", "never-seen.txt")
+
+	o := tr.Observe(start.Add(quiet+time.Second), both)
+	wantPaths(t, "settled", o.Settled, "b.txt")
+	wantPaths(t, "waiting", o.Waiting, "a.txt")
+	o = tr.Observe(start.Add(2*quiet+time.Second), both)
+	wantPaths(t, "settled", o.Settled, "a.txt", "b.txt")
+}
