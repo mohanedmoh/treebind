@@ -53,6 +53,13 @@ From a checkout, which has no published images, build them into your cluster and
 
 The other values, with their comments, are in `values.yaml`.
 
+`helm install`, `upgrade`, `template` and `lint` refuse a value that the chart does not have, such as a mistyped key, and
+a value of the wrong type, such as `"false"` in quotes for a switch, and name it (`values.schema.json`).
+`agent.arbitraryUserID` is the one switch that also takes `"true"` and `"false"` in quotes. What the chart passes on to
+Kubernetes, such as labels, annotations, `manager.resources` and `manager.nodeSelector`, takes any key. For an upgrade of
+a release that has such a value, see
+[upgrading the operator](https://github.com/mohanedmoh/treebind/blob/main/docs/agent-status.md#upgrading-the-operator).
+
 ## Uninstall
 
 ```sh

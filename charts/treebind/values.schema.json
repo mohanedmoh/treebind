@@ -1,0 +1,236 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Helm refuses values that do not match. Required are only the blocks and ports that a template cannot do without, which Helm takes away when they are set to null. Require nothing that an earlier release does not have, because helm upgrade --reuse-values gives its values. A value may be null or empty where the templates take that for not set. Every value of values.yaml and of the templates has to be here.",
+  "title": "Treebind chart values",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manager", "rbac", "serviceAccount", "crd", "metrics", "prometheus", "networkPolicy"],
+  "allOf": [
+    {
+      "$comment": "What only the Deployment of the manager reads.",
+      "if": { "properties": { "manager": { "required": ["enabled"], "properties": { "enabled": { "enum": [false, ""] } } } } },
+      "else": {
+        "required": ["agent"],
+        "properties": {
+          "manager": {
+            "required": ["image", "healthProbe", "podDisruptionBudget"],
+            "properties": { "healthProbe": { "required": ["port"] } }
+          },
+          "agent": { "required": ["image"], "properties": { "image": { "required": ["repository"] } } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "metrics": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } } },
+      "then": { "properties": { "metrics": { "required": ["port"] } } }
+    },
+    {
+      "if": { "properties": { "prometheus": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } } },
+      "then": { "required": ["certManager"] }
+    }
+  ],
+  "definitions": {
+    "switch": {
+      "enum": [true, false, null, ""]
+    },
+    "text": {
+      "type": ["string", "null"]
+    },
+    "number": {
+      "type": ["integer", "string", "null"],
+      "pattern": "^[0-9]*$",
+      "minimum": 0
+    },
+    "port": {
+      "type": ["integer", "string"],
+      "pattern": "^0*[1-9][0-9]*$",
+      "minimum": 1
+    },
+    "map": {
+      "anyOf": [
+        { "type": ["object", "null"] },
+        { "enum": ["", []] }
+      ]
+    },
+    "list": {
+      "anyOf": [
+        { "type": ["array", "null"], "items": { "type": "object" } },
+        { "enum": ["", {}] }
+      ]
+    }
+  },
+  "properties": {
+    "global": {},
+    "enabled": { "$ref": "#/definitions/switch" },
+    "nameOverride": { "$ref": "#/definitions/text" },
+    "fullnameOverride": { "$ref": "#/definitions/text" },
+    "manager": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "replicas": { "$ref": "#/definitions/number" },
+        "image": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "repository": { "$ref": "#/definitions/text" },
+            "tag": { "$ref": "#/definitions/text" },
+            "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never", "", null] }
+          }
+        },
+        "args": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "healthProbe": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "port": { "$ref": "#/definitions/port" }
+          }
+        },
+        "imagePullSecrets": { "$ref": "#/definitions/list" },
+        "podSecurityContext": { "$ref": "#/definitions/map" },
+        "securityContext": { "$ref": "#/definitions/map" },
+        "resources": { "$ref": "#/definitions/map" },
+        "affinity": { "$ref": "#/definitions/map" },
+        "nodeSelector": { "$ref": "#/definitions/map" },
+        "tolerations": { "$ref": "#/definitions/list" },
+        "strategy": { "$ref": "#/definitions/map" },
+        "podDisruptionBudget": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "$ref": "#/definitions/switch" },
+            "maxUnavailable": {
+              "type": ["integer", "string", "null"],
+              "pattern": "^([0-9]+%?)?$",
+              "minimum": 0
+            }
+          }
+        },
+        "priorityClassName": { "type": ["string", "integer", "boolean", "null"] },
+        "topologySpreadConstraints": { "$ref": "#/definitions/list" },
+        "terminationGracePeriodSeconds": { "$ref": "#/definitions/number" },
+        "labels": { "$ref": "#/definitions/map" },
+        "annotations": { "$ref": "#/definitions/map" },
+        "pod": {
+          "type": ["object", "string", "null"],
+          "if": { "type": "string" },
+          "then": { "maxLength": 0 },
+          "additionalProperties": false,
+          "properties": {
+            "labels": { "$ref": "#/definitions/map" },
+            "annotations": { "$ref": "#/definitions/map" }
+          }
+        },
+        "extraVolumes": { "$ref": "#/definitions/list" },
+        "extraVolumeMounts": { "$ref": "#/definitions/list" }
+      }
+    },
+    "agent": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "repository": { "$ref": "#/definitions/text" },
+            "tag": { "$ref": "#/definitions/text" }
+          }
+        },
+        "arbitraryUserID": {
+          "enum": [true, false, "true", "false", "", null]
+        }
+      }
+    },
+    "rbac": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["volumeRead", "helpers"],
+      "properties": {
+        "namespaced": { "$ref": "#/definitions/switch" },
+        "namespaces": {
+          "anyOf": [
+            { "type": ["array", "null"], "items": { "type": ["string", "integer", "boolean"] } },
+            { "enum": ["", {}] }
+          ]
+        },
+        "volumeRead": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "$ref": "#/definitions/switch" }
+          }
+        },
+        "helpers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "$ref": "#/definitions/switch" }
+          }
+        }
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "name": { "$ref": "#/definitions/text" },
+        "annotations": { "$ref": "#/definitions/map" },
+        "labels": { "$ref": "#/definitions/map" }
+      }
+    },
+    "crd": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "keep": { "$ref": "#/definitions/switch" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "port": { "$ref": "#/definitions/port" },
+        "secure": { "$ref": "#/definitions/switch" }
+      }
+    },
+    "certManager": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" }
+      }
+    },
+    "webhook": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "port": { "$ref": "#/definitions/number" }
+      }
+    },
+    "prometheus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "labels": { "$ref": "#/definitions/map" },
+        "annotations": { "$ref": "#/definitions/map" }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" }
+      }
+    }
+  }
+}
