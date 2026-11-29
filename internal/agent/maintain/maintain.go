@@ -37,6 +37,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 )
@@ -230,12 +231,8 @@ func New(o Options) (*Maintainer, error) {
 
 // freeSpace is the room that the file system of the directory has for a user who is not root.
 func freeSpace(dir string) (int64, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err != nil {
-		return 0, fmt.Errorf("the free room of the volume of %s cannot be read: %w", dir, err)
-	}
-	// Bsize is an int64 on linux/amd64 and a narrower or unsigned integer on other systems, so it is converted.
-	return int64(st.Bavail) * int64(st.Bsize), nil //nolint:gosec,unconvert // the free blocks of a volume fit in an int64
+	free, err := diskspace.Of(dir)
+	return free.Bytes, err
 }
 
 // looseName is the name of a loose object in its directory: the rest of the id after its first two digits, of SHA-1 or SHA-256.
