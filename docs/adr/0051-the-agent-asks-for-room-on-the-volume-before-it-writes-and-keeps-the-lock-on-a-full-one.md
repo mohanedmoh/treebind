@@ -30,7 +30,7 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
 | :-- | :-- |
 | Fetch (first checkout, start, pull) | Nothing. The size of what a fetch brings is not known before it |
 | The files of a first checkout, an update | What the files grow by, in blocks of 4 KiB, and the files that are new, from `diff-tree` and `ls-tree -l` against the files that are there |
-| A resolved conflict | The reserve before its commit and its refs are written, and then what the update to its target needs, which is what really moves: the files that the volume wins are not written |
+| A resolved conflict | The reserve before it writes, then, before its commit and its ref, what the update to its target needs, which is what really moves: the files that the volume wins are not written |
 | Commit | The sizes of the files in it, and one file each, but for content that Git has an object for already |
 | Push | Not asked |
 | The repair of an update that was cut off | Not asked |
@@ -45,8 +45,9 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
   refuse updates that fit.
 - **A resolution is not counted from the checkout to the tip of the repository.** With `followLocal` the volume's version of a
   file that both sides changed stays, and the tip's is never written, so that count would refuse a resolution that fits. The
-  commit and the refs of a resolution are written before its update, so the reserve is asked for first, and the files at the
-  update, where the target is known and only what moves is counted.
+  reserve is asked for first. The tree of the resolution then says what moves, and that is asked for before the commit and the
+  ref are written, and again at the update: a resolution that does not fit adds no commit and no ref at each interval. The
+  tree is written before the check, and a later try of the same two sides does not write it again.
 - **A commit counts new content only.** A file that was renamed, or whose mode changed, is an index entry and a tree for Git,
   which has its content. When the changes do not fit as they are, the agent asks Git for the id of each large file, the largest
   first, and stops as soon as the rest fits; one that Git has counts nothing. Under a setting that converts a file the id is

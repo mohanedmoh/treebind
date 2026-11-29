@@ -21,6 +21,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -242,29 +243,41 @@ func TestAResolutionIsNotRefusedForTheFilesThatTheVolumeWins(t *testing.T) {
 	}
 }
 
-// What the repository wins is written, and what that needs is known once the resolution has its target: the update is refused with
-// the conflict that it is for, and the checkout is as it was.
+// What the repository wins is written, and what that needs is known once the resolution has its target: it is asked for before the
+// commit and the ref of the resolution are written, which a resolution that is refused at every interval would add to each time.
 func TestAResolutionThatWritesTheRepositorysFilesWaitsForTheRoomOfTheFiles(t *testing.T) {
-	w := newWorld(t, subPath)
-	v := &volume{}
-	v.room(512 << 10)
-	w.use(t, v, func(o *Options) {
-		o.Policy, o.Git.Identity = FollowRemote, committer
-	})
-	w.local(t, map[string]string{fileB: mine})
-	w.f.Publish(branchMain, map[string]string{bigFile: strings.Repeat("x", 1<<20)})
-	head := w.head()
+	for _, policy := range []Policy{FollowRemote, FollowLocal} {
+		t.Run(string(policy), func(t *testing.T) {
+			w := newWorld(t, subPath)
+			v := &volume{}
+			v.room(512 << 10)
+			w.use(t, v, func(o *Options) {
+				o.Policy, o.Git.Identity = policy, committer
+			})
+			w.local(t, map[string]string{fileB: mine})
+			w.f.Publish(branchMain, map[string]string{bigFile: strings.Repeat("x", 1<<20)})
+			head := w.head()
 
-	_, err := w.pull(t)
+			_, err := w.pull(t)
 
-	got := errorOf(t, err, ReasonInsufficientSpace)
-	if !got.Conflict || !strings.Contains(got.Message, "The checkout was not changed") || w.head() != head || exists(w, bigFile) {
-		t.Errorf("error = %q, conflict %t, head moved %t", got.Message, got.Conflict, w.head() != head)
-	}
+			got := errorOf(t, err, ReasonInsufficientSpace)
+			if !got.Conflict || !strings.Contains(got.Message, "The checkout was not changed") || w.head() != head || exists(w, bigFile) {
+				t.Errorf("error = %q, conflict %t, head moved %t", got.Message, got.Conflict, w.head() != head)
+			}
+			if refs := w.f.InCheckout(w.l, "for-each-ref", "refs/treebind"); refs != "" {
+				t.Errorf("refs were made: %s", refs)
+			}
+			all := w.f.InCheckout(w.l, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)")
+			reachable := w.f.InCheckout(w.l, "rev-list", "--all", "--count")
+			if commits := strings.Count(all, "commit"); strconv.Itoa(commits) != reachable {
+				t.Errorf("%d commits were written, and %s are in a ref", commits, reachable)
+			}
 
-	v.room(2 << 20)
-	if result, err := w.pull(t); err != nil || result.Outcome != Resolved || !exists(w, bigFile) {
-		t.Fatalf("with room again: %+v, %v", result, err)
+			v.room(2 << 20)
+			if result, err := w.pull(t); err != nil || result.Outcome != Resolved || !exists(w, bigFile) {
+				t.Fatalf("with room again: %+v, %v", result, err)
+			}
+		})
 	}
 }
 

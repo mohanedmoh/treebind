@@ -244,7 +244,7 @@ written. It keeps **4 MiB** and room for **256 files** free, beside what the ste
 | :-- | :-- |
 | A fetch, at the first checkout, at a start or at a pull | Nothing: how much a fetch brings is not known before it |
 | The files of the first checkout, of an update or of a resolved conflict | What the files grow by, and the files that are new |
-| A resolved conflict | The reserve, and then what moves at its update: a file that your directory wins is not written |
+| A resolved conflict | The reserve, and then, before its commit, what moves at its update: a file that your directory wins is not written |
 | A commit | The sizes of the files that are in it, but for content that Git already has, as a file that was renamed or whose mode changed |
 
 A commit is made of all the files that have settled or of none, so that a rename or a replacement is never committed by half.

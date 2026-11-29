@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
+	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
@@ -131,8 +132,8 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 	}
 
 	// The commit and the refs of a resolution are written before the update, and one that is refused for room at every interval
-	// would add to what fills the volume, so the reserve is asked for here. What the files need is not: that depends on which side
-	// wins each of them and on what is carried, which the target says, and apply asks for it of head..target and counts only what moves.
+	// would add to what fills the volume. So the reserve is asked for here, and what the files need before the commit and the ref:
+	// it depends on which side wins each of them and on what is carried, which the tree of the resolution says.
 	if err := p.room(p.o.Layout.WorkTree, diskspace.Need{}, "nothing was resolved", unchanged); err != nil {
 		return Result{}, err
 	}
@@ -147,27 +148,37 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 	// the same files: a merge of two sides with the same tree is a commit that the repository would have to take for nothing,
 	// and a host that rewrites what it is sent gives it back as another, so that the next pull makes one again (R-18).
 	toTip := p.o.Policy == FollowRemote || found.sameTree
+	running, finished := drained(ctx, p.o.Drain)
+	defer finished()
+	// A tree that an earlier try wrote is not written again, so a try that is refused for room below adds nothing.
+	target, tree := tip, ""
+	if makesCommit {
+		if tree, res.Dropped, err = p.treeOf(running, winner, found.carry); err != nil {
+			return Result{}, err
+		}
+		// followRemote has no commit when nothing of what the checkout changed can be put on the tip: it would have the
+		// tree of the tip, push nothing, and say that it kept files.
+		if makesCommit = p.o.Policy != FollowRemote || len(res.Dropped) < len(found.carry); makesCommit {
+			target = tree
+		}
+	}
+	res.Carried = len(found.carry) - len(res.Dropped)
+	// What apply will ask for, of the same files.
+	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, head, target), "nothing was resolved", unchanged); err != nil {
+		return Result{}, err
+	}
 	var refs []recoveryRef
 	if toTip {
 		if res.Local, refs, err = p.keepRef(ctx, localPrefix, "local", head, "the resolution"); err != nil {
 			return Result{}, err
 		}
 	}
-
-	target := tip
 	if makesCommit {
-		commit, dropped, err := p.commitOf(ctx, head, tip, winner, found.carry, res)
-		if err != nil {
+		if res.Commit, err = p.commitOf(running, head, tip, tree, res); err != nil {
 			return Result{}, err
 		}
-		res.Dropped = dropped
-		// followRemote has no commit when nothing of what the checkout changed can be put on the tip: it would have the
-		// tree of the tip, push nothing, and say that it kept files.
-		if commit != "" {
-			target, res.Commit = commit, commit
-		}
+		target = res.Commit
 	}
-	res.Carried = len(found.carry) - len(res.Dropped)
 
 	// A move to the tip is to a commit that is not a descendant of the checkout's, with a checkout that is refused for the same
 	// things as a merge is. followLocal's commit is a descendant of the checkout's, and is a fast-forward.
@@ -279,23 +290,9 @@ func (p *Puller) sameTree(ctx context.Context, a, b string) (bool, error) {
 	return trees[0] == trees[1], nil
 }
 
-// commitOf makes the commit that the checkout is moved to: the tree of the winner with the changes of the loser that
-// the winner did not make, and the parents that the policy says. It returns the commit, which is empty for followRemote
-// when none of the files could be carried, and the files it could not carry. It writes objects and, for a moment, the index, which it puts back before it returns, whatever happens
-// to it; a stop does not cut it off, it has Drain to finish, and what an agent that is killed in the middle of it leaves
-// is an index with files staged, which the next pull puts right (docs/adr/0028).
-func (p *Puller) commitOf(ctx context.Context, head, tip, winner string, carry []touch, res Resolution) (string, []string, error) {
-	running, finished := drained(ctx, p.o.Drain)
-	defer finished()
-
-	tree, dropped, err := p.treeOf(running, winner, carry)
-	if err != nil {
-		return "", nil, err
-	}
-	if p.o.Policy == FollowRemote && len(dropped) == len(carry) {
-		// Nothing was put on the tip, and the tree is its own.
-		return "", dropped, nil
-	}
+// commitOf makes the commit that the checkout is moved to, of the tree that treeOf made and with the parents that the policy
+// says. A stop does not cut it off: ctx is the one of the resolution, which has Drain to finish.
+func (p *Puller) commitOf(ctx context.Context, head, tip, tree string, res Resolution) (string, error) {
 	parents := []string{tip}
 	if p.o.Policy == FollowLocal {
 		parents = []string{head, tip}
@@ -304,12 +301,12 @@ func (p *Puller) commitOf(ctx context.Context, head, tip, winner string, carry [
 	for _, parent := range parents {
 		args = append(args, "-p", parent)
 	}
-	args = append(args, "-m", p.message(tip, res, len(carry)-len(dropped)))
-	out, err := p.git.Run(running, args...)
+	args = append(args, "-m", p.message(tip, res, res.Carried))
+	out, err := p.git.Run(ctx, args...)
 	if err != nil {
-		return "", nil, p.fail(ReasonPullFailed, "the commit of the resolution cannot be made: %v", err)
+		return "", p.fail(ReasonPullFailed, "the commit of the resolution cannot be made: %v", err)
 	}
-	return strings.TrimSpace(string(out.Stdout)), dropped, nil
+	return strings.TrimSpace(string(out.Stdout)), nil
 }
 
 // message is the message of the commit of a resolution.
@@ -326,10 +323,12 @@ func (p *Puller) message(tip string, res Resolution, carried int) string {
 		"The commits of the checkout are kept in %s.", short(tip), counts, res.Overridden, carried, res.Local)
 }
 
-// treeOf writes the tree of the winner with the changes of the carry made on it, and returns its id and the files of the
-// carry that could not be put on it. It makes the tree in the index, which is the one place that Git makes a tree
-// from files that are not in the work tree, and the Runner takes no index of its own, and puts the index back to the commit
-// the checkout is at.
+// treeOf writes the tree of the winner with the changes of the carry made on it, which are the changes of the loser that the
+// winner did not make, and returns its id and the files of the carry that could not be put on it. It makes the tree in the index,
+// which is the one place that Git makes a tree from files that are not in the work tree, and the Runner takes no index of its own,
+// and puts the index back to the commit the checkout is at before it returns, whatever happens to it. A stop does not cut it off,
+// ctx being the one of the resolution, and what an agent that is killed in the middle of it leaves is an index with files staged,
+// which the next pull puts right (docs/adr/0028).
 func (p *Puller) treeOf(ctx context.Context, winner string, carry []touch) (tree string, dropped []string, err error) {
 	if _, err := p.git.Run(ctx, "read-tree", winner); err != nil {
 		return "", nil, p.fail(ReasonPullFailed, "the tree of the resolution cannot be made: %v", err)
