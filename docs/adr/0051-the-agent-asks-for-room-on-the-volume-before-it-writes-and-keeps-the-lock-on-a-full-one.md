@@ -88,9 +88,11 @@ application removes files, and then `Ready` follows.
 Every step asks again at its next try, with no restart and no state: a commit and a push at the next scan, a pull at the next
 interval, a checkout with the wait of a checkout that failed. A pull whose *write was refused* waits longer each time, up to
 ten minutes, as before, because the next try fetches the same again and fills the volume again, and so does a push that a full
-volume refused. A first checkout that lacks the room for its files fetches the branch at each try and takes it back, so its
-wait grows to ten times that of any other failure of the checkout, ten minutes, and not one minute: asking the Git host for the
-same objects every minute for ever is what R-19 is against. A pull, a checkout or a commit that fails for room first removes
+volume refused. A first checkout that fetched and has no room for the files takes the fetch back, and one whose fetch the volume
+refused leaves nothing that the next try keeps, so both ask for the same objects again, and their wait grows to ten times that
+of any other failure of the checkout, ten minutes, and not one minute: asking the Git host for the same objects every minute for
+ever is what R-19 is against. A checkout that was refused before it asked for an object keeps the wait of a checkout, so that it
+goes on within a minute of there being room. A pull, a checkout or a commit that fails for room first removes
 the temporary object files that a Git which was stopped left, which would otherwise keep the volume full with no step left to
 fail and have them removed.
 

@@ -370,7 +370,7 @@ func TestAnAgentThatLostTheWriterLockRemovesNoLockFileBeforeTheCheckoutAndSaysSo
 	gitDir := t.TempDir()
 	stale := plantLock(t, gitDir, lockIndex)
 
-	result, _ := a.runCheckout(context.Background(), checkout.Options{Layout: layout.Layout{GitDir: gitDir}})
+	result, _, _ := a.runCheckout(context.Background(), checkout.Options{Layout: layout.Layout{GitDir: gitDir}})
 
 	if opened || result.Outcome != preflight.Failed || result.Reason != checkout.ReasonCheckoutFailed ||
 		!strings.Contains(result.Message, "index.lock") {

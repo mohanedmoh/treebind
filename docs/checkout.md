@@ -55,7 +55,7 @@ minute. It carries on once the cause is put right, with no restart.
 | `FetchFailed` | The repository cannot be reached, or the host key is not in the known hosts | The message has what Git said. Check the address and the known hosts |
 | `AuthenticationFailed` | The host refused the token or the key, or asked for a credential that the Treebind does not give | Put a token or a key that the host takes in the Secret; the next try reads it ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)) |
 | `GitDirUnsafe` | The Git directory holds something the agent did not put there | See [the Git directory](git-directory.md) |
-| `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): the branch was not fetched or its files were not written, or a full volume or a quota refused a write. A first checkout that lacks the room for the files is taken back, and fetched again at the next try, which waits longer each time, up to ten minutes | Make the claim larger, or free room on it ([room on the claim](git-directory.md#room-on-the-claim)) |
+| `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): the branch was not fetched or its files were not written, or a full volume or a quota refused a write. A first checkout that lacks the room for the files is taken back, and fetched again at the next try. That one, and a try whose fetch a full volume refused, wait longer each time, up to ten minutes | Make the claim larger, or free room on it ([room on the claim](git-directory.md#room-on-the-claim)) |
 | `CheckoutFailed` | The agent could not write to the volume, as to a read-only one, or its settings are wrong | The message says which |
 
 ## Things to know

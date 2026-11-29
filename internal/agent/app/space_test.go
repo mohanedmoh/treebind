@@ -170,7 +170,7 @@ func TestACheckoutThatWaitsForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
 	options := checkout.Options{}
 	options.Layout.GitDir = gitDir
 
-	result, _ := a.runCheckout(context.Background(), options)
+	result, _, _ := a.runCheckout(context.Background(), options)
 
 	if result.Reason != checkout.ReasonInsufficientSpace || !strings.Contains(result.Message, tempLeft) || gittest.Exists(left) {
 		t.Errorf("checkout = %+v", result)
@@ -186,29 +186,29 @@ func TestAWriteBeforeTheCheckoutThatAFullVolumeRefusedSaysNoRoom(t *testing.T) {
 }
 
 // A first checkout that lacks the room for its files fetches the branch at each try and takes it back, so it is not tried again every
-// minute for ever as a repository that cannot be reached is: the wait grows to ten times as long (docs/adr/0051).
-func TestACheckoutThatLacksTheRoomWaitsLongerEachTimeThanOneThatFailsForAnotherReason(t *testing.T) {
+// minute for ever as a repository that cannot be reached is: the wait grows to ten times as long (docs/adr/0051). A try that asked
+// the repository for no object waits as any other does.
+func TestOnlyACheckoutThatFetchedForNothingWaitsLongerThanOneThatFailsForAnotherReason(t *testing.T) {
 	const retryMax = time.Minute
-	wait := 5 * time.Second
-	waits := make([]time.Duration, 0, 12)
-	for range 12 {
-		wait = nextCheckoutWait(wait, checkout.ReasonInsufficientSpace, retryMax)
-		waits = append(waits, wait)
-	}
-	if waits[0] != 10*time.Second || waits[3] != 80*time.Second || waits[len(waits)-1] != 10*retryMax {
-		t.Errorf("the waits are %v, want them to double up to %v", waits, 10*retryMax)
-	}
-	for _, reason := range []string{checkout.ReasonFetchFailed, checkout.ReasonCheckoutFailed, checkout.ReasonDirectoryNotEmpty} {
-		wait = 5 * time.Second
+	for fetched, limit := range map[bool]time.Duration{true: 10 * retryMax, false: retryMax} {
+		a := &agent{}
+		a.Checkout = func(context.Context, checkout.Options) (checkout.Result, error) {
+			return checkout.Result{}, &checkout.Error{Reason: checkout.ReasonInsufficientSpace, Message: "x", Fetched: fetched}
+		}
+		options := checkout.Options{}
+		options.Layout.GitDir = t.TempDir()
+		_, _, said := a.runCheckout(context.Background(), options)
+
+		wait := 5 * time.Second
 		for range 12 {
-			wait = nextCheckoutWait(wait, reason, retryMax)
+			wait = nextCheckoutWait(wait, said, retryMax)
 		}
-		if wait != retryMax {
-			t.Errorf("after %s the wait is %v, want %v", reason, wait, retryMax)
+		if wait != limit {
+			t.Errorf("fetched %t: the wait grows to %v, want %v", fetched, wait, limit)
 		}
 	}
-	// A wait that grew for want of room is not cut short by one failure of another kind: it is capped at that reason's limit.
-	if got := nextCheckoutWait(8*time.Minute, checkout.ReasonFetchFailed, retryMax); got != retryMax {
+	// A wait that grew for a fetch is not kept after a failure of another kind.
+	if got := nextCheckoutWait(8*time.Minute, false, retryMax); got != retryMax {
 		t.Errorf("wait = %v, want %v", got, retryMax)
 	}
 }

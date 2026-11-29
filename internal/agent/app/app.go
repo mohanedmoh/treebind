@@ -557,10 +557,11 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 		a.working()
 		var result preflight.Result
 		var made checkout.Result
+		var fetched bool
 		if err != nil {
 			result = failedCheckout(err)
 		} else {
-			result, made = a.runCheckout(ctx, options)
+			result, made, fetched = a.runCheckout(ctx, options)
 		}
 		if ctx.Err() != nil {
 			return checkedOut{}, false
@@ -580,18 +581,19 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 			return checkedOut{}, false
 		case <-time.After(wait):
 		}
-		wait = nextCheckoutWait(wait, result.Reason, a.RetryMax)
+		wait = nextCheckoutWait(wait, fetched, a.RetryMax)
 	}
 }
 
-// spaceWaitFactor is how many times longer the wait after a checkout that lacked the room may grow than the wait after any other
-// failure of it: such a try fetches the branch from the Git host, and takes it back when the files do not fit, so one that is tried
-// again every minute for ever asks the host for the same objects every minute (R-19, docs/adr/0051).
+// spaceWaitFactor is how many times longer the wait may grow after a checkout that asked the Git host for objects and lacked the
+// room for them or for their files than after any other failure: one that is tried again every minute for ever asks the host for the
+// same objects every minute (R-19, docs/adr/0051).
 const spaceWaitFactor = 10
 
-// nextCheckoutWait is the wait after a checkout that failed with the reason, which doubles up to the limit.
-func nextCheckoutWait(wait time.Duration, reason string, limit time.Duration) time.Duration {
-	if reason == checkout.ReasonInsufficientSpace {
+// nextCheckoutWait is the wait after a checkout that failed, which doubles up to the limit. fetched says that the try fetched for
+// nothing, for want of room (checkout.Error.Fetched).
+func nextCheckoutWait(wait time.Duration, fetched bool, limit time.Duration) time.Duration {
+	if fetched {
 		limit *= spaceWaitFactor
 	}
 	return min(wait*2, limit)
@@ -636,8 +638,8 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 }
 
 // runCheckout runs the checkout once and turns what came of it into a result of the check, and
-// returns what it made.
-func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (preflight.Result, checkout.Result) {
+// returns what it made, and whether it failed after it had fetched for nothing, for want of room.
+func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (preflight.Result, checkout.Result, bool) {
 	// A take-back of a state directory that a walk for an fsGroup opened closed it in the volume check, and copies its
 	// files now, when the writer lock is held and no other agent writes there, and before any Git runs (docs/adr/0045).
 	finished, err := options.Layout.FinishTakeBack(ctx, a.fence)
@@ -645,25 +647,25 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 		return preflight.Result{
 			Check: CheckCheckout, Outcome: preflight.Failed, Reason: checkout.ReasonGitDirUnsafe,
 			Message: shortened(preflight.TakeBackRefusal(options.Layout, unsafe)),
-		}, checkout.Result{}
+		}, checkout.Result{}, false
 	}
 	if err != nil {
 		return failedCheckout(fmt.Errorf("the take-back of %s cannot copy its files: %w", options.Layout.StateDir, err)),
-			checkout.Result{}
+			checkout.Result{}, false
 	}
 	// The copies of a take-back hold what the files held when they were copied, also what a handle that was opened while
 	// the directory was open wrote after the volume check. Every Runner looks again before each command, and so does the
 	// checkout; this says it before anything else is done, and at every try, with the reason of a refusal.
 	if err := git.VerifyGitDir(options.Layout.GitDir, options.Layout.WorkTree); err != nil {
 		if refusal, ok := checkout.Refusal(err); ok {
-			return failedCheckout(refusal), checkout.Result{}
+			return failedCheckout(refusal), checkout.Result{}, false
 		}
 	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
 	cleared, err := clearLocks(ctx, options.Layout.GitDir, a.fence)
 	if err != nil {
-		return failedCheckout(err), checkout.Result{}
+		return failedCheckout(err), checkout.Result{}, false
 	}
 	made, err := a.Checkout(ctx, options)
 	if err != nil {
@@ -674,7 +676,8 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 				failed.Message = shortened(failed.Message + "; " + note)
 			}
 		}
-		return failed, checkout.Result{}
+		refused, ok := errors.AsType[*checkout.Error](err)
+		return failed, checkout.Result{}, ok && refused.Fetched
 	}
 	short := shownOf(made.Source, made.Commit)
 	var message string
@@ -693,7 +696,7 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	if finished != nil {
 		message += "; " + finished.String()
 	}
-	return preflight.Result{Check: CheckCheckout, Outcome: preflight.Passed, Message: message}, made
+	return preflight.Result{Check: CheckCheckout, Outcome: preflight.Passed, Message: message}, made, false
 }
 
 // shortOf is how much of a commit a message shows, or says that there is none.

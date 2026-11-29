@@ -117,6 +117,9 @@ type Error struct {
 	Message string
 	// Err is the error underneath, if any.
 	Err error
+	// Fetched is set on an InsufficientSpace of a try that asked the repository for objects, which the next try asks for again,
+	// so that the caller waits longer for it (docs/adr/0051).
+	Fetched bool
 }
 
 // Error returns the message.
@@ -409,6 +412,7 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 		// Taken back as a refusal is, before a file or the marker is written: the directory is still not the agent's, and what
 		// was fetched gives its room back.
 		if err := c.roomForFiles(ctx, tip); err != nil {
+			err.Fetched = true
 			return Result{}, c.refuse(err)
 		}
 		return c.populate(ctx, tip)

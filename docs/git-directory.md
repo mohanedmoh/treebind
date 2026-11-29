@@ -267,8 +267,9 @@ the branch main was not fetched: the volume has 3.1 MiB free, and 4.0 MiB are ne
 
 Make the claim larger, or free room on it. Free it with files that the Treebind does not sync: a synced file that you remove
 from the directory is a change like any other, and is committed as a removal once there is room. The next try goes on, within
-one interval for a pull and a commit, with no restart. A first checkout that lacks the room for its files fetches the branch at
-each try, so it waits longer each time, up to ten minutes, and so does a pull or a push that a full volume refused. A write
+one interval for a pull and a commit, with no restart. A first checkout that fetched and found no room for the files, and a
+checkout whose fetch a full volume refused, ask the host again at the next try, so they wait longer each time, up to ten
+minutes, and so does a pull or a push that a full volume refused. A write
 that a full volume or a quota refuses in spite of the check, as when the application fills the claim in the middle of a fetch,
 says `InsufficientSpace` too. The agent keeps the [writer lock](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)
 on a volume that has no room left for data and can still make an empty file, so that such a claim does not restart it. The

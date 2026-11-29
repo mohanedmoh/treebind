@@ -135,12 +135,12 @@ func (c *checkout) fetch(ctx context.Context, remoteTip string) (string, error) 
 	refspec := "+" + headsPrefix + c.branch + ":" + into
 	if _, err := c.git.RunTimeout(ctx, c.FetchTimeout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
 		"--", c.URL, refspec); err != nil {
-		return "", fail(ReasonFetchFailed, "the branch %s cannot be fetched: %v", c.branch, err)
+		return "", fetched(fail(ReasonFetchFailed, "the branch %s cannot be fetched: %v", c.branch, err))
 	}
 	if c.projector != nil {
 		projection, err := c.projector.Project(ctx)
 		if err != nil {
-			return "", projected(err, c.branch)
+			return "", fetched(projected(err, c.branch))
 		}
 		return projection.Snapshot, nil
 	}
@@ -149,6 +149,13 @@ func (c *checkout) fetch(ctx context.Context, remoteTip string) (string, error) 
 		return "", fail(ReasonFetchFailed, "the branch %s was fetched but cannot be read: %v", c.branch, err)
 	}
 	return strings.TrimSpace(string(out.Stdout)), nil
+}
+
+// fetched marks the failure of a fetch, or of what comes right after it, that a full volume refused: what was asked of the
+// repository is asked again.
+func fetched(e *Error) *Error {
+	e.Fetched = e.Reason == ReasonInsufficientSpace
+	return e
 }
 
 // room refuses a step for which the volume of dir has too little room, with what the step writes beside the reserve.

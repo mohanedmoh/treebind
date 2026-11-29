@@ -68,6 +68,10 @@ func TestTheFirstCheckoutWaitsForRoom(t *testing.T) {
 			if exists(filepath.Join(l.WorkTree, "big.bin")) {
 				t.Error("a file was written")
 			}
+			// Only a try that asked the repository for its objects makes the next one wait longer.
+			if got.Fetched == short.nothing {
+				t.Errorf("fetched = %t for a refusal %s", got.Fetched, name)
+			}
 
 			more = 2 << 20
 			made, err := Open(context.Background(), o)
@@ -138,7 +142,7 @@ func TestAFetchThatAFullVolumeRefusesIsNotAFailureOfTheRepository(t *testing.T) 
 	_, err := Open(context.Background(), o)
 
 	got := errorOf(t, err, ReasonInsufficientSpace)
-	if !strings.Contains(got.Message, "No space left on device") || !errors.Is(err, syscall.ENOSPC) {
+	if !strings.Contains(got.Message, "No space left on device") || !errors.Is(err, syscall.ENOSPC) || !got.Fetched {
 		t.Errorf("error = %v", err)
 	}
 }
