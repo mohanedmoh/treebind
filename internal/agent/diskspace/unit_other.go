@@ -24,3 +24,6 @@ import "syscall"
 func unitOf(st *syscall.Statfs_t) uint64 {
 	return uint64(st.Bsize) //nolint:gosec,unconvert // a block size is not negative
 }
+
+// uncompressed says whether the file system keeps a file in no less room than its size. The other systems are not asked.
+func uncompressed(*syscall.Statfs_t) bool { return false }

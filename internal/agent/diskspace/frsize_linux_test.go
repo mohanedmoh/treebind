@@ -17,6 +17,7 @@ limitations under the License.
 package diskspace
 
 import (
+	"reflect"
 	"syscall"
 	"testing"
 )
@@ -36,6 +37,27 @@ func TestFreeBlocksAreCountedInFragmentsWhereThereAreSome(t *testing.T) {
 
 			if got.Bytes != tc.want || got.Files != 3 || !got.CountsFiles {
 				t.Errorf("freeOf = %+v, want %d bytes and 3 files", got, tc.want)
+			}
+		})
+	}
+}
+
+// The bytes are asked for only on a file system that is known to keep a file in no less room than its size.
+func TestOnlyAFileSystemThatDoesNotCompressIsAskedForBytes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		magic int64
+		want  bool
+	}{
+		"ext4": {0xef53, true}, "XFS": {0x58465342, true}, "tmpfs": {0x01021994, true},
+		"ZFS": {0x2fc12fc1, false}, "Btrfs": {0x9123683e, false}, "NFS": {0x6969, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := syscall.Statfs_t{Bavail: 10, Bsize: 4096}
+			// The field is narrower on some systems, and a number of 32 bits that is too large for it is kept as a negative one.
+			reflect.ValueOf(&st).Elem().FieldByName("Type").SetInt(tc.magic)
+
+			if got := freeOf(&st); got.Uncompressed != tc.want {
+				t.Errorf("Uncompressed = %t, want %t", got.Uncompressed, tc.want)
 			}
 		})
 	}

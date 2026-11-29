@@ -65,6 +65,10 @@ type Free struct {
 	// CountsFiles is false for a file system that does not say how many files it holds, as some network file systems do not,
 	// and Files then says nothing.
 	CountsFiles bool
+	// Uncompressed is true for a file system that keeps a file in no less room than its size: ext4, XFS and tmpfs. Another may keep
+	// it in less, as ZFS and Btrfs do when they compress, and a network file system does not say what its server does, so the bytes
+	// that a step writes there are not asked for, and the reserve is (docs/adr/0051).
+	Uncompressed bool
 }
 
 // Probe says what the volume of a directory has free. Of is the one of the agent, and a test has its own.
@@ -130,12 +134,21 @@ func RoomOf(probe Probe, dir string) (Room, bool) {
 	return room, true
 }
 
-// Fits says whether a step that writes this much leaves the reserve free.
-func (r Room) Fits(writes Need) bool { return writes.Bytes <= r.Bytes && writes.Files <= r.Files }
+// Fits says whether a step that writes this much leaves the reserve free. The bytes count only on a file system that does not
+// compress: on another, a step that fits would be refused for the size of its files.
+func (r Room) Fits(writes Need) bool { return r.counted(writes) <= r.Bytes && writes.Files <= r.Files }
 
 // Shortfall is the error of a step that writes this much and does not fit.
 func (r Room) Shortfall(writes Need) *Shortfall {
-	return &Shortfall{Free: r.Free, Need: Need{Bytes: sum(writes.Bytes, Reserve), Files: sum(writes.Files, ReserveFiles)}}
+	return &Shortfall{Free: r.Free, Need: Need{Bytes: sum(r.counted(writes), Reserve), Files: sum(writes.Files, ReserveFiles)}}
+}
+
+// counted is the bytes of what a step writes that the volume is asked for.
+func (r Room) counted(writes Need) int64 {
+	if !r.Free.Uncompressed {
+		return 0
+	}
+	return max(writes.Bytes, 0)
 }
 
 // sum adds two counts that are not negative, and stops at the largest.
@@ -158,9 +171,10 @@ func Of(dir string) (Free, error) {
 // freeOf is what a statfs says is free. The fields are narrower or signed integers on some systems, so they are converted.
 func freeOf(st *syscall.Statfs_t) Free {
 	return Free{
-		Bytes:       product(uint64(st.Bavail), unitOf(st)), //nolint:unconvert // Bavail is narrower or signed on some systems
-		Files:       product(uint64(st.Ffree), 1),           //nolint:unconvert // see above
-		CountsFiles: st.Files > 0,
+		Bytes:        product(uint64(st.Bavail), unitOf(st)), //nolint:unconvert // Bavail is narrower or signed on some systems
+		Files:        product(uint64(st.Ffree), 1),           //nolint:unconvert // see above
+		CountsFiles:  st.Files > 0,
+		Uncompressed: uncompressed(st),
 	}
 }
 

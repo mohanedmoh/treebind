@@ -31,7 +31,7 @@ import (
 // withRoom is a Probe of a volume that has the reserve and the bytes more, whichever it says when it is asked.
 func withRoom(more *int64) diskspace.Probe {
 	return func(string) (diskspace.Free, error) {
-		return diskspace.Free{Bytes: diskspace.Reserve + *more}, nil
+		return diskspace.Free{Bytes: diskspace.Reserve + *more, Uncompressed: true}, nil
 	}
 }
 

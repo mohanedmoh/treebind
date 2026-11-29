@@ -28,37 +28,49 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 )
 
-// Writes is what bringing the files of the work tree to the commit to writes: what they grow by, in whole blocks, and how many
-// are new. from is the commit that the files are of, or empty for all the files of to. A file that is replaced by one of its size
-// or smaller counts as nothing, since Git removes it before it writes the new one.
+// Writes is what bringing the files of the work tree to the commit to writes, at most: the bytes and the files that it adds, less
+// the ones that it removes. from is the commit that the files are of, or empty for all the files of to. Git removes the files that an
+// update removes or replaces before it writes the new ones, so a file that is renamed, replaced by one of its size or smaller, or
+// whose mode changed needs no room, and a directory that is renamed no files either.
 //
-// It only reads. A listing that fails, as one of a tree too large for the Runner does, counts as nothing, and the reserve is then
-// all that the step asks for: the step itself says what is wrong with a commit that cannot be read.
+// It counts on the side of too little (docs/adr/0051): a file by its size, which it takes at least on a file system that does not
+// compress, and a file that is removed by the whole blocks that it may give back. A step that it lets through and that does not fit
+// is refused by the volume, which the step says, and a step that it refused would never be tried. It only reads. A listing that
+// fails, as one of a tree too large for the Runner does, counts as nothing, and the reserve is then all that the step asks for: the
+// step itself says what is wrong with a commit that cannot be read.
 func Writes(ctx context.Context, runner *git.Runner, l layout.Layout, from, to string) diskspace.Need {
-	var need diskspace.Need
-	var changed map[string]bool
+	var added map[string]bool
+	var bytes, files int64
 	if from != "" {
-		out, err := runner.Run(ctx, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=AMT", "--name-only", from, to)
+		out, err := runner.Run(ctx, "diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to)
 		if err != nil {
-			return need
+			return diskspace.Need{}
 		}
-		changed = map[string]bool{}
-		for _, name := range splitZ(string(out.Stdout)) {
-			changed[name] = true
+		added = map[string]bool{}
+		fields := splitZ(string(out.Stdout))
+		for i := 0; i+1 < len(fields); i += 2 {
+			status, name := fields[i], fields[i+1]
+			if status != "D" {
+				added[name] = true
+				continue
+			}
+			if size, there := onDisk(l, name); there {
+				bytes, files = bytes-diskspace.Blocks(size), files-1
+			}
 		}
-		if len(changed) == 0 {
-			return need
+		if len(added) == 0 {
+			return diskspace.Need{}
 		}
 	}
 	out, err := runner.Run(ctx, "ls-tree", "-r", "-z", "-l", "--full-tree", to)
 	if err != nil {
-		return need
+		return diskspace.Need{}
 	}
 	for _, entry := range splitZ(string(out.Stdout)) {
 		// <mode> <type> <id> <size>, a tab and the path.
 		about, name, found := strings.Cut(entry, "\t")
 		fields := strings.Fields(about)
-		if !found || len(fields) != 4 || (changed != nil && !changed[name]) {
+		if !found || len(fields) != 4 || (added != nil && !added[name]) {
 			continue
 		}
 		size, err := strconv.ParseInt(fields[3], 10, 64)
@@ -66,13 +78,22 @@ func Writes(ctx context.Context, runner *git.Runner, l layout.Layout, from, to s
 			// A submodule has no size, and nothing is written for it.
 			continue
 		}
-		grows := diskspace.Blocks(size)
-		if info, err := os.Lstat(filepath.Join(l.WorkTree, filepath.FromSlash(name))); err == nil && !info.IsDir() {
-			grows -= diskspace.Blocks(info.Size())
+		bytes += size
+		if was, there := onDisk(l, name); there {
+			bytes -= diskspace.Blocks(was)
 		} else {
-			need.Files++
+			files++
 		}
-		need.Bytes += max(grows, 0)
 	}
-	return need
+	return diskspace.Need{Bytes: max(bytes, 0), Files: max(files, 0)}
+}
+
+// onDisk is the size of what the work tree has at the path, and false when it has nothing there that is not a directory: a
+// directory that a file replaces is removed with the files below it, which the update removes too.
+func onDisk(l layout.Layout, name string) (int64, bool) {
+	info, err := os.Lstat(filepath.Join(l.WorkTree, filepath.FromSlash(name)))
+	if err != nil || info.IsDir() {
+		return 0, false
+	}
+	return info.Size(), true
 }

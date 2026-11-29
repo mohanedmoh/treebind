@@ -19,6 +19,7 @@ package pull
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -45,7 +46,7 @@ func (v *volume) probe(string) (diskspace.Free, error) { return v.free, nil }
 
 // room gives the volume the reserve and the bytes more.
 func (v *volume) room(more int64) {
-	v.free = diskspace.Free{Bytes: diskspace.Reserve + more, Files: 1 << 20, CountsFiles: true}
+	v.free = diskspace.Free{Bytes: diskspace.Reserve + more, Files: 1 << 20, CountsFiles: true, Uncompressed: true}
 }
 
 // full leaves the volume less than the reserve.
@@ -164,6 +165,62 @@ func TestPullCountsWhatAReplacedFileGrowsByAndNotItsSize(t *testing.T) {
 	if result, err := w.pull(t); err != nil || result.Outcome != Advanced {
 		t.Errorf("an update that replaces a file by one of its size: %+v, %v", result, err)
 	}
+}
+
+// Git removes the files that an update removes before it writes the ones that it adds, so a rename needs next to no room.
+func TestPullCountsWhatAnUpdateRemovesAgainstWhatItAdds(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before, after map[string]string
+		free          diskspace.Free
+	}{
+		"a large file that is renamed": {
+			map[string]string{bigFile: strings.Repeat("x", 2<<20)},
+			map[string]string{bigFile: "", "moved/" + bigFile: strings.Repeat("x", 2<<20)},
+			diskspace.Free{Bytes: diskspace.Reserve + 1<<20, Files: 1 << 20, CountsFiles: true, Uncompressed: true},
+		},
+		"a directory of small files that is renamed": {
+			manyFiles("old", "x"),
+			union(manyFiles("old", ""), manyFiles("new", "x")),
+			diskspace.Free{Bytes: 1 << 30, Files: diskspace.ReserveFiles + 1, CountsFiles: true, Uncompressed: true},
+		},
+		// A file system that may compress can take more than its free bytes, which the volume is not asked for.
+		"a file larger than what is free on a file system that may compress": {
+			map[string]string{fileA: contentA},
+			map[string]string{bigFile: strings.Repeat("x", 2<<20)},
+			diskspace.Free{Bytes: diskspace.Reserve + 1<<20, Files: 1 << 20, CountsFiles: true},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, subPath)
+			w.f.Publish(branchMain, tc.before)
+			if _, err := w.pull(t); err != nil {
+				t.Fatal(err)
+			}
+			w.use(t, &volume{free: tc.free})
+			w.f.Publish(branchMain, tc.after)
+
+			if result, err := w.pull(t); err != nil || result.Outcome != Advanced {
+				t.Errorf("pull = %+v, %v", result, err)
+			}
+		})
+	}
+}
+
+// manyFiles is 40 files in the directory, each with the content, which is empty for a file that is removed.
+func manyFiles(dir, content string) map[string]string {
+	files := map[string]string{}
+	for i := range 40 {
+		files[dir+"/"+strconv.Itoa(i)] = content
+	}
+	return files
+}
+
+func union(sets ...map[string]string) map[string]string {
+	all := map[string]string{}
+	for _, set := range sets {
+		maps.Copy(all, set)
+	}
+	return all
 }
 
 func TestPullCountsTheFilesThatAnUpdateAdds(t *testing.T) {

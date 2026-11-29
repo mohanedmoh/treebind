@@ -31,7 +31,7 @@ func probe(free Free, err error) Probe {
 }
 
 func TestCheckWantsTheReserveBesideWhatTheStepWrites(t *testing.T) {
-	enough := Free{Bytes: Reserve + 1000, Files: ReserveFiles + 3, CountsFiles: true}
+	enough := Free{Bytes: Reserve + 1000, Files: ReserveFiles + 3, CountsFiles: true, Uncompressed: true}
 	for name, tc := range map[string]struct {
 		free  Free
 		write Need
@@ -44,6 +44,9 @@ func TestCheckWantsTheReserveBesideWhatTheStepWrites(t *testing.T) {
 		"no inode left":                       {Free{Bytes: 1 << 40, CountsFiles: true}, Need{}, true},
 		"a volume that does not count inodes": {Free{Bytes: Reserve}, Need{Files: 1000}, false},
 		"a size that would overflow":          {enough, Need{Bytes: math.MaxInt64}, true},
+		// A file system that may compress can hold more than its free bytes, and is asked for its reserve only.
+		"bytes beyond what may compress":       {Free{Bytes: Reserve + 1000}, Need{Bytes: 1 << 40}, false},
+		"the reserve of one that may compress": {Free{Bytes: Reserve - 1}, Need{}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := Check(probe(tc.free, nil), "dir", tc.write)
@@ -57,7 +60,7 @@ func TestCheckWantsTheReserveBesideWhatTheStepWrites(t *testing.T) {
 }
 
 func TestShortfallSaysWhatIsFreeAndWhatIsNeeded(t *testing.T) {
-	err := Check(probe(Free{Bytes: 1 << 20}, nil), "dir", Need{Bytes: 2 << 20})
+	err := Check(probe(Free{Bytes: 1 << 20, Uncompressed: true}, nil), "dir", Need{Bytes: 2 << 20})
 	for _, want := range []string{"1.0 MiB free", "6.0 MiB"} {
 		if !strings.Contains(fmt.Sprint(err), want) {
 			t.Errorf("%v does not say %q", err, want)
@@ -111,13 +114,13 @@ func TestExhausted(t *testing.T) {
 }
 
 func TestRoomIsWhatIsLeftBesideTheReserve(t *testing.T) {
-	room, ok := RoomOf(probe(Free{Bytes: Reserve + 1000, Files: ReserveFiles + 3, CountsFiles: true}, nil), "dir")
+	room, ok := RoomOf(probe(Free{Bytes: Reserve + 1000, Files: ReserveFiles + 3, CountsFiles: true, Uncompressed: true}, nil), "dir")
 
 	if !ok || room.Bytes != 1000 || room.Files != 3 || !room.Fits(Need{Bytes: 1000, Files: 3}) || room.Fits(Need{Bytes: 1001}) {
 		t.Errorf("room = %+v, %t", room, ok)
 	}
 	// A volume below its reserve has room for nothing, not even for a step that writes nothing.
-	room, _ = RoomOf(probe(Free{Bytes: Reserve - 1}, nil), "dir")
+	room, _ = RoomOf(probe(Free{Bytes: Reserve - 1, Uncompressed: true}, nil), "dir")
 	if room.Fits(Need{}) || room.Shortfall(Need{Bytes: 5}).Need.Bytes != Reserve+5 {
 		t.Errorf("room = %+v", room)
 	}

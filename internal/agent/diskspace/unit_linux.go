@@ -26,3 +26,20 @@ func unitOf(st *syscall.Statfs_t) uint64 {
 	}
 	return uint64(st.Bsize) //nolint:gosec,unconvert // a block size is not negative
 }
+
+// The magic numbers of statfs of the file systems that keep a file in no less room than its size.
+const (
+	ext4Magic  = 0xef53 // and ext2 and ext3
+	xfsMagic   = 0x58465342
+	tmpfsMagic = 0x01021994
+)
+
+// uncompressed says whether the file system keeps a file in no less room than its size. It is false for one that is not known
+// not to compress.
+func uncompressed(st *syscall.Statfs_t) bool {
+	switch uint32(st.Type) { //nolint:gosec // a magic number of 32 bits, which some systems keep in a wider integer
+	case ext4Magic, xfsMagic, tmpfsMagic:
+		return true
+	}
+	return false
+}
