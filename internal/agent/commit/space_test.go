@@ -25,6 +25,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 )
@@ -244,5 +245,90 @@ func (w *world) remove(name string) {
 	w.t.Helper()
 	if err := os.Remove(w.path(name)); err != nil {
 		w.t.Fatal(err)
+	}
+}
+
+// refusingAdd is a git whose add is refused as by a full volume while the file refuse is there, and that counts its adds in the
+// file added.
+func refusingAdd(t *testing.T, real, refuse, added string) string {
+	t.Helper()
+	stand := filepath.Join(t.TempDir(), "git")
+	script := `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = add ]; then
+    echo x >> '` + added + `'
+    if [ -e '` + refuse + `' ]; then
+      echo 'error: unable to write loose object file: No space left on device' >&2
+      exit 128
+    fi
+  fi
+done
+exec '` + real + `' "$@"
+`
+	if err := os.WriteFile(stand, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return stand
+}
+
+// A commit that the volume refused while it wrote fills the volume at each try, also for the application. The same changes are
+// not tried again until the volume has the reserve more free than before the try, or a wait that grows has passed; other changes
+// are tried at once.
+func TestACommitThatAFullVolumeRefusedIsNotTriedAgainAtEachScan(t *testing.T) {
+	dir := t.TempDir()
+	refuse, added := filepath.Join(dir, "refuse"), filepath.Join(dir, "added")
+	if err := os.WriteFile(refuse, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	more := int64(1 << 30)
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	w := newWorld(t, "grafana", base, func(o *Options) {
+		o.Free = func(string) (diskspace.Free, error) {
+			return diskspace.Free{Bytes: diskspace.Reserve + more, Uncompressed: true}, nil
+		}
+		o.Now = func() time.Time { return now }
+		o.Git.Git = refusingAdd(t, o.Git.Git, refuse, added)
+	})
+	adds := func() int {
+		out, _ := os.ReadFile(added)
+		return strings.Count(string(out), "x")
+	}
+	try := func(want int) {
+		t.Helper()
+		_, err := w.committer.Commit(context.Background(), w.changes())
+		if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != ReasonInsufficientSpace {
+			t.Fatalf("commit: %v, want InsufficientSpace", err)
+		}
+		if got := adds(); got != want {
+			t.Fatalf("Git was asked to add %d times, want %d", got, want)
+		}
+	}
+	w.write("big.bin", bigContent("big"))
+
+	try(1)
+	// The next scans, a little later, do not try the same again, and say why.
+	now = now.Add(30 * time.Second)
+	try(1)
+	if _, err := w.committer.Commit(context.Background(), w.changes()); !strings.Contains(err.Error(), "tried again") {
+		t.Errorf("message = %q", err)
+	}
+	// Room that grows by the reserve is tried at once.
+	more += diskspace.Reserve
+	try(2)
+	// Then the wait has grown, and only its end tries again.
+	now = now.Add(90 * time.Second)
+	try(2)
+	now = now.Add(time.Minute)
+	try(3)
+	// Changes that are not the ones that were refused are tried at once.
+	w.write("small.txt", "small\n")
+	try(4)
+
+	if err := os.Remove(refuse); err != nil {
+		t.Fatal(err)
+	}
+	w.write("small.txt", "smaller\n")
+	if got := w.commit(); got.Outcome != Committed {
+		t.Errorf("with room: %+v", got)
 	}
 }

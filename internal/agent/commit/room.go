@@ -18,11 +18,13 @@ package commit
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
@@ -33,7 +35,8 @@ const batch = 64 << 10
 
 // room refuses a commit that the volume has no room for (docs/adr/0051). A commit is of all its changes or of none: a part of them
 // can hold the removal of a rename without the new file, and leave the repository with neither. The scans give the changes again,
-// so the commit is made once there is room. The refusal is an *Error with the reason InsufficientSpace.
+// so the commit is made once there is room. The refusal is an *Error with the reason InsufficientSpace. room is what the volume
+// has, which a volume that cannot be asked has not, and is then not refused.
 //
 // It counts on the side of too little: a commit that it lets through and that does not fit is refused by the volume, which the
 // commit says, and one that it refused would never be tried. So the bytes of a commit are not asked for, beside the reserve: Git
@@ -42,11 +45,7 @@ const batch = 64 << 10
 // regular file whose content Git does not have. That is looked up only when the changes do not fit as they are, so that a commit
 // on a volume with room asks Git nothing more, and then for every file, in a few commands: the content of a file that was renamed,
 // copied, or whose mode changed is not written again, however small.
-func (c *Committer) room(ctx context.Context, changes []scan.Change) error {
-	room, ok := diskspace.RoomOf(c.o.Free, c.o.Layout.GitDir)
-	if !ok {
-		return nil
-	}
+func (c *Committer) room(ctx context.Context, changes []scan.Change, room diskspace.Room) error {
 	var files []scan.Change
 	for _, change := range changes {
 		// A deletion, a directory and a link are counted as nothing: a link is a short content, which a file is kept for all the same,
@@ -135,4 +134,74 @@ func batches[T any](items []T, word func(T) string) [][]T {
 		groups = append(groups, items[start:])
 	}
 	return groups
+}
+
+const (
+	// firstHold and lastHold are the first and the longest wait after a commit that a full volume refused, before the same changes
+	// are tried again on a volume that has not gained the reserve. The wait doubles at each try that is refused again.
+	firstHold = time.Minute
+	lastHold  = 10 * time.Minute
+)
+
+// refusedTry is a commit that a full volume refused while it was written.
+type refusedTry struct {
+	// changes are the ones that were tried, as the scan saw them: paths, sizes and times.
+	changes []scan.Change
+	// free is what the volume had free before the try, and is not known when measured is false.
+	free     int64
+	measured bool
+	// until is when the same changes are tried again on a volume that has not gained the reserve, and wait how long that was.
+	until time.Time
+	wait  time.Duration
+	// failure is what the try failed with.
+	failure *Error
+}
+
+// held refuses, with InsufficientSpace, the changes of a commit that a full volume refused while it was written, as long as they
+// are the same and the volume has not gained the reserve beside what it had before that try, until a wait that grows has passed
+// (docs/adr/0051). Such a try fills the volume for as long as it runs, also for the application, and with no bytes counted
+// beforehand it would be made again at every scan. The wait is the second guard, for room that statfs does not show, as a quota
+// that was raised. Other changes, as the ones of a file that was moved out of the directory, are tried at once.
+func (c *Committer) held(changes []scan.Change, room diskspace.Room, measured bool) error {
+	last := c.refused
+	if last == nil {
+		return nil
+	}
+	if !slices.Equal(last.changes, changes) {
+		c.refused = nil
+		return nil
+	}
+	gained := measured && last.measured && room.Free.Bytes >= last.free+diskspace.Reserve
+	if gained || !c.now().Before(last.until) {
+		return nil
+	}
+	again := "in " + last.until.Sub(c.now()).Round(time.Second).String()
+	if last.measured {
+		again = fmt.Sprintf("once the volume has %.1f MiB free, or %s", float64(last.free+diskspace.Reserve)/(1<<20), again)
+	}
+	return &Error{Reason: ReasonInsufficientSpace, Err: last.failure.Err,
+		Message: last.failure.Message + "; a full volume refused the last try of these changes, which are tried again " + again}
+}
+
+// remember keeps a commit that a full volume refused while it was written, with what the volume had before the try, for held. A
+// try of the same changes that is refused again waits twice as long.
+func (c *Committer) remember(changes []scan.Change, room diskspace.Room, measured bool, failure *Error) {
+	if failure.Reason != ReasonInsufficientSpace {
+		c.refused = nil
+		return
+	}
+	wait := firstHold
+	if last := c.refused; last != nil && slices.Equal(last.changes, changes) {
+		wait = min(2*last.wait, lastHold)
+	}
+	c.refused = &refusedTry{changes: slices.Clone(changes), free: room.Free.Bytes, measured: measured, until: c.now().Add(wait),
+		wait: wait, failure: failure}
+}
+
+// now is the time of the clock of the options.
+func (c *Committer) now() time.Time {
+	if c.o.Now == nil {
+		return time.Now()
+	}
+	return c.o.Now()
 }

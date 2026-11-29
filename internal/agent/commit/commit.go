@@ -150,6 +150,8 @@ type Options struct {
 	Gate breaker.Gate
 	// Free says what the volume has free, which is asked before anything is written. diskspace.Of when nil.
 	Free diskspace.Probe
+	// Now is the clock of the wait after a commit that a full volume refused (see held). time.Now when nil.
+	Now func() time.Time
 }
 
 // Committer commits into one checkout. It is not safe for concurrent use: the agent commits one at a time,
@@ -159,6 +161,8 @@ type Committer struct {
 	git *git.Runner
 	// ids are the ids of the content of the files that a commit that did not fit looked up, by what the scan saw of them (see room).
 	ids map[scan.Seen]string
+	// refused is the last commit that a full volume refused while it was written, and is nil when the last one was not (see held).
+	refused *refusedTry
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that
@@ -210,8 +214,14 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if len(list) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone}, nil
 	}
-	if err := c.room(ctx, changes); err != nil {
+	room, measured := diskspace.RoomOf(c.o.Free, c.o.Layout.GitDir)
+	if err := c.held(changes, room, measured); err != nil {
 		return Result{}, err
+	}
+	if measured {
+		if err := c.room(ctx, changes, room); err != nil {
+			return Result{}, err
+		}
 	}
 	if err := c.allow(ctx); err != nil {
 		return Result{}, err
@@ -224,8 +234,11 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	result, err := c.write(ctx, list)
 	if err != nil {
 		c.undo(ctx)
-		return Result{}, c.fail(err, "the changes of the directory cannot be committed: %v", err)
+		failure := c.fail(err, "the changes of the directory cannot be committed: %v", err)
+		c.remember(changes, room, measured, failure)
+		return Result{}, failure
 	}
+	c.refused = nil
 	result.Gone = gone
 	return result, nil
 }
