@@ -46,6 +46,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/commit"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
@@ -154,6 +155,9 @@ type Options struct {
 	RetryMin, RetryMax, ShutdownGrace time.Duration
 	// Now defaults to time.Now.
 	Now func() time.Time
+	// Free says what the volume has free, which the wait after a checkout that fetched for nothing, for want of room, asks to end
+	// early once there is room. diskspace.Of when nil.
+	Free diskspace.Probe
 	// HeartbeatClock is the time that the beats of the loop are measured on, and is time.Now when nil. A test
 	// moves it by hand, to see the agent late without waiting for it to be.
 	HeartbeatClock func() time.Time
@@ -312,8 +316,8 @@ func (a *agent) takeLost() error {
 	}
 }
 
-// logLost says that the lock was lost, and why. A heartbeat that the volume refused for a TTL, as a full one does, is no sign of
-// another agent, and is not said as one: the agent stops all the same, because another agent may take the lock over now.
+// logLost says that the lock was lost, and why. A heartbeat that the volume refused for a TTL, as one with no file left does, is no
+// sign of another agent, and is not said as one: the agent stops all the same, because another agent may take the lock over now.
 func (a *agent) logLost(err error) {
 	if errors.Is(err, lock.ErrNotRenewed) {
 		a.Logger.Error("the heartbeat of the writer lock could not be written for a whole TTL, so this agent can no longer show "+
@@ -556,10 +560,11 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 		a.working()
 		var result preflight.Result
 		var made checkout.Result
+		var fetched *checkout.Error
 		if err != nil {
 			result = failedCheckout(err)
 		} else {
-			result, made = a.runCheckout(ctx, options)
+			result, made, fetched = a.runCheckout(ctx, options)
 		}
 		if ctx.Err() != nil {
 			return checkedOut{}, false
@@ -574,13 +579,80 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 		if result.Outcome == preflight.Passed {
 			return checkedOut{options: options, made: made}, true
 		}
+		if !a.waitCheckout(ctx, wait, options.Layout.StateDir, fetched) {
+			return checkedOut{}, false
+		}
+		wait = nextCheckoutWait(wait, fetched != nil, a.RetryMax)
+	}
+}
+
+// waitCheckout waits for the wait after a checkout that failed, and is false when the agent is told to stop first. After one that
+// fetched for nothing for want of room, whose wait grows to ten times that of the others, it looks at the volume at every RetryMin
+// and ends early once the volume has what the checkout lacked, or, for a write that the volume refused, the reserve more than it
+// had after it: a claim that a person makes larger goes on within seconds, and one that stays full is not asked for the objects
+// again.
+func (a *agent) waitCheckout(ctx context.Context, wait time.Duration, dir string, fetched *checkout.Error) bool {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	var looks <-chan time.Time
+	enough := a.roomAgain(dir, fetched)
+	if enough != nil {
+		ticker := time.NewTicker(a.RetryMin)
+		defer ticker.Stop()
+		looks = ticker.C
+	}
+	for {
 		select {
 		case <-ctx.Done():
-			return checkedOut{}, false
-		case <-time.After(wait):
+			return false
+		case <-timer.C:
+			return true
+		case <-looks:
+			if enough() {
+				return true
+			}
 		}
-		wait = min(wait*2, a.RetryMax)
 	}
+}
+
+// roomAgain says whether the volume has the room that the checkout lacked, and is nil when there is nothing to look for: a checkout
+// that did not fetch for want of room, or a volume that cannot be asked.
+func (a *agent) roomAgain(dir string, fetched *checkout.Error) func() bool {
+	if fetched == nil {
+		return nil
+	}
+	probe := a.Free
+	if probe == nil {
+		probe = diskspace.Of
+	}
+	need := diskspace.Need{}
+	if short, ok := errors.AsType[*diskspace.Shortfall](fetched.Err); ok {
+		need = short.Need
+	} else {
+		after, err := probe(dir)
+		if err != nil {
+			return nil
+		}
+		need.Bytes = after.Bytes + diskspace.Reserve
+	}
+	return func() bool {
+		free, err := probe(dir)
+		return err == nil && free.Bytes >= need.Bytes && (!free.CountsFiles || free.Files >= need.Files)
+	}
+}
+
+// spaceWaitFactor is how many times longer the wait may grow after a checkout that asked the Git host for objects and lacked the
+// room for them or for their files than after any other failure: one that is tried again every minute for ever asks the host for the
+// same objects every minute (R-19, docs/adr/0051).
+const spaceWaitFactor = 10
+
+// nextCheckoutWait is the wait after a checkout that failed, which doubles up to the limit. fetched says that the try fetched for
+// nothing, for want of room (checkout.Error.Fetched).
+func nextCheckoutWait(wait time.Duration, fetched bool, limit time.Duration) time.Duration {
+	if fetched {
+		limit *= spaceWaitFactor
+	}
+	return min(wait*2, limit)
 }
 
 // executable is the path of the agent's binary, which Git starts as its credential helper.
@@ -622,8 +694,8 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 }
 
 // runCheckout runs the checkout once and turns what came of it into a result of the check, and
-// returns what it made.
-func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (preflight.Result, checkout.Result) {
+// returns what it made, and the failure when it failed after it had fetched for nothing, for want of room.
+func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (preflight.Result, checkout.Result, *checkout.Error) {
 	// A take-back of a state directory that a walk for an fsGroup opened closed it in the volume check, and copies its
 	// files now, when the writer lock is held and no other agent writes there, and before any Git runs (docs/adr/0045).
 	finished, err := options.Layout.FinishTakeBack(ctx, a.fence)
@@ -631,29 +703,40 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 		return preflight.Result{
 			Check: CheckCheckout, Outcome: preflight.Failed, Reason: checkout.ReasonGitDirUnsafe,
 			Message: shortened(preflight.TakeBackRefusal(options.Layout, unsafe)),
-		}, checkout.Result{}
+		}, checkout.Result{}, nil
 	}
 	if err != nil {
 		return failedCheckout(fmt.Errorf("the take-back of %s cannot copy its files: %w", options.Layout.StateDir, err)),
-			checkout.Result{}
+			checkout.Result{}, nil
 	}
 	// The copies of a take-back hold what the files held when they were copied, also what a handle that was opened while
 	// the directory was open wrote after the volume check. Every Runner looks again before each command, and so does the
 	// checkout; this says it before anything else is done, and at every try, with the reason of a refusal.
 	if err := git.VerifyGitDir(options.Layout.GitDir, options.Layout.WorkTree); err != nil {
 		if refusal, ok := checkout.Refusal(err); ok {
-			return failedCheckout(refusal), checkout.Result{}
+			return failedCheckout(refusal), checkout.Result{}, nil
 		}
 	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
-	cleared, err := clearLocks(ctx, options.Layout.GitDir, a.fence)
+	cleared, err := clearLockFiles(ctx, options.Layout.GitDir, a.fence)
 	if err != nil {
-		return failedCheckout(err), checkout.Result{}
+		failed := failedCheckout(err)
+		if failed.Reason == checkout.ReasonInsufficientSpace {
+			failed.Message = tidied(ctx, options.Layout.GitDir, a.fence, failed.Message)
+		}
+		return failed, checkout.Result{}, nil
 	}
 	made, err := a.Checkout(ctx, options)
 	if err != nil {
-		return failedCheckout(err), checkout.Result{}
+		failed := failedCheckout(err)
+		if failed.Reason == checkout.ReasonInsufficientSpace {
+			failed.Message = tidied(ctx, options.Layout.GitDir, a.fence, failed.Message)
+		}
+		if refused, ok := errors.AsType[*checkout.Error](err); ok && refused.Fetched {
+			return failed, checkout.Result{}, refused
+		}
+		return failed, checkout.Result{}, nil
 	}
 	short := shownOf(made.Source, made.Commit)
 	var message string
@@ -669,10 +752,13 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	if note := clearedNote(cleared); note != "" {
 		message += "; " + note
 	}
+	if made.Warning != "" {
+		message += "; " + made.Warning
+	}
 	if finished != nil {
 		message += "; " + finished.String()
 	}
-	return preflight.Result{Check: CheckCheckout, Outcome: preflight.Passed, Message: message}, made
+	return preflight.Result{Check: CheckCheckout, Outcome: preflight.Passed, Message: message}, made, nil
 }
 
 // shortOf is how much of a commit a message shows, or says that there is none.
@@ -704,6 +790,8 @@ func failedCheckout(err error) preflight.Result {
 	}
 	if refused, ok := errors.AsType[*checkout.Error](err); ok {
 		result.Reason = refused.Reason
+	} else if diskspace.Exhausted(err) {
+		result.Reason = checkout.ReasonInsufficientSpace
 	}
 	return result
 }

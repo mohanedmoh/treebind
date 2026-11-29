@@ -606,8 +606,8 @@ const (
 	ReasonNotWritable = "NotWritable"
 	// ReasonReadOnlyVolume means the volume refuses writes.
 	ReasonReadOnlyVolume = "ReadOnlyVolume"
-	// ReasonWriteFailed means writing to the volume failed for another reason, such as a
-	// full volume or an I/O error.
+	// ReasonWriteFailed means writing to the volume failed for another reason, such as an
+	// I/O error.
 	ReasonWriteFailed = "WriteFailed"
 	// ReasonGitDirUnsafe means the Git directory, the state directory or a directory on
 	// the way to the synced directory is a link, belongs to another user or is open to
@@ -676,6 +676,12 @@ const (
 	// ReasonPullFailed means the agent could not pull for another reason: Git failed on
 	// the volume, or the checkout is not what a pull expects.
 	ReasonPullFailed = "PullFailed"
+	// ReasonInsufficientSpace means the volume has too little room, in bytes, files or
+	// quota: a checkout, a fetch, an update or a commit was not begun, or the volume
+	// refused a write for it. It is also a reason of the checks of the volume. The claim
+	// has to be made larger or have room freed on it, and the agent then goes on by
+	// itself.
+	ReasonInsufficientSpace = "InsufficientSpace"
 	// ReasonScanFailed means the agent could not look for the files that changed on the
 	// volume.
 	ReasonScanFailed = "ScanFailed"

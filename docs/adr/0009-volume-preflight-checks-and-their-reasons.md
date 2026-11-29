@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-12
 - Issue: #31
+- Extended by: [0051](0051-the-agent-asks-for-room-on-the-volume-before-it-writes-and-keeps-the-lock-on-a-full-one.md), which gives a full volume the reason `InsufficientSpace` in place of `WriteFailed`
 
 ## Context
 

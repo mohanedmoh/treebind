@@ -27,6 +27,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
 	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/maintain"
@@ -102,6 +103,8 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 	options := pull.Options{
 		Layout: done.options.Layout, URL: done.options.URL, Branch: done.made.Branch, Git: done.options.Git,
 		Path: done.options.Path,
+		// A start that had no room to fetch leaves it to the first pull that fetches to compare the checkout with the repository.
+		Uncompared: done.made.Uncompared,
 		// The lock is checked immediately before an update is written. The cap on deletions is the
 		// Treebind's when it says, and the pull's own when it does not, and the recovery ref is the pull's
 		// own (docs/adr/0026, docs/adr/0027).
@@ -191,20 +194,25 @@ func (l *pulls) once(ctx context.Context) bool {
 	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
-	cleared, err := clearLocks(ctx, l.options.Layout.GitDir, l.a.fence)
+	cleared, err := clearLockFiles(ctx, l.options.Layout.GitDir, l.a.fence)
 	if err != nil {
-		return l.report(ctx, pull.Result{}, clearFailed(err), clearedNote(cleared))
+		failure := clearFailed(err)
+		if failure.Reason == pull.ReasonInsufficientSpace {
+			failure.Message = tidied(ctx, l.options.Layout.GitDir, l.a.fence, failure.Message)
+		}
+		return l.report(ctx, pull.Result{}, failure, clearedNote(cleared))
 	}
 	result, err := l.puller.Pull(ctx)
 	var tidied string
-	if err != nil && git.VolumeRefused(err) && ctx.Err() == nil {
-		// What the command that the volume refused had written keeps the volume full, and the heartbeat of the
-		// writer lock needs room. No command runs now.
+	if err != nil && (git.VolumeRefused(err) || noRoomFor(err)) && ctx.Err() == nil {
+		// What the command that the volume refused had written keeps the volume full, and so does what a Git
+		// that was stopped left, which a pull that was not run for want of room would never come to. No command
+		// runs now.
 		tidied = tempNote(clearTempObjects(ctx, l.options.Layout.GitDir, l.a.fence))
 	}
 	failed := l.report(ctx, result, err, clearedNote(cleared), tidied, l.recovered(ctx, err))
 	note := l.maintenanceNote
-	if err == nil {
+	if err == nil || notRunForRoom(err) {
 		note = l.maintain(ctx)
 	}
 	if ctx.Err() == nil {
@@ -225,9 +233,10 @@ func (l *pulls) addNote(note string) {
 	l.a.publish(l.p)
 }
 
-// maintain packs the objects of the Git directory when they are due, after a pull that passed and in its turn, so that no pull,
-// scan, commit or push runs beside it (docs/adr/0043), says what it did in the log, and returns the note for the end of the
-// message of the Pull check. A pull that failed is not followed by it: what failed is put right first. It is not tried before
+// maintain packs the objects of the Git directory when they are due, after a pull that passed or was not run for want of room, and
+// in its turn, so that no pull, scan, commit or push runs beside it (docs/adr/0043), says what it did in the log, and returns the
+// note for the end of the message of the Pull check. A pull that failed otherwise is not followed by it: what failed is put right
+// first. It is not tried before
 // maintainAfter. What a maintenance that could not be made said is the note of every pull until one packs, or finds nothing
 // to pack, because the next is an hour later and the pulls of that hour would hide it.
 func (l *pulls) maintain(ctx context.Context) string {
@@ -302,7 +311,7 @@ func (l *pulls) recovered(ctx context.Context, failed error) string {
 	if cut, err := pull.UpdateCutOff(l.options.Layout); err != nil || !cut {
 		return ""
 	}
-	cleared, err := clearLocks(ctx, l.options.Layout.GitDir, l.a.fence)
+	cleared, err := clearLockFiles(ctx, l.options.Layout.GitDir, l.a.fence)
 	if err != nil {
 		return joined(clearedNote(cleared), "the update that was cut off was not put right: "+err.Error())
 	}
@@ -390,9 +399,11 @@ func pullResult(result pull.Result, err error) (preflight.Result, bool) {
 				message += "; " + failure.Repaired
 			}
 		}
+		// A write that a full volume refused would be tried again with all that it fetches, and fill the volume again. A step
+		// that was not run for want of room costs a look at the volume, and keeps the interval (docs/adr/0051).
 		return preflight.Result{
 			Check: CheckPull, Outcome: preflight.Failed, Reason: reason, Message: shortened(message),
-		}, backsOff(reason)
+		}, backsOff(reason) || (reason == pull.ReasonInsufficientSpace && diskspace.Exhausted(err))
 	}
 	var message string
 	switch result.Outcome {
@@ -440,6 +451,21 @@ func backsOff(reason string) bool {
 		return true
 	}
 	return false
+}
+
+// notRunForRoom says whether a pull was not run, because the volume had too little room for it before it wrote anything. A claim
+// that loose objects fill is one that no fetch is run on, and the repack that makes room for it would never come after a pull that
+// passed, so it is tried after this one, and asks for room of its own (docs/adr/0043, docs/adr/0051). A write that the volume
+// refused is not it: the command failed, and what it left is removed first.
+func notRunForRoom(err error) bool {
+	_, ok := errors.AsType[*diskspace.Shortfall](err)
+	return ok
+}
+
+// noRoomFor says whether a pull failed because the volume has too little room.
+func noRoomFor(err error) bool {
+	failure, ok := errors.AsType[*pull.Error](err)
+	return ok && failure.Reason == pull.ReasonInsufficientSpace
 }
 
 // policyOf is the policy that a resolution applied.

@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/lock"
@@ -65,13 +66,20 @@ func clearLocks(ctx context.Context, gitDir string, fence func(context.Context) 
 	return removed, nil
 }
 
+// clearLockFiles is what the checkout, the pull and the commit remove the lock files with. A test replaces it, to have the removal
+// refused as a full volume refuses it.
+var clearLockFiles = clearLocks
+
 // clearFailed turns the error of clearLocks into the failure of a pull: Refused when the fence stopped it,
 // which is what the fence of the pull itself says, and PullFailed when the volume would not let the files
-// go.
+// go. A full volume or a quota is InsufficientSpace for either, as in the pull itself.
 func clearFailed(err error) *pull.Error {
 	reason := pull.ReasonPullFailed
 	if errors.Is(err, errFence) {
 		reason = pull.ReasonRefused
+	}
+	if diskspace.Exhausted(err) {
+		reason = pull.ReasonInsufficientSpace
 	}
 	return &pull.Error{Reason: reason, Message: err.Error(), Err: err}
 }
@@ -102,7 +110,7 @@ const tempObjectsAge = pull.DefaultFetchTimeout + time.Minute
 //
 // As for the lock files, the fence is called first, and only when there is something to remove, and nothing is removed when it
 // says that the lock is lost: another agent may run Git in the directory then. A fence that the volume refused does not stop
-// it. A full volume refuses the slot of the lock too, the lock stays this agent's until such refusals have lasted a TTL, and no
+// it. A volume with no file left refuses the slot of the lock too, the lock stays this agent's until such refusals have lasted a TTL, and no
 // other agent takes it over before that (docs/adr/0012). A temporary file that no command holds is nothing that Git reads, and
 // removing it gives the heartbeat its room back.
 func clearTempObjects(ctx context.Context, gitDir string, fence func(context.Context) error) ([]string, error) {
@@ -122,6 +130,19 @@ func clearTempObjects(ctx context.Context, gitDir string, fence func(context.Con
 		return removed, fmt.Errorf("the temporary object files that a Git command that failed left cannot all be removed: %w", err)
 	}
 	return removed, nil
+}
+
+// tidied is the message of a step that failed for want of room, with what the removal of the temporary object files that a Git
+// command that was stopped left says. They can be what keeps the volume full, and no other step would come to remove them. No
+// command runs when it is called.
+func tidied(ctx context.Context, gitDir string, fence func(context.Context) error, message string) string {
+	if ctx.Err() != nil {
+		return message
+	}
+	if note := tempNote(clearTempObjects(ctx, gitDir, fence)); note != "" {
+		return shortened(message + "; " + note)
+	}
+	return message
 }
 
 // tempNote says which temporary object files were removed after a pull and what could not be done, for the end of a message of

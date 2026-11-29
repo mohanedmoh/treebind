@@ -44,9 +44,9 @@ import (
 // the agent does not sync it. A tmpfs is memory, and its pages count against the memory of whoever wrote them, which is one more reason
 // for it to be small and for the privileged pod, and not the agent, whose limit is 128 MiB, to write the filler.
 //
-// What the specs assert is what the agent does today on a full volume. The check before writing that #78 (M2) asks for makes a volume
-// that is about to be full a condition at once, with a reason of its own, and not a pull that fails, a heartbeat of the writer lock that
-// cannot be written and a restart, so the assertions on the reasons, on the restart and on its exit code change when it lands.
+// The agent asks for room before it writes (docs/adr/0051): a volume with less than its reserve of 4 MiB free is a condition at once,
+// with the reason InsufficientSpace, nothing is fetched or written, and a volume that is full to the last block does not restart it,
+// since a slot of the writer lock counts without its record.
 const (
 	// fullVolumeMiB is the size of the tmpfs, and fullStorageClass the class that the volume and its claim name, which no provisioner
 	// serves and no StorageClass object defines: a claim that names a volume is bound to it without one.
@@ -59,20 +59,17 @@ const (
 	// is the scan after it, which reads the holes through a mapping that makes a page of each, until git status ends with SIGBUS.
 	fullBigFile = "big.bin"
 	fullBigMiB  = 4
-	// fullRoom is what is left of the volume while the update runs: more than the objects of the update and the slots of the writer lock
-	// need, and much less than the file. fullSlotRoom is what is left in the second spec: two blocks of the tmpfs, which hold the slot of
-	// the writer lock that is made before the one it replaces is removed, and less than the objects of a commit.
+	// fullRoom is what is left of the volume while the update waits: less than the reserve of the agent. fullSlotRoom is what is left in
+	// the second spec: two blocks of the tmpfs.
 	fullRoom     = 1 << 20
 	fullSlotRoom = 2 * 4096
 
-	// fullStopBound is how long the agent and the operator have, from the moment the volume is full to the last block, to stop the agent
-	// and say why: the heartbeat counts the lock as lost 30 seconds after the last slot it could make and the agent exits, and the
-	// container that follows fails the writable check, which the operator reads at its next poll, every 30 seconds, a fifth more or
-	// less, and every minute after a poll that failed. On kind Synced said WriteFailed 49 to 59 seconds after the volume was full.
-	fullStopBound = failureKillBound
-	// fullFreedBound is how long the restarted agent has, from the moment the volume has room again, to bring the file whole: its
-	// writable check tries again after 5 seconds, then after twice as long each time up to a minute, and once it passes the agent waits a
-	// TTL of the lock for the slot of the container before and pulls. On kind the file was whole 40 to 47 seconds after.
+	// fullSaidBound is how long the agent and the operator have to say that the volume has no room: the next pull comes after the
+	// interval, and the operator reads the report every 30 seconds, a fifth more or less. fullHeldFor is how long the volume is then
+	// kept full to the last block, longer than the TTL of the writer lock, after which an agent that could not renew it would stop.
+	fullSaidBound = failureKillBound
+	fullHeldFor   = 90 * time.Second
+	// fullFreedBound is how long the agent has, from the moment the volume has room again, to bring the file whole: its next pull.
 	fullFreedBound = 3 * time.Minute
 )
 
@@ -96,100 +93,72 @@ func fullVolume() {
 	AfterEach(func() { afterFullVolume(target, node) })
 	AfterAll(func() { tearDownFullVolume(target, node) })
 
-	It("should stop an update in the middle of a file and restart the agent while the volume is full, and bring the file whole "+
+	It("should write nothing of an update that does not fit, keep running while the volume is full, and bring the file whole "+
 		"when it is freed", func() {
 		fillAndFree(target, node)
 	})
 
-	It("should say PullFailed for a fetch that has no room, and need no restart when there is room again in time", func() {
+	It("should say InsufficientSpace and not fetch without room, and need no restart when there is room again", func() {
 		fillBeforeObjects(target, node)
 	})
 }
 
-// fillAndFree fills the volume until an update cannot be written, pushes a big file from Git so that the update stops in the middle
-// of the file, fills the rest, and checks what the Treebind says and the agent does while the volume is full. Then it frees the volume
-// and checks that the file in the pod of the application is whole, that a file written after it is on the remote, that the Treebind is
+// fillAndFree fills the volume until less than the reserve of the agent is free, pushes a big file from Git, which is not fetched,
+// fills the rest, and checks what the Treebind says and that the agent runs on while the volume is full. Then it frees the volume and
+// checks that the file in the pod of the application is whole, that a file written after it is on the remote, that the Treebind is
 // synced at the tip and that the repository of the remote is whole.
-//
-// What the agent does, as seen on kind, from the push: the pull fails after 1 to 6 seconds as PullFailed, with the error of Git, and
-// leaves the half of the file, and the volume is full to the last block, so that nothing is left to fill. The pull that follows says
-// Refused, because the lock cannot be checked, the heartbeat counts the lock as lost 30 seconds after the last slot it made, and the
-// agent exits with code 3 about 35 seconds after the push, with a line that says that the heartbeat of the writer lock could not be
-// written, and the error of the volume beside it. The container that follows fails the writable check as WriteFailed, and tries again
-// after 5, 10, 20, 40 and 60 seconds, without exiting. Synced says InSync until the operator reads the report, then Refused, then
-// WriteFailed once the restarted agent reports, with Ready False; after the volume is freed it says SyncPending, and then InSync.
 func fillAndFree(t syncTarget, node string) {
 	before := syncedAtSeed(t)
-	// The agent stops while the volume is full, and what it said before is read from this, and not from the pod after its container has
-	// ended (followAgentLog).
-	stoppedLog := followAgentLog(t)
 
 	By("checking that the volume of the claim is a tmpfs, as the pod of the application sees it")
 	filesystem, err := utils.Run(exec.Command("kubectl", "-n", t.namespace, "exec", t.appPod, "--", "stat", "-f", "-c", "%T", t.appMount))
 	Expect(err).NotTo(HaveOccurred(), "Failed to read the filesystem of the claim")
 	Expect(strings.TrimSpace(filesystem)).To(Equal("tmpfs"), "the claim of this spec is not on a tmpfs, and is not filled")
 
-	By("filling the volume until less is left than the update needs")
+	By("filling the volume until less is left than the agent keeps free")
 	output, err := utils.FillTmpfs(node, t.name, fullRoom)
 	Expect(err).NotTo(HaveOccurred(), "Failed to fill the volume")
 	_, _ = fmt.Fprintf(GinkgoWriter, "%s\n", output)
-	Expect(t.sync(Default).synced).To(Equal("True"), "the Treebind stopped being synced when the volume had room for little")
+	Expect(t.sync(Default).synced).To(Equal("True"), "the Treebind stopped being synced although it had nothing to write")
 
-	By("pushing a big file from Git, whose update does not fit")
+	By("pushing a big file from Git")
 	begun := time.Now()
 	t.pushBigFromGit()
 	pushed := time.Now()
 
-	// Git writes the file until the volume refuses it and leaves what it wrote, so that the volume is full to the last block, and the
-	// pull says PullFailed with the error of Git. The pull comes next after the interval, and the agent's log is what says it: the
-	// operator reads the report only every 30 seconds, and what it reads may be a later one.
-	By("seeing the update stop in the middle of the file")
+	By("seeing the pull say that there is no room, before it fetches")
 	var trace fullTrace
-	var stopped string
+	var refused string
 	Eventually(func(g Gomega) {
 		trace.look(g, t, node, begun)
-		stopped = pullFailureSince(g, t, pushed)
+		refused = pullFailureSince(g, t, pushed)
 	}).WithPolling(2 * time.Second).Should(Succeed())
-	Expect(stopped).To(ContainSubstring("reason=PullFailed"))
-	Expect(stopped).To(ContainSubstring(fullBigFile), "the pull failed for another file than the big one")
-	_, _ = fmt.Fprintf(GinkgoWriter, "%s after the push: the update stopped: %s\n", since(pushed), stopped)
+	Expect(refused).To(ContainSubstring("reason=InsufficientSpace"))
+	Expect(refused).To(ContainSubstring("was not fetched"))
+	_, _ = fmt.Fprintf(GinkgoWriter, "%s after the push: %s\n", since(pushed), refused)
 
-	// Whatever Git freed when it gave up, the rest is filled, so that the volume is full and not one block short of it: a volume with a
-	// block left keeps the lock, because each new slot lets an old one be removed, and leaves the pull to its back-off of up to ten
-	// minutes. On kind Git left the file it was writing, and nothing was left to fill.
 	By("filling the rest of the volume")
-	filled := time.Now()
 	output, err = utils.FillTmpfs(node, t.name, 0)
 	Expect(err).NotTo(HaveOccurred(), "Failed to fill the rest of the volume")
 	_, _ = fmt.Fprintf(GinkgoWriter, "%s\n", output)
 
-	By("seeing the agent restarted once and Synced say WriteFailed")
+	By("seeing Synced say InsufficientSpace and Ready False")
 	Eventually(func(g Gomega) {
 		trace.look(g, t, node, begun)
-		g.Expect(t.syncPod(g).restarts).To(Equal(before.restarts+1), "the agent was not restarted, or was restarted more than once")
-		_, synced, reason, message, _ := t.syncedWithMessage(g)
+		ready, synced, reason, message, _ := t.syncedWithMessage(g)
+		g.Expect(ready).To(Equal("False"))
 		g.Expect(synced).To(Equal("False"))
-		g.Expect(reason).To(Equal("WriteFailed"))
-		g.Expect(message).To(ContainSubstring("writing to the volume failed, as when it is full"))
-	}, fullStopBound).WithPolling(2 * time.Second).Should(Succeed())
-	_, _ = fmt.Fprintf(GinkgoWriter, "%s after the rest was filled: WriteFailed and one restart\n", since(filled))
+		g.Expect(reason).To(Equal("InsufficientSpace"))
+		g.Expect(message).To(ContainSubstring("the volume has too little room"))
+	}, fullSaidBound).WithPolling(2 * time.Second).Should(Succeed())
 
-	By("checking the exit code of the agent that stopped and what the two containers say")
-	exitCode, err := utils.Run(exec.Command("kubectl", "get", "pod", t.syncPodName(), "-n", t.namespace,
-		"-o", "jsonpath={.status.containerStatuses[0].lastState.terminated.exitCode}"))
-	Expect(err).NotTo(HaveOccurred(), "Failed to read the pod of the sync")
-	Expect(exitCode).To(Equal("3"), "the agent did not stop as one that lost the writer lock")
-	previous := stoppedLog.logOfEndedContainer(Default)
-	_, _ = fmt.Fprintf(GinkgoWriter, "the log of the agent that stopped:\n%s\n", previous)
-	// The agent says that the heartbeat of the lock could not be written, with the error of the volume, and not that another agent took it.
-	Expect(previous).To(ContainSubstring("the heartbeat of the writer lock could not be written for a whole TTL"))
-	Expect(previous).NotTo(ContainSubstring("lost to another agent"))
-	Expect(previous).To(ContainSubstring("no space left on device"))
-	current := t.agentLog(Default)
-	_, _ = fmt.Fprintf(GinkgoWriter, "the log of the agent that runs:\n%s\n", current)
-	Expect(current).To(MatchRegexp(`check=Writable outcome=Failed reason=WriteFailed .*no space left on device`))
-	// The volume was not given up on in a loop: the agent that runs has not stopped again since it started, and waits for room.
-	Expect(t.syncPod(Default).restarts).To(Equal(before.restarts + 1))
+	By("seeing the agent keep the writer lock and run on while the volume is full to the last block")
+	Consistently(func(g Gomega) {
+		trace.look(g, t, node, begun)
+		g.Expect(t.syncPod(g).restarts).To(Equal(before.restarts), "the agent was restarted")
+	}, fullHeldFor).WithPolling(5 * time.Second).Should(Succeed())
+	Expect(t.agentLog(Default)).NotTo(ContainSubstring("the heartbeat of the writer lock could not be written"))
+	Expect(t.appChecksums(Default)).To(HaveLen(1), "something of the update was written")
 
 	By("freeing the volume")
 	freed := time.Now()
@@ -224,17 +193,13 @@ func fillAndFree(t syncTarget, node string) {
 	Expect(t.remoteCommitsAdding(fullBigFile)).To(HaveLen(1), "the history of the remote adds %s more than once, or never", fullBigFile)
 	_, _ = fmt.Fprintf(GinkgoWriter, "the log of the agent after the volume was freed:\n%s\n", t.agentLog(Default))
 	t.expectRemoteFsck()
-	t.expectRestarts(before, 1)
+	t.expectRestarts(before, 0)
 }
 
-// fillBeforeObjects leaves the volume room for two blocks, which is room for the slot of the writer lock and for less than the objects
-// of a commit, and pushes a commit from Git. The fetch cannot write its objects, and the agent says PullFailed, as for any write that
-// the volume refuses, and not FetchFailed, which is for a host that cannot be reached, and removes the temporary object files that the
-// fetch left. The objects that the fetch could write are kept, and before #257 the temporary ones were too: on kind the volume was full
-// within five seconds, and the agent lost the lock and stopped 28 seconds after the fetch failed, as in the other spec. Synced says
-// the failure only between two reads of the report by the operator, which is too short to wait for. So the volume is freed as soon as
-// the log says it, and the agent, which still holds the lock, fetches the commit and is not restarted. This is what the agent does
-// today, and the check before writing of #78 (M2) will give a full volume a reason of its own.
+// fillBeforeObjects leaves the volume room for two blocks and pushes a commit from Git. The agent does not fetch it, and says
+// InsufficientSpace and not FetchFailed, which is for a host that cannot be reached. Synced says the failure only between two reads of
+// the report by the operator, which is not waited for: the volume is freed as soon as the log says it, and the agent fetches the commit
+// and is not restarted.
 func fillBeforeObjects(t syncTarget, node string) {
 	By("waiting for Synced to say that the volume and the repository agree at the tip")
 	Eventually(func(g Gomega) {
@@ -248,19 +213,18 @@ func fillBeforeObjects(t syncTarget, node string) {
 	Expect(err).NotTo(HaveOccurred(), "Failed to fill the volume")
 	_, _ = fmt.Fprintf(GinkgoWriter, "%s\n", output)
 
-	By("pushing a commit from Git, whose objects do not fit")
+	By("pushing a commit from Git")
 	begun := time.Now()
 	t.pushFromGit("objects.txt", "pushed while the volume had room for two blocks")
 
-	By("seeing the fetch of the agent fail for want of room, which it says as PullFailed")
+	By("seeing the agent not fetch for want of room, which it says as InsufficientSpace")
 	var failed string
 	Eventually(func(g Gomega) {
 		failed = pullFailureSince(g, t, begun)
 	}).WithPolling(time.Second).Should(Succeed())
 	_, _ = fmt.Fprintf(GinkgoWriter, "%s after the push: %s\n", since(begun), failed)
-	Expect(failed).To(ContainSubstring("reason=PullFailed"))
-	Expect(failed).To(ContainSubstring("because the volume cannot be written"))
-	Expect(failed).To(ContainSubstring("No space left on device"))
+	Expect(failed).To(ContainSubstring("reason=InsufficientSpace"))
+	Expect(failed).To(ContainSubstring("was not fetched"))
 
 	By("freeing the volume at once")
 	freed := time.Now()

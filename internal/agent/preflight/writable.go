@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 )
 
 const (
@@ -93,6 +95,14 @@ func writeFailure(check, dir, action string, err error) Result {
 			Reason:  ReasonNotWritable,
 			Message: fmt.Sprintf("this process (%s) cannot %s %s, which is %s. Make the directory writable for that "+
 				"user or for a group it is in; see %s", identity(), action, dir, ownerOf(dir), docsURL),
+		}
+	case diskspace.Exhausted(err):
+		return Result{
+			Check:   check,
+			Outcome: Failed,
+			Reason:  ReasonInsufficientSpace,
+			Message: fmt.Sprintf("could not %s %s, because the volume has no room: %v. Make the claim larger or free room on "+
+				"it", action, dir, err),
 		}
 	default:
 		return Result{

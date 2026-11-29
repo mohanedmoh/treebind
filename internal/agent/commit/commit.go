@@ -56,6 +56,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
@@ -67,6 +68,9 @@ const (
 	// be checked, or the volume refused a write. The files are still there, and the next scan finds them again. A
 	// Git directory that holds more than the agent put there has its own reason, the one of the checkout.
 	ReasonCommitFailed = "CommitFailed"
+	// ReasonInsufficientSpace is the reason of a commit that was not made for want of room, or that a full volume refused
+	// (docs/adr/0051). It is the reason of the checkout for the same cause.
+	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
 
 	// listFile is the file in the state directory that holds the paths of a commit for Git to read.
 	listFile = "commit-paths"
@@ -144,6 +148,10 @@ type Options struct {
 	// Gate is the breaker that bounds the commits of an hour (docs/adr/0035). It is asked before anything is written, and
 	// told when a commit was made. With none, nothing is bounded.
 	Gate breaker.Gate
+	// Free says what the volume has free, which is asked before anything is written. diskspace.Of when nil.
+	Free diskspace.Probe
+	// Now is the clock of the wait after a commit that a full volume refused (see held). time.Now when nil.
+	Now func() time.Time
 }
 
 // Committer commits into one checkout. It is not safe for concurrent use: the agent commits one at a time,
@@ -151,6 +159,10 @@ type Options struct {
 type Committer struct {
 	o   Options
 	git *git.Runner
+	// ids are the ids of the content of the files that a commit that did not fit looked up, by what the scan saw of them (see room).
+	ids map[scan.Seen]string
+	// refused is the last commit that a full volume refused while it was written, and is nil when the last one was not (see held).
+	refused *refusedTry
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that
@@ -202,6 +214,15 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if len(list) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone}, nil
 	}
+	room, measured := diskspace.RoomOf(c.o.Free, c.o.Layout.GitDir)
+	if err := c.held(changes, room, measured); err != nil {
+		return Result{}, err
+	}
+	if measured {
+		if err := c.room(ctx, changes, room); err != nil {
+			return Result{}, err
+		}
+	}
 	if err := c.allow(ctx); err != nil {
 		return Result{}, err
 	}
@@ -213,8 +234,11 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	result, err := c.write(ctx, list)
 	if err != nil {
 		c.undo(ctx)
-		return Result{}, c.fail(err, "the changes of the directory cannot be committed: %v", err)
+		failure := c.fail(err, "the changes of the directory cannot be committed: %v", err)
+		c.remember(changes, room, measured, failure)
+		return Result{}, failure
 	}
+	c.refused = nil
 	result.Gone = gone
 	return result, nil
 }
@@ -351,5 +375,9 @@ func (c *Committer) fail(err error, format string, args ...any) *Error {
 	if refusal, ok := checkout.Refusal(err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
 	}
-	return &Error{Reason: ReasonCommitFailed, Message: fmt.Sprintf(format, args...), Err: err}
+	reason := ReasonCommitFailed
+	if diskspace.Exhausted(err) {
+		reason = ReasonInsufficientSpace
+	}
+	return &Error{Reason: reason, Message: fmt.Sprintf(format, args...), Err: err}
 }

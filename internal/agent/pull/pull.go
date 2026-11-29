@@ -44,6 +44,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/subtree"
@@ -96,7 +97,7 @@ const (
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot be
 	// reached, its host key is not trusted, or the repository does not exist. A host that refused
 	// the credentials is ReasonAuthenticationFailed. A fetch that the volume
-	// could not take is ReasonPullFailed.
+	// could not take is ReasonInsufficientSpace, or ReasonPullFailed when it is read-only.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host refused the token or the key, or asked for a credential that the
 	// agent does not have for it. It is the reason of the checkout for the same cause (docs/adr/0049).
@@ -127,6 +128,9 @@ const (
 	// ReasonPullFailed means the agent could not pull for another reason: Git failed on the
 	// volume, or the checkout is not what a pull expects.
 	ReasonPullFailed = "PullFailed"
+	// ReasonInsufficientSpace means the volume has too little room: nothing was fetched or applied, or the volume refused a
+	// write for it. It is the reason of the checkout for the same cause (docs/adr/0051).
+	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
 )
 
 // Error is a pull that could not be done. The message is for people and holds no credential:
@@ -149,6 +153,8 @@ type Error struct {
 	// resolve that could not be applied (docs/adr/0034). The reason is then the one of the update that failed, which is
 	// the same for an update that is no conflict, and this is what tells the two apart without reading the message.
 	Conflict bool
+	// unchecked says that the writer lock could not be checked, so that nothing more is written.
+	unchecked bool
 }
 
 // Error returns the message.
@@ -204,6 +210,14 @@ type Options struct {
 	// branch at the commit it came from, and the next update is refused for them (docs/adr/0028).
 	// DefaultDrain when it is zero.
 	Drain time.Duration
+
+	// Free says what the volume has free, which is asked before a fetch, an update and a resolution. diskspace.Of when nil.
+	Free diskspace.Probe
+
+	// Uncompared says that the checkout was opened without having been compared with the repository, because the branch was not
+	// fetched for want of room (checkout.Result.Uncompared). A tip that shares no history with the checkout is then refused, as the
+	// checkout refuses it (docs/adr/0017), until one that does has been seen.
+	Uncompared bool
 }
 
 // Result is what a pull that worked did.
@@ -240,6 +254,8 @@ type Puller struct {
 	git *git.Runner
 	// projector makes the snapshots of the directory, and is nil for the whole repository.
 	projector *subtree.Projector
+	// uncompared is Options.Uncompared until a tip that shares history with the checkout has been seen.
+	uncompared bool
 }
 
 const (
@@ -288,7 +304,7 @@ func New(o Options) (*Puller, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pull: Git cannot be set up: %w", err)
 	}
-	p := &Puller{o: o, git: runner}
+	p := &Puller{o: o, git: runner, uncompared: o.Uncompared}
 	if o.Path != "" {
 		// The projector refuses a path that the CRD refuses.
 		if p.projector, err = subtree.New(subtree.Options{Layout: o.Layout, Git: o.Git, Path: o.Path, Branch: o.Branch}); err != nil {
@@ -357,6 +373,9 @@ func (p *Puller) update(ctx context.Context, head string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := p.sameRepository(ctx, head, tip); err != nil {
+		return Result{}, err
+	}
 	result, err := p.advance(ctx, head, tip)
 	result.ToSource = source
 	if err == nil && source != "" && head != "" && head != tip && (result.Outcome == Advanced || result.Outcome == Resolved) {
@@ -364,6 +383,30 @@ func (p *Puller) update(ctx context.Context, head string) (Result, error) {
 		result.FromSource, _, _ = p.projector.Source(ctx, head)
 	}
 	return result, err
+}
+
+// sameRepository refuses, for a checkout that has not been compared with the repository, a tip that shares no history with it,
+// with the reason of the checkout: a conflict policy would apply the files of another repository over the application's.
+func (p *Puller) sameRepository(ctx context.Context, head, tip string) error {
+	if !p.uncompared || head == "" {
+		return nil
+	}
+	base, err := p.try(ctx, "merge-base", head, tip)
+	if err != nil {
+		return p.fail(ReasonPullFailed, "the checkout in %s cannot be compared with the repository: %v", p.o.Layout.GitDir, err)
+	}
+	if base == "" {
+		return p.mismatch()
+	}
+	p.uncompared = false
+	return nil
+}
+
+// mismatch is the refusal of a checkout whose history the branch of the repository does not share.
+func (p *Puller) mismatch() *Error {
+	return &Error{Reason: checkout.ReasonRepositoryMismatch, Message: fmt.Sprintf("the checkout in %s has no history in common "+
+		"with the branch %s of the repository. It is of another repository, and Treebind does not sync it with this one. Empty %s "+
+		"to start again, or set the URL back", p.o.Layout.GitDir, p.o.Branch, p.o.Layout.GitDir)}
 }
 
 // knownRef is the ref that holds the tip of the repository as the checkout last saw it: for a directory, the ref of the
@@ -457,6 +500,9 @@ func (p *Puller) remoteTip(ctx context.Context) (string, error) {
 // fetch fetches the branch into refs/remotes/origin, as the checkout does, and returns the commit
 // it is at. The URL is on the command line, and the tags and FETCH_HEAD, which names it, are left out.
 func (p *Puller) fetch(ctx context.Context) (string, error) {
+	if err := p.roomToFetch(); err != nil {
+		return "", err
+	}
 	refspec := "+" + headsPrefix + p.o.Branch + ":" + remotePrefix + p.o.Branch
 	if _, err := p.git.RunTimeout(ctx, p.o.FetchTimeout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
 		"--", p.o.URL, refspec); err != nil {
@@ -472,10 +518,24 @@ func (p *Puller) fetch(ctx context.Context) (string, error) {
 // fetchDirectory fetches the branch into the ref that a fetch brings the tip to, and makes the snapshot of the directory at it, which
 // is the one that the checkout is compared with, and then holds the tip. It returns the snapshot and the tip it is of.
 func (p *Puller) fetchDirectory(ctx context.Context) (snapshot, source string, err error) {
+	if err := p.roomToFetch(); err != nil {
+		return "", "", err
+	}
 	refspec := "+" + headsPrefix + p.o.Branch + ":" + subtree.FetchRef(p.o.Branch)
 	if _, err := p.git.RunTimeout(ctx, p.o.FetchTimeout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
 		"--", p.o.URL, refspec); err != nil {
 		return "", "", p.fetchFailed(err)
+	}
+	if p.uncompared {
+		// Before the snapshot is made, which would be held in place of the checkout's own: one of another repository has no history
+		// in common with the checkout either, and a URL that is set back would be refused again.
+		shares, err := p.projector.Shares(ctx)
+		if err != nil {
+			return "", "", p.fail(ReasonPullFailed, "the checkout in %s cannot be compared with the repository: %v", p.o.Layout.GitDir, err)
+		}
+		if !shares {
+			return "", "", p.mismatch()
+		}
 	}
 	projection, err := p.projector.Project(ctx)
 	if err != nil {
@@ -487,9 +547,27 @@ func (p *Puller) fetchDirectory(ctx context.Context) (snapshot, source string, e
 	return projection.Snapshot, projection.Real, nil
 }
 
-// fetchFailed is the error of a fetch that failed. A fetch that the volume did not take, because it is full, over its quota or
-// read-only, is PullFailed, as any other write that the volume refuses: the repository answered, and the volume waits for a
-// person. FetchFailed is for a repository that could not be asked, which the agent waits for by itself.
+// roomToFetch refuses a fetch on a volume that has less than the reserve: what a fetch brings is not known before it.
+func (p *Puller) roomToFetch() error {
+	return p.room(p.o.Layout.GitDir, diskspace.Need{}, "the branch "+p.o.Branch+" was not fetched", diskspace.NothingWritten)
+}
+
+// room refuses a step for which the volume of dir has too little room, with what the step writes beside the reserve.
+// state says what the step left as it was, in a sentence that begins with a full stop.
+func (p *Puller) room(dir string, writes diskspace.Need, what, state string) error {
+	err := diskspace.Check(p.o.Free, dir, writes)
+	if err == nil {
+		return nil
+	}
+	return &Error{Reason: ReasonInsufficientSpace, Message: what + ": " + err.Error() + state + diskspace.Remedy, Err: err}
+}
+
+// unchanged says of a step that comes after a fetch that the checkout is as it was: the objects of the fetch are written.
+const unchanged = ". The checkout was not changed"
+
+// fetchFailed is the error of a fetch that failed. A fetch that the volume did not take, because it is full or over its quota, is
+// InsufficientSpace, and one that a read-only volume refused PullFailed, as any other write that the volume refuses: the
+// repository answered, and the volume waits for a person. FetchFailed is for a repository that could not be asked, which the agent waits for by itself.
 func (p *Puller) fetchFailed(err error) *Error {
 	if git.VolumeRefused(err) {
 		return p.fail(ReasonPullFailed, "the branch %s cannot be fetched, because the volume cannot be written: %v", p.o.Branch, err)
@@ -526,6 +604,11 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 		return Result{}, p.fail(ReasonPullFailed, "the files of the update cannot be listed: %v", refused.Err)
 	}
 	if err := p.checkDeletions(ctx, from, to); err != nil {
+		return Result{}, err
+	}
+	// An update that does not fit is not begun, so that the files are not left half written (R-30).
+	writes, uncounted := checkout.Writes(ctx, p.git, p.o.Layout, from, to)
+	if err := p.room(p.o.Layout.WorkTree, writes, "the update was not applied", unchanged); err != nil {
 		return Result{}, err
 	}
 	// Immediately before the first write, so that the lock is checked as late as it can be, and before
@@ -582,6 +665,9 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 		return Result{}, failure
 	}
 	var warnings []string
+	if uncounted != "" {
+		warnings = append(warnings, uncounted)
+	}
 	if err := p.removeJournal(); err != nil {
 		warnings = append(warnings, fmt.Sprintf("the journal of the update cannot be removed from %s: %v", p.o.Layout.StateDir, err))
 	}
@@ -713,7 +799,8 @@ func (p *Puller) names(ctx context.Context, args ...string) ([]string, error) {
 // fail returns an *Error. The last of the arguments that is an error is the one underneath. One
 // that is a refusal to run Git against the Git directory is the error of the checkout for that.
 func (p *Puller) fail(reason, format string, args ...any) *Error {
-	e := &Error{Reason: reason, Message: fmt.Sprintf(format, args...)}
+	// ReasonRefused is the reason of the writer lock that could not be checked, whatever it is turned into below.
+	e := &Error{Reason: reason, Message: fmt.Sprintf(format, args...), unchecked: reason == ReasonRefused}
 	for _, arg := range args {
 		if err, ok := arg.(error); ok {
 			e.Err = err
@@ -721,6 +808,9 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 	}
 	if refusal, ok := checkout.Refusal(e.Err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
+	}
+	if (reason == ReasonPullFailed || reason == ReasonFetchFailed || reason == ReasonRefused) && diskspace.Exhausted(e.Err) {
+		e.Reason = ReasonInsufficientSpace
 	}
 	if reason == ReasonFetchFailed && git.AuthenticationFailed(e.Err) {
 		e.Reason, e.Message = ReasonAuthenticationFailed, e.Message+checkout.AuthenticationHint

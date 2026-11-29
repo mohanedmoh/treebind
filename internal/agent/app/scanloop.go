@@ -28,6 +28,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
 	"github.com/mohanedmoh/treebind/internal/agent/commit"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
@@ -179,7 +180,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 		committer, err := a.NewCommitter(commit.Options{
 			Layout: l, Git: done.options.Git, Fence: a.fence,
 			AuthorName: a.Config.CommitAuthorName, AuthorEmail: a.Config.CommitAuthorEmail,
-			MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate,
+			MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate, Now: a.Now,
 		})
 		if err != nil {
 			// A wrong author or template is a failed check, and the scans and the pulls go on: the files wait for a
@@ -369,9 +370,11 @@ func pushResult(result push.Result, err error) (preflight.Result, string) {
 // push did not get an answer, or the agent could not use its volume: asking again sooner is of no use, and asking a
 // host that fails again and again is what R-19 is about. It is not the case when the repository answered and
 // refused, or has moved: that is for a person, and the next try finds it at once when they have, and costs one
-// push. A host that did not let the agent in waits as one that did not answer (docs/adr/0049).
+// push. A host that did not let the agent in waits as one that did not answer (docs/adr/0049), and so does a push that a full
+// volume or a quota refused, which is the volume that could not be used: a push is never held back beforehand for room, so
+// the only InsufficientSpace of a push is a write that was refused (docs/adr/0051).
 func backsOffPush(reason string) bool {
-	return reason == push.ReasonPushFailed || reason == push.ReasonAuthenticationFailed
+	return reason == push.ReasonPushFailed || reason == push.ReasonAuthenticationFailed || reason == push.ReasonInsufficientSpace
 }
 
 // forgetFailedCommit takes a commit that failed out of the report once the scans find no change at all: the files
@@ -415,16 +418,24 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
-	cleared, err := clearLocks(ctx, s.layout.GitDir, s.a.fence)
+	cleared, err := clearLockFiles(ctx, s.layout.GitDir, s.a.fence)
 	var result commit.Result
 	if err == nil {
 		result, err = s.committer.Commit(ctx, settled)
+	} else if diskspace.Exhausted(err) {
+		// A full volume that refused the check of the writer lock, or the removal, is a want of room as in the commit itself.
+		err = &commit.Error{Reason: commit.ReasonInsufficientSpace, Message: err.Error(), Err: err}
 	}
 	if ctx.Err() != nil {
 		return false
 	}
 	s.waiting = err == nil && result.Outcome == commit.Deferred
-	s.reportCommit(commitResult(result, err, cleared))
+	checked := commitResult(result, err, cleared)
+	if failure, ok := errors.AsType[*commit.Error](err); ok && failure.Reason == commit.ReasonInsufficientSpace {
+		// What a Git that was stopped left among the objects can be what keeps the volume full, and nothing else would remove it.
+		checked.Message = tidied(ctx, s.layout.GitDir, s.a.fence, checked.Message)
+	}
+	s.reportCommit(checked)
 	return err == nil && result.Outcome == commit.Committed
 }
 

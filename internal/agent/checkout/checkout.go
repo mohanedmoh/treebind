@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/subtree"
@@ -94,6 +95,9 @@ const (
 	ReasonAuthenticationFailed = "AuthenticationFailed"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
+	// ReasonInsufficientSpace means the volume has too little room: the step was not run, or the volume refused a write for
+	// it (docs/adr/0051). It is the reason of the pull, the commit and the push for the same cause.
+	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
 	// ReasonGitDirUnsafe means the Git directory holds something that the agent did not put
 	// there, such as a config key, a hook, a file in info or the alternates of the object
 	// store, which could make Git run a program or read from another place (docs/adr/0019), or
@@ -113,6 +117,9 @@ type Error struct {
 	Message string
 	// Err is the error underneath, if any.
 	Err error
+	// Fetched is set on an InsufficientSpace of a try that asked the repository for objects, which the next try asks for again,
+	// so that the caller waits longer for it (docs/adr/0051).
+	Fetched bool
 }
 
 // Error returns the message.
@@ -144,6 +151,9 @@ type Options struct {
 	// FetchTimeout is how long the first fetch and the checkout may take.
 	// DefaultFetchTimeout when it is zero.
 	FetchTimeout time.Duration
+	// Free says what the volume has free, which is asked before a fetch and before the files are written. diskspace.Of when
+	// nil.
+	Free diskspace.Probe
 }
 
 // Result is what Open made.
@@ -158,6 +168,12 @@ type Result struct {
 	// Source is, for a directory of the repository, the commit of the repository that Commit is the snapshot of, which is the one a
 	// person can look up. It is empty for the whole repository, and when the checkout is at a commit of its own.
 	Source string
+	// Uncompared is set when a checkout was reopened and the branch was not fetched for want of room (docs/adr/0051), so that it was
+	// not compared with the repository: the first pull that fetches does that (pull.Options.Uncompared).
+	Uncompared bool
+	// Warning says what the checkout could not do that does not fail it, such as counting the room of the files that it wrote. It
+	// is empty when there is nothing to say.
+	Warning string
 }
 
 // Test hook, replaced only by tests.
@@ -229,6 +245,8 @@ type checkout struct {
 	branch string
 	// projector makes the snapshots of the directory, and is nil for the whole repository.
 	projector *subtree.Projector
+	// warning is what the result says that the checkout could not do (Result.Warning).
+	warning string
 }
 
 func (c *checkout) open(ctx context.Context) (Result, error) {
@@ -383,22 +401,44 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 		return c.result(ctx, outcome)
 	}
 
-	tip, err := c.fetch(ctx)
+	tip, err := c.fetch(ctx, remote.tip, false)
 	if err != nil {
 		// A directory that the branch does not have is a refusal that leaves nothing, as a directory that holds data is: the history
 		// that was fetched for it is not kept for a mistake in a name.
 		if refusal, ok := errors.AsType[*Error](err); ok && refusal.Reason == ReasonPathNotFound {
 			return Result{}, c.refuse(refusal)
 		}
+		// So is a fetch that a full volume cut off, whose objects and packs the next try, which has no marker to resume, fetches again:
+		// their room is given back now.
+		if short, ok := errors.AsType[*Error](err); ok && short.Reason == ReasonInsufficientSpace && short.Fetched {
+			return Result{}, c.refuse(short)
+		}
 		return Result{}, err
 	}
 	if err := c.checkReserved(ctx, tip); err != nil {
 		return Result{}, c.refuse(err)
 	}
+	var result Result
 	if empty {
-		return c.populate(ctx, tip)
+		// Taken back as a refusal is, before a file or the marker is written: the directory is still not the agent's, and what
+		// was fetched gives its room back.
+		if err := c.roomForFiles(ctx, tip); err != nil {
+			err.Fetched = true
+			return Result{}, c.refuse(err)
+		}
+		result, err = c.populate(ctx, tip)
+	} else {
+		result, err = c.adopt(ctx, tip)
 	}
-	return c.adopt(ctx, tip)
+	if short, ok := errors.AsType[*Error](err); ok && short.Reason == ReasonInsufficientSpace {
+		if _, marked := c.readMarker(); !marked {
+			// A first checkout with no marker is made again from the start, with the fetch, by the next try: the room of what was
+			// fetched is given back now, and the next try waits as long as one that had no room for the files.
+			short.Fetched = true
+			return Result{}, c.refuse(short)
+		}
+	}
+	return result, err
 }
 
 // populate writes the files of the commit into the directory and makes the branch. The
@@ -464,20 +504,32 @@ func (c *checkout) reopen(ctx context.Context, remote remoteState) (Result, erro
 		// The repository has no commits: there is nothing to compare with.
 		return c.result(ctx, Reopened)
 	}
-	if _, err := c.fetch(ctx); err != nil {
-		return Result{}, err
+	if _, err := c.fetch(ctx, remote.tip, true); err != nil {
+		// A start is not stopped for want of room: the commits that wait would never be pushed, nor the objects packed. The pull
+		// that follows asks for the room again and says so (docs/adr/0051).
+		if short, ok := errors.AsType[*Error](err); !ok || short.Reason != ReasonInsufficientSpace {
+			return Result{}, err
+		}
+		result, err := c.result(ctx, Reopened)
+		result.Uncompared = true
+		return result, err
 	}
 	_, related, err := c.try(ctx, "merge-base", headsPrefix+c.branch, remotePrefix+c.branch)
 	if err != nil {
 		return Result{}, fail(ReasonCheckoutFailed, "the checkout in %s cannot be compared with the repository: %v", c.Layout.GitDir, err)
 	}
 	if !related {
-		return Result{}, fail(ReasonRepositoryMismatch,
-			"the checkout in %s has no history in common with the branch %s of the repository. It is of another repository, "+
-				"and Treebind does not sync it with this one. Empty %s to start again, or set the URL back",
-			c.Layout.GitDir, c.branch, c.Layout.GitDir)
+		return Result{}, c.mismatch()
 	}
 	return c.result(ctx, Reopened)
+}
+
+// mismatch is the refusal of a checkout whose history the branch of the repository does not share.
+func (c *checkout) mismatch() *Error {
+	return fail(ReasonRepositoryMismatch,
+		"the checkout in %s has no history in common with the branch %s of the repository. It is of another repository, "+
+			"and Treebind does not sync it with this one. Empty %s to start again, or set the URL back",
+		c.Layout.GitDir, c.branch, c.Layout.GitDir)
 }
 
 // resume finishes a first checkout that stopped half way, which the marker says the agent
@@ -495,7 +547,7 @@ func (c *checkout) resume(ctx context.Context, sha string, remote remoteState) (
 				"the unfinished checkout in %s names a commit that is gone, and the repository has none to put in its place",
 				c.Layout.GitDir)
 		}
-		tip, err := c.fetch(ctx)
+		tip, err := c.fetch(ctx, remote.tip, false)
 		if err != nil {
 			return Result{}, err
 		}
@@ -503,6 +555,10 @@ func (c *checkout) resume(ctx context.Context, sha string, remote remoteState) (
 			return Result{}, c.refuse(err)
 		}
 		sha = tip
+	}
+	// Nothing is taken back here: files of the unfinished checkout may be there, and the marker says that they are the agent's.
+	if err := c.roomForFiles(ctx, sha); err != nil {
+		return Result{}, err
 	}
 	// A crash leaves the lock of the index. Only one agent writes here (NFR-1).
 	if err := os.Remove(filepath.Join(c.Layout.GitDir, "index.lock")); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -536,7 +592,7 @@ func (c *checkout) result(ctx context.Context, outcome Outcome) (Result, error) 
 	if err != nil {
 		return Result{}, fail(ReasonCheckoutFailed, "the checkout in %s cannot be read: %v", c.Layout.GitDir, err)
 	}
-	result := Result{Outcome: outcome, Branch: c.branch, Commit: commit}
+	result := Result{Outcome: outcome, Branch: c.branch, Commit: commit, Warning: c.warning}
 	if c.projector != nil && commit != "" {
 		// The commit that a person looks up is the tip that the snapshot at the tip of the branch is the directory of, which is the one
 		// that the repository's tip ref holds, and not the one the snapshot was made at: a change outside the directory moves the tip
@@ -566,6 +622,11 @@ func fail(reason, format string, args ...any) *Error {
 	}
 	if refusal, ok := Refusal(e.Err); ok {
 		return refusal
+	}
+	// A write that a full volume refused is neither a host that cannot be reached nor a checkout that is wrong.
+	if (reason == ReasonFetchFailed || reason == ReasonCheckoutFailed) && diskspace.Exhausted(e.Err) {
+		e.Reason = ReasonInsufficientSpace
+		return e
 	}
 	if reason == ReasonFetchFailed {
 		return Unauthenticated(e)

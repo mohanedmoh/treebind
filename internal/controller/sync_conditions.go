@@ -109,7 +109,10 @@ var failedStepReasons = map[string]string{
 	treebindv1alpha1.ReasonNotMounted:     "the path is on the container's own filesystem and not on a mounted volume",
 	treebindv1alpha1.ReasonNotWritable:    "the user of the sync agent cannot create a file in the directory",
 	treebindv1alpha1.ReasonReadOnlyVolume: "the volume refuses writes",
-	treebindv1alpha1.ReasonWriteFailed:    "writing to the volume failed, as when it is full",
+	treebindv1alpha1.ReasonWriteFailed:    "writing to the volume failed, as for an error of its storage",
+	// The checks of the volume, Checkout, Pull, Commit and Push.
+	treebindv1alpha1.ReasonInsufficientSpace: "the volume has too little room, so the sync agent does not write: make " +
+		"the claim larger or free room on it, and the agent goes on by itself",
 	treebindv1alpha1.ReasonGitDirUnsafe: "the Git directory, the state directory or a directory on the way to the " +
 		"synced directory is not as the agent keeps it, so Git is not run against it",
 	treebindv1alpha1.ReasonTimedOut: "the volume did not answer in time",

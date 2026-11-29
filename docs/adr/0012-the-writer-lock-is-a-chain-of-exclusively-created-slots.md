@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-13
 - Issue: #105
+- Extended by: [0051](0051-the-agent-asks-for-room-on-the-volume-before-it-writes-and-keeps-the-lock-on-a-full-one.md): a slot for whose record the volume has no room renews the lock
 
 ## Context
 

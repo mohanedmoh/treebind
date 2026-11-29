@@ -32,7 +32,7 @@ does not report itself ready after the checkout: it is ready once a pull has pas
 | A directory with exactly the files of the branch | Makes it the checkout without writing a file | adopted |
 | A directory with other files | Changes nothing | `DirectoryNotEmpty` |
 | A repository with no commits yet | Makes an empty checkout. The first sync commits what is in the directory | cloned or adopted |
-| A checkout from an earlier start of the same repository and branch | Opens it | reopened |
+| A checkout from an earlier start of the same repository and branch | Opens it. A claim without the [room](git-directory.md#room-on-the-claim) to fetch does not stop this: the first pull that fetches compares the two | reopened |
 | A checkout of another repository, or of another branch | Changes nothing | `RepositoryMismatch` |
 | A checkout made for another `spec.repository.path`, or for the whole repository when the Treebind names one, or the other way round | Changes nothing | `PathMismatch` |
 
@@ -55,7 +55,8 @@ minute. It carries on once the cause is put right, with no restart.
 | `FetchFailed` | The repository cannot be reached, or the host key is not in the known hosts | The message has what Git said. Check the address and the known hosts |
 | `AuthenticationFailed` | The host refused the token or the key, or asked for a credential that the Treebind does not give | Put a token or a key that the host takes in the Secret; the next try reads it ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)) |
 | `GitDirUnsafe` | The Git directory holds something the agent did not put there | See [the Git directory](git-directory.md) |
-| `CheckoutFailed` | The agent could not write to the volume, or its settings are wrong | The message says which |
+| `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): the branch was not fetched or its files were not written, or a full volume or a quota refused a write. A first checkout that fetched and lacks the room for what comes after the fetch is taken back, and fetched again at the next try. That one, and a try whose fetch a full volume refused, wait longer each time, up to ten minutes | Make the claim larger, or free room on it ([room on the claim](git-directory.md#room-on-the-claim)) |
+| `CheckoutFailed` | The agent could not write to the volume, as to a read-only one, or its settings are wrong | The message says which |
 
 ## Things to know
 

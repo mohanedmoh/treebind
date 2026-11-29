@@ -56,9 +56,9 @@ var (
 	// over.
 	ErrNewerVersion = errors.New("lock: held by a newer version of Treebind")
 	// ErrNotRenewed is the ErrLost of a holder that could not renew the lock for a
-	// whole TTL, because the volume refused every slot, as a full one does. No other
-	// holder was seen, but one may take over now, so the lock is lost all the same,
-	// and errors.Is(err, ErrLost) is true of it.
+	// whole TTL, because the volume refused every slot, as one that has no file left
+	// or turned read-only does. No other holder was seen, but one may take over now,
+	// so the lock is lost all the same, and errors.Is(err, ErrLost) is true of it.
 	ErrNotRenewed error = notRenewed{}
 )
 
@@ -113,6 +113,8 @@ type Config struct {
 	// lock, which is for ever, and the caller that is watched by a liveness probe says by it that it is
 	// not stuck. A lock that is free is taken without a wait and without a call.
 	Beat func(wait time.Duration)
+	// write writes the record into a slot, and is writeRecord when nil. A test replaces it.
+	write func(file *os.File, data []byte) error
 }
 
 // checked fills in the defaults and refuses a configuration that cannot work.
@@ -157,7 +159,8 @@ type Lock struct {
 // It returns the context's error when the context ends first, ErrNewerVersion
 // when the holder's record is of a newer format, and any failure of the volume.
 // A volume that let the slot be made and then refused its record leaves a slot
-// that nobody holds, which is taken over after a TTL like any other.
+// that nobody holds, which is taken over after a TTL like any other, but for one
+// that had no room for it, on which the lock is taken (docs/adr/0051).
 func Acquire(ctx context.Context, cfg Config) (*Lock, error) {
 	cfg, err := cfg.checked()
 	if err != nil {
@@ -255,7 +258,8 @@ func (l *Lock) Epoch() uint64 { return l.epoch }
 // Check proves that the lock is still held, by making the next slot. Call it
 // directly before every commit, apply and push, and do not write when it returns
 // an error. ErrLost is final. Any other error means the volume did not let the
-// lock be renewed this time.
+// lock be renewed this time. A volume that let the slot be made and had no room
+// for its record is not such an error.
 func (l *Lock) Check() error { return l.advance(false) }
 
 // Release gives the lock up, so that the next agent does not have to wait for a
@@ -328,13 +332,17 @@ func (l *Lock) makeNext(released bool) error {
 			return ErrLost
 		}
 	}
+	write := l.cfg.write
+	if write == nil {
+		write = writeRecord
+	}
 	made, err := makeSlot(l.cfg.Dir, next, record{
 		Version:  Version,
 		Epoch:    l.epoch,
 		Holder:   l.cfg.Holder,
 		Time:     l.cfg.Clock.Now().UTC(),
 		Released: released,
-	})
+	}, write)
 	if errors.Is(err, fs.ErrExist) {
 		return ErrLost
 	}
@@ -346,7 +354,9 @@ func (l *Lock) makeNext(released bool) error {
 		l.ended = ErrReleased
 		return err
 	}
-	if err != nil {
+	// A slot counts by being there, whatever it holds, so one for which a full volume had no record renews the lock like any
+	// other: a contender sees the number go up, and the holder is not stopped for a volume that fills (docs/adr/0051).
+	if err != nil && !errors.Is(err, errBareSlot) {
 		return err
 	}
 

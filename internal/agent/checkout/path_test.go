@@ -194,6 +194,36 @@ func TestOpenReopensTheCheckoutOfADirectoryAndFollowsWhatTheRepositoryChangesInI
 	wantFiles(t, l, directoryFiles)
 }
 
+// The checkout of a directory that is refused for another repository is not moved to it: the URL that is set back reopens it, as
+// the message says.
+func TestADirectoryCheckoutRefusedForAnotherRepositoryReopensWithTheURLSetBack(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, repositoryWithDirectories)
+	l := f.layout(subPath)
+	first, err := openPath(t, f, l, repoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := newFixture(t)
+	other.publish(branchMain, map[string]string{repoPath + "/" + fileA: changedContent})
+	wrong := f.pathOptions(l, repoPath)
+	wrong.URL = other.url
+
+	_, err = Open(t.Context(), wrong)
+
+	got := errorOf(t, err, ReasonRepositoryMismatch)
+	if !strings.Contains(got.Message, "set the URL back") {
+		t.Errorf("message = %q", got.Message)
+	}
+	// The repository goes on meanwhile, so that its snapshot is not the one the checkout was made with.
+	f.publish(branchMain, map[string]string{repoPath + "/" + fileB: changedContent})
+	again, err := openPath(t, f, l, repoPath)
+	if err != nil || again.Outcome != Reopened || again.Commit != first.Commit {
+		t.Fatalf("with the URL set back: %+v, %v; want Reopened at %s", again, err, first.Commit)
+	}
+	wantFiles(t, l, directoryFiles)
+}
+
 // A checkout is made for one directory, or for the whole repository, and a Treebind that names another is refused with every file
 // where it is, whichever way the two differ, and whether the repository had a commit at the time or none.
 func TestOpenRefusesACheckoutMadeForAnotherDirectoryOrForNone(t *testing.T) {

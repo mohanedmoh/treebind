@@ -794,7 +794,9 @@ func TestSaysThePushIsNotTriedWhileAVolumeCheckFails(t *testing.T) {
 func TestAPushThatTheHostDidNotLetInWaitsLongerAsOneThatGotNoAnswer(t *testing.T) {
 	for reason, want := range map[string]bool{
 		push.ReasonPushFailed: true, push.ReasonAuthenticationFailed: true,
-		push.ReasonPushRejected: false, push.ReasonNonFastForward: false,
+		// A push that a full volume or a quota refused is asked again no sooner than a write that the volume refused is (docs/adr/0051).
+		push.ReasonInsufficientSpace: true,
+		push.ReasonPushRejected:      false, push.ReasonNonFastForward: false,
 	} {
 		if got := backsOffPush(reason); got != want {
 			t.Errorf("backsOffPush(%s) = %v, want %v", reason, got, want)

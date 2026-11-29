@@ -34,6 +34,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 )
 
 // Timeout is how long the checks may take altogether. A volume that does not
@@ -77,8 +79,11 @@ const (
 	// ReasonReadOnlyVolume means the volume refuses writes.
 	ReasonReadOnlyVolume = "ReadOnlyVolume"
 	// ReasonWriteFailed means writing the test file failed for another reason,
-	// such as a full volume or an I/O error.
+	// such as an I/O error.
 	ReasonWriteFailed = "WriteFailed"
+	// ReasonInsufficientSpace means the volume is full or over its quota. It is the reason of the steps of the sync for the
+	// same cause (docs/adr/0051).
+	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
 	// ReasonGitDirUnsafe means the state directory, the Git directory or a directory on
 	// the way to the synced directory is a link, is not a directory, belongs to another
 	// user or is open to group or others, or that the Git directory holds something the

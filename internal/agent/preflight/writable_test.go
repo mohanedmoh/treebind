@@ -108,10 +108,10 @@ func TestWriteOutcome(t *testing.T) {
 		wantReason, wantAction        string
 	}{
 		{name: "no error", wantOutcome: Passed},
-		{"a full volume fails the write", full, nil, nil, Failed, ReasonWriteFailed, "write to a file in"},
+		{"a full volume fails the write", full, nil, nil, Failed, ReasonInsufficientSpace, "write to a file in"},
 		{"a refusal that only shows when the file closes", nil, refused, nil, Failed, ReasonNotWritable, "close a file in"},
 		{"a file that cannot be removed", nil, nil, immutable, Failed, ReasonWriteFailed, "remove a file from"},
-		{"the first failing step decides", full, refused, immutable, Failed, ReasonWriteFailed, "write to a file in"},
+		{"the first failing step decides", full, refused, immutable, Failed, ReasonInsufficientSpace, "write to a file in"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -140,8 +140,8 @@ func TestWriteFailure(t *testing.T) {
 		{"a read-only file system", pathError(syscall.EROFS), ReasonReadOnlyVolume, "read-only volume"},
 		{"an access error", pathError(syscall.EACCES), ReasonNotWritable, "cannot create a file in /work"},
 		{"an operation not permitted", pathError(syscall.EPERM), ReasonWriteFailed, "operation not permitted"},
-		{"a full volume", pathError(syscall.ENOSPC), ReasonWriteFailed, "no space left on device"},
-		{"a quota", pathError(syscall.EDQUOT), ReasonWriteFailed, "quota exceeded"},
+		{"a full volume", pathError(syscall.ENOSPC), ReasonInsufficientSpace, "no space left on device"},
+		{"a quota", pathError(syscall.EDQUOT), ReasonInsufficientSpace, "quota exceeded"},
 		{"an input or output error", pathError(syscall.EIO), ReasonWriteFailed, "input/output error"},
 		{"an error that is wrapped", fmt.Errorf("closing: %w", pathError(syscall.EROFS)), ReasonReadOnlyVolume, "read-only volume"},
 		{"an error of another kind", errors.New("the disk is on fire"), ReasonWriteFailed, "the disk is on fire"},

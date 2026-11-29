@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-20
 - Issue: #214
+- Extended by: [0051](0051-the-agent-asks-for-room-on-the-volume-before-it-writes-and-keeps-the-lock-on-a-full-one.md), which adds the reason `InsufficientSpace`, for which `Ready` is `False`
 - Extended by: [0038](0038-the-operator-records-an-event-and-a-metric-where-it-writes-a-condition-of-the-sync.md), which records an event and a
   metric where `Synced` and `Conflict` are written, as the section "Not here" below planned
 - Extended by: [0040](0040-ready-names-a-sync-pod-that-cannot-be-placed-and-a-node-that-is-not-ready-and-synced-is-unknown-without-a-report.md), which

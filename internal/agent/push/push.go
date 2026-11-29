@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
@@ -69,6 +70,9 @@ const (
 	// that the Treebind does not sync, or the commits could not all be checked (docs/adr/0053). A person looks at the
 	// commits that wait and takes them off the branch. The agent tries again after the interval.
 	ReasonPushOutOfScope = "PushOutOfScope"
+	// ReasonInsufficientSpace means that a full volume refused a write of the push. A push is not refused beforehand for want
+	// of room: it writes next to nothing, and it takes the commits of the volume to the repository (docs/adr/0051).
+	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
 
 	// DefaultTimeout is how long a push may take. It is the one of a fetch: a repository over a slow link takes
 	// far longer than the Runner's own timeout.
@@ -277,8 +281,7 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 	}
 	if p.o.Fence != nil {
 		if err := p.o.Fence(ctx); err != nil {
-			return Result{}, &Error{Reason: ReasonPushFailed, Err: err,
-				Message: fmt.Sprintf("nothing was pushed, because the writer lock could not be checked: %v", err)}
+			return Result{}, p.fail(err, "nothing was pushed, because the writer lock could not be checked: %v", err)
 		}
 	}
 
@@ -415,7 +418,11 @@ func (p *Pusher) fail(err error, format string, args ...any) *Error {
 	if git.AuthenticationFailed(err) {
 		return &Error{Reason: ReasonAuthenticationFailed, Message: fmt.Sprintf(format, args...) + checkout.AuthenticationHint, Err: err}
 	}
-	return &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf(format, args...), Err: err}
+	reason := ReasonPushFailed
+	if diskspace.Exhausted(err) {
+		reason = ReasonInsufficientSpace
+	}
+	return &Error{Reason: reason, Message: fmt.Sprintf(format, args...), Err: err}
 }
 
 // refStatus is what `git push --porcelain` said of one ref.

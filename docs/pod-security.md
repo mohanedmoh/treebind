@@ -241,7 +241,8 @@ When the sync pod starts, the agent checks that it can write to the volume as th
 user above: it creates, writes to and removes a hidden file at the mount point of
 the claim (the check `Writable`). A claim that is mounted read-only fails it with
 `ReadOnlyVolume`, a directory that the agent's user cannot write to with
-`NotWritable`, and any other failure with `WriteFailed`. The message of
+`NotWritable`, a volume that is full or over its quota with `InsufficientSpace`
+([room on the claim](git-directory.md#room-on-the-claim)), and any other failure with `WriteFailed`. The message of
 `NotWritable` names the user, and the owner and mode of the directory. The agent
 stays up and checks again, with a longer wait each time up to a minute, so it
 carries on once you put the volume right. The operator shows a failed check in the
