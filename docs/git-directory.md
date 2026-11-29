@@ -244,9 +244,12 @@ written. It keeps **4 MiB** and room for **256 files** free, beside what the ste
 | :-- | :-- |
 | A fetch, at the first checkout, at a start or at a pull | Nothing: how much a fetch brings is not known before it |
 | The files of the first checkout, of an update or of a resolved conflict | What the files grow by, and the files that are new |
-| A commit | The sizes of the files that are in it |
+| A resolved conflict | The reserve, and then what moves at its update: a file that your directory wins is not written |
+| A commit | The sizes of the files that are in it, but for content that Git already has, as a file that was renamed or whose mode changed |
 
-A push is never held back: it writes next to nothing, and it takes your commits to the repository. A pull that finds nothing new,
+When the files of a commit do not all fit, the agent commits the ones that do, the smallest first, and says in the `Commit` check how
+many it left for a later commit. They are committed when there is room. A push is never held back: it writes next to nothing, and it
+takes your commits to the repository. A pull that finds nothing new,
 and a start whose checkout holds the tip of the branch, ask for nothing. The repack has a measure of its own, below. A file system
 that does not count its files, as some network file systems do not, is asked for bytes only.
 
@@ -260,7 +263,8 @@ the branch main was not fetched: the volume has 3.1 MiB free, and 4.0 MiB are ne
 
 Make the claim larger, or free room on it. Free it with files that the Treebind does not sync: a synced file that you remove
 from the directory is a change like any other, and is committed as a removal once there is room. The next try goes on, within
-one interval for a pull, with no restart. A write
+one interval for a pull and a commit, with no restart. A first checkout that lacks the room for its files fetches the branch at
+each try, so it waits longer each time, up to ten minutes, and so does a pull or a push that a full volume refused. A write
 that a full volume or a quota refuses in spite of the check, as when the application fills the claim in the middle of a fetch,
 says `InsufficientSpace` too. The agent keeps the [writer lock](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)
 on a volume that has no room left for data and can still make an empty file, so that such a claim does not restart it. The
@@ -298,8 +302,9 @@ packs nothing, and the `Pull` check says how much it needs and how much the clai
 the Git directory was not packed: it has 90535 loose objects and 1 pack, and the repack needs 70.6 MiB free on the volume and the volume has 12.0 MiB; give the claim more room
 ```
 
-It looks again an hour later, and the note stays in the `Pull` check until a repack is made. Nothing is packed while the pulls
-fail, as when the host does not answer: the commits go on, and their objects, about 53 MiB and 13,000 files a day at the rate
+It looks again an hour later, and the note stays in the `Pull` check until a repack is made. The repack is tried after a pull that
+passed and after one that was not run because the claim lacks the room for a fetch, so a claim that loose objects have filled
+can be packed when the claim has the room for the repack. Nothing is packed while the pulls fail for another reason, as when the host does not answer: the commits go on, and their objects, about 53 MiB and 13,000 files a day at the rate
 above, wait for the first pull that passes. An agent of a release before the packing has all its objects loose, and its first repack needs about
 a fifth of what they take: give the claim that room before you upgrade. A repack that is killed, as when the sync container is
 killed for its memory, leaves the objects as they were and is put right by the next, which waits a day after the kill, and the

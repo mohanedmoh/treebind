@@ -29,8 +29,9 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
 | Step | Beside the reserve |
 | :-- | :-- |
 | Fetch (first checkout, start, pull) | Nothing. The size of what a fetch brings is not known before it |
-| The files of a first checkout, an update, a resolved conflict | What the files grow by, in blocks of 4 KiB, and the files that are new, from `diff-tree` and `ls-tree -l` against the files that are there |
-| Commit | The sizes of the files in it, and one file each |
+| The files of a first checkout, an update | What the files grow by, in blocks of 4 KiB, and the files that are new, from `diff-tree` and `ls-tree -l` against the files that are there |
+| A resolved conflict | The reserve before its commit and its refs are written, and then what the update to its target needs, which is what really moves: the files that the volume wins are not written |
+| Commit | The sizes of the files in it, and one file each, but for content that Git has an object for already |
 | Push | Not asked |
 | The repair of an update that was cut off | Not asked |
 | Repack | Its own measure and reserve of 1 MiB (ADR 0043), unchanged |
@@ -41,8 +42,18 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
   keeps as a file each, in directories that may be new. The numbers are not settings: nobody has asked for one, and a
   setting is API.
 - **A file counts by what it grows by**, since Git removes a file before it writes the new one. Counting the whole size would
-  refuse updates that fit. A resolution is counted from the checkout to the tip of the repository, which is at least what it
-  writes.
+  refuse updates that fit.
+- **A resolution is not counted from the checkout to the tip of the repository.** With `followLocal` the volume's version of a
+  file that both sides changed stays, and the tip's is never written, so that count would refuse a resolution that fits. The
+  commit and the refs of a resolution are written before its update, so the reserve is asked for first, and the files at the
+  update, where the target is known and only what moves is counted.
+- **A commit counts new content only.** A file that was renamed, or whose mode changed, is an index entry and a tree for Git,
+  which has its content. When the changes do not fit as they are, the agent asks Git for the id of each large file, the largest
+  first, and stops as soon as the rest fits; one that Git has counts nothing. Under a setting that converts a file the id is
+  not the one that is staged, so the file is counted by its size, which is the safe side.
+- **A file that does not fit does not hold back the others.** The commit takes the cheapest changes that fit, so that the most
+  go in, and says how many it left for a later commit. The scans give them again until they are committed. A volume with room
+  for none of them, or less than the reserve, is the failure `InsufficientSpace`.
 - **A push is not held back.** It writes a tracking ref, or for a directory of the repository a few small objects, and it is
   what takes the application's commits off a volume that is filling.
 - **The repair is not held back.** It puts back what an update wrote, and an agent that cannot repair commits nothing.
@@ -64,10 +75,17 @@ application removes files, and then `Ready` follows.
 ### It clears itself
 
 Every step asks again at its next try, with no restart and no state: a commit and a push at the next scan, a pull at the next
-interval, a checkout with the wait of a checkout that failed, up to a minute. A pull whose *write was refused* waits longer
-each time, up to ten minutes, as before, because the next try fetches the same again and fills the volume again. A pull or a
-checkout that fails for room first removes the temporary object files that a Git which was stopped left, which would
-otherwise keep the volume full with no fetch to fail and have them removed.
+interval, a checkout with the wait of a checkout that failed. A pull whose *write was refused* waits longer each time, up to
+ten minutes, as before, because the next try fetches the same again and fills the volume again, and so does a push that a full
+volume refused. A first checkout that lacks the room for its files fetches the branch at each try and takes it back, so its
+wait grows to ten times that of any other failure of the checkout, ten minutes, and not one minute: asking the Git host for the
+same objects every minute for ever is what R-19 is against. A pull, a checkout or a commit that fails for room first removes
+the temporary object files that a Git which was stopped left, which would otherwise keep the volume full with no step left to
+fail and have them removed.
+
+A pull that was not run for want of room is followed by the repack when it is due, as a pull that passed is, and the repack asks
+for room of its own (ADR 0043). A claim that loose objects fill is one that no fetch is run on, and the repack is what makes
+room for it. A write that the volume refused is not followed by it: what the command left is removed first.
 
 ### The writer lock
 
@@ -88,13 +106,17 @@ that.
   does not see a quota of a user or a project, or the real room of some network file systems. A write that is refused then
   fails as before, is repaired as before (ADR 0028), and says `InsufficientSpace`.
 - A first checkout that is refused for the room of its files is taken back, as one that is refused for the directory is
-  (ADR 0017), so it fetches again at each try, up to once a minute, until there is room.
-- A commit is asked for the size of its files and not of its objects, so a large file that compresses well can be held back on
-  a volume that would have taken it.
+  (ADR 0017), so it fetches again at each try, which is why its wait grows to ten minutes. A claim that has room again waits
+  for the end of that wait. The size that was needed is not remembered between tries, which would have to be kept on a volume
+  that has no room to keep it.
+- A commit is asked for the size of its files and not of its objects, so a large new file that compresses well can be held back
+  on a volume that would have taken it. A commit that is held back is the one that leaves files for a later commit, and a
+  volume that has room for the small ones commits those.
 - The take-back of ADR 0045 copies files, and on a volume with no room for the copies it stays unfinished, with its marker,
   and is tried again with the checkout until there is room. The files it has not renewed are the ones that were there.
-- The maintenance runs only after a pull that passed (ADR 0043), so a claim that loose objects fill, with new commits waiting
-  in the repository, is not packed until a person makes room.
+- The maintenance is tried after a pull that was not run for room, but not after a write that the volume refused. A claim whose
+  repack needs more room than it has, as the claim that loose objects have filled may, is still not packed, and the `Pull`
+  check says how much the repack needs.
 - A listing of a tree too large for the Runner (over 16 MiB of output) counts nothing, and the reserve alone is asked for.
 - The messages say to make the claim larger or to free room on it, and not to remove files: a synced file that a person
   removes is a change, and is committed as a removal once there is room.
