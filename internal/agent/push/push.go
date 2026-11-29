@@ -45,6 +45,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/subtree"
 )
 
@@ -64,6 +65,10 @@ const (
 	// write, or asked for a credential that the agent does not have for it. It is the reason of the checkout and the
 	// pull for the same cause (docs/adr/0049). The agent tries again with a growing wait.
 	ReasonAuthenticationFailed = checkout.ReasonAuthenticationFailed
+	// ReasonPushOutOfScope means that the agent did not send the push, because a commit that it would send changes a path
+	// that the Treebind does not sync, or the commits could not all be checked (docs/adr/0053). A person looks at the
+	// commits that wait and takes them off the branch. The agent tries again after the interval.
+	ReasonPushOutOfScope = "PushOutOfScope"
 
 	// DefaultTimeout is how long a push may take. It is the one of a fetch: a repository over a slow link takes
 	// far longer than the Runner's own timeout.
@@ -143,6 +148,10 @@ type Options struct {
 	// Fence is called immediately before the push, and nothing is sent when it returns an error. It is the check
 	// that the agent still holds the writer lock (docs/adr/0023). With none, nothing is checked.
 	Fence func(ctx context.Context) error
+	// Filter says which files of the synced directory the Treebind syncs, as the scan is given it. A commit that would be
+	// sent and changes a file that it leaves out is not sent (docs/adr/0053). With none, it is the filter of a Treebind
+	// with no patterns, whose rules hold whatever the spec says.
+	Filter *paths.Filter
 }
 
 // Pusher pushes one checkout. It is not safe for concurrent use: the agent pushes one at a time, in the same loop
@@ -152,6 +161,10 @@ type Pusher struct {
 	git *git.Runner
 	// projector makes the commits of the repository of the commits of the checkout, and is nil for the whole repository.
 	projector *subtree.Projector
+	// scope says which paths of the repository a commit that is sent may change.
+	scope scope
+	// batch is how many commits are listed at a time to be checked: checkBatch, but for a test.
+	batch int
 }
 
 // New checks the options and makes a Pusher.
@@ -173,6 +186,9 @@ func New(o Options) (*Pusher, error) {
 		return nil, fmt.Errorf("push: %w", err)
 	}
 	p := &Pusher{o: o, git: runner}
+	if p.scope, err = newScope(o.Filter, o.Layout.NeverSynced(), o.Path); err != nil {
+		return nil, fmt.Errorf("push: %w", err)
+	}
 	if o.Path != "" {
 		// The projector refuses a path that the CRD refuses.
 		if p.projector, err = subtree.New(subtree.Options{Layout: o.Layout, Git: o.Git, Path: o.Path, Branch: o.Branch, Author: o.Author}); err != nil {
@@ -234,9 +250,9 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 		}
 	}
 	// What is sent is the head of the checkout, or for a directory of the repository the commit of the repository that the head is
-	// made again as, and what moves with the push is the ref that names it.
-	sent, refspec, commits := local, headsPrefix+branch+":"+headsPrefix+branch, waiting
-	var fromSource string
+	// made again as, by its name, so that what is sent is what the guard checked whatever moves the ref in the meantime.
+	sent, refspec, commits := local, local+":"+headsPrefix+branch, waiting
+	base, fromSource := known, ""
 	if p.projector != nil {
 		translation, err := p.projector.Translate(ctx, local)
 		if err != nil {
@@ -250,6 +266,14 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 		if fromSource, _, err = p.try(ctx, "rev-parse", "--verify", "--quiet", subtree.RealRef(branch)+"^{commit}"); err != nil {
 			return Result{}, p.fail(err, "the last known tip of the repository's branch %s cannot be read: %v", branch, err)
 		}
+		base = fromSource
+	}
+	// An agent that does not hold the writer lock does not ask the repository either; the lock is checked again before the push.
+	if err := p.checkFence(ctx); err != nil {
+		return Result{}, err
+	}
+	if err := p.guard(ctx, base, sent); err != nil {
+		return Result{}, err
 	}
 	if p.o.Fence != nil {
 		if err := p.o.Fence(ctx); err != nil {

@@ -199,6 +199,8 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 			Layout: l, URL: done.options.URL, Branch: done.made.Branch, Git: done.options.Git, Fence: a.fence,
 			// The commits of the checkout are sent as commits of the repository, by the author of the agent's commits.
 			Path: done.options.Path, Author: a.commitIdentity(),
+			// What the scan commits is what a push may send (docs/adr/0053).
+			Filter: filter,
 		})
 		if err != nil {
 			// A wrong setting is a failed check, and the scans, the commits and the pulls go on: the commits stay on

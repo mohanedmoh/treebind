@@ -259,7 +259,8 @@ func TestSaysNothingToPushWhenTheCheckoutHasNoCommitOrTheRepositoryHasAllOfThem(
 func TestADivergedBranchIsNotForcedAndTheRepositoryIsAskedWhenItMayHaveMoved(t *testing.T) {
 	w := newWorld(t, base)
 	w.commit(fileB, "mine\n")
-	// Another writer pushes to the branch. The checkout has not fetched it, so a push is sent and the host refuses.
+	// Another writer pushes to the branch. The checkout has not fetched it, and the repository, asked where its branch is before
+	// what would be sent is checked (docs/adr/0053), says so: nothing is sent.
 	moved := w.f.Publish(branchMain, map[string]string{"other.json": "theirs\n"})
 
 	_, err := w.push()
@@ -272,7 +273,7 @@ func TestADivergedBranchIsNotForcedAndTheRepositoryIsAskedWhenItMayHaveMoved(t *
 		t.Errorf("the repository is at %s, want %s: the push was not forced", w.remoteTip(), moved)
 	}
 	if n := w.fenced.Load(); n != 1 {
-		t.Errorf("the writer lock was checked %d times, want once before the push", n)
+		t.Errorf("the writer lock was checked %d times, want once, before the repository is asked: nothing is sent", n)
 	}
 }
 
@@ -389,9 +390,10 @@ func TestTheTrackingRefIsNotMovedWithoutTheWriterLockAndThePushStillCounts(t *te
 	w := newWorld(t, base)
 	known := w.tracking()
 	tip := w.commit(fileB, "b\n")
-	// The lock is held when the push is made and gone a moment later, when the tracking ref is to be moved.
+	// The lock is held before what is sent is checked and when the push is made, and gone a moment later, when the tracking
+	// ref is to be moved.
 	w.fence = func(context.Context) error {
-		if w.fenced.Load() > 1 {
+		if w.fenced.Load() > 2 {
 			return errors.New("the writer lock is another agent's")
 		}
 		return nil
@@ -408,8 +410,9 @@ func TestTheTrackingRefIsNotMovedWithoutTheWriterLockAndThePushStillCounts(t *te
 	if !strings.Contains(got.Warning, "writer lock") {
 		t.Errorf("warning = %q, want it to say that the writer lock could not be checked", got.Warning)
 	}
-	if n := w.fenced.Load(); n != 2 {
-		t.Errorf("the writer lock was checked %d times, want once before the push and once before the tracking ref", n)
+	if n := w.fenced.Load(); n != 3 {
+		t.Errorf("the writer lock was checked %d times, want before the check of what is sent, before the push and before "+
+			"the tracking ref", n)
 	}
 }
 
@@ -472,7 +475,8 @@ func TestAStopInTheMiddleOfAPushStopsGitAndTheNextPushGoesThrough(t *testing.T) 
 		_, err := w.pusher.Push(ctx)
 		done <- err
 	}()
-	eventually(t, "the push to begin", func() bool { return w.fenced.Load() == 1 })
+	// The lock is checked before what is sent is checked, and again before the push.
+	eventually(t, "the push to begin", func() bool { return w.fenced.Load() == 2 })
 	time.Sleep(300 * time.Millisecond)
 
 	cancel()

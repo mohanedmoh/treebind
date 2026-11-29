@@ -40,6 +40,10 @@ const (
 	StateDirectory Reason = "StateDirectory"
 	// Transient is a temporary, swap or lock file of an editor (#35).
 	Transient Reason = "Transient"
+	// RepositoryControl is a file at the top of the synced directory that tells the Git host or a clone of the
+	// repository what to run or to fetch: .gitmodules, and the directories of the hosts' workflows (controlName,
+	// docs/adr/0053).
+	RepositoryControl Reason = "RepositoryControl"
 	// Secret is a file that holds a secret by what it is called (secretName).
 	Secret Reason = "Secret"
 	// NotIncluded is a file that no include pattern takes, when there are some.
@@ -85,8 +89,8 @@ func compileAll(list string, patterns []string, options Options) ([]*Pattern, er
 }
 
 // Reason returns Synced for a file that is synced, and otherwise the first rule that
-// leaves it out: the ones that hold whatever the spec says, then the transient and
-// secret files, then the include patterns when there are some, then the exclude
+// leaves it out: the ones that hold whatever the spec says, then the transient,
+// repository control and secret files, then the include patterns when there are some, then the exclude
 // patterns. So an exclude wins over an include, and neither can bring back a file that
 // the rules before them leave out.
 //
@@ -110,6 +114,8 @@ func (f *Filter) Reason(path string) Reason {
 		return StateDirectory
 	case transient.IsTransient(path):
 		return Transient
+	case controlName(segments[0]):
+		return RepositoryControl
 	case slices.ContainsFunc(segments, secretName):
 		return Secret
 	case len(f.include) > 0 && !matchesAny(f.include, path):
@@ -121,7 +127,8 @@ func (f *Filter) Reason(path string) Reason {
 }
 
 // SkipsDir reports whether no file below a directory is ever synced, by the names in the path of the
-// directory alone: a .git segment, the state directory, and a name that is a secret. The watcher does not
+// directory alone: a .git segment, the state directory, a name of repository control at the top, and a name
+// that is a secret. The watcher does not
 // watch such a directory. It says nothing of the patterns, which can take some of the files of a directory
 // and not others, and the files that a directory has are for the scan, which is Reason's. The directory is
 // relative to the synced directory, with slashes and none at the end.
@@ -129,6 +136,7 @@ func (f *Filter) SkipsDir(dir string) bool {
 	segments := strings.Split(dir, "/")
 	return slices.ContainsFunc(segments, gitName) ||
 		f.stateDir != "" && foldASCII(segments[0]) == f.stateDir ||
+		controlName(segments[0]) ||
 		slices.ContainsFunc(segments, secretName)
 }
 
@@ -169,6 +177,55 @@ var (
 	// envTemplates are the environment files that a repository shares on purpose.
 	envTemplates = []string{".env.example", ".env.sample", ".env.template"}
 )
+
+// controlNames are the names at the top of a repository that make the Git host or a clone of it run or fetch something
+// that the files of an application do not: .gitmodules, which a clone with --recurse-submodules fetches, and the
+// directories of the workflows of GitHub, GitLab, Gitea and Forgejo, which the host runs with the secrets of the
+// repository on a push. The agent never commits them and never pushes a commit that changes them (docs/adr/0053), so
+// that what it pushes with its credentials stays the files of the application. Another CI system's files are for
+// spec.paths.exclude.
+var controlNames = []string{".gitmodules", ".github", ".gitlab", ".gitlab-ci.yml", ".gitea", ".forgejo"}
+
+// gitmodulesShortName is the start of the short name that Windows can give .gitmodules when the regular one is taken, which
+// Git refuses as .gitmodules too (is_ntfs_dotgitmodules): gi7eba~ and a digit from 1 to 9.
+const gitmodulesShortName = "gi7eba~"
+
+// controlName reports whether the first segment of a path is one of controlNames, in any case, for a directory as for a
+// file. It is only the top: a host and a clone read these names nowhere else. A name that a Windows file system reads as one
+// of them is one of them, as gitName says for .git: with dots or spaces after it, with anything after a ':' or a '\', or as
+// its short name, the first six letters after the dot, a '~' and a digit from 1 to 4, with the extension of the name if it
+// has one (gitmod~1, github~1, gitlab~1.yml).
+func controlName(segment string) bool {
+	name := foldASCII(segment)
+	if i := strings.IndexAny(name, `:\`); i >= 0 {
+		name = name[:i]
+	}
+	name = strings.TrimRight(name, ". ")
+	if slices.Contains(controlNames, name) {
+		return true
+	}
+	if digit, ok := strings.CutPrefix(name, gitmodulesShortName); ok {
+		return len(digit) == 1 && digit[0] >= '1' && digit[0] <= '9'
+	}
+	return slices.ContainsFunc(controlNames, func(control string) bool { return shortNameOf(name, control) })
+}
+
+// shortNameOf reports whether a name, folded and without the dots and spaces at its end, is a short name of the control name:
+// the first six characters of what follows its dot and comes before its extension, a '~', a digit from 1 to 4, and the
+// extension, cut to three characters, when it has one.
+func shortNameOf(name, control string) bool {
+	base, extension, hasExtension := strings.Cut(strings.TrimPrefix(control, "."), ".")
+	base = base[:min(len(base), 6)]
+	rest, ok := strings.CutPrefix(name, base+"~")
+	if !ok || rest == "" || rest[0] < '1' || rest[0] > '4' {
+		return false
+	}
+	rest = rest[1:]
+	if hasExtension {
+		return rest == "."+extension[:min(len(extension), 3)]
+	}
+	return rest == ""
+}
 
 // envPrefix starts the name of an environment file for one setting, such as .env.local.
 const envPrefix = ".env."

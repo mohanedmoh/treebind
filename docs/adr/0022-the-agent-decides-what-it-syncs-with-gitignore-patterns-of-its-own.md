@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-15
 - Issue: #43
+- Extended by: [0053](0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md), which adds the rule `RepositoryControl` and checks every commit of a push against the filter
 
 ## Context
 

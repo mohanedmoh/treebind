@@ -189,7 +189,14 @@ For your application's pod:
   It does that only when the directories have exactly the mode that a walk gives
   them. While `.treebind` was open, a member of the group could change what is in it,
   and the content check does not catch everything: it could have moved the branch to
-  a commit of its own, which the agent would push. Keep the walk rare with
+  a commit of its own, or added an entry to the index. Such a commit can no longer reach
+  a path outside what the Treebind syncs: before every push the agent checks each commit
+  that it would send, from where the repository says its branch is, and sends nothing
+  when one changes a path outside `spec.paths` or `spec.repository.path`, a workflow
+  directory such as `.github/`, or `.gitmodules` (`PushOutOfScope`,
+  [ADR 0053](adr/0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md)).
+  Inside that scope it can still change what the synced files say, as the application
+  can by writing them. Keep the walk rare with
   `OnRootMismatch`, and give the Treebind a `subPath`, so that the application does not
   mount `.treebind` at all ([where the agent keeps its Git directory](git-directory.md)).
 - When the take-back refuses, the check `GitDir` fails with `GitDirUnsafe`, and the
