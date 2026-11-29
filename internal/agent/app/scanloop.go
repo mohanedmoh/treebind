@@ -369,9 +369,11 @@ func pushResult(result push.Result, err error) (preflight.Result, string) {
 // push did not get an answer, or the agent could not use its volume: asking again sooner is of no use, and asking a
 // host that fails again and again is what R-19 is about. It is not the case when the repository answered and
 // refused, or has moved: that is for a person, and the next try finds it at once when they have, and costs one
-// push. A host that did not let the agent in waits as one that did not answer (docs/adr/0049).
+// push. A host that did not let the agent in waits as one that did not answer (docs/adr/0049), and so does a push that a full
+// volume or a quota refused, which is the volume that could not be used: a push is never held back beforehand for room, so
+// the only InsufficientSpace of a push is a write that was refused (docs/adr/0051).
 func backsOffPush(reason string) bool {
-	return reason == push.ReasonPushFailed || reason == push.ReasonAuthenticationFailed
+	return reason == push.ReasonPushFailed || reason == push.ReasonAuthenticationFailed || reason == push.ReasonInsufficientSpace
 }
 
 // forgetFailedCommit takes a commit that failed out of the report once the scans find no change at all: the files
