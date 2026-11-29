@@ -1,0 +1,203 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Helm refuses values that do not match. No value is required, because helm upgrade --reuse-values gives the values of an earlier release. A value may be null or empty where the templates take that for not set. Every value of values.yaml and of the templates has to be here.",
+  "title": "Treebind chart values",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "switch": {
+      "enum": [true, false, null, ""]
+    },
+    "text": {
+      "type": ["string", "null"]
+    },
+    "number": {
+      "type": ["integer", "string", "null"],
+      "pattern": "^[0-9]*$"
+    },
+    "map": {
+      "anyOf": [
+        { "type": ["object", "null"] },
+        { "enum": ["", []] }
+      ]
+    },
+    "list": {
+      "anyOf": [
+        { "type": ["array", "null"], "items": { "type": "object" } },
+        { "enum": ["", {}] }
+      ]
+    }
+  },
+  "properties": {
+    "global": {},
+    "enabled": { "$ref": "#/definitions/switch" },
+    "nameOverride": { "$ref": "#/definitions/text" },
+    "fullnameOverride": { "$ref": "#/definitions/text" },
+    "manager": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "replicas": { "$ref": "#/definitions/number" },
+        "image": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "repository": { "$ref": "#/definitions/text" },
+            "tag": { "$ref": "#/definitions/text" },
+            "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never", "", null] }
+          }
+        },
+        "args": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "healthProbe": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "port": { "$ref": "#/definitions/number" }
+          }
+        },
+        "imagePullSecrets": { "$ref": "#/definitions/list" },
+        "podSecurityContext": { "$ref": "#/definitions/map" },
+        "securityContext": { "$ref": "#/definitions/map" },
+        "resources": { "$ref": "#/definitions/map" },
+        "affinity": { "$ref": "#/definitions/map" },
+        "nodeSelector": { "$ref": "#/definitions/map" },
+        "tolerations": { "$ref": "#/definitions/list" },
+        "strategy": { "$ref": "#/definitions/map" },
+        "podDisruptionBudget": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "$ref": "#/definitions/switch" },
+            "maxUnavailable": {
+              "type": ["integer", "string", "null"],
+              "pattern": "^([0-9]+%?)?$"
+            }
+          }
+        },
+        "priorityClassName": { "$ref": "#/definitions/text" },
+        "topologySpreadConstraints": { "$ref": "#/definitions/list" },
+        "terminationGracePeriodSeconds": { "$ref": "#/definitions/number" },
+        "labels": { "$ref": "#/definitions/map" },
+        "annotations": { "$ref": "#/definitions/map" },
+        "pod": {
+          "type": ["object", "string", "null"],
+          "if": { "type": "string" },
+          "then": { "maxLength": 0 },
+          "additionalProperties": false,
+          "properties": {
+            "labels": { "$ref": "#/definitions/map" },
+            "annotations": { "$ref": "#/definitions/map" }
+          }
+        },
+        "extraVolumes": { "$ref": "#/definitions/list" },
+        "extraVolumeMounts": { "$ref": "#/definitions/list" }
+      }
+    },
+    "agent": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "repository": { "$ref": "#/definitions/text" },
+            "tag": { "$ref": "#/definitions/text" }
+          }
+        },
+        "arbitraryUserID": {
+          "type": ["boolean", "string", "null"]
+        }
+      }
+    },
+    "rbac": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "namespaced": { "$ref": "#/definitions/switch" },
+        "namespaces": {
+          "anyOf": [
+            { "type": ["array", "null"], "items": { "type": ["string", "integer", "boolean"] } },
+            { "enum": ["", {}] }
+          ]
+        },
+        "volumeRead": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "$ref": "#/definitions/switch" }
+          }
+        },
+        "helpers": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "$ref": "#/definitions/switch" }
+          }
+        }
+      }
+    },
+    "serviceAccount": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "name": { "$ref": "#/definitions/text" },
+        "annotations": { "$ref": "#/definitions/map" },
+        "labels": { "$ref": "#/definitions/map" }
+      }
+    },
+    "crd": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "keep": { "$ref": "#/definitions/switch" }
+      }
+    },
+    "metrics": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "port": { "$ref": "#/definitions/number" },
+        "secure": { "$ref": "#/definitions/switch" }
+      }
+    },
+    "certManager": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" }
+      }
+    },
+    "webhook": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "port": { "$ref": "#/definitions/number" }
+      }
+    },
+    "prometheus": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" },
+        "labels": { "$ref": "#/definitions/map" },
+        "annotations": { "$ref": "#/definitions/map" }
+      }
+    },
+    "networkPolicy": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "$ref": "#/definitions/switch" }
+      }
+    }
+  }
+}

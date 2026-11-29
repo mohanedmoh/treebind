@@ -55,11 +55,9 @@ func helmBinary(t *testing.T) string {
 }
 
 // helmTemplate runs helm template for the release of these tests with the values, and returns what it wrote
-// and what it said when it failed. Helm keeps its cache and its configuration in a directory of the test.
+// and what it said when it failed.
 func helmTemplate(t *testing.T, values map[string]any) (stdout, stderr string, err error) {
 	t.Helper()
-	bin := helmBinary(t)
-	dir := t.TempDir()
 	if values == nil {
 		values = map[string]any{}
 	}
@@ -67,16 +65,43 @@ func helmTemplate(t *testing.T, values map[string]any) (stdout, stderr string, e
 	if err != nil {
 		t.Fatalf("write the values: %v", err)
 	}
-	valuesFile := filepath.Join(dir, "values.yaml")
-	if err := os.WriteFile(valuesFile, data, 0o600); err != nil {
+	return helmTemplateText(t, string(data))
+}
+
+// helmTemplateText runs helm template for the release of these tests with the text as its values file, and the
+// arguments after it, such as --set.
+func helmTemplateText(t *testing.T, values string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	return helmTemplateChart(t, chartDirectory(t), values, args...)
+}
+
+// helmTemplateChart is helmTemplateText for a chart in another directory.
+func helmTemplateChart(t *testing.T, chart, values string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	valuesFile := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(valuesFile, []byte(values), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	command := append([]string{helmCommand, releaseName, chart, "--namespace", releaseNamespace, "-f", valuesFile}, args...)
+	return runHelm(t, command...)
+}
+
+// chartDirectory is the chart of the checkout.
+func chartDirectory(t *testing.T) string {
+	t.Helper()
 	chart, err := filepath.Abs(filepath.Join("..", "..", "charts", dirTreebind))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return chart
+}
 
-	cmd := exec.Command(bin, helmCommand, releaseName, chart, "--namespace", releaseNamespace, "-f", valuesFile)
+// runHelm runs Helm with the arguments. Helm keeps its cache and its configuration in a directory of the test.
+func runHelm(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	bin := helmBinary(t)
+	dir := t.TempDir()
+	cmd := exec.Command(bin, args...)
 	cmd.Env = append(os.Environ(), "HELM_CACHE_HOME="+dir, "HELM_CONFIG_HOME="+dir, "HELM_DATA_HOME="+dir)
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
