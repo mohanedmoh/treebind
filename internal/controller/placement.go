@@ -39,7 +39,8 @@ import (
 // The claim is read from the API server and not from the cache, so that the operator needs only get on claims and no
 // watch of every claim (docs/rbac.md). The access modes of a claim cannot be changed, so a pass later than the change
 // only matters for a claim that was made after its Treebind, or deleted and made again: the sync pod is not ready then,
-// and such a pass is asked for again after about syncPodRecheck.
+// and such a pass is asked for again after about syncPodRecheck. Every pass of a Treebind with an appSelector reads the
+// claim, so it is also read about every followRecheck while its sync pod has the affinity, ready or not (follow.go).
 func (r *TreebindReconciler) claimAccessModes(
 	ctx context.Context, treebind *treebindv1alpha1.Treebind,
 ) ([]corev1.PersistentVolumeAccessMode, error) {
@@ -87,8 +88,8 @@ func appAffinity(selector *metav1.LabelSelector, claimModes []corev1.PersistentV
 		Key: managedByLabel, Operator: metav1.LabelSelectorOpNotIn, Values: []string{managedByOperator},
 	})
 	// With no namespaces and no namespaceSelector the term is of the namespace of the sync pod, which is the
-	// Treebind's. IgnoredDuringExecution is the only kind there is: a sync pod stays where it is when the application
-	// moves (#113).
+	// Treebind's. IgnoredDuringExecution is the only kind there is: the scheduler leaves a sync pod where it is when the
+	// application moves, and the operator deletes it then, so that the replacement is placed beside it (follow.go).
 	return &corev1.Affinity{PodAffinity: &corev1.PodAffinity{
 		RequiredDuringSchedulingIgnoredDuringExecution: []corev1.PodAffinityTerm{{
 			LabelSelector: beside,

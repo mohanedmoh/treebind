@@ -832,3 +832,33 @@ func TestTheLeastTheMostAndTheDefaultOfTheLimitOfCommitsAreTheOnesOfTheAPIAndThe
 		t.Errorf("the breaker takes from %d to %d and defaults to %d, want the same as the settings", breaker.MinLimit, breaker.MaxLimit, breaker.DefaultLimit)
 	}
 }
+
+func TestFromEnvTakesATokenFileOnlyForAnHTTPSRepository(t *testing.T) {
+	const tokenFile = "/etc/treebind/token/token"
+	env := complete()
+	env[EnvRepoURL] = "https://git.example.com/team/r.git"
+	env[EnvTokenFile] = tokenFile
+	config, err := fromMap(env)
+	if err != nil || config.TokenFile != tokenFile {
+		t.Fatalf("FromEnv = %+v, %v, want the token file taken", config, err)
+	}
+
+	for name, change := range map[string]func(map[string]string){
+		"an ssh repository": func(env map[string]string) {
+			env[EnvRepoURL], env[EnvSSHKeyFile], env[EnvKnownHostsFile] = sshURL, keyFile, hostFile
+		},
+		"a relative file":   func(env map[string]string) { env[EnvTokenFile] = "token" },
+		"an ssh key beside": func(env map[string]string) { env[EnvSSHKeyFile] = keyFile },
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := complete()
+			env[EnvRepoURL] = "https://git.example.com/team/r.git"
+			env[EnvTokenFile] = tokenFile
+			change(env)
+			_, err := fromMap(env)
+			if err == nil || !strings.Contains(err.Error(), EnvTokenFile) {
+				t.Errorf("FromEnv = %v, want a problem that names %s", err, EnvTokenFile)
+			}
+		})
+	}
+}

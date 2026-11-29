@@ -16,6 +16,9 @@
 - Superseded in part by: [0043](0043-the-agent-packs-the-objects-of-its-git-directory-with-a-repack-under-the-writer-lock.md),
   which allows `repack`, with `-n` and no other way, so that the agent packs the objects of its Git directory. `gc` and
   `maintenance` stay out, and so do `gc.auto=0` and `maintenance.auto=false`
+- Extended by: [0049](0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md), which adds a `Token`: `-c credential.helper=<agent>
+  git-credential` after the empty one, two variables that name the token's file and origin, and `http.followRedirects=initial`
+  among the fixed settings
 
 ## Context
 

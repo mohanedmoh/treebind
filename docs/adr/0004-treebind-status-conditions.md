@@ -16,6 +16,8 @@
   `SyncPodNodeNotReady` for a sync pod whose node is not ready
 - Extended by: [0044](0044-the-operator-applies-spec-agent-to-the-sync-pod-except-fsgroup.md), which gives `Ready` the reason
   `UnsupportedAgentUser` for `spec.agent.runAsUser: 0`, and makes `SyncPodOOMKilled` name the `passwd` init container too
+- Extended by: [0049](0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md), which gives `Synced` the reason `AuthenticationFailed`
+  for a Git host that refused the token or the key, which makes `Ready` `False` with `NotSynced`
 
 ## Context
 

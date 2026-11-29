@@ -9,6 +9,9 @@
   adds `get` on `pods` to the manager role, for the sync pod that `Ready` reads while no sync pod is ready
 - Extended by: [0046](0046-the-sync-pod-runs-beside-the-application-on-a-claim-that-one-node-mounts.md), which adds `get`
   on `persistentvolumeclaims` to the manager role, for the access modes of a claim
+- Extended by: [0047](0047-the-operator-deletes-the-sync-pod-when-the-application-has-moved-to-another-node.md), which
+  adds `list` and `delete` on `pods` to the manager role, for the sync pod that follows an application that moved to
+  another node: the pods are listed from the API server and not watched, and only the sync pod is deleted
 
 ## Context
 

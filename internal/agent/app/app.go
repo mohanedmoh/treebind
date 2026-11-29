@@ -37,6 +37,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -582,12 +583,24 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 	}
 }
 
+// executable is the path of the agent's binary, which Git starts as its credential helper.
+var executable = os.Executable
+
 // checkoutOptions says what to check out and where from the settings of the pod. The
 // credentials are the files that the operator mounted, and never their content.
 func (a *agent) checkoutOptions() (checkout.Options, error) {
 	where, err := layout.New(a.Config.MountPath, a.Config.SubPath)
 	if err != nil {
 		return checkout.Options{}, err
+	}
+	var token git.Token
+	if a.Config.TokenFile != "" {
+		// Git asks the agent's own binary for the token (docs/adr/0049).
+		helper, err := executable()
+		if err != nil {
+			return checkout.Options{}, fmt.Errorf("the agent cannot find its own binary, which Git asks for the token: %w", err)
+		}
+		token = git.Token{File: a.Config.TokenFile, URL: a.Config.RepoURL, Helper: helper}
 	}
 	return checkout.Options{
 		Layout: where,
@@ -602,6 +615,7 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 				IdentityFile:   a.Config.SSHKeyFile,
 				KnownHostsFile: a.Config.KnownHostsFile,
 			},
+			Token:   token,
 			Running: a.running,
 		},
 	}, nil

@@ -93,9 +93,21 @@ type AuthSpec struct {
 	// repository url uses ssh://, because host keys are always verified.
 	// +optional
 	KnownHostsConfigMapRef *KeySelector `json:"knownHostsConfigMapRef,omitempty"`
+
+	// tokenSecretRef points to the Secret key that holds a token for an https://
+	// repository, such as a fine-grained personal access token of GitHub or a
+	// project access token of GitLab. The agent gives it as the password of the
+	// user x-access-token, and only to the host, the scheme and the port of url,
+	// and reads it again at every sync, so a rotated Secret is used without a
+	// restart. It is not set together with sshKeySecretRef, and only with an
+	// https:// url.
+	// +optional
+	TokenSecretRef *KeySelector `json:"tokenSecretRef,omitempty"`
 }
 
 // RepositorySpec describes the Git repository to sync with.
+// +kubebuilder:validation:XValidation:rule="!has(self.auth) || !has(self.auth.tokenSecretRef) || !has(self.auth.sshKeySecretRef)",message="auth.tokenSecretRef and auth.sshKeySecretRef must not both be set: a repository takes a token over https:// or a key over ssh://"
+// +kubebuilder:validation:XValidation:rule="!has(self.auth) || !has(self.auth.tokenSecretRef) || (isURL(self.url) && url(self.url).getScheme() == 'https')",message="auth.tokenSecretRef needs an https:// url: a token is never sent over another transport"
 // +kubebuilder:validation:XValidation:rule="!isURL(self.url) || url(self.url).getScheme() != 'ssh' || (has(self.auth) && has(self.auth.sshKeySecretRef) && has(self.auth.knownHostsConfigMapRef))",message="an ssh:// repository needs auth.sshKeySecretRef and auth.knownHostsConfigMapRef; host keys are always verified"
 type RepositorySpec struct {
 	// url is the address of the repository, for example
@@ -327,9 +339,11 @@ type PlacementSpec struct {
 	// gets a required pod affinity to them, so that it runs on their node: it is
 	// Pending while there is none. A claim that is not there counts as one that
 	// one node mounts. Sync pods are never counted as the application's. The
-	// affinity holds when the sync pod is scheduled; the sync pod does not follow
-	// an application that moves to another node later. Without appSelector the
-	// scheduler puts the sync pod anywhere.
+	// affinity holds when the sync pod is scheduled. When no selected pod is left
+	// on its node and one has been on another node for 30 seconds, the operator
+	// deletes the sync pod, at most once in 2 minutes, so that its replacement
+	// runs beside the application. Without appSelector the scheduler puts the
+	// sync pod anywhere.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="(has(self.matchLabels) && size(self.matchLabels) > 0) || (has(self.matchExpressions) && size(self.matchExpressions) > 0)",message="appSelector needs an entry in matchLabels or matchExpressions: an empty selector would match every pod"
 	AppSelector *metav1.LabelSelector `json:"appSelector,omitempty"`
@@ -620,8 +634,16 @@ const (
 	// and a checkout or an update would write it there.
 	ReasonReservedPath = "ReservedPath"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot
-	// be reached, the key is refused, or the repository does not exist.
+	// be reached, its host key is not trusted, or the repository does not exist. A host
+	// that refused the credentials is ReasonAuthenticationFailed.
 	ReasonFetchFailed = "FetchFailed"
+	// ReasonAuthenticationFailed means the Git host did not let the sync agent in: it
+	// refused the token or the SSH key, as for one that is wrong, expired or revoked, or a
+	// push with one that has no write access, or it asked for a credential that the
+	// Treebind does not give it. A 403 of a fetch is FetchFailed: it can as well be a
+	// rate limit or an allow list. It is the reason of the checkout, the pull and the push, and it
+	// clears at the first try that the host lets in, as after the Secret is rotated.
+	ReasonAuthenticationFailed = "AuthenticationFailed"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
 	// ReasonPathNotFound means the branch has no directory at spec.repository.path, or has
@@ -669,8 +691,8 @@ const (
 	// a rule, a file that is too large, a secret that it found. A person puts it right.
 	ReasonPushRejected = "PushRejected"
 	// ReasonPushFailed means the push could not be made: the repository did not answer, the
-	// key was refused, the volume refused, or the lock could not be checked. The agent tries
-	// again with a growing wait.
+	// volume refused, or the lock could not be checked. The agent tries again with a growing
+	// wait. A host that refused the credentials is ReasonAuthenticationFailed.
 	ReasonPushFailed = "PushFailed"
 
 	// ConditionAgentUnreachable is the type of the condition that says whether the

@@ -36,6 +36,8 @@ const (
 	testImage        = "example.com/treebind-agent:v1"
 	testSSHKeyName   = "dashboards-deploy-key"
 	testSSHKeyKey    = "id_ed25519"
+	testTokenName    = "dashboards-token"
+	testTokenKey     = "token"
 	testHostsName    = "git-known-hosts"
 	testHostsKey     = "known_hosts"
 	testClaimName    = "grafana-data"
@@ -62,6 +64,10 @@ func mustDesiredStatefulSet(t *testing.T, treebind *treebindv1alpha1.Treebind, i
 
 func sshKeyRef() *treebindv1alpha1.KeySelector {
 	return &treebindv1alpha1.KeySelector{Name: testSSHKeyName, Key: testSSHKeyKey}
+}
+
+func tokenRef() *treebindv1alpha1.KeySelector {
+	return &treebindv1alpha1.KeySelector{Name: testTokenName, Key: testTokenKey}
 }
 
 func knownHostsRef() *treebindv1alpha1.KeySelector {
@@ -103,6 +109,15 @@ func TestDesiredStatefulSetVolumes(t *testing.T) {
 			Optional:             &optional,
 		}},
 	}
+	tokenVolume := corev1.Volume{
+		Name: tokenVolumeName,
+		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName:  testTokenName,
+			Items:       []corev1.KeyToPath{{Key: testTokenKey, Path: testTokenKey}},
+			DefaultMode: &mode,
+		}},
+	}
+	tokenMount := corev1.VolumeMount{Name: tokenVolumeName, MountPath: "/etc/treebind/token", ReadOnly: true}
 	keysMount := corev1.VolumeMount{Name: statusKeysVolumeName, MountPath: "/etc/treebind/status", ReadOnly: true}
 	sshMount := corev1.VolumeMount{Name: sshVolumeName, MountPath: sshMountPath, ReadOnly: true}
 	hostsMount := corev1.VolumeMount{Name: knownHostsVolumeName, MountPath: knownHostsMountPath, ReadOnly: true}
@@ -142,6 +157,13 @@ func TestDesiredStatefulSetVolumes(t *testing.T) {
 			auth:        &treebindv1alpha1.AuthSpec{SSHKeySecretRef: sshKeyRef()},
 			wantVolumes: []corev1.Volume{dataVolume, keysVolume, sshVolume},
 			wantMounts:  []corev1.VolumeMount{{Name: dataVolumeName, MountPath: defaultMountPath}, keysMount, sshMount},
+		},
+		{
+			// A directory and no subPath, so that the kubelet updates the token when the Secret changes (docs/adr/0049).
+			name:        "a token Secret is mounted read-only as a directory with mode 0444",
+			auth:        &treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef()},
+			wantVolumes: []corev1.Volume{dataVolume, keysVolume, tokenVolume},
+			wantMounts:  []corev1.VolumeMount{{Name: dataVolumeName, MountPath: defaultMountPath}, keysMount, tokenMount},
 		},
 		{
 			name:        "a known hosts ConfigMap is mounted read-only",

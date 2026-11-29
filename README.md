@@ -114,7 +114,7 @@ Treebind is alpha, and its releases are pre-releases. Do not use it with data yo
 
 - **The API will change.** The group `treebind.example.org` is a placeholder ([#15](https://github.com/mohanedmoh/treebind/issues/15)), and when it changes you will create every Treebind again.
 - **Tested on kind.** The tests run on kind clusters of one node with `local-path` storage. `v0.0.1-alpha.5` was also tried by hand on a cluster of two nodes, with local and NFS volumes. **No storage class is listed as supported yet** ([storage support](docs/storage-support.md)).
-- **Placement next to the application is opt-in, and does not follow it.** With a `ReadWriteOnce` claim on several nodes, set [`spec.placement.appSelector`](docs/storage-support.md#access-modes-and-where-the-sync-pod-runs) (newer than 0.0.1-alpha.5), or the scheduler can put the two on different nodes. The sync pod does not move when the application does ([#113](https://github.com/mohanedmoh/treebind/issues/113)).
+- **Placement next to the application is opt-in.** With a `ReadWriteOnce` claim on several nodes, set [`spec.placement.appSelector`](docs/storage-support.md#access-modes-and-where-the-sync-pod-runs) (newer than 0.0.1-alpha.5), or the scheduler can put the two on different nodes. When the application moves to another node, the operator replaces the sync pod beside it, after 30 seconds and at most once in 2 minutes ([when the application moves](docs/storage-support.md#when-the-application-moves)); a Deployment needs `strategy: type: Recreate` to move such a claim at all.
 - **The only credential is an ssh key** ([tokens for https: #58](https://github.com/mohanedmoh/treebind/issues/58)). The agent polls, and webhooks are planned ([#61](https://github.com/mohanedmoh/treebind/issues/61)).
 - **Some fields are accepted and ignored.** `spec.placement.mode: sidecar`, `spec.agent.fsGroup` and `spec.agent.resources.claims` are not built yet, and the condition `SpecSupported` says so.
 
@@ -122,7 +122,7 @@ Treebind is alpha, and its releases are pre-releases. Do not use it with data yo
 
 | Topic | Page |
 | :-- | :-- |
-| Get started | [Quickstart](docs/quickstart.md) · [Examples](#examples) |
+| Get started | [Quickstart](docs/quickstart.md) · [Credentials](docs/credentials.md) · [Examples](#examples) |
 | How the sync behaves | [Pulling](docs/pull.md) · [Local changes and commits](docs/local-changes.md) · [Conflicts](docs/conflicts.md) · [Deletion guard](docs/deletion-guard.md) · [Echo loops](docs/echo-loops.md) |
 | When something is wrong | [Recovering from a conflict or a rejected push](docs/recovering-from-a-conflict-or-a-rejected-push.md) · [Reading the agent's status](docs/agent-status.md) |
 | Running it | [Operator replicas](docs/operator-replicas.md) · [RBAC](docs/rbac.md) · [Pod Security and file ownership](docs/pod-security.md) · [Metrics and events](docs/metrics-and-events.md) · [Deleting a Treebind](docs/deleting-a-treebind.md) |

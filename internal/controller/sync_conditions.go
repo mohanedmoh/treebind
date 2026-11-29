@@ -123,8 +123,10 @@ var failedStepReasons = map[string]string{
 		"another branch",
 	treebindv1alpha1.ReasonBranchNotFound: "the repository has no such branch, or no default branch to follow",
 	treebindv1alpha1.ReasonReservedPath:   "the branch has a file where the agent keeps its own state",
-	treebindv1alpha1.ReasonFetchFailed: "the repository could not be asked: the host cannot be reached, the key is " +
-		"refused, or the repository does not exist",
+	treebindv1alpha1.ReasonFetchFailed: "the repository could not be asked: the host cannot be reached, its host key " +
+		"is not trusted, or the repository does not exist",
+	treebindv1alpha1.ReasonAuthenticationFailed: "the Git host did not let the agent in: it refused the token or " +
+		"the key of spec.repository.auth, or asked for a credential that the Treebind does not give it",
 	treebindv1alpha1.ReasonCheckoutFailed: "the checkout could not be made on the volume",
 	treebindv1alpha1.ReasonPathNotFound:   "the branch has no directory at spec.repository.path",
 	treebindv1alpha1.ReasonPathMismatch: "the checkout was made for another directory of the repository than " +
@@ -148,8 +150,8 @@ var failedStepReasons = map[string]string{
 	treebindv1alpha1.ReasonNonFastForward: "the repository has commits on the branch that the volume lacks, so the " +
 		"push is not a fast-forward",
 	treebindv1alpha1.ReasonPushRejected: "the repository refused the push, as for a protected branch, a hook or a rule",
-	treebindv1alpha1.ReasonPushFailed: "the push could not be made: the repository did not answer, the key was " +
-		"refused, the volume refused, or the lock could not be checked",
+	treebindv1alpha1.ReasonPushFailed: "the push could not be made: the repository did not answer, the volume " +
+		"refused, or the lock could not be checked",
 }
 
 // syncFailedSentence is what a message says for a failed step whose reason this release does not define.

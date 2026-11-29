@@ -305,6 +305,7 @@ func main() {
 		StatusKeys:           statusKeys,
 		Metrics:              treebindMetrics,
 		APIReader:            mgr.GetAPIReader(),
+		Recorder:             mgr.GetEventRecorder(controller.EventReporter),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "treebind")
 		os.Exit(1)
