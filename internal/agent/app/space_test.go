@@ -116,6 +116,49 @@ func TestAnAgentOnAVolumeWithoutRoomSaysSoKeepsRunningAndGoesOnOnceThereIs(t *te
 	}
 }
 
+// A start with a checkout on a claim without the room comes to its pulls, whose pushes and repack go on, and the first pull
+// that fetches refuses a repository that the checkout shares no history with, as the start would have (docs/adr/0017).
+func TestAnAgentThatStartsAgainWithoutTheRoomComesToItsPulls(t *testing.T) {
+	f := gittest.New(t)
+	f.Publish(testBranch, map[string]string{jsonA: "a\n"})
+	where := f.Layout(subDir)
+	if _, err := checkout.Open(context.Background(), f.CheckoutOptions(where, testBranch)); err != nil {
+		t.Fatal(err)
+	}
+	other := gittest.New(t)
+	other.Publish(testBranch, map[string]string{jsonB: "b\n"})
+	clock := newGatedClock()
+	volume := &shortVolume{}
+	volume.short.Store(true)
+	probe := volume.free
+	r := start(t, func(o *Options) {
+		o.Config.MountPath, o.Config.SubPath = f.Claim, subDir
+		o.Config.RepoURL, o.Config.RepoBranch = other.URL, testBranch
+		o.Config.SyncInterval = testInterval
+		o.SyncClock, o.SyncRandom = clock, func() float64 { return 0.5 }
+		o.Checkout = func(ctx context.Context, options checkout.Options) (checkout.Result, error) {
+			options.Git, options.FetchTimeout, options.Free = f.GitOptions(), time.Minute, probe
+			return checkout.Open(ctx, options)
+		}
+		o.NewPuller = func(options pull.Options) (Puller, error) {
+			options.Git, options.Free = f.GitOptions(), probe
+			return pull.New(options)
+		}
+	})
+	clock.wait(t).pass()
+	waiting := clock.wait(t)
+	if got, _ := pullCheck(t, r); got.Reason != pull.ReasonInsufficientSpace {
+		t.Fatalf("pull = %+v, want InsufficientSpace", got)
+	}
+
+	volume.short.Store(false)
+	waiting.pass()
+	clock.wait(t)
+	if got, _ := pullCheck(t, r); got.Reason != checkout.ReasonRepositoryMismatch || gittest.Exists(filepath.Join(where.WorkTree, jsonB)) {
+		t.Errorf("pull = %+v, want the other repository refused", got)
+	}
+}
+
 func TestACheckoutThatWaitsForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
 	// With no writer lock there is nothing for the fence to check.
 	a := &agent{}

@@ -251,7 +251,10 @@ A commit is made of all the files that have settled or of none, so that a rename
 One new file that is too large for the claim therefore holds back the commits of the others, until the claim has room, or you
 move the file out of the directory or leave it out with `spec.paths.exclude`. A push is never held back: it writes next to
 nothing, and it takes your commits to the repository. A pull that finds nothing new,
-and a start whose checkout holds the tip of the branch, ask for nothing. The repack has a measure of its own, below. A file system
+and a start whose checkout holds the tip of the branch, ask for nothing. A start with a checkout that is behind, on a claim
+without the room to fetch, opens the checkout all the same, so that your commits are pushed and the objects are packed; the
+`Pull` check says what is missing, and the first pull that fetches checks that the checkout is of this repository, which a
+start does otherwise. The repack has a measure of its own, below. A file system
 that does not count its files, as some network file systems do not, is asked for bytes only.
 
 A step that lacks the room is not begun. Its check says `InsufficientSpace`, with what is free and what is needed, `Synced` is

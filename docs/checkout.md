@@ -32,7 +32,7 @@ does not report itself ready after the checkout: it is ready once a pull has pas
 | A directory with exactly the files of the branch | Makes it the checkout without writing a file | adopted |
 | A directory with other files | Changes nothing | `DirectoryNotEmpty` |
 | A repository with no commits yet | Makes an empty checkout. The first sync commits what is in the directory | cloned or adopted |
-| A checkout from an earlier start of the same repository and branch | Opens it | reopened |
+| A checkout from an earlier start of the same repository and branch | Opens it. A claim without the [room](git-directory.md#room-on-the-claim) to fetch does not stop this: the first pull that fetches compares the two | reopened |
 | A checkout of another repository, or of another branch | Changes nothing | `RepositoryMismatch` |
 | A checkout made for another `spec.repository.path`, or for the whole repository when the Treebind names one, or the other way round | Changes nothing | `PathMismatch` |
 

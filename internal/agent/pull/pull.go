@@ -211,6 +211,11 @@ type Options struct {
 
 	// Free says what the volume has free, which is asked before a fetch, an update and a resolution. diskspace.Of when nil.
 	Free diskspace.Probe
+
+	// Uncompared says that the checkout was opened without having been compared with the repository, because the branch was not
+	// fetched for want of room (checkout.Result.Uncompared). A tip that shares no history with the checkout is then refused, as the
+	// checkout refuses it (docs/adr/0017), until one that does has been seen.
+	Uncompared bool
 }
 
 // Result is what a pull that worked did.
@@ -247,6 +252,8 @@ type Puller struct {
 	git *git.Runner
 	// projector makes the snapshots of the directory, and is nil for the whole repository.
 	projector *subtree.Projector
+	// uncompared is Options.Uncompared until a tip that shares history with the checkout has been seen.
+	uncompared bool
 }
 
 const (
@@ -295,7 +302,7 @@ func New(o Options) (*Puller, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pull: Git cannot be set up: %w", err)
 	}
-	p := &Puller{o: o, git: runner}
+	p := &Puller{o: o, git: runner, uncompared: o.Uncompared}
 	if o.Path != "" {
 		// The projector refuses a path that the CRD refuses.
 		if p.projector, err = subtree.New(subtree.Options{Layout: o.Layout, Git: o.Git, Path: o.Path, Branch: o.Branch}); err != nil {
@@ -364,6 +371,9 @@ func (p *Puller) update(ctx context.Context, head string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := p.sameRepository(ctx, head, tip); err != nil {
+		return Result{}, err
+	}
 	result, err := p.advance(ctx, head, tip)
 	result.ToSource = source
 	if err == nil && source != "" && head != "" && head != tip && (result.Outcome == Advanced || result.Outcome == Resolved) {
@@ -371,6 +381,25 @@ func (p *Puller) update(ctx context.Context, head string) (Result, error) {
 		result.FromSource, _, _ = p.projector.Source(ctx, head)
 	}
 	return result, err
+}
+
+// sameRepository refuses, for a checkout that has not been compared with the repository, a tip that shares no history with it,
+// with the reason of the checkout: a conflict policy would apply the files of another repository over the application's.
+func (p *Puller) sameRepository(ctx context.Context, head, tip string) error {
+	if !p.uncompared || head == "" {
+		return nil
+	}
+	base, err := p.try(ctx, "merge-base", head, tip)
+	if err != nil {
+		return p.fail(ReasonPullFailed, "the checkout in %s cannot be compared with the repository: %v", p.o.Layout.GitDir, err)
+	}
+	if base == "" {
+		return &Error{Reason: checkout.ReasonRepositoryMismatch, Message: fmt.Sprintf("the checkout in %s has no history in common "+
+			"with the branch %s of the repository. It is of another repository, and Treebind does not sync it with this one. Empty %s "+
+			"to start again, or set the URL back", p.o.Layout.GitDir, p.o.Branch, p.o.Layout.GitDir)}
+	}
+	p.uncompared = false
+	return nil
 }
 
 // knownRef is the ref that holds the tip of the repository as the checkout last saw it: for a directory, the ref of the

@@ -61,6 +61,13 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
 - **A push is not held back.** It writes a tracking ref, or for a directory of the repository a few small objects, and it is
   what takes the application's commits off a volume that is filling.
 - **The repair is not held back.** It puts back what an update wrote, and an agent that cannot repair commits nothing.
+- **A start with a checkout is not stopped for want of room.** A start that has something to fetch, and no room for it or a
+  volume that refuses the write, opens the checkout without it. Failing the checkout instead would end before the pulls, for
+  ever: the commits that wait would not be pushed and the objects not packed, which need no room or make it. The pull asks for
+  the room again and says so. A start compares the checkout with what it fetched, to refuse a Git directory of another
+  repository (ADR 0017); a start that did not fetch leaves that to the first pull that does, which refuses a tip with no
+  history in common as `RepositoryMismatch`, before a conflict policy could apply it. A push before that is not forced, so
+  another repository does not take it over its own commits.
 - **A step that writes nothing asks nothing**: a pull that finds nothing new, and a start whose checkout holds the tip of the
   branch, so that its commits can still be pushed.
 - **A volume that cannot be asked, or does not count its files, is not refused.** The step says what the volume refuses.

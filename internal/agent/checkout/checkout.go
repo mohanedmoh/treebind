@@ -165,6 +165,9 @@ type Result struct {
 	// Source is, for a directory of the repository, the commit of the repository that Commit is the snapshot of, which is the one a
 	// person can look up. It is empty for the whole repository, and when the checkout is at a commit of its own.
 	Source string
+	// Uncompared is set when a checkout was reopened and the branch was not fetched for want of room (docs/adr/0051), so that it was
+	// not compared with the repository: the first pull that fetches does that (pull.Options.Uncompared).
+	Uncompared bool
 }
 
 // Test hook, replaced only by tests.
@@ -477,7 +480,14 @@ func (c *checkout) reopen(ctx context.Context, remote remoteState) (Result, erro
 		return c.result(ctx, Reopened)
 	}
 	if _, err := c.fetch(ctx, remote.tip); err != nil {
-		return Result{}, err
+		// A start is not stopped for want of room: the commits that wait would never be pushed, nor the objects packed. The pull
+		// that follows asks for the room again and says so (docs/adr/0051).
+		if short, ok := errors.AsType[*Error](err); !ok || short.Reason != ReasonInsufficientSpace {
+			return Result{}, err
+		}
+		result, err := c.result(ctx, Reopened)
+		result.Uncompared = true
+		return result, err
 	}
 	_, related, err := c.try(ctx, "merge-base", headsPrefix+c.branch, remotePrefix+c.branch)
 	if err != nil {

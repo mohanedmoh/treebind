@@ -103,7 +103,8 @@ its section here is for the page that the last column names.
 | `CommitFailed`, `ScanFailed` | `Commit`, `Changes` | `False` | [My change has not reached the repository](#my-change-has-not-reached-the-repository) |
 | `GitDirUnsafe` | `GitDir`, `Checkout`, `Pull`, `Changes`, `Commit`, `Push` | `False` | [The Git directory](git-directory.md) |
 | `MountPathInvalid`, `NotMounted`, `NotWritable`, `ReadOnlyVolume`, `WriteFailed`, `TimedOut` | `Mount`, `Writable`, `GitDir` | `False` | [Pod security and file ownership](pod-security.md), and [the checks of the volume](#a-sync-that-is-stuck-and-says-nothing-alarming) |
-| `DirectoryNotEmpty`, `RepositoryMismatch`, `BranchNotFound`, `ReservedPath`, `CheckoutFailed` | `Checkout` | `False` | [The checkout](checkout.md) |
+| `DirectoryNotEmpty`, `BranchNotFound`, `ReservedPath`, `CheckoutFailed` | `Checkout` | `False` | [The checkout](checkout.md) |
+| `RepositoryMismatch` | `Checkout`, and `Pull` after a start that had [no room](git-directory.md#room-on-the-claim) to fetch | `False` | [The checkout](checkout.md) |
 | `PathNotFound`, `PathMismatch` | `Checkout`, `Pull` | `False` | [The directory of the repository](repository-path.md) |
 | `BranchGone` | `Pull` | `False` | [Pulling](pull.md#when-it-does-not-work) |
 | `SyncFailed` | any | `False` | A reason that this release of the operator does not define, as an agent of another release gives: the log of the sync pod says which, and the operator and the agent should be of one release |

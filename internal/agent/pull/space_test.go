@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
@@ -264,5 +265,42 @@ func TestAResolutionThatWritesTheRepositorysFilesWaitsForTheRoomOfTheFiles(t *te
 	v.room(2 << 20)
 	if result, err := w.pull(t); err != nil || result.Outcome != Resolved || !exists(w, bigFile) {
 		t.Fatalf("with room again: %+v, %v", result, err)
+	}
+}
+
+// A start on a claim without the room does not fetch, so it cannot tell a Git directory of another repository (docs/adr/0017).
+// The pull that fetches does, before anything is applied or resolved.
+func TestAPullAfterAStartThatDidNotFetchRefusesAnotherRepository(t *testing.T) {
+	w := newWorld(t, subPath)
+	w.local(t, map[string]string{fileA: mine})
+	other := gittest.New(t)
+	other.Publish(branchMain, map[string]string{"unrelated": "x\n"})
+	v := &volume{}
+	v.room(1 << 20)
+	w.use(t, v, func(o *Options) {
+		o.URL, o.Uncompared = other.URL, true
+		o.Policy, o.Git.Identity = FollowRemote, committer
+	})
+	head := w.head()
+
+	// The second pull has nothing to fetch, and refuses all the same.
+	for range 2 {
+		_, err := w.pull(t)
+		errorOf(t, err, checkout.ReasonRepositoryMismatch)
+		if w.head() != head || exists(w, "unrelated") || gittest.Read(t, w.l, fileA) != mine {
+			t.Fatal("something of the other repository was applied")
+		}
+	}
+}
+
+func TestAPullAfterAStartThatDidNotFetchGoesOnWithTheSameRepository(t *testing.T) {
+	w := newWorld(t, subPath)
+	v := &volume{}
+	v.room(1 << 20)
+	w.use(t, v, func(o *Options) { o.Uncompared = true })
+	w.f.Publish(branchMain, map[string]string{fileC: contentC})
+
+	if result, err := w.pull(t); err != nil || result.Outcome != Advanced {
+		t.Errorf("pull = %+v, %v", result, err)
 	}
 }

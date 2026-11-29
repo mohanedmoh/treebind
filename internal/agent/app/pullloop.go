@@ -103,6 +103,8 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 	options := pull.Options{
 		Layout: done.options.Layout, URL: done.options.URL, Branch: done.made.Branch, Git: done.options.Git,
 		Path: done.options.Path,
+		// A start that had no room to fetch leaves it to the first pull that fetches to compare the checkout with the repository.
+		Uncompared: done.made.Uncompared,
 		// The lock is checked immediately before an update is written. The cap on deletions is the
 		// Treebind's when it says, and the pull's own when it does not, and the recovery ref is the pull's
 		// own (docs/adr/0026, docs/adr/0027).

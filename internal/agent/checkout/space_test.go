@@ -96,17 +96,23 @@ func TestACheckoutWithNothingNewReopensWithoutTheRoom(t *testing.T) {
 				t.Fatalf("nothing new: %+v, %v", made, err)
 			}
 
+			// Nor must a start with something new, on a claim without the room to fetch it: the pull that follows says so, and the
+			// pushes and the repack go on. The checkout was not compared with the repository, which the result says.
 			f.publish(branchMain, map[string]string{"dir/b": "b\n"})
-			_, err := Open(context.Background(), o)
-			wantReason(t, err, ReasonInsufficientSpace)
+			if made, err := Open(context.Background(), o); err != nil || made.Outcome != Reopened || !made.Uncompared {
+				t.Fatalf("something new: %+v, %v", made, err)
+			}
+			more = 2 << 20
+			if made, err := Open(context.Background(), o); err != nil || made.Uncompared {
+				t.Errorf("with room again: %+v, %v", made, err)
+			}
 		})
 	}
 }
 
-func TestAFetchThatAFullVolumeRefusesIsNotAFailureOfTheRepository(t *testing.T) {
-	f := newFixture(t)
-	f.publish(branchMain, map[string]string{"a": "a\n"})
-	o := f.options(f.layout(subPath), branchMain)
+// fullForFetch is a git whose every fetch is refused as by a full volume.
+func fullForFetch(t *testing.T, f *fixture) string {
+	t.Helper()
 	stand := filepath.Join(tempDir(t), "git")
 	script := `#!/bin/sh
 for arg in "$@"; do
@@ -120,12 +126,36 @@ exec '` + f.git + `' "$@"
 	if err := os.WriteFile(stand, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	o.Git.Git = stand
+	return stand
+}
+
+func TestAFetchThatAFullVolumeRefusesIsNotAFailureOfTheRepository(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, map[string]string{"a": "a\n"})
+	o := f.options(f.layout(subPath), branchMain)
+	o.Git.Git = fullForFetch(t, f)
 
 	_, err := Open(context.Background(), o)
 
 	got := errorOf(t, err, ReasonInsufficientSpace)
 	if !strings.Contains(got.Message, "No space left on device") || !errors.Is(err, syscall.ENOSPC) {
 		t.Errorf("error = %v", err)
+	}
+}
+
+func TestACheckoutReopensWhenAFullVolumeRefusesItsFetch(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, map[string]string{"a": "a\n"})
+	o := f.options(f.layout(subPath), branchMain)
+	if _, err := Open(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	f.publish(branchMain, map[string]string{"b": "b\n"})
+	o.Git.Git = fullForFetch(t, f)
+
+	made, err := Open(context.Background(), o)
+
+	if err != nil || made.Outcome != Reopened || !made.Uncompared {
+		t.Errorf("reopen = %+v, %v", made, err)
 	}
 }
