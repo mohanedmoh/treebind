@@ -20,7 +20,7 @@ import (
 	"context"
 	"errors"
 	"os"
-	"slices"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -112,32 +112,88 @@ func TestACommitOfAFileGitDoesNotHaveYetIsStillCountedByItsSize(t *testing.T) {
 	}
 }
 
-// The files that settled are all given again by the scans, so those that do not fit are committed by a later one.
-func TestOneFileThatDoesNotFitDoesNotHoldBackTheOnesThatDo(t *testing.T) {
+// A commit is made of all the changes or of none: a part of them can hold the removal of a rename without the new file, and a
+// path that stages what was left out below it.
+func TestACommitThatDoesNotFitAsAWholeCommitsNothing(t *testing.T) {
+	for name, change := range map[string]func(*world){
+		"one file is too large": func(w *world) {
+			w.write("big.bin", bigContent("big"))
+			w.write("small.txt", "one\n")
+		},
+		"a file that was replaced by one with new content under another name": func(w *world) {
+			w.remove(fileA)
+			w.write("renamed.bin", bigContent("renamed"))
+		},
+		"a file that a directory replaced": func(w *world) {
+			w.remove(fileA)
+			w.write(fileA+"/big.bin", bigContent("below"))
+			w.write(fileA+"/small.txt", "one\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			more := int64(512 << 10)
+			w := worldWithRoom(t, &more, base)
+			change(w)
+			before := w.head()
+
+			_, err := w.committer.Commit(context.Background(), w.changes())
+
+			failure, ok := errors.AsType[*Error](err)
+			if !ok || failure.Reason != ReasonInsufficientSpace || !strings.Contains(failure.Message, "nothing was committed") {
+				t.Fatalf("commit: %v, want InsufficientSpace", err)
+			}
+			if w.head() != before || w.staged() != nil || w.fenced.Load() != 0 {
+				t.Errorf("something was written: head moved %t, staged %v", w.head() != before, w.staged())
+			}
+
+			more = 4 << 20
+			if got := w.commit(); got.Outcome != Committed || len(w.changes()) != 0 {
+				t.Errorf("with room again: %+v, left %v", got, w.changes())
+			}
+		})
+	}
+}
+
+// A commit that is refused is asked for again at every scan, which must not read a large file each time.
+func TestACommitThatIsRefusedAgainDoesNotReadTheSameFileAgain(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "hashed")
 	more := int64(512 << 10)
-	w := worldWithRoom(t, &more, base)
+	w := newWorld(t, "grafana", base, func(o *Options) {
+		o.Free = func(string) (diskspace.Free, error) { return diskspace.Free{Bytes: diskspace.Reserve + more}, nil }
+		stand := filepath.Join(t.TempDir(), "git")
+		script := "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = hash-object ] && echo x >> '" + log + "'; done\nexec '" +
+			o.Git.Git + "' \"$@\"\n"
+		if err := os.WriteFile(stand, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		o.Git.Git = stand
+	})
 	w.write("big.bin", bigContent("big"))
-	w.write("small-one.txt", "one\n")
-	w.write("small-two.txt", "two\n")
-
-	got := w.commit()
-
-	if got.Outcome != Committed || got.Files != 2 || !strings.Contains(got.Warning, "1 file was left for a later commit") {
-		t.Fatalf("commit = %+v, want the two small files and a word of the large one", got)
+	hashed := func() int {
+		out, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(out), "x")
 	}
-	if want := []string{"A small-one.txt", "A small-two.txt"}; !slices.Equal(w.committed(), want) {
-		t.Errorf("committed %v, want %v", w.committed(), want)
-	}
-	if _, err := os.Stat(w.path("big.bin")); err != nil {
-		t.Errorf("the large file of the application: %v", err)
-	}
-	if left := w.changes(); len(left) != 1 || left[0].Path != "big.bin" {
-		t.Errorf("the scan finds %v, want the large file only", left)
+	refused := func() {
+		t.Helper()
+		_, err := w.committer.Commit(context.Background(), w.changes())
+		if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != ReasonInsufficientSpace {
+			t.Fatalf("commit: %v, want InsufficientSpace", err)
+		}
 	}
 
-	more = 2 << 20
-	if got = w.commit(); got.Outcome != Committed || got.Files != 1 || got.Warning != "" {
-		t.Errorf("with room again: %+v", got)
+	refused()
+	refused()
+	if got := hashed(); got != 1 {
+		t.Errorf("the file was read %d times, want once", got)
+	}
+	// Another content is another file to look at.
+	w.write("big.bin", bigContent("other"))
+	refused()
+	if got := hashed(); got != 2 {
+		t.Errorf("after a change the file was read %d times in all, want twice", got)
 	}
 }
 
@@ -151,5 +207,12 @@ func TestACommitWithRoomForNoneOfItsFilesSaysSoAndWritesNothing(t *testing.T) {
 
 	if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != ReasonInsufficientSpace || w.git("rev-parse", "HEAD") != before {
 		t.Errorf("a volume below its reserve: %v", err)
+	}
+}
+
+func (w *world) remove(name string) {
+	w.t.Helper()
+	if err := os.Remove(w.path(name)); err != nil {
+		w.t.Fatal(err)
 	}
 }

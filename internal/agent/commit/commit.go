@@ -157,6 +157,8 @@ type Options struct {
 type Committer struct {
 	o   Options
 	git *git.Runner
+	// answers is whether Git has the content of a large file, by what the scan saw of it (see known).
+	answers map[scan.Seen]bool
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that
@@ -208,13 +210,8 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if len(list) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone}, nil
 	}
-	// The files that do not fit stay where they are, and the scans give them again until there is room.
-	kept, left, err := c.fit(ctx, changes)
-	if err != nil {
+	if err := c.room(ctx, changes); err != nil {
 		return Result{}, err
-	}
-	if left > 0 {
-		list, gone, _ = c.pathsOf(kept)
 	}
 	if err := c.allow(ctx); err != nil {
 		return Result{}, err
@@ -230,9 +227,6 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 		return Result{}, c.fail(err, "the changes of the directory cannot be committed: %v", err)
 	}
 	result.Gone = gone
-	if left > 0 {
-		result.Warning = strings.Trim(result.Warning+"; "+leftNote(left), "; ")
-	}
 	return result, nil
 }
 

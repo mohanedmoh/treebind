@@ -51,9 +51,13 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
   which has its content. When the changes do not fit as they are, the agent asks Git for the id of each large file, the largest
   first, and stops as soon as the rest fits; one that Git has counts nothing. Under a setting that converts a file the id is
   not the one that is staged, so the file is counted by its size, which is the safe side.
-- **A file that does not fit does not hold back the others.** The commit takes the cheapest changes that fit, so that the most
-  go in, and says how many it left for a later commit. The scans give them again until they are committed. A volume with room
-  for none of them, or less than the reserve, is the failure `InsufficientSpace`.
+  The answer is remembered for the file as the scan saw it, so that a commit that is refused at every scan does not read it
+  at each.
+- **A commit is of all the settled changes or of none.** When they do not fit, nothing is written and the failure is
+  `InsufficientSpace`. A commit of the part that fits was considered and left out: it can hold the removal of a rename or of a
+  replacement without the new file, which a push would take to the repository; the path of a file that a directory replaced
+  stages what is below it, with what was left out; and the `Commit` check, and `Synced` and `Ready` with it, would turn at
+  every commit of a part and every scan that finds the rest. The issue asks to stop with a condition instead of writing.
 - **A push is not held back.** It writes a tracking ref, or for a directory of the repository a few small objects, and it is
   what takes the application's commits off a volume that is filling.
 - **The repair is not held back.** It puts back what an update wrote, and an agent that cannot repair commits nothing.
@@ -110,8 +114,9 @@ that.
   for the end of that wait. The size that was needed is not remembered between tries, which would have to be kept on a volume
   that has no room to keep it.
 - A commit is asked for the size of its files and not of its objects, so a large new file that compresses well can be held back
-  on a volume that would have taken it. A commit that is held back is the one that leaves files for a later commit, and a
-  volume that has room for the small ones commits those.
+  on a volume that would have taken it.
+- One new file that does not fit holds back the commits of every other file, until the claim has room, or the file is moved
+  out of the directory or left out with `spec.paths.exclude`. The condition says so to the person who can act.
 - The take-back of ADR 0045 copies files, and on a volume with no room for the copies it stays unfinished, with its marker,
   and is tried again with the checkout until there is room. The files it has not renewed are the ones that were there.
 - The maintenance is tried after a pull that was not run for room, but not after a write that the volume refused. A claim whose

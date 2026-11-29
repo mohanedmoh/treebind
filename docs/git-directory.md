@@ -247,9 +247,10 @@ written. It keeps **4 MiB** and room for **256 files** free, beside what the ste
 | A resolved conflict | The reserve, and then what moves at its update: a file that your directory wins is not written |
 | A commit | The sizes of the files that are in it, but for content that Git already has, as a file that was renamed or whose mode changed |
 
-When the files of a commit do not all fit, the agent commits the ones that do, the smallest first, and says in the `Commit` check how
-many it left for a later commit. They are committed when there is room. A push is never held back: it writes next to nothing, and it
-takes your commits to the repository. A pull that finds nothing new,
+A commit is made of all the files that have settled or of none, so that a rename or a replacement is never committed by half.
+One new file that is too large for the claim therefore holds back the commits of the others, until the claim has room, or you
+move the file out of the directory or leave it out with `spec.paths.exclude`. A push is never held back: it writes next to
+nothing, and it takes your commits to the repository. A pull that finds nothing new,
 and a start whose checkout holds the tip of the branch, ask for nothing. The repack has a measure of its own, below. A file system
 that does not count its files, as some network file systems do not, is asked for bytes only.
 
