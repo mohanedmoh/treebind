@@ -545,6 +545,14 @@ func (s *scans) message(result scan.Result, seen settle.Observation) string {
 		}
 		text += "; left out: " + strings.Join(reasons, ", ")
 	}
+	// A database in use is named, because its data is not in the repository while it is.
+	if len(result.InUse) > 0 {
+		databases := make([]string, len(result.InUse))
+		for i, database := range result.InUse {
+			databases[i] = fmt.Sprintf("%s (%s is not empty)", database.Path, database.Beside)
+		}
+		text += "; the changes of a database that is in use are not committed: " + firstOf(databases)
+	}
 	return text + s.watchNote()
 }
 

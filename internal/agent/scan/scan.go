@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,6 +101,16 @@ type Result struct {
 	// Left counts the changes that the filter leaves out, by the rule that does. It is nil when there
 	// are none. They are not synced and are not changes of the Treebind, and the count is for the log.
 	Left map[paths.Reason]int
+	// InUse are the databases whose changes are not committed because they are in use, sorted by path. They are the
+	// ones of which a file is listed, the database or one beside it.
+	InUse []Database
+}
+
+// Database is a SQLite database that is in use.
+type Database struct {
+	// Path is the database file, and Beside the file that says it is in use. Both are relative to the synced
+	// directory, with slashes.
+	Path, Beside string
 }
 
 // Error is a scan that could not be done.
@@ -176,9 +187,15 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, s.fail("the changes of the directory cannot be listed: %v", err)
 	}
+	root, err := os.OpenRoot(s.o.Layout.WorkTree)
+	if err != nil {
+		return Result{}, s.fail("the directory cannot be opened: %v", err)
+	}
+	defer func() { _ = root.Close() }()
 	var (
 		result   Result
 		unmerged []string
+		inUse    = map[string]string{}
 	)
 	for entry := range strings.SplitSeq(string(out.Stdout), "\x00") {
 		path, kind, ok, merged := parseEntry(entry)
@@ -190,15 +207,26 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 			continue
 		}
 		if reason := s.o.Filter.Reason(path); reason != paths.Synced {
-			if result.Left == nil {
-				result.Left = map[paths.Reason]int{}
-			}
-			result.Left[reason]++
+			result.leave(reason)
 			continue
 		}
 		seen, err := s.observe(path)
 		if err != nil {
 			return Result{}, s.fail("%s cannot be looked at: %v", path, err)
+		}
+		// A removal is a change whatever the file was: nothing of it is read.
+		if kind != Deleted && seen.Mode.IsRegular() && seen.Present {
+			reason, database, err := LookDatabase(root, path)
+			if err != nil {
+				return Result{}, s.fail("%s cannot be looked at: %v", path, err)
+			}
+			if database.Beside != "" {
+				inUse[database.Path] = database.Beside
+			}
+			if reason != paths.Synced {
+				result.leave(reason)
+				continue
+			}
 		}
 		result.Changes = append(result.Changes, Change{Path: path, Kind: kind, Seen: seen})
 	}
@@ -207,7 +235,18 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 			"guess which side is meant; finish or abort the merge in the Git directory of the checkout", len(unmerged), named(unmerged))
 	}
 	slices.SortFunc(result.Changes, func(a, b Change) int { return strings.Compare(a.Path, b.Path) })
+	for _, database := range slices.Sorted(maps.Keys(inUse)) {
+		result.InUse = append(result.InUse, Database{Path: database, Beside: inUse[database]})
+	}
 	return result, nil
+}
+
+// leave counts a change that is left out.
+func (r *Result) leave(reason paths.Reason) {
+	if r.Left == nil {
+		r.Left = map[paths.Reason]int{}
+	}
+	r.Left[reason]++
 }
 
 // parseEntry reads one entry of git status --porcelain=v2 -z. ok is false for an entry that is not a change

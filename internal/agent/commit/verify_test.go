@@ -245,3 +245,37 @@ func TestDeletionsRenamesLinksAndLineEndingsAreCommittedAsTheyAre(t *testing.T) 
 		t.Errorf("a scan after the commit finds %+v", left)
 	}
 }
+
+func TestADatabaseThatComesIntoUseBetweenTheLookAndTheAddIsNotCommitted(t *testing.T) {
+	database := "SQLite format 3\x00" + strings.Repeat("\x01", 84)
+	for name, beside := range map[string]string{"a write-ahead log": "app.db-wal", "a journal": "app.db-journal"} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "", base)
+			w.write("app.db", database)
+			w.write(fileNew, "done\n")
+
+			// The database file is as it was: only what is beside it says that the application has begun to write.
+			got := w.commitSeen(w.changes(), func() { w.write(beside, "begun") })
+
+			if got.Outcome != Committed || got.Files != 1 {
+				t.Errorf("result = %+v, want only the other file committed", got)
+			}
+			w.wantUnsettled(got, "app.db")
+			w.wantCommitted("A " + fileNew)
+			w.wantNothingStaged()
+		})
+	}
+}
+
+func TestADatabaseThatIsNotInUseIsCommitted(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write("app.db", "SQLite format 3\x00"+strings.Repeat("\x01", 84))
+	w.write("app.db-journal", "")
+
+	got := w.commitSeen(w.changes(), nil)
+
+	if got.Outcome != Committed || got.Files != 1 || len(got.Unsettled) != 0 {
+		t.Errorf("result = %+v, want the database committed and its journal left out", got)
+	}
+	w.wantCommitted("A app.db")
+}

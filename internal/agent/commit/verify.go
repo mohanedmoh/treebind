@@ -37,6 +37,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
 )
 
@@ -180,8 +181,18 @@ func blobName(r io.Reader, size int64) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// databaseRule says whether a staged file is left out because of a SQLite database, which a link and a removal never
+// are.
+func databaseRule(root *os.Root, p string, held content) (paths.Reason, error) {
+	if held.kind != fileType {
+		return paths.Synced, nil
+	}
+	reason, _, err := scan.LookDatabase(root, p)
+	return reason, err
+}
+
 // check holds what is staged against what was judged settled, and takes out of the index what is not that: a file that
-// was written while it was staged, and anything that the list did not name, which the literal path of a file that is a
+// was written while it was staged, a database that came into use, and anything that the list did not name, which the literal path of a file that is a
 // directory now takes in. It returns how many files are left to commit, and the settled ones that were taken out.
 func (c *Committer) check(ctx context.Context, against string, held map[string]content) (files int, unsettled []string, err error) {
 	out, err := c.git.Run(ctx, "diff-index", "--cached", "--raw", "-z", "--no-renames", against)
@@ -190,6 +201,11 @@ func (c *Committer) check(ctx context.Context, against string, held map[string]c
 	}
 	// Each entry is ":<old mode> <new mode> <old blob> <new blob> <status>", a NUL, the path and a NUL.
 	fields := strings.Split(string(out.Stdout), "\x00")
+	root, err := os.OpenRoot(c.o.Layout.WorkTree)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = root.Close() }()
 	var stray []string
 	strayed := map[string]bool{}
 	for i := 0; i+1 < len(fields); i += 2 {
@@ -200,7 +216,14 @@ func (c *Committer) check(ctx context.Context, against string, held map[string]c
 		files++
 		want, listed := held[p]
 		if listed && want.staged(entry[4], entry[1], entry[3]) {
-			continue
+			// A database can have come into use since the scan, which its own bytes need not show.
+			use, err := databaseRule(root, p, want)
+			if err != nil {
+				return 0, nil, fmt.Errorf("%s: %w", p, err)
+			}
+			if use == paths.Synced {
+				continue
+			}
 		}
 		if !listed && entry[4] == removed && forced(p, held, strayed) {
 			continue

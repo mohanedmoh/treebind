@@ -30,6 +30,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
 	"github.com/mohanedmoh/treebind/internal/agent/lock"
+	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
@@ -643,5 +644,26 @@ func TestDoesNotSayThatFilesWereChangedBackWhenTheyAllChangedBeforeTheCommit(t *
 		"again: a, b, c and 2 more"
 	if got.Outcome != outcomePassed || got.Message != want {
 		t.Errorf("commit = %+v, want it passed with the message %q", got, want)
+	}
+}
+
+func TestNamesTheDatabasesInUseThatAScanLeftOut(t *testing.T) {
+	w := newWorld()
+	r := start(t, w.with())
+	w.scanner.awaitBegun(t)
+
+	w.next(t, scanAnswer{result: scan.Result{
+		Left: map[paths.Reason]int{paths.LiveDatabase: 1, paths.DatabaseSidecar: 2},
+		InUse: []scan.Database{
+			{Path: "a.db", Beside: "a.db-wal"}, {Path: "b.db", Beside: "b.db-journal"},
+			{Path: "c.db", Beside: "c.db-wal"}, {Path: "d.db", Beside: "d.db-wal"},
+		},
+	}})
+
+	got, _ := changesCheck(t, r)
+	want := "no local changes; left out: DatabaseSidecar 2, LiveDatabase 1; the changes of a database that is in use are " +
+		"not committed: a.db (a.db-wal is not empty), b.db (b.db-journal is not empty), c.db (c.db-wal is not empty) and 1 more"
+	if got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
 	}
 }
