@@ -365,28 +365,61 @@ func (r *Runner) Run(ctx context.Context, args ...string) (Result, error) {
 // repository. Zero means the Runner's. The command is stopped when the context
 // ends, whichever comes first.
 func (r *Runner) RunTimeout(ctx context.Context, timeout time.Duration, args ...string) (Result, error) {
+	if err := vet(args); err != nil {
+		return Result{}, err
+	}
+	return r.run(ctx, timeout, args)
+}
+
+// maxRecord is the longest record that Each takes: a path is at most a few thousand bytes, and what Git writes with
+// one a few hundred.
+const maxRecord = 64 << 10
+
+// Each runs a git subcommand whose output is records that a NUL ends, as -z writes them, with the Runner's timeout,
+// and calls each with every record as it comes. The output is not held, so a command that lists every file takes no
+// memory for its list, and it has no limit as a whole; a record that is longer than maxRecord stops the command. An
+// error of each stops the command too, and is returned. What each was given before an error is not the whole list.
+func (r *Runner) Each(ctx context.Context, each func(record string) error, args ...string) error {
+	if err := vet(args); err != nil {
+		return err
+	}
+	out := &boundedBuffer{max: maxRecord, each: each}
+	if _, err := r.runInto(ctx, 0, args, out); err != nil {
+		if out.err != nil {
+			return out.err
+		}
+		return err
+	}
+	if out.err == nil && out.buf.Len() > 0 {
+		return &Error{Subcommand: args[0], Cause: errors.New("its output ends in the middle of a record")}
+	}
+	return out.err
+}
+
+// vet refuses what the agent may not run.
+func vet(args []string) error {
 	if len(args) == 0 || !allowed[args[0]] {
 		name := ""
 		if len(args) > 0 {
 			name = args[0]
 		}
-		return Result{}, &Error{Subcommand: name, Cause: ErrNotAllowed}
+		return &Error{Subcommand: name, Cause: ErrNotAllowed}
 	}
 	if option := refusedOption(args[0], args[1:]); option != "" {
-		return Result{}, &Error{Subcommand: args[0], Option: option, Cause: ErrNotAllowed}
+		return &Error{Subcommand: args[0], Option: option, Cause: ErrNotAllowed}
 	}
 	if args[0] == subcommandRepack && !repacksWithoutServerInfo(args[1:]) {
-		return Result{}, &Error{Subcommand: args[0], Option: "(without -n)", Cause: ErrNotAllowed}
+		return &Error{Subcommand: args[0], Option: "(without -n)", Cause: ErrNotAllowed}
 	}
 	if args[0] == subcommandPush {
 		if spec, refused := refusedRefspec(args[1:]); refused {
 			if spec == "" {
 				spec = "(empty)"
 			}
-			return Result{}, &Error{Subcommand: args[0], Refspec: spec, Cause: ErrNotAllowed}
+			return &Error{Subcommand: args[0], Refspec: spec, Cause: ErrNotAllowed}
 		}
 	}
-	return r.run(ctx, timeout, args)
+	return nil
 }
 
 // refusedOptions are, for a subcommand, the options that make it sign, verify or
@@ -580,6 +613,11 @@ func (r *Runner) CheckVersion(ctx context.Context) error {
 // run starts git and waits for it. It does not look at the subcommand, so a test
 // can use the ones the agent does not.
 func (r *Runner) run(ctx context.Context, timeout time.Duration, args []string) (Result, error) {
+	return r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
+}
+
+// runInto is run with the buffer that takes the standard output.
+func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []string, stdout *boundedBuffer) (Result, error) {
 	if timeout <= 0 {
 		timeout = r.timeout
 	}
@@ -605,7 +643,8 @@ func (r *Runner) run(ctx context.Context, timeout time.Duration, args []string) 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
-	stdout := &boundedBuffer{max: r.maxOutput, overflow: func() { cancel(ErrOutputLimit) }}
+	stdout.overflow = func() { cancel(ErrOutputLimit) }
+	stdout.stop = func() { cancel(nil) }
 	stderr := &tailBuffer{max: stderrLimit}
 
 	cmd := r.command(ctx, args)
@@ -614,7 +653,10 @@ func (r *Runner) run(ctx context.Context, timeout time.Duration, args []string) 
 	// Stdin is nil, which is the null device: nothing can be asked.
 
 	err := cmd.Run()
-	result := Result{Stdout: stdout.buf.Bytes(), Stderr: Redact(stderr.String())}
+	result := Result{Stderr: Redact(stderr.String())}
+	if stdout.each == nil {
+		result.Stdout = stdout.buf.Bytes()
+	}
 	return result, classify(ctx, sub, timeout, stdout, result.Stderr, err)
 }
 
@@ -705,11 +747,39 @@ type boundedBuffer struct {
 	buf      bytes.Buffer
 	over     bool
 	overflow func()
+	// each, when it is set, is given every record that a NUL ends, and max is the longest record and not the whole.
+	// err is what it returned, after which it is given no more and stop is called.
+	each func(string) error
+	err  error
+	stop func()
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
-	if b.over {
+	if b.over || b.err != nil {
 		return len(p), nil
+	}
+	if b.each != nil {
+		written := len(p)
+		for {
+			end := bytes.IndexByte(p, 0)
+			if end < 0 || int64(b.buf.Len()+end) > b.max {
+				break
+			}
+			b.buf.Write(p[:end])
+			p = p[end+1:]
+			if b.err = b.each(b.buf.String()); b.err != nil {
+				b.stop()
+				return written, nil
+			}
+			b.buf.Reset()
+		}
+		if int64(b.buf.Len()+len(p)) > b.max {
+			b.over = true
+			b.overflow()
+			return written, nil
+		}
+		b.buf.Write(p)
+		return written, nil
 	}
 	if int64(b.buf.Len()+len(p)) > b.max {
 		b.over = true
