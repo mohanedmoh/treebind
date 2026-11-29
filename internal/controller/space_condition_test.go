@@ -39,7 +39,7 @@ func TestAVolumeWithoutRoomIsAReasonOfItsOwnThatWaitsForAPerson(t *testing.T) {
 
 			if got.Status != metav1.ConditionFalse || got.Reason != "InsufficientSpace" ||
 				!strings.Contains(got.Message, "the volume has too little room") ||
-				!strings.Contains(got.Message, "make the claim larger or remove files from it") {
+				!strings.Contains(got.Message, "make the claim larger or free room on it") {
 				t.Errorf("%s, %s: Synced = %s %s %q", direction, name, got.Status, got.Reason, got.Message)
 			}
 		}

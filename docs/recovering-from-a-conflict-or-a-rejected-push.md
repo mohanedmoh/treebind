@@ -97,7 +97,7 @@ its section here is for the page that the last column names.
 | `TooManyCommits` | `Pull`, `Commit` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
 | `Refused` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved), and [the lock](#another-agent-holds-the-lock) |
 | `PullFailed` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
-| `InsufficientSpace` | `Writable`, `GitDir`, `Checkout`, `Pull`, `Commit`, `Push` | `False` | [Room on the claim](git-directory.md#room-on-the-claim): make the claim larger or remove files, and the agent goes on by itself |
+| `InsufficientSpace` | `Writable`, `GitDir`, `Checkout`, `Pull`, `Commit`, `Push` | `False` | [Room on the claim](git-directory.md#room-on-the-claim): make the claim larger or free room on it, and the agent goes on by itself |
 | `Diverged` | `Pull`, a Treebind that only pulls | `False` | [A branch that was rewritten](#a-branch-that-was-rewritten-under-a-treebind-that-only-pulls) |
 | `LockFailed` | `Lock` | `False` | [Another agent holds the lock](#another-agent-holds-the-lock) |
 | `CommitFailed`, `ScanFailed` | `Commit`, `Changes` | `False` | [My change has not reached the repository](#my-change-has-not-reached-the-repository) |

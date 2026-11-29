@@ -679,7 +679,7 @@ const (
 	// ReasonInsufficientSpace means the volume has too little room, in bytes, files or
 	// quota: a checkout, a fetch, an update or a commit was not begun, or the volume
 	// refused a write for it. It is also a reason of the checks of the volume. The claim
-	// has to be made larger or have files removed from it, and the agent then goes on by
+	// has to be made larger or have room freed on it, and the agent then goes on by
 	// itself.
 	ReasonInsufficientSpace = "InsufficientSpace"
 	// ReasonScanFailed means the agent could not look for the files that changed on the

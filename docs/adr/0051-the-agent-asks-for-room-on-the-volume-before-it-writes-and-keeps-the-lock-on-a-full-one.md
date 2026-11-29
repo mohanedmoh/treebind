@@ -41,7 +41,8 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
   keeps as a file each, in directories that may be new. The numbers are not settings: nobody has asked for one, and a
   setting is API.
 - **A file counts by what it grows by**, since Git removes a file before it writes the new one. Counting the whole size would
-  refuse updates that fit.
+  refuse updates that fit. A resolution is counted from the checkout to the tip of the repository, which is at least what it
+  writes.
 - **A push is not held back.** It writes a tracking ref, or for a directory of the repository a few small objects, and it is
   what takes the application's commits off a volume that is filling.
 - **The repair is not held back.** It puts back what an update wrote, and an agent that cannot repair commits nothing.
@@ -90,7 +91,11 @@ that.
   (ADR 0017), so it fetches again at each try, up to once a minute, until there is room.
 - A commit is asked for the size of its files and not of its objects, so a large file that compresses well can be held back on
   a volume that would have taken it.
+- The take-back of ADR 0045 copies files, and on a volume with no room for the copies it stays unfinished, with its marker,
+  and is tried again with the checkout until there is room. The files it has not renewed are the ones that were there.
 - The maintenance runs only after a pull that passed (ADR 0043), so a claim that loose objects fill, with new commits waiting
   in the repository, is not packed until a person makes room.
 - A listing of a tree too large for the Runner (over 16 MiB of output) counts nothing, and the reserve alone is asked for.
+- The messages say to make the claim larger or to free room on it, and not to remove files: a synced file that a person
+  removes is a change, and is committed as a removal once there is room.
 - The pod template and the CRD schema do not change.

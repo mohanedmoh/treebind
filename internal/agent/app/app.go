@@ -46,6 +46,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/commit"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
@@ -711,6 +712,8 @@ func failedCheckout(err error) preflight.Result {
 	}
 	if refused, ok := errors.AsType[*checkout.Error](err); ok {
 		result.Reason = refused.Reason
+	} else if diskspace.Exhausted(err) {
+		result.Reason = checkout.ReasonInsufficientSpace
 	}
 	return result
 }

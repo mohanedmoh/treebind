@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -124,5 +125,13 @@ func TestACheckoutThatWaitsForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
 
 	if result.Reason != checkout.ReasonInsufficientSpace || !strings.Contains(result.Message, tempLeft) || gittest.Exists(left) {
 		t.Errorf("checkout = %+v", result)
+	}
+}
+
+// As the copies of a take-back are (docs/adr/0045), which are written before the checkout and are not an error of it.
+func TestAWriteBeforeTheCheckoutThatAFullVolumeRefusedSaysNoRoom(t *testing.T) {
+	got := failedCheckout(fmt.Errorf("the take-back cannot copy its files: %w", &fs.PathError{Op: "copy", Path: "x", Err: syscall.ENOSPC}))
+	if got.Reason != checkout.ReasonInsufficientSpace {
+		t.Errorf("reason = %s, want InsufficientSpace", got.Reason)
 	}
 }

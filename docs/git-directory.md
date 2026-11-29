@@ -255,10 +255,12 @@ A step that lacks the room is not begun. Its check says `InsufficientSpace`, wit
 agent started:
 
 ```
-the branch main was not fetched: the volume has 3.1 MiB free, and 4.0 MiB are needed, of which 4.0 MiB stay free. Nothing was written. Make the claim larger or remove files from it, and the step is tried again by itself
+the branch main was not fetched: the volume has 3.1 MiB free, and 4.0 MiB are needed, of which 4.0 MiB stay free. Nothing was written. Make the claim larger or free room on it, and the step is tried again by itself
 ```
 
-Make the claim larger or remove files from it. The next try goes on, within one interval for a pull, with no restart. A write
+Make the claim larger, or free room on it. Free it with files that the Treebind does not sync: a synced file that you remove
+from the directory is a change like any other, and is committed as a removal once there is room. The next try goes on, within
+one interval for a pull, with no restart. A write
 that a full volume or a quota refuses in spite of the check, as when the application fills the claim in the middle of a fetch,
 says `InsufficientSpace` too. The agent keeps the [writer lock](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)
 on a volume that has no room left for data, so a full claim does not restart it. The decisions are in

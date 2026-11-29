@@ -41,7 +41,7 @@ const (
 	ReserveFiles = 256
 
 	// Remedy ends the message of a step that was not run for want of room.
-	Remedy = ". Nothing was written. Make the claim larger or remove files from it, and the step is tried again by itself"
+	Remedy = ". Nothing was written. Make the claim larger or free room on it, and the step is tried again by itself"
 
 	// block is what the smallest file takes on a volume.
 	block = 4096

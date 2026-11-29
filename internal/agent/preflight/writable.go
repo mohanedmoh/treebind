@@ -101,8 +101,8 @@ func writeFailure(check, dir, action string, err error) Result {
 			Check:   check,
 			Outcome: Failed,
 			Reason:  ReasonInsufficientSpace,
-			Message: fmt.Sprintf("could not %s %s, because the volume has no room: %v. Make the claim larger or remove files "+
-				"from it", action, dir, err),
+			Message: fmt.Sprintf("could not %s %s, because the volume has no room: %v. Make the claim larger or free room on "+
+				"it", action, dir, err),
 		}
 	default:
 		return Result{
