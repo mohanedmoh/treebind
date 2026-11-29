@@ -77,6 +77,7 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
 
 A step that was not begun, and a write that the volume refused with `ENOSPC` or `EDQUOT`, fail their check with the new reason
 `InsufficientSpace` (API, ADR 0004): `Checkout`, `Pull`, `Commit`, `Push`, `Conflict`, and `Writable` and `GitDir` at a start.
+A writer lock that cannot be checked because the volume has no room for its next slot is such a refused write too.
 A read-only volume keeps the reasons it had, since making room does not help it. The message says what is free, what is needed
 and what to do.
 

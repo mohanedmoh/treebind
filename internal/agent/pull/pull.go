@@ -153,6 +153,8 @@ type Error struct {
 	// resolve that could not be applied (docs/adr/0034). The reason is then the one of the update that failed, which is
 	// the same for an update that is no conflict, and this is what tells the two apart without reading the message.
 	Conflict bool
+	// unchecked says that the writer lock could not be checked, so that nothing more is written.
+	unchecked bool
 }
 
 // Error returns the message.
@@ -777,7 +779,8 @@ func (p *Puller) names(ctx context.Context, args ...string) ([]string, error) {
 // fail returns an *Error. The last of the arguments that is an error is the one underneath. One
 // that is a refusal to run Git against the Git directory is the error of the checkout for that.
 func (p *Puller) fail(reason, format string, args ...any) *Error {
-	e := &Error{Reason: reason, Message: fmt.Sprintf(format, args...)}
+	// ReasonRefused is the reason of the writer lock that could not be checked, whatever it is turned into below.
+	e := &Error{Reason: reason, Message: fmt.Sprintf(format, args...), unchecked: reason == ReasonRefused}
 	for _, arg := range args {
 		if err, ok := arg.(error); ok {
 			e.Err = err
@@ -786,7 +789,7 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 	if refusal, ok := checkout.Refusal(e.Err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
 	}
-	if (reason == ReasonPullFailed || reason == ReasonFetchFailed) && diskspace.Exhausted(e.Err) {
+	if (reason == ReasonPullFailed || reason == ReasonFetchFailed || reason == ReasonRefused) && diskspace.Exhausted(e.Err) {
 		e.Reason = ReasonInsufficientSpace
 	}
 	if reason == ReasonFetchFailed && git.AuthenticationFailed(e.Err) {

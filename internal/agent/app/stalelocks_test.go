@@ -129,6 +129,10 @@ func TestAFailureToClearLocksIsRefusedWhenTheWriterLockCouldNotBeCheckedAndAFail
 	if got.Reason != pull.ReasonRefused || !errors.Is(got, errFence) || got.Message != fenced.Error() {
 		t.Errorf("failure = %+v, want the reason Refused, the message of the error and the error underneath", got)
 	}
+	full := fmt.Errorf("%w: %w", errFence, &fs.PathError{Op: "open", Path: "slot", Err: syscall.ENOSPC})
+	if got = clearFailed(full); got.Reason != pull.ReasonInsufficientSpace {
+		t.Errorf("failure = %+v, want InsufficientSpace for a writer lock that a full volume does not let be checked", got)
+	}
 	other := errors.New("the lock file cannot be removed")
 	got = clearFailed(other)
 	if got.Reason != pull.ReasonPullFailed || !errors.Is(got, other) || got.Message != other.Error() {

@@ -281,8 +281,7 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 	}
 	if p.o.Fence != nil {
 		if err := p.o.Fence(ctx); err != nil {
-			return Result{}, &Error{Reason: ReasonPushFailed, Err: err,
-				Message: fmt.Sprintf("nothing was pushed, because the writer lock could not be checked: %v", err)}
+			return Result{}, p.fail(err, "nothing was pushed, because the writer lock could not be checked: %v", err)
 		}
 	}
 

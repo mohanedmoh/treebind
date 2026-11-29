@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/lock"
@@ -67,11 +68,14 @@ func clearLocks(ctx context.Context, gitDir string, fence func(context.Context) 
 
 // clearFailed turns the error of clearLocks into the failure of a pull: Refused when the fence stopped it,
 // which is what the fence of the pull itself says, and PullFailed when the volume would not let the files
-// go.
+// go. A full volume or a quota is InsufficientSpace for either, as in the pull itself.
 func clearFailed(err error) *pull.Error {
 	reason := pull.ReasonPullFailed
 	if errors.Is(err, errFence) {
 		reason = pull.ReasonRefused
+	}
+	if diskspace.Exhausted(err) {
+		reason = pull.ReasonInsufficientSpace
 	}
 	return &pull.Error{Reason: reason, Message: err.Error(), Err: err}
 }

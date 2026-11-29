@@ -317,3 +317,42 @@ func TestAPullAfterAStartThatDidNotFetchGoesOnWithTheSameRepository(t *testing.T
 		t.Errorf("pull = %+v, %v", result, err)
 	}
 }
+
+func TestAWriterLockThatAFullVolumeDoesNotLetBeCheckedSaysNoRoom(t *testing.T) {
+	full := &os.PathError{Op: "open", Path: "slot", Err: syscall.EDQUOT}
+	t.Run("an update", func(t *testing.T) {
+		w := newWorld(t, subPath, func(o *Options) { o.Fence = func(context.Context) error { return full } })
+		w.f.Publish(branchMain, map[string]string{fileC: contentC})
+
+		_, err := w.pull(t)
+
+		if got := errorOf(t, err, ReasonInsufficientSpace); !errors.Is(got, syscall.EDQUOT) {
+			t.Errorf("error = %v", got)
+		}
+	})
+	// The second check of a resolution is the one before its update, and nothing is written after a check that failed, the
+	// removal of an old ref included.
+	t.Run("the update of a resolution", func(t *testing.T) {
+		checks := 0
+		w := newWorld(t, subPath)
+		w.use(t, &volume{free: diskspace.Free{Bytes: 1 << 30}}, func(o *Options) {
+			o.Policy, o.Git.Identity, o.LocalRefs = FollowRemote, committer, 1
+			o.Fence = func(context.Context) error {
+				if checks++; checks == 2 {
+					return full
+				}
+				return nil
+			}
+		})
+		w.f.InCheckout(w.l, "update-ref", "refs/treebind/local/00000001", w.head())
+		w.local(t, map[string]string{fileA: mine})
+		w.f.Publish(branchMain, map[string]string{fileB: bChanged})
+
+		_, err := w.pull(t)
+
+		errorOf(t, err, ReasonInsufficientSpace)
+		if refs := w.f.InCheckout(w.l, "for-each-ref", "--format=%(refname)", "refs/treebind/local"); strings.Count(refs, "refs/") != 2 {
+			t.Errorf("refs = %q, want the old one left as it was", refs)
+		}
+	})
+}

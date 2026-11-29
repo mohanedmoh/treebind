@@ -186,7 +186,7 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 	// The old refs go whether the move was made or not: a resolution that is refused at every interval, while the
 	// application commits, makes a ref at each try, and none would go. Not after the lock was refused, which is a write.
 	var warning string
-	if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != ReasonRefused {
+	if failure, ok := errors.AsType[*Error](err); !ok || !failure.unchecked {
 		warning = p.tidyRefs(ctx, refs, p.o.LocalRefs, "local")
 	}
 	if err != nil {
