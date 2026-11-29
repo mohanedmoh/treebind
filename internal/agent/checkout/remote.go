@@ -128,7 +128,7 @@ func (c *checkout) fetch(ctx context.Context, remoteTip string) (string, error) 
 		return "", fail(ReasonCheckoutFailed, "the checkout in %s cannot be read: %v", c.Layout.GitDir, err)
 	}
 	if held != remoteTip {
-		if err := c.room(c.Layout.GitDir, diskspace.Need{}, "the branch "+c.branch+" was not fetched"); err != nil {
+		if err := c.room(c.Layout.GitDir, diskspace.Need{}, "the branch "+c.branch+" was not fetched", diskspace.NothingWritten); err != nil {
 			return "", err
 		}
 	}
@@ -152,17 +152,20 @@ func (c *checkout) fetch(ctx context.Context, remoteTip string) (string, error) 
 }
 
 // room refuses a step for which the volume of dir has too little room, with what the step writes beside the reserve.
-func (c *checkout) room(dir string, writes diskspace.Need, what string) *Error {
+// state says what the step left as it was, in a sentence that begins with a full stop.
+func (c *checkout) room(dir string, writes diskspace.Need, what, state string) *Error {
 	err := diskspace.Check(c.Free, dir, writes)
 	if err == nil {
 		return nil
 	}
-	return &Error{Reason: ReasonInsufficientSpace, Message: what + ": " + err.Error() + diskspace.Remedy, Err: err}
+	return &Error{Reason: ReasonInsufficientSpace, Message: what + ": " + err.Error() + state + diskspace.Remedy, Err: err}
 }
 
 // roomForFiles is room for the files of the commit that the first checkout writes.
 func (c *checkout) roomForFiles(ctx context.Context, tip string) *Error {
-	return c.room(c.Layout.WorkTree, Writes(ctx, c.git, c.Layout, "", tip), "the files of the branch "+c.branch+" were not written")
+	// What was fetched for them is taken back by a first checkout, and is there for a resumed one, so only the files are spoken for.
+	return c.room(c.Layout.WorkTree, Writes(ctx, c.git, c.Layout, "", tip), "the files of the branch "+c.branch+" were not written",
+		". No file of the synced directory was written")
 }
 
 // checkReserved refuses a commit that has a file at the root with the name of the agent's

@@ -502,17 +502,21 @@ func (p *Puller) fetchDirectory(ctx context.Context) (snapshot, source string, e
 
 // roomToFetch refuses a fetch on a volume that has less than the reserve: what a fetch brings is not known before it.
 func (p *Puller) roomToFetch() error {
-	return p.room(p.o.Layout.GitDir, diskspace.Need{}, "the branch "+p.o.Branch+" was not fetched")
+	return p.room(p.o.Layout.GitDir, diskspace.Need{}, "the branch "+p.o.Branch+" was not fetched", diskspace.NothingWritten)
 }
 
 // room refuses a step for which the volume of dir has too little room, with what the step writes beside the reserve.
-func (p *Puller) room(dir string, writes diskspace.Need, what string) error {
+// state says what the step left as it was, in a sentence that begins with a full stop.
+func (p *Puller) room(dir string, writes diskspace.Need, what, state string) error {
 	err := diskspace.Check(p.o.Free, dir, writes)
 	if err == nil {
 		return nil
 	}
-	return &Error{Reason: ReasonInsufficientSpace, Message: what + ": " + err.Error() + diskspace.Remedy, Err: err}
+	return &Error{Reason: ReasonInsufficientSpace, Message: what + ": " + err.Error() + state + diskspace.Remedy, Err: err}
 }
+
+// unchanged says of a step that comes after a fetch that the checkout is as it was: the objects of the fetch are written.
+const unchanged = ". The checkout was not changed"
 
 // fetchFailed is the error of a fetch that failed. A fetch that the volume did not take, because it is full or over its quota, is
 // InsufficientSpace, and one that a read-only volume refused PullFailed, as any other write that the volume refuses: the
@@ -556,7 +560,7 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 		return Result{}, err
 	}
 	// An update that does not fit is not begun, so that the files are not left half written (R-30).
-	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, from, to), "the update was not applied"); err != nil {
+	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, from, to), "the update was not applied", unchanged); err != nil {
 		return Result{}, err
 	}
 	// Immediately before the first write, so that the lock is checked as late as it can be, and before

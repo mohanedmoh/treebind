@@ -40,8 +40,11 @@ const (
 	// 100 objects leaves each in a file of its own, in a directory that may be new.
 	ReserveFiles = 256
 
+	// NothingWritten says that a step was refused before it wrote anything, which is not true of a step that comes after a fetch.
+	NothingWritten = ". Nothing was written"
+
 	// Remedy ends the message of a step that was not run for want of room.
-	Remedy = ". Nothing was written. Make the claim larger or free room on it, and the step is tried again by itself"
+	Remedy = ". Make the claim larger or free room on it, and the step is tried again by itself"
 
 	// block is what the smallest file takes on a volume.
 	block = 4096
@@ -123,12 +126,16 @@ func Of(dir string) (Free, error) {
 	if err := syscall.Statfs(dir, &st); err != nil {
 		return Free{}, fmt.Errorf("the free room of the volume of %s cannot be read: %w", dir, err)
 	}
-	// The fields are narrower or signed integers on some systems, so they are converted.
+	return freeOf(&st), nil
+}
+
+// freeOf is what a statfs says is free. The fields are narrower or signed integers on some systems, so they are converted.
+func freeOf(st *syscall.Statfs_t) Free {
 	return Free{
-		Bytes:       product(uint64(st.Bavail), uint64(st.Bsize)), //nolint:gosec,unconvert // a block size is not negative
-		Files:       product(uint64(st.Ffree), 1),                 //nolint:unconvert // see above
+		Bytes:       product(uint64(st.Bavail), unitOf(st)),
+		Files:       product(uint64(st.Ffree), 1), //nolint:unconvert // see above
 		CountsFiles: st.Files > 0,
-	}, nil
+	}
 }
 
 // product multiplies two counts of the file system, and stops at the largest int64: a network file system can report a

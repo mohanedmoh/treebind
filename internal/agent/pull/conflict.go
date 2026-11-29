@@ -132,7 +132,7 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 
 	// Asked here and not only of the update that follows: the commit and the refs of a resolution are written first, and one
 	// that is refused for room at every interval would add to what fills the volume.
-	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, head, tip), "nothing was resolved"); err != nil {
+	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, head, tip), "nothing was resolved", unchanged); err != nil {
 		return Result{}, err
 	}
 

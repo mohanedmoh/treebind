@@ -78,7 +78,8 @@ func TestPullDoesNotFetchWithoutTheRoomAndGoesOnOnceThereIs(t *testing.T) {
 			_, err := w.pull(t)
 
 			got := errorOf(t, err, ReasonInsufficientSpace)
-			if !strings.Contains(got.Message, "was not fetched") || !strings.Contains(got.Message, "MiB free") {
+			if !strings.Contains(got.Message, "was not fetched") || !strings.Contains(got.Message, "MiB free") ||
+				!strings.Contains(got.Message, "Nothing was written") {
 				t.Errorf("message = %q", got.Message)
 			}
 			if w.has(tip) || w.head() != before {
@@ -122,7 +123,9 @@ func TestPullDoesNotBeginAnUpdateWhoseFilesDoNotFit(t *testing.T) {
 	_, err := w.pull(t)
 
 	got := errorOf(t, err, ReasonInsufficientSpace)
-	if !strings.Contains(got.Message, "was not applied") || got.Cut {
+	// The fetch had its room and wrote its objects, so a message that says that nothing was written would be wrong.
+	if !strings.Contains(got.Message, "was not applied") || got.Cut || strings.Contains(got.Message, "Nothing was written") ||
+		!strings.Contains(got.Message, "The checkout was not changed") {
 		t.Errorf("error = %q, cut %t", got.Message, got.Cut)
 	}
 	if !w.has(tip) {

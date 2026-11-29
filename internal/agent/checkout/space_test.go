@@ -39,9 +39,10 @@ func TestTheFirstCheckoutWaitsForRoom(t *testing.T) {
 	for name, short := range map[string]struct {
 		room    int64
 		message string
+		nothing bool
 	}{
-		"for the fetch": {-1, "was not fetched"},
-		"for the files": {512 << 10, "were not written"},
+		"for the fetch": {-1, "was not fetched", true},
+		"for the files": {512 << 10, "were not written", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -53,7 +54,15 @@ func TestTheFirstCheckoutWaitsForRoom(t *testing.T) {
 
 			_, err := Open(context.Background(), o)
 
-			if got := errorOf(t, err, ReasonInsufficientSpace); !strings.Contains(got.Message, short.message) {
+			got := errorOf(t, err, ReasonInsufficientSpace)
+			if !strings.Contains(got.Message, short.message) {
+				t.Errorf("message = %q", got.Message)
+			}
+			// What was fetched for the files is taken back, and the message does not say that it was never written.
+			if said := strings.Contains(got.Message, "Nothing was written"); said != short.nothing {
+				t.Errorf("message = %q, says that nothing was written: %t", got.Message, said)
+			}
+			if !short.nothing && !strings.Contains(got.Message, "No file of the synced directory was written") {
 				t.Errorf("message = %q", got.Message)
 			}
 			if exists(filepath.Join(l.WorkTree, "big.bin")) {

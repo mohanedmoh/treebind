@@ -211,7 +211,7 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	// The files stay where they are, and the scans give them again until there is room.
 	if err := diskspace.Check(c.o.Free, c.o.Layout.GitDir, c.writes(changes)); err != nil {
 		return Result{}, &Error{Reason: ReasonInsufficientSpace, Err: err,
-			Message: "nothing was committed: " + err.Error() + diskspace.Remedy}
+			Message: "nothing was committed: " + err.Error() + diskspace.NothingWritten + diskspace.Remedy}
 	}
 	if err := c.allow(ctx); err != nil {
 		return Result{}, err
