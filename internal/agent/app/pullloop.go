@@ -27,6 +27,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
 	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/maintain"
@@ -197,9 +198,10 @@ func (l *pulls) once(ctx context.Context) bool {
 	}
 	result, err := l.puller.Pull(ctx)
 	var tidied string
-	if err != nil && git.VolumeRefused(err) && ctx.Err() == nil {
-		// What the command that the volume refused had written keeps the volume full, and the heartbeat of the
-		// writer lock needs room. No command runs now.
+	if err != nil && (git.VolumeRefused(err) || noRoomFor(err)) && ctx.Err() == nil {
+		// What the command that the volume refused had written keeps the volume full, and so does what a Git
+		// that was stopped left, which a pull that was not run for want of room would never come to. No command
+		// runs now.
 		tidied = tempNote(clearTempObjects(ctx, l.options.Layout.GitDir, l.a.fence))
 	}
 	failed := l.report(ctx, result, err, clearedNote(cleared), tidied, l.recovered(ctx, err))
@@ -390,9 +392,11 @@ func pullResult(result pull.Result, err error) (preflight.Result, bool) {
 				message += "; " + failure.Repaired
 			}
 		}
+		// A write that a full volume refused would be tried again with all that it fetches, and fill the volume again. A step
+		// that was not run for want of room costs a look at the volume, and keeps the interval (docs/adr/0051).
 		return preflight.Result{
 			Check: CheckPull, Outcome: preflight.Failed, Reason: reason, Message: shortened(message),
-		}, backsOff(reason)
+		}, backsOff(reason) || (reason == pull.ReasonInsufficientSpace && diskspace.Exhausted(err))
 	}
 	var message string
 	switch result.Outcome {
@@ -440,6 +444,12 @@ func backsOff(reason string) bool {
 		return true
 	}
 	return false
+}
+
+// noRoomFor says whether a pull failed because the volume has too little room.
+func noRoomFor(err error) bool {
+	failure, ok := errors.AsType[*pull.Error](err)
+	return ok && failure.Reason == pull.ReasonInsufficientSpace
 }
 
 // policyOf is the policy that a resolution applied.

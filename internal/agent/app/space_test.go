@@ -1,0 +1,123 @@
+/*
+Copyright The Treebind Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/checkout"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
+	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/mohanedmoh/treebind/internal/agent/pull"
+)
+
+func TestOnlyAWriteThatAFullVolumeRefusedMakesTheNextWaitGrow(t *testing.T) {
+	refused := &pull.Error{Reason: pull.ReasonInsufficientSpace, Message: "x", Err: fmt.Errorf("git fetch failed: %w", syscall.ENOSPC)}
+	// A fetch that is run again fetches again and fills the volume again, and the Git host is asked for it each time.
+	if _, backs := pullResult(pull.Result{}, refused); !backs {
+		t.Error("a write that the volume refused is tried again at the interval")
+	}
+	// A step that was not run costs one look at the volume, and goes on as soon as there is room.
+	notRun := &pull.Error{Reason: pull.ReasonInsufficientSpace, Message: "x", Err: &diskspace.Shortfall{}}
+	if _, backs := pullResult(pull.Result{}, notRun); backs {
+		t.Error("a step that was not run makes the wait grow")
+	}
+}
+
+func TestAnAgentOnAVolumeWithoutRoomSaysSoKeepsRunningAndGoesOnOnceThereIs(t *testing.T) {
+	f := gittest.New(t)
+	f.Publish(testBranch, map[string]string{jsonA: "a\n"})
+	where := f.Layout(subDir)
+	clock := newGatedClock()
+	var short atomic.Bool
+	probe := func(string) (diskspace.Free, error) {
+		if short.Load() {
+			return diskspace.Free{Bytes: diskspace.Reserve - 1}, nil
+		}
+		return diskspace.Free{Bytes: 1 << 30}, nil
+	}
+	r := start(t, func(o *Options) {
+		o.Config.MountPath, o.Config.SubPath = f.Claim, subDir
+		o.Config.RepoURL, o.Config.RepoBranch = f.URL, testBranch
+		o.Config.SyncInterval = testInterval
+		o.SyncClock, o.SyncRandom = clock, func() float64 { return 0.5 }
+		o.Checkout = func(ctx context.Context, options checkout.Options) (checkout.Result, error) {
+			options.Git, options.FetchTimeout, options.Free = f.GitOptions(), time.Minute, probe
+			return checkout.Open(ctx, options)
+		}
+		o.NewPuller = func(options pull.Options) (Puller, error) {
+			options.Git, options.Free = f.GitOptions(), probe
+			return pull.New(options)
+		}
+	})
+	clock.wait(t).pass()
+	waiting := clock.wait(t)
+
+	short.Store(true)
+	f.Publish(testBranch, map[string]string{jsonB: "b\n"})
+	// A file that a Git which was stopped left, which takes room.
+	left := plantLock(t, where.GitDir, tempLeft)
+	waiting.pass()
+	waiting = clock.wait(t)
+
+	got, _ := pullCheck(t, r)
+	if got.Outcome != outcomeFailed || got.Reason != pull.ReasonInsufficientSpace || !strings.Contains(got.Message, "was not fetched") {
+		t.Fatalf("pull = %+v, want InsufficientSpace", got)
+	}
+	if gittest.Exists(left) || !strings.Contains(got.Message, tempLeft) {
+		t.Errorf("the temporary object file is there, and keeps the volume full: %s", got.Message)
+	}
+	if waiting.d != testInterval {
+		t.Errorf("the wait is %v, want the interval", waiting.d)
+	}
+	if gittest.Exists(filepath.Join(where.WorkTree, jsonB)) {
+		t.Error("the update was written")
+	}
+
+	short.Store(false)
+	waiting.pass()
+	clock.wait(t)
+	if got, _ = pullCheck(t, r); got.Outcome != outcomePassed || gittest.Read(t, where, jsonB) != "b\n" {
+		t.Errorf("with room again: %+v", got)
+	}
+}
+
+func TestACheckoutThatWaitsForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
+	// With no writer lock there is nothing for the fence to check.
+	a := &agent{}
+	gitDir := t.TempDir()
+	left := plantLock(t, gitDir, tempLeft)
+	a.Checkout = func(context.Context, checkout.Options) (checkout.Result, error) {
+		return checkout.Result{}, &checkout.Error{Reason: checkout.ReasonInsufficientSpace, Message: "not fetched", Err: errors.New("short")}
+	}
+	options := checkout.Options{}
+	options.Layout.GitDir = gitDir
+
+	result, _ := a.runCheckout(context.Background(), options)
+
+	if result.Reason != checkout.ReasonInsufficientSpace || !strings.Contains(result.Message, tempLeft) || gittest.Exists(left) {
+		t.Errorf("checkout = %+v", result)
+	}
+}

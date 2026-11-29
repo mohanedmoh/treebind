@@ -312,8 +312,8 @@ func (a *agent) takeLost() error {
 	}
 }
 
-// logLost says that the lock was lost, and why. A heartbeat that the volume refused for a TTL, as a full one does, is no sign of
-// another agent, and is not said as one: the agent stops all the same, because another agent may take the lock over now.
+// logLost says that the lock was lost, and why. A heartbeat that the volume refused for a TTL, as one with no file left does, is no
+// sign of another agent, and is not said as one: the agent stops all the same, because another agent may take the lock over now.
 func (a *agent) logLost(err error) {
 	if errors.Is(err, lock.ErrNotRenewed) {
 		a.Logger.Error("the heartbeat of the writer lock could not be written for a whole TTL, so this agent can no longer show "+
@@ -653,7 +653,14 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	}
 	made, err := a.Checkout(ctx, options)
 	if err != nil {
-		return failedCheckout(err), checkout.Result{}
+		failed := failedCheckout(err)
+		if failed.Reason == checkout.ReasonInsufficientSpace && ctx.Err() == nil {
+			// What a Git that was stopped left among the objects keeps the volume full. No command runs now.
+			if note := tempNote(clearTempObjects(ctx, options.Layout.GitDir, a.fence)); note != "" {
+				failed.Message = shortened(failed.Message + "; " + note)
+			}
+		}
+		return failed, checkout.Result{}
 	}
 	short := shownOf(made.Source, made.Commit)
 	var message string

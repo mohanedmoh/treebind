@@ -82,14 +82,15 @@ type Shortfall struct {
 // Error says what is free and what is needed, of whichever of the two is short.
 func (s *Shortfall) Error() string {
 	if s.Free.Bytes < s.Need.Bytes {
-		return fmt.Sprintf("the volume has %s free, and %s are needed, of which %s stay free", mib(s.Free.Bytes), mib(s.Need.Bytes),
-			mib(Reserve))
+		// What is free is rounded down and what is needed up, so that the two never read as the same.
+		return fmt.Sprintf("the volume has %.1f MiB free, and %.1f MiB are needed, of which %.1f MiB stay free",
+			math.Floor(tenths(s.Free.Bytes))/10, math.Ceil(tenths(s.Need.Bytes))/10, math.Floor(tenths(Reserve))/10)
 	}
 	return fmt.Sprintf("the volume can hold %d more files, and room for %d is needed", s.Free.Files, s.Need.Files)
 }
 
-// mib is a size in MiB, for people.
-func mib(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
+// tenths is a size in tenths of a MiB.
+func tenths(n int64) float64 { return float64(n) * 10 / (1 << 20) }
 
 // Check returns a *Shortfall when the volume of dir has less free than the step writes and the reserve, and nil otherwise. A
 // nil probe is Of. A volume that cannot be asked is not refused: the step runs, and says what the volume refuses.

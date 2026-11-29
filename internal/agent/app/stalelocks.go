@@ -102,7 +102,7 @@ const tempObjectsAge = pull.DefaultFetchTimeout + time.Minute
 //
 // As for the lock files, the fence is called first, and only when there is something to remove, and nothing is removed when it
 // says that the lock is lost: another agent may run Git in the directory then. A fence that the volume refused does not stop
-// it. A full volume refuses the slot of the lock too, the lock stays this agent's until such refusals have lasted a TTL, and no
+// it. A volume with no file left refuses the slot of the lock too, the lock stays this agent's until such refusals have lasted a TTL, and no
 // other agent takes it over before that (docs/adr/0012). A temporary file that no command holds is nothing that Git reads, and
 // removing it gives the heartbeat its room back.
 func clearTempObjects(ctx context.Context, gitDir string, fence func(context.Context) error) ([]string, error) {

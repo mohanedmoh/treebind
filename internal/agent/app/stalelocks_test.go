@@ -386,7 +386,7 @@ const tempLeft = "objects/ab/tmp_obj_Xy12Ab"
 
 // noRoom is a pull that the volume refused, as a fetch that has no room is: the error of the system is underneath.
 var noRoom = &pull.Error{
-	Reason:  pull.ReasonPullFailed,
+	Reason:  pull.ReasonInsufficientSpace,
 	Message: "the branch main cannot be fetched, because the volume cannot be written: no space left on device",
 	Err:     fmt.Errorf("git fetch failed with exit status 128: %w", syscall.ENOSPC),
 }
@@ -470,9 +470,9 @@ func TestAPullThatTheVolumeRefusedRemovesTheTemporaryObjectFilesThatAFailedGitLe
 	f.answer(t, answer{err: noRoom})
 
 	got, _ := pullCheck(t, r)
-	if got.Outcome != outcomeFailed || got.Reason != pull.ReasonPullFailed || !strings.Contains(got.Message, noRoom.Message) ||
+	if got.Outcome != outcomeFailed || got.Reason != pull.ReasonInsufficientSpace || !strings.Contains(got.Message, noRoom.Message) ||
 		!strings.Contains(got.Message, "removed the temporary object file that a Git command that failed left: "+tempLeft) {
-		t.Errorf("pull = %+v, want PullFailed, with the temporary file that was removed said", got)
+		t.Errorf("pull = %+v, want InsufficientSpace, with the temporary file that was removed said", got)
 	}
 	if gittest.Exists(left) {
 		t.Error("the temporary file is still there, and keeps the volume full")
@@ -501,9 +501,9 @@ func TestAnAgentThatLostTheWriterLockRemovesNoTemporaryObjectFileAfterAPullAndSa
 
 	l.once(context.Background())
 
-	if got := l.p.pulling; got.Outcome != preflight.Failed || got.Reason != pull.ReasonPullFailed ||
+	if got := l.p.pulling; got.Outcome != preflight.Failed || got.Reason != pull.ReasonInsufficientSpace ||
 		!strings.Contains(got.Message, "were not removed, because the writer lock was lost") || !strings.Contains(got.Message, tempLeft) {
-		t.Errorf("pull = %+v, want PullFailed, naming the temporary file that was not removed", got)
+		t.Errorf("pull = %+v, want InsufficientSpace, naming the temporary file that was not removed", got)
 	}
 	if !gittest.Exists(left) {
 		t.Error("a temporary file was removed by an agent that lost the writer lock")
