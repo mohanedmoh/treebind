@@ -47,8 +47,9 @@ kubectl describe treebind <name>
 
 A file can be written between the scan that finds it settled and the commit. The agent therefore reads each file
 before it stages it, and holds what Git staged against what it read, by the id of the content. A file that was
-written, removed or replaced in between is not committed now. It waits for the whole settle time once more, the other
-files are committed, and the `Commit` check names it. A removal waits in the same way when the file comes back. See
+written, removed or replaced in between is not committed now. It is seen again at the next scan, waits for the whole
+settle time once more, the other files are committed, and the `Commit` check names it for as long as the file is a
+change. A removal waits in the same way when the file comes back, and so does a new file that is gone by then. See
 [ADR 0052](adr/0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md).
 
 ## Write your files in one step
@@ -159,6 +160,7 @@ It is after `Changes`, and it says what came of the last commit, until the next 
 | `Passed` | | The files that had settled are committed. The message says how many and the short id of the commit, for example `committed 2 files as 1a2b3c4d5e6f`. It also says when files that had settled were gone before the commit or [changed before it](#it-commits-only-what-had-settled), and which lock files of a stopped Git were removed first |
 | `Passed` | | `the files that had settled came to nothing to commit`: they were changed back, or are gone. Nothing was committed, and nothing is wrong |
 | `Passed` | | `nothing was committed; 1 file that had settled changed before it could be committed and waits to settle again: app.log`. Nothing is wrong. If it says so again and again for a file, your application writes it again and again: [rename it into place](#write-your-files-in-one-step), set a longer `settleTime`, or exclude it |
+| `Passed` | | `1 file that had settled was left out because of a SQLite database that is in use: app.db`. The file did not change: a database came into use after the scan. See [SQLite databases](#sqlite-databases) |
 | `Failed` | `CommitFailed` | The commit could not be made, and the message says why: what Git said, that the writer lock could not be checked, that the volume refused a write, or that the author or the template of the spec cannot be used. The files are still there, and the agent tries again at the next scan. A failure of the first kinds goes away from the report when the scans find no change at all; a wrong author or template stays until you put it right in the spec, and the files that settle are not committed until then |
 | `Failed` | `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): nothing was committed, or a full volume or a quota refused a write. The files are still there, and the agent commits them at the first scan that finds room. A commit is of all the settled files or of none, so one file that does not fit holds back the others. Changes that a full volume refused while Git wrote them are tried again once the claim has 4 MiB more free, or after a wait of up to ten minutes |
 | `Failed` | `TooManyCommits` | The agent made as many commits in the last hour as `spec.commit.maxPerHour` allows, 60 by default, so it makes none until one of them is an hour old. The changes stay on the volume, and the next scan tries again. See [echo loops](echo-loops.md) |
