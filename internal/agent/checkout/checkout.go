@@ -396,7 +396,7 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 		return c.result(ctx, outcome)
 	}
 
-	tip, err := c.fetch(ctx, remote.tip)
+	tip, err := c.fetch(ctx, remote.tip, false)
 	if err != nil {
 		// A directory that the branch does not have is a refusal that leaves nothing, as a directory that holds data is: the history
 		// that was fetched for it is not kept for a mistake in a name.
@@ -483,7 +483,7 @@ func (c *checkout) reopen(ctx context.Context, remote remoteState) (Result, erro
 		// The repository has no commits: there is nothing to compare with.
 		return c.result(ctx, Reopened)
 	}
-	if _, err := c.fetch(ctx, remote.tip); err != nil {
+	if _, err := c.fetch(ctx, remote.tip, true); err != nil {
 		// A start is not stopped for want of room: the commits that wait would never be pushed, nor the objects packed. The pull
 		// that follows asks for the room again and says so (docs/adr/0051).
 		if short, ok := errors.AsType[*Error](err); !ok || short.Reason != ReasonInsufficientSpace {
@@ -498,12 +498,17 @@ func (c *checkout) reopen(ctx context.Context, remote remoteState) (Result, erro
 		return Result{}, fail(ReasonCheckoutFailed, "the checkout in %s cannot be compared with the repository: %v", c.Layout.GitDir, err)
 	}
 	if !related {
-		return Result{}, fail(ReasonRepositoryMismatch,
-			"the checkout in %s has no history in common with the branch %s of the repository. It is of another repository, "+
-				"and Treebind does not sync it with this one. Empty %s to start again, or set the URL back",
-			c.Layout.GitDir, c.branch, c.Layout.GitDir)
+		return Result{}, c.mismatch()
 	}
 	return c.result(ctx, Reopened)
+}
+
+// mismatch is the refusal of a checkout whose history the branch of the repository does not share.
+func (c *checkout) mismatch() *Error {
+	return fail(ReasonRepositoryMismatch,
+		"the checkout in %s has no history in common with the branch %s of the repository. It is of another repository, "+
+			"and Treebind does not sync it with this one. Empty %s to start again, or set the URL back",
+		c.Layout.GitDir, c.branch, c.Layout.GitDir)
 }
 
 // resume finishes a first checkout that stopped half way, which the marker says the agent
@@ -521,7 +526,7 @@ func (c *checkout) resume(ctx context.Context, sha string, remote remoteState) (
 				"the unfinished checkout in %s names a commit that is gone, and the repository has none to put in its place",
 				c.Layout.GitDir)
 		}
-		tip, err := c.fetch(ctx, remote.tip)
+		tip, err := c.fetch(ctx, remote.tip, false)
 		if err != nil {
 			return Result{}, err
 		}

@@ -220,6 +220,22 @@ func (p *Projector) Project(ctx context.Context) (Projection, error) {
 	return Projection{Snapshot: made, Real: real, Made: true}, p.holdReal(ctx, real)
 }
 
+// Shares says whether the tip that was fetched into FetchRef has history in common with the one that RealRef holds, and is true
+// when RealRef holds none. It moves nothing, so that a checkout that compares the two before Project, and refuses a tip of another
+// repository, keeps its snapshot and its tip as they were: a snapshot of the other repository would have no history in common
+// with the checkout either, and the checkout would be refused with the right repository named again.
+func (p *Projector) Shares(ctx context.Context) (bool, error) {
+	held, err := p.commit(ctx, RealRef(p.o.Branch))
+	if err != nil || held == "" {
+		return held == "", err
+	}
+	_, err = p.git.Run(ctx, "merge-base", held, FetchRef(p.o.Branch))
+	if gitErr, ok := errors.AsType[*git.Error](err); ok && gitErr.ExitCode == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // holdReal moves RealRef to the tip that the snapshot at TrackingRef is the directory of. It is the last write of a projection, and
 // is not made when the ref is there already.
 func (p *Projector) holdReal(ctx context.Context, real string) error {

@@ -306,6 +306,27 @@ func TestAPullAfterAStartThatDidNotFetchRefusesAnotherRepository(t *testing.T) {
 	}
 }
 
+// The checkout of a directory keeps its snapshot through the refusal, so that the URL that is set back goes on with it, as the
+// message says.
+func TestADirectoryPullRefusedForAnotherRepositoryGoesOnWithTheURLSetBack(t *testing.T) {
+	w := newDirectoryWorld(t, subPath)
+	other := gittest.New(t)
+	other.Publish(branchMain, map[string]string{dirPath + "/" + fileA: mine})
+	head := w.head()
+	w.puller = puller(t, w.f, w.l, func(o *Options) { o.Path, o.URL, o.Uncompared = dirPath, other.URL, true })
+
+	_, err := w.pull(t)
+
+	if got := errorOf(t, err, checkout.ReasonRepositoryMismatch); !strings.Contains(got.Message, "set the URL back") {
+		t.Errorf("message = %q", got.Message)
+	}
+	w.f.Publish(branchMain, map[string]string{dirPath + "/" + fileC: contentC})
+	w.puller = puller(t, w.f, w.l, func(o *Options) { o.Path, o.Uncompared = dirPath, true })
+	if result, err := w.pull(t); err != nil || result.Outcome != Advanced || result.From != head || !exists(w.world, fileC) {
+		t.Fatalf("with the URL set back: %+v, %v", result, err)
+	}
+}
+
 func TestAPullAfterAStartThatDidNotFetchGoesOnWithTheSameRepository(t *testing.T) {
 	w := newWorld(t, subPath)
 	v := &volume{}

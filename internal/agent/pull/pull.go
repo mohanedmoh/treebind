@@ -396,12 +396,17 @@ func (p *Puller) sameRepository(ctx context.Context, head, tip string) error {
 		return p.fail(ReasonPullFailed, "the checkout in %s cannot be compared with the repository: %v", p.o.Layout.GitDir, err)
 	}
 	if base == "" {
-		return &Error{Reason: checkout.ReasonRepositoryMismatch, Message: fmt.Sprintf("the checkout in %s has no history in common "+
-			"with the branch %s of the repository. It is of another repository, and Treebind does not sync it with this one. Empty %s "+
-			"to start again, or set the URL back", p.o.Layout.GitDir, p.o.Branch, p.o.Layout.GitDir)}
+		return p.mismatch()
 	}
 	p.uncompared = false
 	return nil
+}
+
+// mismatch is the refusal of a checkout whose history the branch of the repository does not share.
+func (p *Puller) mismatch() *Error {
+	return &Error{Reason: checkout.ReasonRepositoryMismatch, Message: fmt.Sprintf("the checkout in %s has no history in common "+
+		"with the branch %s of the repository. It is of another repository, and Treebind does not sync it with this one. Empty %s "+
+		"to start again, or set the URL back", p.o.Layout.GitDir, p.o.Branch, p.o.Layout.GitDir)}
 }
 
 // knownRef is the ref that holds the tip of the repository as the checkout last saw it: for a directory, the ref of the
@@ -520,6 +525,17 @@ func (p *Puller) fetchDirectory(ctx context.Context) (snapshot, source string, e
 	if _, err := p.git.RunTimeout(ctx, p.o.FetchTimeout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
 		"--", p.o.URL, refspec); err != nil {
 		return "", "", p.fetchFailed(err)
+	}
+	if p.uncompared {
+		// Before the snapshot is made, which would be held in place of the checkout's own: one of another repository has no history
+		// in common with the checkout either, and a URL that is set back would be refused again.
+		shares, err := p.projector.Shares(ctx)
+		if err != nil {
+			return "", "", p.fail(ReasonPullFailed, "the checkout in %s cannot be compared with the repository: %v", p.o.Layout.GitDir, err)
+		}
+		if !shares {
+			return "", "", p.mismatch()
+		}
 	}
 	projection, err := p.projector.Project(ctx)
 	if err != nil {

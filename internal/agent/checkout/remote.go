@@ -117,8 +117,10 @@ func (c *checkout) remoteHasBranches(ctx context.Context) (bool, error) {
 // or, for a directory of the repository, the snapshot of the directory at the tip, which the tip is kept beside in a ref of its
 // own. The URL is on the command line and not in the config; the tags and the FETCH_HEAD file, which names the URL, are left out.
 // remoteTip is what the repository says that the branch is at. A fetch of the one that the checkout holds already brings nothing
-// and needs no room, so that a start on a volume with little room opens a checkout whose commits wait to be pushed.
-func (c *checkout) fetch(ctx context.Context, remoteTip string) (string, error) {
+// and needs no room, so that a start on a volume with little room opens a checkout whose commits wait to be pushed. compare
+// refuses, for a directory, a tip that has no history in common with the one that the checkout holds, before its snapshot is made:
+// a snapshot of another repository would be held in place of the checkout's own, and a URL that is set back would not reopen it.
+func (c *checkout) fetch(ctx context.Context, remoteTip string, compare bool) (string, error) {
 	into, holds := remotePrefix+c.branch, remotePrefix+c.branch
 	if c.projector != nil {
 		into, holds = subtree.FetchRef(c.branch), subtree.RealRef(c.branch)
@@ -138,6 +140,15 @@ func (c *checkout) fetch(ctx context.Context, remoteTip string) (string, error) 
 		return "", fetched(fail(ReasonFetchFailed, "the branch %s cannot be fetched: %v", c.branch, err))
 	}
 	if c.projector != nil {
+		if compare {
+			shares, err := c.projector.Shares(ctx)
+			if err != nil {
+				return "", fail(ReasonCheckoutFailed, "the checkout in %s cannot be compared with the repository: %v", c.Layout.GitDir, err)
+			}
+			if !shares {
+				return "", c.mismatch()
+			}
+		}
 		projection, err := c.projector.Project(ctx)
 		if err != nil {
 			return "", fetched(projected(err, c.branch))
