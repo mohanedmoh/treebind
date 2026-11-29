@@ -4,6 +4,8 @@
 - Date: 2026-11-15
 - Issue: #43
 - Extended by: [0053](0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md), which adds the rule `RepositoryControl` and checks every commit of a push against the filter
+- Extended by: [0052](0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md), which also leaves out a SQLite database
+  that is in use and the files beside a SQLite database
 
 ## Context
 

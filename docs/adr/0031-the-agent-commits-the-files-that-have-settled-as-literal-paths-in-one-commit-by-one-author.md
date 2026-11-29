@@ -6,6 +6,9 @@
 - Extended by: #232, on 2026-11-21, which makes the commit step commit nothing while the journal of an update that was
   cut off is in the state directory (ADR 0028), and the `Commit` check `Skipped` with `NotChecked` meanwhile: the files
   that the update wrote are the agent's until the next pull has put them back
+- Superseded in part by: [0052](0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md), which commits a file only
+  as it had settled, so that a file that is written or removed between the scan and the add is not committed until it
+  has settled again
 
 ## Context
 

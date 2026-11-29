@@ -1,0 +1,102 @@
+# 0052. The agent commits only what had settled, and leaves out a SQLite database that is in use
+
+- Status: accepted
+- Date: 2026-11-29
+- Issue: #94
+
+## Context
+
+R-10 is that the application writes a file while the agent commits it, so that half a file is committed. The settle
+time (ADR 0029) says when a file is done, from what a scan saw of it: its mode, size, modification and change times
+and inode. The commit (ADR 0031) stages the paths afterwards, and `git add` reads whatever is there by then.
+
+A database is a harder case. What an application has written to a SQLite database can be in a file beside it, and the
+database file can hold a part of a transaction, however long that file has been still. Tried with SQLite 3.37.2: a
+database that is open in WAL mode, with one table and one row, is a file of 4096 bytes that holds none of it, and all
+of it is in the `-wal` file.
+
+## Decision
+
+### The staged blob is the content that had settled
+
+For each file that it is given, the commit step:
+
+1. looks at the file as a scan does, and leaves it out unless that is what the scan saw;
+2. hashes the content as Git does, `blob <size>`, a NUL and the bytes, or the target for a link, and looks at the
+   file again;
+3. stages the paths, and reads what the index differs from `HEAD` by, with the blobs
+   (`git diff-index --cached --raw`);
+4. takes out of the index (`git reset` with literal paths) every entry that is not the blob and the type that it
+   expected, and commits the rest.
+
+The comparison of the blobs is what tells a file that was written between the look and the add, also when its size
+and times are the same. It holds only because a staged blob is the bytes of the file: `core.autocrlf` is off and the
+attributes are read from an empty tree (ADR 0013), and `info/` of the Git directory is empty (ADR 0019), so no line
+ending, filter or encoding changes a file on its way in. The agent computes the name of the blob itself, so no
+command is added to the Runner. A file is read as a stream.
+
+A removal is committed only while there is still no file and no link at the path. Whatever the index holds that the
+list did not name is taken out too: the literal path of a file that has become a directory stages everything below it,
+which no scan has judged and no filter has seen, a `.env` among it.
+
+One path that was not listed is kept: the removal of a file below a listed file that has taken the name of its directory.
+A tree cannot hold the file `dir` and the file `dir/x`, so with the filter leaving `dir/x` out and the repository
+holding it, the file `dir` could never be committed otherwise. A removal discloses no content, and the rule is that a
+removal is kept when a listed file with content, that is itself committed, is a part of its path. If taking out what was
+not listed takes out more than that, the commit fails, and says how many files the index holds.
+
+A file that is left out this way starts its quiet period again, even if the next scan sees of it what the last one
+saw. The `Commit` check says how many there were and names the first three. It is not a failure. When nothing is left,
+no commit is made.
+
+This replaces what ADR 0031 says of a file that is removed between the scan and the add: it is not committed as
+removed at once, it settles as removed first. The first half of a save that removes a file and writes it again is no
+longer committed.
+
+### SQLite, told by what the files hold
+
+A database is a regular file that begins with the 16 bytes `SQLite format 3` and a NUL. A name or an extension says
+nothing.
+
+| The file | Left out as | When |
+| :-- | :-- | :-- |
+| `X-journal`, `X-wal`, `X-shm`, beside a database `X` | `DatabaseSidecar` | Always |
+| A database `X` | `LiveDatabase` | While `X-wal` is not empty, or `X-journal` is not empty and its first 28 bytes are not all zeroes |
+
+`journal_mode=TRUNCATE` leaves an empty journal after a commit and `PERSIST` leaves one whose header of 28 bytes is
+zeroes, so neither holds the database back. A transaction that has not written to the database yet has a journal
+without its magic and with the rest of the header, which is why the test is for any byte that is not zero. A journal
+that the agent may not read counts as in use. These headers, and each journal mode, were tried with SQLite 3.37.2.
+
+A removal is never left out, of a database or of a sidecar: a sidecar that a repository holds has to be removable
+there, or SQLite would replay it over a newer database. The rules of ADR 0022 are asked first, so a sidecar of a
+database that a pattern excludes is left out as a sidecar.
+
+The scan applies the rules, and the commit step asks again after it has staged, because a database can come into use
+without its own bytes changing. The `Changes` check counts the two reasons and names the databases in use, also when
+only a sidecar of one is listed and the database file has not changed.
+
+Nothing in the API turns this off, and no other database is told.
+
+## Consequences
+
+- A database that an application keeps open in WAL mode usually has a log that is not empty for as long as it runs,
+  and is not committed in that time. The report names it. The application gets it committed by closing it, by
+  `PRAGMA wal_checkpoint(TRUNCATE)` when nothing writes for the settle time, or by writing a copy
+  ([local changes](../local-changes.md#sqlite-databases)).
+- Other databases (PostgreSQL, MySQL, LevelDB, RocksDB, LMDB and more), an encrypted SQLite file, whose first bytes
+  are not those, and a database with `journal_mode=OFF` or `MEMORY`, which leaves no journal, are committed as any
+  other file: `spec.paths.exclude` is for them. A new database whose first transaction is still open is an empty
+  file, and is not told yet.
+- A pull does not look at whether a database is in use. An update that changes a database file whose log holds changes
+  is not refused, because the file itself has no local edit, and SQLite can then replay the log over the new file.
+  This record does not change that.
+- A sidecar that a repository already holds and that the application changes is now a local edit that stays, and so
+  blocks the pulls that change it (ADR 0020), until it is removed from the volume.
+- Every file is read twice for a commit, once for its hash and once by Git.
+- The list of what is staged is larger than the list of names was, so the commands of the commit step may write
+  64 MiB and not 16.
+- What is left of R-10: a writer that pauses for longer than the settle time in the middle of a file has a file that
+  settles, and half of it is committed. A file that is written after the add is in the commit as it had settled, and
+  files that belong together can be in different commits. An atomic rename is what an application does about it.
+- `LiveDatabase` and `DatabaseSidecar` are reported, so they are API in the sense of ADR 0004.

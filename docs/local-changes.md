@@ -41,6 +41,74 @@ kubectl describe treebind <name>
   directory names it in `spec.repository.path`. Then `spec.paths.include`
   and `spec.paths.exclude`, and the `.gitignore` files of your directory, which hide the files that are not in
   the repository. See [ADR 0022](adr/0022-the-agent-decides-what-it-syncs-with-gitignore-patterns-of-its-own.md).
+  It also leaves out [a SQLite database while it is in use](#sqlite-databases), and the files beside it.
+
+## It commits only what had settled
+
+A file can be written between the scan that finds it settled and the commit. The agent therefore reads each file
+before it stages it, and holds what Git staged against what it read, by the id of the content. A file that was
+written, removed or replaced in between is not committed now. It waits for the whole settle time once more, the other
+files are committed, and the `Commit` check names it. A removal waits in the same way when the file comes back. See
+[ADR 0052](adr/0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md).
+
+## Write your files in one step
+
+The agent cannot know that your application is done with a file. It only sees that the file has not changed for the
+settle time, so an application that pauses longer than that in the middle of a file gets half of it committed.
+Write the new content to another file in the same directory, and rename it over the old one. A rename is one step:
+the agent, and every other reader, sees the old content or the new and never a part. A name that ends in `.tmp` is
+never synced, so the file in the making is not committed either.
+
+```sh
+generate-report > report.json.tmp && mv report.json.tmp report.json
+```
+
+In a program that is `os.replace` in Python, `os.Rename` in Go, and `Files.move` with `ATOMIC_MOVE` in Java. The new
+file has the owner and the permissions of the temporary one. To keep the content through a crash of the node as
+well, flush the file to disk before the rename. Where an application cannot be changed, set `spec.sync.settleTime`
+longer than its longest pause. Files that belong together can still be committed one after the other.
+
+## SQLite databases
+
+What your application has written to a SQLite database can be in a file beside it, and the database file alone can be
+old or broken. So the agent does not commit a database while it is in use. It tells a SQLite database by the first
+bytes of the file, not by its name, so a file that is only called `*.db` is synced like any other.
+
+| The file | What the agent does |
+| :-- | :-- |
+| `app.db-journal`, `app.db-wal`, `app.db-shm` beside the database `app.db` | Never commits them. They are counted as `left out: DatabaseSidecar` |
+| `app.db`, while `app.db-wal` is not empty | Does not commit it, and counts it as `left out: LiveDatabase` |
+| `app.db`, while `app.db-journal` holds the header of a transaction | The same. The empty journal of `journal_mode=TRUNCATE` and the zeroed one of `PERSIST` do not count |
+| `app.db` otherwise | Commits it like any other file |
+| The removal of any of these | Commits it |
+
+The `Changes` check and the log of the sync pod name the databases that are in use:
+
+```
+1 file changed on the volume: 1 settled, 0 waiting for their quiet period; left out: DatabaseSidecar 2, LiveDatabase 1; the changes of a database that is in use are not committed: data/app.db (data/app.db-wal is not empty)
+```
+
+**In WAL mode, an application that keeps the database open usually keeps `-wal` for as long as it runs, so the
+database is not committed while it runs.** The `Synced` condition does not say so; the report and the log do. To get
+the data into the repository, do one of these:
+
+- Write a copy from the application, or with the `sqlite3` tool, and rename it into place:
+  `sqlite3 app.db "VACUUM INTO 'app-copy.tmp'" && mv app-copy.tmp app-copy.db`. The copy has nothing beside it, so
+  it is committed.
+- Run `PRAGMA wal_checkpoint(TRUNCATE)` when you have written what you want committed, and leave the database alone
+  for the settle time.
+- Close the database. SQLite then removes `-wal`.
+
+What the agent does not tell, and commits as it would any file, so leave it out with `spec.paths.exclude` or write
+copies:
+
+- other databases, such as the data directory of PostgreSQL or MySQL, LevelDB, RocksDB or LMDB;
+- an encrypted SQLite database, whose first bytes are not those of SQLite;
+- a SQLite database with `journal_mode=OFF` or `MEMORY`, which has no journal to show a transaction.
+
+**Do not let the repository change a database that your application has open.** A [pull](pull.md) does not look at
+whether a database is in use: it can write a new database file while the application's `-wal` still holds changes of
+the old one, which can corrupt it.
 
 ## It commits, as one author, with the message you choose
 
@@ -77,7 +145,7 @@ spec:
 
 | Outcome | Reason | What it means and what to do |
 | :-- | :-- | :-- |
-| `Passed` | | The scan worked. The message says `no local changes`, or how many files changed and how many of them have settled, for example `2 files changed on the volume: 1 settled, 1 waiting for their quiet period`. It names what was left out by rule, for example `left out: Secret 1`. It says that the agent does not commit them yet, until it does |
+| `Passed` | | The scan worked. The message says `no local changes`, or how many files changed and how many of them have settled, for example `2 files changed on the volume: 1 settled, 1 waiting for their quiet period`. It names what was left out by rule, for example `left out: Secret 1`, and the [databases that are in use](#sqlite-databases). It says that the agent does not commit them yet, until it does |
 | `Failed` | `ScanFailed` | Git could not list the changes, and the message says why: a merge that was not finished (finish or abort it in the Git directory), so many changes that Git's list does not fit in the agent's limit, or a file that cannot be looked at. The next scan is at the interval |
 | `Failed` | `GitDirUnsafe` | The Git directory holds something that the agent did not put there. See [the Git directory](git-directory.md) |
 | `Skipped` | `NotChecked` | The checkout is not made yet, a volume check failed, or the first scan is running |
@@ -88,8 +156,9 @@ It is after `Changes`, and it says what came of the last commit, until the next 
 
 | Outcome | Reason | What it means and what to do |
 | :-- | :-- | :-- |
-| `Passed` | | The files that had settled are committed. The message says how many and the short id of the commit, for example `committed 2 files as 1a2b3c4d5e6f`. It also says when files that had settled were gone before the commit, and which lock files of a stopped Git were removed first |
+| `Passed` | | The files that had settled are committed. The message says how many and the short id of the commit, for example `committed 2 files as 1a2b3c4d5e6f`. It also says when files that had settled were gone before the commit or [changed before it](#it-commits-only-what-had-settled), and which lock files of a stopped Git were removed first |
 | `Passed` | | `the files that had settled came to nothing to commit`: they were changed back, or are gone. Nothing was committed, and nothing is wrong |
+| `Passed` | | `nothing was committed; 1 file that had settled changed before it could be committed and waits to settle again: app.log`. Nothing is wrong. If it says so again and again for a file, your application writes it again and again: [rename it into place](#write-your-files-in-one-step), set a longer `settleTime`, or exclude it |
 | `Failed` | `CommitFailed` | The commit could not be made, and the message says why: what Git said, that the writer lock could not be checked, that the volume refused a write, or that the author or the template of the spec cannot be used. The files are still there, and the agent tries again at the next scan. A failure of the first kinds goes away from the report when the scans find no change at all; a wrong author or template stays until you put it right in the spec, and the files that settle are not committed until then |
 | `Failed` | `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): nothing was committed, or a full volume or a quota refused a write. The files are still there, and the agent commits them at the first scan that finds room. A commit is of all the settled files or of none, so one file that does not fit holds back the others. Changes that a full volume refused while Git wrote them are tried again once the claim has 4 MiB more free, or after a wait of up to ten minutes |
 | `Failed` | `TooManyCommits` | The agent made as many commits in the last hour as `spec.commit.maxPerHour` allows, 60 by default, so it makes none until one of them is an hour old. The changes stay on the volume, and the next scan tries again. See [echo loops](echo-loops.md) |
