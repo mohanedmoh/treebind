@@ -23,9 +23,16 @@ rules:
   - ""
   resources:
   - persistentvolumeclaims
-  - pods
   verbs:
   - get
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - delete
+  - get
+  - list
 - apiGroups:
   - ""
   resources:
