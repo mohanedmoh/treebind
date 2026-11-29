@@ -22,9 +22,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/maintain"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 )
@@ -219,5 +221,33 @@ func TestAMaintenanceThatLeavesTheLimitReachedIsNotMadeAgainForAnHour(t *testing
 
 	if m.count() != 1 {
 		t.Errorf("the maintenance ran %d times, want once: the limit is still reached, and the next is an hour later", m.count())
+	}
+}
+
+// A claim that loose objects fill is the claim that a fetch is refused on, and the repack that makes room is what a pull that passed
+// is followed by, so it would never come: it is run after a pull that was not run for want of room too, and asks for its own room.
+func TestAPullThatWasNotRunForWantOfRoomIsFollowedByTheMaintenanceAndOneThatFailedOtherwiseIsNot(t *testing.T) {
+	f := newFakePuller()
+	m := &fakeMaintainer{due: true, result: maintain.Result{Outcome: maintain.NoRoom, Need: 70 << 20, Free: 3 << 20}}
+	change, _ := withPuller(f, &loopClock{})
+	maintained, _ := withMaintainer(m)
+	r := start(t, func(o *Options) { change(o); maintained(o) })
+	f.awaitBegun(t)
+
+	// A write that the volume refused is the failure of a command, and what it leaves is removed as before: no repack beside it.
+	f.answer(t, answer{err: &pull.Error{Reason: pull.ReasonInsufficientSpace, Message: "refused", Err: syscall.ENOSPC}})
+	if m.count() != 0 {
+		t.Fatalf("the maintenance ran %d times after a write that the volume refused, want none", m.count())
+	}
+
+	f.answer(t, answer{err: &pull.Error{Reason: pull.ReasonInsufficientSpace, Message: "the branch main was not fetched",
+		Err: &diskspace.Shortfall{}}})
+
+	if m.count() != 1 {
+		t.Fatalf("the maintenance ran %d times after a pull that was not run for want of room, want once", m.count())
+	}
+	got, _ := pullCheck(t, r)
+	if got.Reason != pull.ReasonInsufficientSpace || !strings.Contains(got.Message, "the repack needs 70.0 MiB free") {
+		t.Errorf("pull = %+v, want InsufficientSpace, with what the repack says after it", got)
 	}
 }

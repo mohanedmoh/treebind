@@ -206,7 +206,7 @@ func (l *pulls) once(ctx context.Context) bool {
 	}
 	failed := l.report(ctx, result, err, clearedNote(cleared), tidied, l.recovered(ctx, err))
 	note := l.maintenanceNote
-	if err == nil {
+	if err == nil || notRunForRoom(err) {
 		note = l.maintain(ctx)
 	}
 	if ctx.Err() == nil {
@@ -227,9 +227,10 @@ func (l *pulls) addNote(note string) {
 	l.a.publish(l.p)
 }
 
-// maintain packs the objects of the Git directory when they are due, after a pull that passed and in its turn, so that no pull,
-// scan, commit or push runs beside it (docs/adr/0043), says what it did in the log, and returns the note for the end of the
-// message of the Pull check. A pull that failed is not followed by it: what failed is put right first. It is not tried before
+// maintain packs the objects of the Git directory when they are due, after a pull that passed or was not run for want of room, and
+// in its turn, so that no pull, scan, commit or push runs beside it (docs/adr/0043), says what it did in the log, and returns the
+// note for the end of the message of the Pull check. A pull that failed otherwise is not followed by it: what failed is put right
+// first. It is not tried before
 // maintainAfter. What a maintenance that could not be made said is the note of every pull until one packs, or finds nothing
 // to pack, because the next is an hour later and the pulls of that hour would hide it.
 func (l *pulls) maintain(ctx context.Context) string {
@@ -444,6 +445,15 @@ func backsOff(reason string) bool {
 		return true
 	}
 	return false
+}
+
+// notRunForRoom says whether a pull was not run, because the volume had too little room for it before it wrote anything. A claim
+// that loose objects fill is one that no fetch is run on, and the repack that makes room for it would never come after a pull that
+// passed, so it is tried after this one, and asks for room of its own (docs/adr/0043, docs/adr/0051). A write that the volume
+// refused is not it: the command failed, and what it left is removed first.
+func notRunForRoom(err error) bool {
+	_, ok := errors.AsType[*diskspace.Shortfall](err)
+	return ok
 }
 
 // noRoomFor says whether a pull failed because the volume has too little room.
