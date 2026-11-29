@@ -663,18 +663,19 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
-	cleared, err := clearLocks(ctx, options.Layout.GitDir, a.fence)
+	cleared, err := clearLockFiles(ctx, options.Layout.GitDir, a.fence)
 	if err != nil {
-		return failedCheckout(err), checkout.Result{}, false
+		failed := failedCheckout(err)
+		if failed.Reason == checkout.ReasonInsufficientSpace {
+			failed.Message = tidied(ctx, options.Layout.GitDir, a.fence, failed.Message)
+		}
+		return failed, checkout.Result{}, false
 	}
 	made, err := a.Checkout(ctx, options)
 	if err != nil {
 		failed := failedCheckout(err)
-		if failed.Reason == checkout.ReasonInsufficientSpace && ctx.Err() == nil {
-			// What a Git that was stopped left among the objects keeps the volume full. No command runs now.
-			if note := tempNote(clearTempObjects(ctx, options.Layout.GitDir, a.fence)); note != "" {
-				failed.Message = shortened(failed.Message + "; " + note)
-			}
+		if failed.Reason == checkout.ReasonInsufficientSpace {
+			failed.Message = tidied(ctx, options.Layout.GitDir, a.fence, failed.Message)
 		}
 		refused, ok := errors.AsType[*checkout.Error](err)
 		return failed, checkout.Result{}, ok && refused.Fetched

@@ -34,6 +34,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/commit"
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
@@ -249,5 +250,59 @@ func TestACommitThatWasRefusedForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
 	s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
 	if !gittest.Exists(left) || strings.Contains(s.p.commit.Message, "temporary") {
 		t.Errorf("commit = %+v, want nothing removed for a commit that failed for another cause", s.p.commit)
+	}
+}
+
+// A full volume can refuse the check of the writer lock before the lock files that a stopped Git left are removed, or their
+// removal, as a file system that writes its metadata anew for a removal does. That is a want of room as any other, and what
+// the stopped Git left among the objects is removed.
+func TestALockFileThatAFullVolumeDoesNotLetBeRemovedSaysNoRoomAndRemovesWhatAStoppedGitLeft(t *testing.T) {
+	full := fmt.Errorf("%w, so the lock files that a Git command that was stopped left (index.lock) were not removed: %w", errFence,
+		&fs.PathError{Op: "open", Path: "slot", Err: syscall.ENOSPC})
+	clearLockFiles = func(context.Context, string, func(context.Context) error) ([]string, error) { return nil, full }
+	t.Cleanup(func() { clearLockFiles = clearLocks })
+	quiet := func() *agent {
+		return &agent{beats: heartbeat.New(nil), Options: Options{Now: time.Now, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
+	}
+	for name, try := range map[string]func(t *testing.T, gitDir string) *preflight.Result{
+		"before a commit": func(t *testing.T, gitDir string) *preflight.Result {
+			s := &scans{a: quiet(), p: &progress{}, committer: refusedCommitter{errors.New("committed")}, layout: layout.Layout{GitDir: gitDir}}
+			s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
+			return s.p.commit
+		},
+		"before a pull": func(t *testing.T, gitDir string) *preflight.Result {
+			puller := &neverPuller{}
+			l := &pulls{a: quiet(), p: &progress{pulling: notTried(CheckPull, "waiting")}, options: pull.Options{Layout: layout.Layout{GitDir: gitDir}},
+				puller: puller}
+			l.once(context.Background())
+			if puller.called {
+				t.Error("the pull was made")
+			}
+			return l.p.pulling
+		},
+		"before the checkout": func(t *testing.T, gitDir string) *preflight.Result {
+			a := quiet()
+			a.Checkout = func(context.Context, checkout.Options) (checkout.Result, error) {
+				t.Error("the checkout was made")
+				return checkout.Result{}, nil
+			}
+			result, _, _ := a.runCheckout(context.Background(), checkout.Options{Layout: layout.Layout{GitDir: gitDir}})
+			return &result
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gitDir := t.TempDir()
+			left := plantLock(t, gitDir, tempLeft)
+
+			got := try(t, gitDir)
+
+			if got.Outcome != preflight.Failed || got.Reason != diskspace.ReasonInsufficientSpace ||
+				!strings.Contains(got.Message, "removed the temporary object file that a Git command that failed left: "+tempLeft) {
+				t.Errorf("result = %+v", got)
+			}
+			if gittest.Exists(left) {
+				t.Error("the temporary object file is there, and keeps the volume full")
+			}
+		})
 	}
 }

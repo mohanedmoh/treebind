@@ -28,6 +28,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
 	"github.com/mohanedmoh/treebind/internal/agent/commit"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
@@ -417,10 +418,13 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
-	cleared, err := clearLocks(ctx, s.layout.GitDir, s.a.fence)
+	cleared, err := clearLockFiles(ctx, s.layout.GitDir, s.a.fence)
 	var result commit.Result
 	if err == nil {
 		result, err = s.committer.Commit(ctx, settled)
+	} else if diskspace.Exhausted(err) {
+		// A full volume that refused the check of the writer lock, or the removal, is a want of room as in the commit itself.
+		err = &commit.Error{Reason: commit.ReasonInsufficientSpace, Message: err.Error(), Err: err}
 	}
 	if ctx.Err() != nil {
 		return false
@@ -429,9 +433,7 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	checked := commitResult(result, err, cleared)
 	if failure, ok := errors.AsType[*commit.Error](err); ok && failure.Reason == commit.ReasonInsufficientSpace {
 		// What a Git that was stopped left among the objects can be what keeps the volume full, and nothing else would remove it.
-		if note := tempNote(clearTempObjects(ctx, s.layout.GitDir, s.a.fence)); note != "" {
-			checked.Message = shortened(checked.Message + "; " + note)
-		}
+		checked.Message = tidied(ctx, s.layout.GitDir, s.a.fence, checked.Message)
 	}
 	s.reportCommit(checked)
 	return err == nil && result.Outcome == commit.Committed

@@ -194,9 +194,13 @@ func (l *pulls) once(ctx context.Context) bool {
 	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
-	cleared, err := clearLocks(ctx, l.options.Layout.GitDir, l.a.fence)
+	cleared, err := clearLockFiles(ctx, l.options.Layout.GitDir, l.a.fence)
 	if err != nil {
-		return l.report(ctx, pull.Result{}, clearFailed(err), clearedNote(cleared))
+		failure := clearFailed(err)
+		if failure.Reason == pull.ReasonInsufficientSpace {
+			failure.Message = tidied(ctx, l.options.Layout.GitDir, l.a.fence, failure.Message)
+		}
+		return l.report(ctx, pull.Result{}, failure, clearedNote(cleared))
 	}
 	result, err := l.puller.Pull(ctx)
 	var tidied string
@@ -307,7 +311,7 @@ func (l *pulls) recovered(ctx context.Context, failed error) string {
 	if cut, err := pull.UpdateCutOff(l.options.Layout); err != nil || !cut {
 		return ""
 	}
-	cleared, err := clearLocks(ctx, l.options.Layout.GitDir, l.a.fence)
+	cleared, err := clearLockFiles(ctx, l.options.Layout.GitDir, l.a.fence)
 	if err != nil {
 		return joined(clearedNote(cleared), "the update that was cut off was not put right: "+err.Error())
 	}
