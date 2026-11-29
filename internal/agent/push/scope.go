@@ -94,14 +94,14 @@ func (s scope) outside(path string, gitlink bool) string {
 	return ""
 }
 
-// checkFence checks that the agent holds the writer lock, as the push does before it is sent.
+// checkFence checks that the agent holds the writer lock, as the push does before it is sent. A lock that a full volume does not
+// let be checked is InsufficientSpace, as there.
 func (p *Pusher) checkFence(ctx context.Context) error {
 	if p.o.Fence == nil {
 		return nil
 	}
 	if err := p.o.Fence(ctx); err != nil {
-		return &Error{Reason: ReasonPushFailed, Err: err,
-			Message: fmt.Sprintf("nothing was pushed, because the writer lock could not be checked: %v", err)}
+		return p.fail(err, "nothing was pushed, because the writer lock could not be checked: %v", err)
 	}
 	return nil
 }
