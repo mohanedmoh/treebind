@@ -53,7 +53,7 @@ func (w *world) unplant(name string) string {
 }
 
 // refused checks that the push was refused with PushOutOfScope, that its message names the commit and the path, that nothing
-// was sent and that the writer lock was not even checked.
+// was sent and that the writer lock was checked once, before the check of what would be sent, and not again for a push.
 func (w *world) refused(err error, commit, path string) {
 	w.t.Helper()
 	before := w.remoteTip()
@@ -64,8 +64,8 @@ func (w *world) refused(err error, commit, path string) {
 	if w.remoteTip() != before {
 		w.t.Error("the repository changed")
 	}
-	if n := w.fenced.Load(); n != 0 {
-		w.t.Errorf("the writer lock was checked %d times, want none: nothing is sent", n)
+	if n := w.fenced.Load(); n != 1 {
+		w.t.Errorf("the writer lock was checked %d times, want once before the check: nothing is sent", n)
 	}
 }
 
@@ -272,7 +272,7 @@ func TestAnUnknownTipOfTheRepositoryFailsClosed(t *testing.T) {
 	if n := w.f.Sessions() - sessions; n != 1 {
 		t.Errorf("the repository was reached %d times, want 1: where its branch is, and no push", n)
 	}
-	if w.remoteTip() != moved || w.fenced.Load() != 0 {
+	if w.remoteTip() != moved || w.fenced.Load() != 1 {
 		t.Error("something was sent")
 	}
 }
@@ -328,20 +328,33 @@ func TestACommitOnTheDirectoryIsInTheScope(t *testing.T) {
 	}
 }
 
-// Too many commits to check is a push that is not sent, rather than one that is sent unchecked.
-func TestMoreCommitsThanAreCheckedAreNotPushed(t *testing.T) {
-	w := newWorld(t, base)
-	w.pusher.maxCommits = 2
-	for _, name := range []string{"1.json", "2.json", "3.json"} {
-		w.commit(name, name)
-	}
+// A push of more commits than are listed at once is checked in full, a batch at a time, and is sent when all are in the scope:
+// commits pile up while the host does not answer, and that is no reason to hold them for ever.
+func TestAPushOfMoreCommitsThanABatchIsCheckedInFull(t *testing.T) {
+	t.Run("all in the scope", func(t *testing.T) {
+		w := newWorld(t, base)
+		w.pusher.batch = 2
+		for _, name := range []string{"1.json", "2.json", "3.json", "4.json", "5.json"} {
+			w.commit(name, name)
+		}
 
-	_, err := w.push()
+		if got := w.mustPush(); got.Outcome != Pushed || got.Commits != 5 || w.remoteTip() != w.head() {
+			t.Fatalf("result = %+v, want the five commits pushed", got)
+		}
+	})
 
-	failure := w.wantFailure(err, ReasonPushOutOfScope)
-	if !strings.Contains(failure.Message, "more than 2") {
-		t.Errorf("message = %q, want the limit named", failure.Message)
-	}
+	t.Run("the oldest out of it", func(t *testing.T) {
+		w := newWorld(t, base)
+		w.pusher.batch = 2
+		planted := w.plant(workflow, onPush)
+		for _, name := range []string{"1.json", "2.json", "3.json", "4.json"} {
+			w.commit(name, name)
+		}
+
+		_, err := w.push()
+
+		w.refused(err, planted, workflow)
+	})
 }
 
 // The commands of docs/recovering-from-a-conflict-or-a-rejected-push.md for a push that the agent refused, run as they are
@@ -371,4 +384,15 @@ func TestTheCommandsForAPushOutOfTheScopeTakeThePlantedCommitOff(t *testing.T) {
 	if names := w.f.Plain(w.f.Bare, "ls-tree", "-r", "--name-only", "refs/heads/"+branchMain); strings.Contains(names, workflow) {
 		t.Errorf("the repository has %q, want no workflow", names)
 	}
+}
+
+// Output that is not of the shape of diff-tree is an error, which shows what it got once quoted.
+func TestOutputThatIsNotAChangeIsAnError(t *testing.T) {
+	for _, err := range rawChanges([]byte("not a change\x00")) {
+		if err == nil || err.Error() != `diff-tree wrote "not a change" where a change was expected` {
+			t.Errorf("error = %v, want the output quoted once", err)
+		}
+		return
+	}
+	t.Error("no error")
 }

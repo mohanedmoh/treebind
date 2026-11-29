@@ -52,8 +52,8 @@ the rule is a change of behaviour that needs a record.
 
 ### Which commits are checked
 
-Before a push, after the commits are made again as commits of the repository for a directory (ADR 0036), and before the writer
-lock is checked and the push sent:
+Before a push, after the commits are made again as commits of the repository for a directory (ADR 0036), and after the writer
+lock is checked, so that an agent that lost it does not ask the host, which it checks again immediately before the push:
 
 1. The commits from the last tip of the repository that the checkout knows (the tracking ref, or for a directory the ref of the
    last fetched tip) to what would be sent are checked. This asks the host nothing, so a push that is refused for what the
@@ -72,9 +72,10 @@ addition, so a commit that adds a path and a later one that removes it are refus
 one parent has it is not a change of the merge: that parent's own commits are in the range and checked, or are the repository's.
 This is what lets the merge of `followLocal` (ADR 0034) through when the repository changed its workflows. Since a merge can take
 a path back as an older commit of the repository had it, what the two ends of the range differ in is checked too. The output is
-held to the Runner's bound, one commit at a time, and a range of more than 10 000 commits, the most that
-`spec.commit.maxPerHour` allows in an hour, is refused rather than sent unchecked. A commit that changes more paths than the
-output can hold is refused as well. Both use commands that the Runner allows already (ADR 0013).
+held to the Runner's bound, one commit at a time, and the commits are listed 1 000 at a time (`rev-list --max-count --skip`
+between the two object names), so that what is held is bounded and a long range is checked in full rather than refused:
+commits pile up while the host does not answer or refuses the credentials, and those are the agent's own. A commit that changes
+more paths than the output can hold is refused. All of it uses commands that the Runner allows already (ADR 0013).
 
 The commits that the agent commits are not checked by this: the scan and the commit step take only what the filter takes, and
 the check before the push is the one that holds whatever the Git directory says.
@@ -110,4 +111,5 @@ for a person to look at who could write the claim.
 - A spec that leaves out a path after commits that change it were made, but not pushed, makes the push wait for a person.
 - A merge can still hold, in a commit that is not the last, a path outside the scope as an older commit of the repository had it.
   That is content the repository's history has, and the branch ends as the repository has it outside the scope.
-- The check costs one `diff-tree` per commit sent, and a backlog of thousands of commits takes seconds at each try.
+- The check costs one `diff-tree` per commit sent, about 1.5 ms each on a test repository, so a backlog of thousands of commits
+  takes seconds at each try.

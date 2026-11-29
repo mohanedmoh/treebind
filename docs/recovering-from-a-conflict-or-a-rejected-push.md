@@ -236,7 +236,7 @@ kept are in the ref, and `git log` on the ref shows them.
 push would send, from where the repository says its branch is, and sends nothing when one of them adds, changes or removes a path
 that the Treebind does not sync ([ADR 0053](adr/0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md)): one
 that `spec.paths` leaves out, one outside `spec.repository.path`, a name that the agent never commits (a secret name,
-`.gitmodules`, `.github/` and the other directories of a host's workflows, a submodule), or more commits than it checks. The
+`.gitmodules`, `.github/` and the other directories of a host's workflows, a submodule). The
 message names the first such commit, oldest first, and up to three of its paths, each with the rule that leaves it out:
 
 ```

@@ -386,8 +386,9 @@ func TestAFenceThatRefusesAfterThePushLeavesTheCheckoutForThePull(t *testing.T) 
 	d := newDirectory(t, pull.FollowRemote)
 	head := d.commit(fileA, "changed\n")
 	calls := 0
+	// The lock is held before what is sent is checked and before the push, and is gone after it.
 	d.fence = func(context.Context) error {
-		if calls++; calls > 1 {
+		if calls++; calls > 2 {
 			return errors.New("the lock is lost")
 		}
 		return nil

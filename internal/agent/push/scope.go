@@ -33,9 +33,9 @@ import (
 // repository's branch lacks, which the repository itself says, and not the tracking ref, which is a file of the state directory.
 
 const (
-	// maxCheckedCommits is the most commits that one push may send. Each is checked with a command of its own, and a push of
-	// more is refused rather than sent unchecked. It is the most that spec.commit.maxPerHour admits in an hour.
-	maxCheckedCommits = 10000
+	// checkBatch is how many commits are listed at a time to be checked, each with a command of its own, so that what is held
+	// of a long range is bounded and none of it is left out: commits pile up while the host does not answer.
+	checkBatch = 1000
 
 	// maxNamedPaths is how many of the paths outside the scope of one commit a message names, and maxPathText how many bytes
 	// of each.
@@ -92,6 +92,18 @@ func (s scope) outside(path string, gitlink bool) string {
 		return string(reason)
 	}
 	return ""
+}
+
+// checkFence checks that the agent holds the writer lock, as the push does before it is sent.
+func (p *Pusher) checkFence(ctx context.Context) error {
+	if p.o.Fence == nil {
+		return nil
+	}
+	if err := p.o.Fence(ctx); err != nil {
+		return &Error{Reason: ReasonPushFailed, Err: err,
+			Message: fmt.Sprintf("nothing was pushed, because the writer lock could not be checked: %v", err)}
+	}
+	return nil
 }
 
 // guard returns an *Error when a commit that the push of sent would send changes a path outside the scope, or when that cannot
@@ -163,36 +175,51 @@ func objectName(word string) bool {
 	return strings.Trim(word, "0123456789abcdef") == ""
 }
 
-// checkRange checks every commit that tip has and base has not, all of them when base is empty, and then what the two ends
-// differ in. It returns an *Error for the first commit that changes a path outside the scope.
+// checkRange checks every commit that tip has and base has not, all of them when base is empty, a batch at a time, and then
+// what the two ends differ in. It returns an *Error for the oldest commit that changes a path outside the scope, which is
+// where the branch first left it.
 func (p *Pusher) checkRange(ctx context.Context, base, tip string) error {
-	limit := p.maxCommits
-	if limit <= 0 {
-		limit = maxCheckedCommits
+	batch := p.batch
+	if batch <= 0 {
+		batch = checkBatch
 	}
-	// The oldest first, so that a message names the commit where the branch first left the scope.
-	args := []string{revList, "--reverse", "--max-count=" + strconv.Itoa(limit+1), tip}
-	if base != "" {
-		args = append(args, "^"+base)
-	}
-	out, err := p.git.Run(ctx, append(args, "--")...)
-	if err != nil {
-		return p.fail(err, "nothing was pushed, because the commits that it would send cannot be listed: %v", err)
-	}
-	commits := strings.Fields(string(out.Stdout))
-	if len(commits) > limit {
-		return &Error{Reason: ReasonPushOutOfScope, Message: fmt.Sprintf("nothing was pushed, because it would send more than %d "+
-			"commits to the branch %s, which is more than the agent checks before a push", limit, p.o.Branch) + recoveryHint}
-	}
-	for _, commit := range commits {
-		// A commit's changes from each of its parents at once: a path of a merge that is as one of its parents has it is not
-		// a change of the merge, and the commits of that parent are checked on their own, or are the repository's.
-		if err := p.checkDiff(ctx, "the commit "+commit, "diff-tree", "--no-commit-id", "-r", "-c", "--root",
-			"--no-renames", "--ignore-submodules=none", "--raw", "-z", commit, "--"); err != nil {
-			return err
+	var refused *Error
+	listed := 0
+	for skip := 0; ; skip += batch {
+		// tip and base are object names, so the commits between them, and the order in which Git lists them, do not change
+		// from one batch to the next.
+		args := []string{revList, "--max-count=" + strconv.Itoa(batch), "--skip=" + strconv.Itoa(skip), tip}
+		if base != "" {
+			args = append(args, "^"+base)
+		}
+		out, err := p.git.Run(ctx, append(args, "--")...)
+		if err != nil {
+			return p.fail(err, "nothing was pushed, because the commits that it would send cannot be listed: %v", err)
+		}
+		commits := strings.Fields(string(out.Stdout))
+		listed += len(commits)
+		for _, commit := range commits {
+			// A commit's changes from each of its parents at once: a path of a merge that is as one of its parents has it is
+			// not a change of the merge, and the commits of that parent are checked on their own, or are the repository's.
+			err := p.checkDiff(ctx, "the commit "+commit, "diff-tree", "--no-commit-id", "-r", "-c", "--root",
+				"--no-renames", "--ignore-submodules=none", "--raw", "-z", commit, "--")
+			if failure, ok := errors.AsType[*Error](err); ok && failure.Reason == ReasonPushOutOfScope {
+				// The newest come first, so the last that is found is the oldest.
+				refused = failure
+				continue
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if len(commits) < batch {
+			break
 		}
 	}
-	if base == "" || len(commits) == 0 {
+	if refused != nil {
+		return refused
+	}
+	if base == "" || listed == 0 {
 		return nil
 	}
 	// A merge can take a path back as an older commit of the repository has it. What the branch has at the end is checked too.
@@ -266,7 +293,7 @@ func rawChanges(out []byte) func(yield func(rawChange, error) bool) {
 			parents := len(header) - len(strings.TrimLeft(header, ":"))
 			words := strings.Fields(header[parents:])
 			if parents == 0 || len(words) != 2*(parents+1)+1 || i+1 >= len(fields) {
-				yield(rawChange{}, fmt.Errorf("diff-tree wrote %q where a change was expected", shownPath(header)))
+				yield(rawChange{}, fmt.Errorf("diff-tree wrote %s where a change was expected", shownPath(header)))
 				return
 			}
 			i++

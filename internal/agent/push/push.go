@@ -163,8 +163,8 @@ type Pusher struct {
 	projector *subtree.Projector
 	// scope says which paths of the repository a commit that is sent may change.
 	scope scope
-	// maxCommits is the most commits that a push may send, which are all checked. maxCheckedCommits, but for a test.
-	maxCommits int
+	// batch is how many commits are listed at a time to be checked: checkBatch, but for a test.
+	batch int
 }
 
 // New checks the options and makes a Pusher.
@@ -267,6 +267,10 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 			return Result{}, p.fail(err, "the last known tip of the repository's branch %s cannot be read: %v", branch, err)
 		}
 		base = fromSource
+	}
+	// An agent that does not hold the writer lock does not ask the repository either; the lock is checked again before the push.
+	if err := p.checkFence(ctx); err != nil {
+		return Result{}, err
 	}
 	if err := p.guard(ctx, base, sent); err != nil {
 		return Result{}, err
