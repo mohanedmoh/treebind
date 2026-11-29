@@ -7,6 +7,8 @@
   there is no repair the agent could make on its own that is safe
 - Extends: [ADR 0016](0016-the-git-directory-lives-on-the-claim-beside-the-synced-directory.md) and
   [ADR 0019](0019-the-agent-refuses-a-git-directory-that-holds-more-than-it-put-there.md)
+- Extended by: [0053](0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md), which refuses a push of a commit, planted through a ref or the
+  index, that changes a path outside what the Treebind syncs
 
 ## Context
 

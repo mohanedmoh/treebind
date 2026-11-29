@@ -35,7 +35,10 @@ kubectl describe treebind <name>
 - **It leaves some files out, whatever the spec says.** The files of `.git`, a repository inside yours, the
   agent's own `.treebind` directory, editor swap and lock files, and files that are secrets by their names:
   `.env` (not `.env.example`, `.env.sample` or `.env.template`), `.netrc`, `.pgpass`, `.git-credentials`, private
-  ssh keys, and names that end with `.key`, `.p12`, `.pfx`, `.jks` or `.keystore`. Then `spec.paths.include`
+  ssh keys, and names that end with `.key`, `.p12`, `.pfx`, `.jks` or `.keystore`. At the top of your directory it
+  also leaves out what tells the Git host or a clone what to run or to fetch (`RepositoryControl`): `.gitmodules`,
+  `.github/`, `.gitlab/`, `.gitlab-ci.yml`, `.gitea/` and `.forgejo/`. A Treebind that is meant to write in such a
+  directory names it in `spec.repository.path`. Then `spec.paths.include`
   and `spec.paths.exclude`, and the `.gitignore` files of your directory, which hide the files that are not in
   the repository. See [ADR 0022](adr/0022-the-agent-decides-what-it-syncs-with-gitignore-patterns-of-its-own.md).
 
@@ -102,6 +105,13 @@ push tags or write the Git config, and the Runner refuses a push that tries ([AD
 It tries when commits may wait: at the start, for commits that an earlier run left, after a commit, and again after a try
 that did not work.
 
+Before it sends anything it checks every commit that the push would send, from where the repository says its branch is, and
+sends nothing when one adds, changes or removes a path that it would never commit: one that `spec.paths` leaves out, one
+outside `spec.repository.path`, or one of the names above that it leaves out whatever the spec says. What it pushes is then
+only ever the files that it syncs, whatever its Git directory on the claim holds
+([ADR 0053](adr/0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md)). This asks the host where the
+branch is once before each push.
+
 The first push that works makes the Treebind ready, like the first pull that passes does, whichever comes first, so a
 Treebind on an empty repository is ready once its first commit is pushed.
 
@@ -115,6 +125,7 @@ It is after `Commit`, and it says what came of the last push, until the next one
 | `Passed` | | `nothing to push`: the repository has every commit of the checkout. Nothing is wrong |
 | `Failed` | `NonFastForward` | The repository has commits on the branch that the checkout lacks, so the push is not a fast-forward and is not forced. A pull brings them, and when the checkout has commits of its own it resolves the conflict by `spec.sync.conflictPolicy` ([conflicts](conflicts.md)), after which the push is a fast-forward and the agent tries it at the next scan. It stays `NonFastForward` only while the pull cannot resolve, and the `Pull` check says why |
 | `Failed` | `PushRejected` | The repository refused the push: a protected branch, a hook, a rule, a file that is too large, a secret that the host found. The message has what Git said and then the words of the host. Put right what it says, for example allow the deploy key to push to the branch; the agent tries again after the interval and does not force or push to another branch. For a file or a secret that the host will not take, see [recovering from a conflict or a rejected push](recovering-from-a-conflict-or-a-rejected-push.md#a-push-that-the-host-refused) |
+| `Failed` | `PushOutOfScope` | The agent did not push, because a commit that the push would send changes a path that the Treebind does not sync, or there were more commits than it checks. The message names the first such commit and its paths, with the rule that leaves each out. Such a commit was not made by the agent from your files: it was made before `spec.paths` or `spec.repository.path` changed, or the state directory on the claim was changed while it was open to a group. Look at the commits that wait and take them off the branch, as [recovering from a conflict or a rejected push](recovering-from-a-conflict-or-a-rejected-push.md#a-push-that-the-agent-refused-a-commit-outside-what-the-treebind-syncs) says; the agent tries again after the interval. `Ready` is `False` until then |
 | `Failed` | `PushFailed` | The push could not be made: the repository did not answer, the volume refused, or the writer lock could not be checked. The message says why. The agent tries again after a wait that grows to ten minutes |
 | `Failed` | `AuthenticationFailed` | The host refused the token or the key, or a push with one that has no access to write: a `403` over https, or a GitHub deploy key marked read only ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)). The agent tries again after a wait that grows to ten minutes, and reads the Secret again at every try |
 | `Failed` | `GitDirUnsafe` | The Git directory holds something that the agent did not put there. See [the Git directory](git-directory.md) |

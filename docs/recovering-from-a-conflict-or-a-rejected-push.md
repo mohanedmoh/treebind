@@ -240,7 +240,7 @@ that `spec.paths` leaves out, one outside `spec.repository.path`, a name that th
 message names the first such commit, oldest first, and up to three of its paths, each with the rule that leaves it out:
 
 ```
-the push was refused: nothing was pushed, because the commit 3f71f2a1..., which the push to the branch main would send, changes ".github/workflows/x.yml" (RepositoryControl), which the Treebind does not sync. ...
+nothing was pushed, because the commit 3f71f2a182d57962d471010a93d634219d012d27, which the push to the branch main would send, changes ".github/workflows/x.yml" (RepositoryControl), which the Treebind does not sync. The agent never commits such a path, ...
 ```
 
 The agent commits only what its filter takes, so such a commit was not made by it from the application's files. It is one of:
