@@ -171,6 +171,9 @@ type Result struct {
 	// Uncompared is set when a checkout was reopened and the branch was not fetched for want of room (docs/adr/0051), so that it was
 	// not compared with the repository: the first pull that fetches does that (pull.Options.Uncompared).
 	Uncompared bool
+	// Warning says what the checkout could not do that does not fail it, such as counting the room of the files that it wrote. It
+	// is empty when there is nothing to say.
+	Warning string
 }
 
 // Test hook, replaced only by tests.
@@ -242,6 +245,8 @@ type checkout struct {
 	branch string
 	// projector makes the snapshots of the directory, and is nil for the whole repository.
 	projector *subtree.Projector
+	// warning is what the result says that the checkout could not do (Result.Warning).
+	warning string
 }
 
 func (c *checkout) open(ctx context.Context) (Result, error) {
@@ -582,7 +587,7 @@ func (c *checkout) result(ctx context.Context, outcome Outcome) (Result, error) 
 	if err != nil {
 		return Result{}, fail(ReasonCheckoutFailed, "the checkout in %s cannot be read: %v", c.Layout.GitDir, err)
 	}
-	result := Result{Outcome: outcome, Branch: c.branch, Commit: commit}
+	result := Result{Outcome: outcome, Branch: c.branch, Commit: commit, Warning: c.warning}
 	if c.projector != nil && commit != "" {
 		// The commit that a person looks up is the tip that the snapshot at the tip of the branch is the directory of, which is the one
 		// that the repository's tip ref holds, and not the one the snapshot was made at: a change outside the directory moves the tip

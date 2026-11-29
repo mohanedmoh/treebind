@@ -163,8 +163,9 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 		}
 	}
 	res.Carried = len(found.carry) - len(res.Dropped)
-	// What apply will ask for, of the same files.
-	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, head, target), "nothing was resolved", unchanged); err != nil {
+	// What apply will ask for, of the same files. What could not be counted is said by apply, which counts them again.
+	writes, _ := checkout.Writes(ctx, p.git, p.o.Layout, head, target)
+	if err := p.room(p.o.Layout.WorkTree, writes, "nothing was resolved", unchanged); err != nil {
 		return Result{}, err
 	}
 	var refs []recoveryRef

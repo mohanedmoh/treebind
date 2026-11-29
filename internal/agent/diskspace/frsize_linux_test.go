@@ -65,7 +65,8 @@ func TestOnlyAFileSystemThatDoesNotCompressIsAskedForBytes(t *testing.T) {
 	}
 }
 
-// A file that has more blocks than its size, as one that space was set aside for, gives them all back when it is removed.
+// A file that has more blocks than its size, as one that space was set aside for, gives them all back when it is removed, and one
+// that has another name gives nothing back.
 func TestAFileTakesTheBlocksThatItHas(t *testing.T) {
 	file, err := os.Create(filepath.Join(t.TempDir(), "kept"))
 	if err != nil {
@@ -81,8 +82,17 @@ func TestAFileTakesTheBlocksThatItHas(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := Taken(info); info.Size() != 0 || got < 1<<20 {
-		t.Errorf("Taken = %d of a file of %d bytes with 1 MiB set aside", got, info.Size())
+	if got, sole := Freed(info); info.Size() != 0 || got < 1<<20 || !sole {
+		t.Errorf("Freed = %d, %t of a file of %d bytes with 1 MiB set aside", got, sole, info.Size())
+	}
+	if err := os.Link(file.Name(), file.Name()+".other"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err = os.Lstat(file.Name()); err != nil {
+		t.Fatal(err)
+	}
+	if got, sole := Freed(info); got != 0 || sole {
+		t.Errorf("Freed = %d, %t of a file that has another name", got, sole)
 	}
 	if got := Blocks(1); got != 4096 {
 		t.Errorf("Blocks(1) = %d", got)

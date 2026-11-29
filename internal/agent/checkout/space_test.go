@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
+	"github.com/mohanedmoh/treebind/internal/agent/git"
 )
 
 // withRoom is a Probe of a volume that has the reserve and the bytes more, whichever it says when it is asked.
@@ -222,5 +223,28 @@ func TestAFirstCheckoutThatFetchedAndFindsNoRoomAfterItSaysSo(t *testing.T) {
 				t.Fatalf("with room again: %+v, %v", made, err)
 			}
 		})
+	}
+}
+
+// A listing that fails counts nothing, and says so, so that the step can tell that only the reserve was asked for.
+func TestWritesSaysWhatItCouldNotCount(t *testing.T) {
+	f := newFixture(t)
+	tip := f.publish(branchMain, map[string]string{"a": "a\n"})
+	l := f.layout(subPath)
+	if _, err := Open(context.Background(), f.options(l, branchMain)); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := git.New(RunnerOptions(l, f.options(l, branchMain).Git))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	need, uncounted := Writes(context.Background(), runner, l, tip, strings.Repeat("0", 40))
+
+	if need != (diskspace.Need{}) || !strings.Contains(uncounted, "could not be counted") {
+		t.Errorf("Writes = %+v, %q", need, uncounted)
+	}
+	if _, uncounted = Writes(context.Background(), runner, l, "", tip); uncounted != "" {
+		t.Errorf("a listing that worked says %q", uncounted)
 	}
 }

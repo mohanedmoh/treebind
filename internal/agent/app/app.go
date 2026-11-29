@@ -694,6 +694,9 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	if note := clearedNote(cleared); note != "" {
 		message += "; " + note
 	}
+	if made.Warning != "" {
+		message += "; " + made.Warning
+	}
 	if finished != nil {
 		message += "; " + finished.String()
 	}

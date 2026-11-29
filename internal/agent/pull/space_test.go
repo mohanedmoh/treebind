@@ -167,6 +167,56 @@ func TestPullCountsWhatAReplacedFileGrowsByAndNotItsSize(t *testing.T) {
 	}
 }
 
+// Git writes the files of an update one after the other, in the order of their paths, each in place of the one it replaces. A file
+// that grows needs its room before a file that shrinks after it gives any back.
+func TestPullCountsTheFilesInTheOrderThatGitWritesThem(t *testing.T) {
+	for name, tc := range map[string]struct {
+		grows, shrinks string
+		applied        bool
+	}{
+		"a file that grows before one that shrinks": {"a/big", "z/other", false},
+		"a file that shrinks before one that grows": {"z/big", "a/other", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, subPath)
+			w.f.Publish(branchMain, map[string]string{tc.grows: strings.Repeat("x", 1<<20), tc.shrinks: strings.Repeat("y", 3<<20)})
+			if _, err := w.pull(t); err != nil {
+				t.Fatal(err)
+			}
+			v := &volume{}
+			v.room(1 << 20)
+			w.use(t, v)
+			w.f.Publish(branchMain, map[string]string{tc.grows: strings.Repeat("x", 3<<20), tc.shrinks: strings.Repeat("y", 1<<20)})
+
+			result, err := w.pull(t)
+
+			if applied := err == nil && result.Outcome == Advanced; applied != tc.applied {
+				t.Errorf("pull = %+v, %v; want it applied: %t", result, err, tc.applied)
+			}
+		})
+	}
+}
+
+// A file that has another name keeps its blocks when the update removes this one.
+func TestPullDoesNotCreditAFileThatHasAnotherName(t *testing.T) {
+	w := newWorld(t, subPath)
+	w.f.Publish(branchMain, map[string]string{bigFile: strings.Repeat("x", 2<<20)})
+	if _, err := w.pull(t); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(w.l.WorkTree, bigFile), filepath.Join(w.l.StateDir, "other-name")); err != nil {
+		t.Fatal(err)
+	}
+	v := &volume{}
+	v.room(1 << 20)
+	w.use(t, v)
+	w.f.Publish(branchMain, map[string]string{bigFile: "", "moved/" + bigFile: strings.Repeat("x", 2<<20)})
+
+	_, err := w.pull(t)
+
+	_ = errorOf(t, err, ReasonInsufficientSpace)
+}
+
 // Git removes the files that an update removes before it writes the ones that it adds, so a rename needs next to no room.
 func TestPullCountsWhatAnUpdateRemovesAgainstWhatItAdds(t *testing.T) {
 	for name, tc := range map[string]struct {

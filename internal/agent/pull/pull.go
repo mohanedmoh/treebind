@@ -607,7 +607,8 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 		return Result{}, err
 	}
 	// An update that does not fit is not begun, so that the files are not left half written (R-30).
-	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, from, to), "the update was not applied", unchanged); err != nil {
+	writes, uncounted := checkout.Writes(ctx, p.git, p.o.Layout, from, to)
+	if err := p.room(p.o.Layout.WorkTree, writes, "the update was not applied", unchanged); err != nil {
 		return Result{}, err
 	}
 	// Immediately before the first write, so that the lock is checked as late as it can be, and before
@@ -664,6 +665,9 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 		return Result{}, failure
 	}
 	var warnings []string
+	if uncounted != "" {
+		warnings = append(warnings, uncounted)
+	}
 	if err := p.removeJournal(); err != nil {
 		warnings = append(warnings, fmt.Sprintf("the journal of the update cannot be removed from %s: %v", p.o.Layout.StateDir, err))
 	}

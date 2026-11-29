@@ -182,7 +182,9 @@ func (c *checkout) room(dir string, writes diskspace.Need, what, state string) *
 // roomForFiles is room for the files of the commit that the first checkout writes.
 func (c *checkout) roomForFiles(ctx context.Context, tip string) *Error {
 	// What was fetched for them is taken back by a first checkout, and is there for a resumed one, so only the files are spoken for.
-	return c.room(c.Layout.WorkTree, Writes(ctx, c.git, c.Layout, "", tip), "the files of the branch "+c.branch+" were not written",
+	writes, uncounted := Writes(ctx, c.git, c.Layout, "", tip)
+	c.warning = uncounted
+	return c.room(c.Layout.WorkTree, writes, "the files of the branch "+c.branch+" were not written",
 		". No file of the synced directory was written")
 }
 
