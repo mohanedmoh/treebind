@@ -479,8 +479,8 @@ the restart (`--previous`); its restart waits for the lock again. A pod that res
 on its volume. `Refused`, `CommitFailed` and `PushFailed` say so too, when the lock could not be checked. An agent whose heartbeat the
 volume refused for 30 seconds, as one that turned read-only or has no file left does, stops with the exit code 3 as well, because
 another agent may take the lock then, and its line says instead that `the heartbeat of the writer lock could not be written`, with
-the error of the volume. A volume that is only full of data does not stop the agent: it keeps the lock, and `Synced` says
-`InsufficientSpace` for the step that waits for [room on the claim](git-directory.md#room-on-the-claim).
+the error of the volume. A volume that is full of data and can still make an empty file does not stop the agent: it keeps the
+lock, and `Synced` says `InsufficientSpace` for the step that waits for [room on the claim](git-directory.md#room-on-the-claim).
 
 ### An update that was cut off
 

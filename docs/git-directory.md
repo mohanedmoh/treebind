@@ -263,7 +263,8 @@ from the directory is a change like any other, and is committed as a removal onc
 one interval for a pull, with no restart. A write
 that a full volume or a quota refuses in spite of the check, as when the application fills the claim in the middle of a fetch,
 says `InsufficientSpace` too. The agent keeps the [writer lock](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)
-on a volume that has no room left for data, so a full claim does not restart it. The decisions are in
+on a volume that has no room left for data and can still make an empty file, so that such a claim does not restart it. The
+decisions are in
 [ADR 0051](adr/0051-the-agent-asks-for-room-on-the-volume-before-it-writes-and-keeps-the-lock-on-a-full-one.md).
 
 The Git directory holds the history of the branch, so the claim needs room for it besides

@@ -98,4 +98,6 @@ that.
 - A listing of a tree too large for the Runner (over 16 MiB of output) counts nothing, and the reserve alone is asked for.
 - The messages say to make the claim larger or to free room on it, and not to remove files: a synced file that a person
   removes is a change, and is committed as a removal once there is room.
+- Whether a file system with no free block can still make an empty file is its own matter. One that has its inodes set aside
+  can; one that takes them, or its metadata, from the free blocks may refuse, and the agent then stops as before.
 - The pod template and the CRD schema do not change.
