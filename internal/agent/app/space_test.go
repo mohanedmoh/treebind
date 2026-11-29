@@ -202,7 +202,7 @@ func TestOnlyACheckoutThatFetchedForNothingWaitsLongerThanOneThatFailsForAnother
 
 		wait := 5 * time.Second
 		for range 12 {
-			wait = nextCheckoutWait(wait, said, retryMax)
+			wait = nextCheckoutWait(wait, said != nil, retryMax)
 		}
 		if wait != limit {
 			t.Errorf("fetched %t: the wait grows to %v, want %v", fetched, wait, limit)
@@ -304,5 +304,49 @@ func TestALockFileThatAFullVolumeDoesNotLetBeRemovedSaysNoRoomAndRemovesWhatASto
 				t.Error("the temporary object file is there, and keeps the volume full")
 			}
 		})
+	}
+}
+
+// The wait after a checkout that fetched for nothing grows to ten minutes, for a claim that stays full, and ends as soon as the
+// claim has what the checkout lacked.
+func TestTheLongWaitOfACheckoutEndsOnceTheClaimHasRoom(t *testing.T) {
+	var free atomic.Int64
+	free.Store(1 << 20)
+	a := &agent{Options: Options{RetryMin: 5 * time.Millisecond, Free: func(string) (diskspace.Free, error) {
+		return diskspace.Free{Bytes: free.Load()}, nil
+	}}}
+	for name, refused := range map[string]*checkout.Error{
+		"the files did not fit":        {Reason: checkout.ReasonInsufficientSpace, Fetched: true, Err: &diskspace.Shortfall{Need: diskspace.Need{Bytes: 64 << 20}}},
+		"the volume refused the fetch": {Reason: checkout.ReasonInsufficientSpace, Fetched: true, Err: syscall.ENOSPC},
+	} {
+		t.Run(name, func(t *testing.T) {
+			free.Store(1 << 20)
+			ended := make(chan bool, 1)
+			go func() { ended <- a.waitCheckout(context.Background(), time.Hour, t.TempDir(), refused) }()
+
+			// Room that is not what was lacked does not end it.
+			time.Sleep(50 * time.Millisecond)
+			free.Store(2 << 20)
+			select {
+			case <-ended:
+				t.Fatal("the wait ended with too little room")
+			case <-time.After(50 * time.Millisecond):
+			}
+			free.Store(64 << 20)
+			select {
+			case ok := <-ended:
+				if !ok {
+					t.Error("the wait says that the agent was told to stop")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the wait did not end once the claim had room")
+			}
+		})
+	}
+	// Another failure waits as it did.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if a.waitCheckout(ctx, time.Hour, t.TempDir(), nil) {
+		t.Error("a wait after another failure ended before its time")
 	}
 }
