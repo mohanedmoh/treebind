@@ -299,7 +299,7 @@ func TestAPullAfterAStartThatDidNotFetchRefusesAnotherRepository(t *testing.T) {
 	// The second pull has nothing to fetch, and refuses all the same.
 	for range 2 {
 		_, err := w.pull(t)
-		errorOf(t, err, checkout.ReasonRepositoryMismatch)
+		_ = errorOf(t, err, checkout.ReasonRepositoryMismatch)
 		if w.head() != head || exists(w, "unrelated") || gittest.Read(t, w.l, fileA) != mine {
 			t.Fatal("something of the other repository was applied")
 		}
@@ -350,7 +350,7 @@ func TestAWriterLockThatAFullVolumeDoesNotLetBeCheckedSaysNoRoom(t *testing.T) {
 
 		_, err := w.pull(t)
 
-		errorOf(t, err, ReasonInsufficientSpace)
+		_ = errorOf(t, err, ReasonInsufficientSpace)
 		if refs := w.f.InCheckout(w.l, "for-each-ref", "--format=%(refname)", "refs/treebind/local"); strings.Count(refs, "refs/") != 2 {
 			t.Errorf("refs = %q, want the old one left as it was", refs)
 		}

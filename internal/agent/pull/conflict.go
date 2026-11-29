@@ -293,15 +293,11 @@ func (p *Puller) sameTree(ctx context.Context, a, b string) (bool, error) {
 // commitOf makes the commit that the checkout is moved to, of the tree that treeOf made and with the parents that the policy
 // says. A stop does not cut it off: ctx is the one of the resolution, which has Drain to finish.
 func (p *Puller) commitOf(ctx context.Context, head, tip, tree string, res Resolution) (string, error) {
-	parents := []string{tip}
+	parents := []string{"-p", tip}
 	if p.o.Policy == FollowLocal {
-		parents = []string{head, tip}
+		parents = []string{"-p", head, "-p", tip}
 	}
-	args := []string{"commit-tree", tree}
-	for _, parent := range parents {
-		args = append(args, "-p", parent)
-	}
-	args = append(args, "-m", p.message(tip, res, res.Carried))
+	args := slices.Concat([]string{"commit-tree", tree}, parents, []string{"-m", p.message(tip, res, res.Carried)})
 	out, err := p.git.Run(ctx, args...)
 	if err != nil {
 		return "", p.fail(ReasonPullFailed, "the commit of the resolution cannot be made: %v", err)
