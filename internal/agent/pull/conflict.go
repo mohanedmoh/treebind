@@ -24,8 +24,8 @@ import (
 	"strings"
 
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 )
 
@@ -130,9 +130,10 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 		}
 	}
 
-	// Asked here and not only of the update that follows: the commit and the refs of a resolution are written first, and one
-	// that is refused for room at every interval would add to what fills the volume.
-	if err := p.room(p.o.Layout.WorkTree, checkout.Writes(ctx, p.git, p.o.Layout, head, tip), "nothing was resolved", unchanged); err != nil {
+	// The commit and the refs of a resolution are written before the update, and one that is refused for room at every interval
+	// would add to what fills the volume, so the reserve is asked for here. What the files need is not: that depends on which side
+	// wins each of them and on what is carried, which the target says, and apply asks for it of head..target and counts only what moves.
+	if err := p.room(p.o.Layout.WorkTree, diskspace.Need{}, "nothing was resolved", unchanged); err != nil {
 		return Result{}, err
 	}
 

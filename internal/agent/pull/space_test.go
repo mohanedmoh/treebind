@@ -27,6 +27,7 @@ import (
 
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/mohanedmoh/treebind/internal/agent/gittest"
 )
 
 // bigFile is a file that compresses to next to nothing and takes 1 MiB in the directory.
@@ -212,5 +213,53 @@ func TestPullSaysAWriteThatAFullVolumeRefusesAsNoRoomAndAReadOnlyOneNot(t *testi
 		if err.Reason != reason || !errors.Is(err, errno) {
 			t.Errorf("%v: reason %s, want %s", errno, err.Reason, reason)
 		}
+	}
+}
+
+// followLocal keeps the volume's version of a file that both sides changed, so the large version that the repository has of it
+// is not written, and the room that the resolution needs is not that of head..tip.
+func TestAResolutionIsNotRefusedForTheFilesThatTheVolumeWins(t *testing.T) {
+	w := newWorld(t, subPath)
+	v := &volume{}
+	v.room(64 << 10)
+	w.use(t, v, func(o *Options) {
+		o.Policy, o.Git.Identity = FollowLocal, git.Identity{Name: "bot", Email: "bot@example.org"}
+	})
+	w.local(t, map[string]string{fileA: mine})
+	w.f.Publish(branchMain, map[string]string{fileA: strings.Repeat("x", 1<<20)})
+
+	result, err := w.pull(t)
+
+	if err != nil || result.Outcome != Resolved {
+		t.Fatalf("pull = %+v, %v, want the conflict resolved: the volume's version of %s is not rewritten", result, err, fileA)
+	}
+	if got := gittest.Read(t, w.l, fileA); got != mine {
+		t.Errorf("%s = %d bytes, want the volume's", fileA, len(got))
+	}
+}
+
+// What the repository wins is written, and what that needs is known once the resolution has its target: the update is refused with
+// the conflict that it is for, and the checkout is as it was.
+func TestAResolutionThatWritesTheRepositorysFilesWaitsForTheRoomOfTheFiles(t *testing.T) {
+	w := newWorld(t, subPath)
+	v := &volume{}
+	v.room(512 << 10)
+	w.use(t, v, func(o *Options) {
+		o.Policy, o.Git.Identity = FollowRemote, git.Identity{Name: "bot", Email: "bot@example.org"}
+	})
+	w.local(t, map[string]string{fileB: mine})
+	w.f.Publish(branchMain, map[string]string{bigFile: strings.Repeat("x", 1<<20)})
+	head := w.head()
+
+	_, err := w.pull(t)
+
+	got := errorOf(t, err, ReasonInsufficientSpace)
+	if !got.Conflict || !strings.Contains(got.Message, "The checkout was not changed") || w.head() != head || exists(w, bigFile) {
+		t.Errorf("error = %q, conflict %t, head moved %t", got.Message, got.Conflict, w.head() != head)
+	}
+
+	v.room(2 << 20)
+	if result, err := w.pull(t); err != nil || result.Outcome != Resolved || !exists(w, bigFile) {
+		t.Fatalf("with room again: %+v, %v", result, err)
 	}
 }
