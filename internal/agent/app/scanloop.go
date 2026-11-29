@@ -426,7 +426,14 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 		return false
 	}
 	s.waiting = err == nil && result.Outcome == commit.Deferred
-	s.reportCommit(commitResult(result, err, cleared))
+	checked := commitResult(result, err, cleared)
+	if failure, ok := errors.AsType[*commit.Error](err); ok && failure.Reason == commit.ReasonInsufficientSpace {
+		// What a Git that was stopped left among the objects can be what keeps the volume full, and nothing else would remove it.
+		if note := tempNote(clearTempObjects(ctx, s.layout.GitDir, s.a.fence)); note != "" {
+			checked.Message = shortened(checked.Message + "; " + note)
+		}
+	}
+	s.reportCommit(checked)
 	return err == nil && result.Outcome == commit.Committed
 }
 

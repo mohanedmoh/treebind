@@ -20,7 +20,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -29,9 +31,13 @@ import (
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
+	"github.com/mohanedmoh/treebind/internal/agent/commit"
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/mohanedmoh/treebind/internal/agent/preflight"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
+	"github.com/mohanedmoh/treebind/internal/agent/scan"
 )
 
 func TestOnlyAWriteThatAFullVolumeRefusedMakesTheNextWaitGrow(t *testing.T) {
@@ -161,5 +167,41 @@ func TestACheckoutThatLacksTheRoomWaitsLongerEachTimeThanOneThatFailsForAnotherR
 	// A wait that grew for want of room is not cut short by one failure of another kind: it is capped at that reason's limit.
 	if got := nextCheckoutWait(8*time.Minute, checkout.ReasonFetchFailed, retryMax); got != retryMax {
 		t.Errorf("wait = %v, want %v", got, retryMax)
+	}
+}
+
+type refusedCommitter struct{ err error }
+
+func (c refusedCommitter) Commit(context.Context, []scan.Change) (commit.Result, error) {
+	return commit.Result{}, c.err
+}
+
+// What a Git that was stopped left among the objects keeps the volume full, and a commit that is not made for want of room is
+// where nothing else would ever come to remove it: a push does not write, and a pull may find nothing new.
+func TestACommitThatWasRefusedForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
+	gitDir := t.TempDir()
+	left := plantLock(t, gitDir, tempLeft)
+	a := &agent{Options: Options{Now: time.Now, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
+	refused := &commit.Error{Reason: commit.ReasonInsufficientSpace, Message: "nothing was committed: the volume has 1.0 MiB free",
+		Err: errors.New("short")}
+	s := &scans{a: a, p: &progress{}, committer: refusedCommitter{refused}, layout: layout.Layout{GitDir: gitDir}}
+
+	committed := s.commitSettled(context.Background(), []scan.Change{{Path: "a.txt", Kind: scan.Added}})
+
+	got := s.p.commit
+	if committed || got.Outcome != preflight.Failed || got.Reason != commit.ReasonInsufficientSpace ||
+		!strings.Contains(got.Message, "removed the temporary object file that a Git command that failed left: "+tempLeft) {
+		t.Errorf("commit = %+v, committed %t", got, committed)
+	}
+	if gittest.Exists(left) {
+		t.Error("the temporary object file is there, and keeps the volume full")
+	}
+
+	// Another failure does not look: Git left nothing that a commit that failed for another cause is the matter of.
+	left = plantLock(t, gitDir, tempLeft)
+	s.committer = refusedCommitter{&commit.Error{Reason: commit.ReasonCommitFailed, Message: "git commit failed", Err: errors.New("x")}}
+	s.commitSettled(context.Background(), []scan.Change{{Path: "a.txt", Kind: scan.Added}})
+	if !gittest.Exists(left) || strings.Contains(s.p.commit.Message, "temporary") {
+		t.Errorf("commit = %+v, want nothing removed for a commit that failed for another cause", s.p.commit)
 	}
 }
