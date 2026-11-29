@@ -421,7 +421,7 @@ func syncCases() []syncCase {
 			report: syncReport(bidirectional, "",
 				failedCheck(app.CheckPull, reasonFetchFailed), failedCheck(app.CheckPush, reasonPushFailed)),
 			synced: falseCondition(reasonFetchFailed, "The last pull failed: the repository could not be asked: the host "+
-				"cannot be reached, the key is refused, or the repository does not exist. "+msgRetries+". "+
+				"cannot be reached, its host key is not trusted, or the repository does not exist. "+msgRetries+". "+
 				msgAgreedOne+". "+msgReadMore),
 			conflict: noConflict,
 		},

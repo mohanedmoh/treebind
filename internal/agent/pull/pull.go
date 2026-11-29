@@ -94,9 +94,13 @@ const (
 	// ReasonBranchGone means the repository has no such branch any more.
 	ReasonBranchGone = "BranchGone"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot be
-	// reached, the key is refused, or the repository does not exist. A fetch that the volume
+	// reached, its host key is not trusted, or the repository does not exist. A host that refused
+	// the credentials is ReasonAuthenticationFailed. A fetch that the volume
 	// could not take is ReasonPullFailed.
 	ReasonFetchFailed = "FetchFailed"
+	// ReasonAuthenticationFailed means the Git host refused the token or the key, or asked for a credential that the
+	// agent does not have for it. It is the reason of the checkout for the same cause (docs/adr/0049).
+	ReasonAuthenticationFailed = checkout.ReasonAuthenticationFailed
 	// ReasonReservedPath means the update brings a file named like the state directory into a
 	// work tree that holds it. It is the reason of the checkout for the same cause.
 	ReasonReservedPath = checkout.ReasonReservedPath
@@ -717,6 +721,9 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 	}
 	if refusal, ok := checkout.Refusal(e.Err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
+	}
+	if reason == ReasonFetchFailed && git.AuthenticationFailed(e.Err) {
+		e.Reason, e.Message = ReasonAuthenticationFailed, e.Message+checkout.AuthenticationHint
 	}
 	return e
 }

@@ -57,6 +57,10 @@ const (
 	// set when the Treebind names the Secret and the ConfigMap they come from.
 	EnvSSHKeyFile     = "TREEBIND_SSH_KEY_FILE"
 	EnvKnownHostsFile = "TREEBIND_KNOWN_HOSTS_FILE"
+	// EnvTokenFile is the file, in the pod, of the token for an https:// repository: the mount path of the Secret of
+	// auth.tokenSecretRef and its key (docs/adr/0049). It is a path and never the token, and it is not set when the
+	// Treebind has no token, so that a pod template that never had it does not change.
+	EnvTokenFile = "TREEBIND_TOKEN_FILE"
 	// EnvSyncInterval is how often the agent pulls, as a Go duration such as 30s. The default is
 	// the one of the CRD when it is not set. EnvSyncDirection is pull or bidirectional.
 	EnvSyncInterval  = "TREEBIND_SYNC_INTERVAL"
@@ -160,6 +164,9 @@ type Config struct {
 	// SSHKeyFile and KnownHostsFile are the files of the SSH key and of the trusted host
 	// keys. Both are set for an ssh:// repository. They are ignored for an https:// one.
 	SSHKeyFile, KnownHostsFile string
+	// TokenFile is the file of the token for an https:// repository, or empty when there is none. The agent never reads
+	// it: Git asks the agent's binary, started as its credential helper, which reads it at every question.
+	TokenFile string
 
 	// SyncInterval is how often the agent pulls, and SyncDirection says whether it also commits
 	// and pushes the application's edits: pull, or bidirectional.
@@ -224,6 +231,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		RepoPath:       getenv(EnvRepoPath),
 		SSHKeyFile:     get(EnvSSHKeyFile),
 		KnownHostsFile: get(EnvKnownHostsFile),
+		TokenFile:      get(EnvTokenFile),
 		SyncInterval:   interval,
 		SettleTime:     settleTime,
 		SyncDirection:  get(EnvSyncDirection),
@@ -500,7 +508,7 @@ func CheckConflictPolicy(policy string) error {
 }
 
 // checkRepository returns the problems with the settings of the repository that are not
-// the branch's: the address, and the files that an ssh:// repository needs.
+// the branch's: the address, the files that an ssh:// repository needs, and the token that only an https:// one takes.
 func (c Config) checkRepository() []error {
 	var problems []error
 	if c.RepoURL != "" {
@@ -519,6 +527,18 @@ func (c Config) checkRepository() []error {
 		}
 		if ssh && file.value == "" {
 			problems = append(problems, fmt.Errorf("%s is not set, and an ssh:// repository needs it: host keys are always verified", file.env))
+		}
+	}
+	if c.TokenFile != "" {
+		if !cleanAbsolute(c.TokenFile) {
+			problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvTokenFile))
+		}
+		if !strings.HasPrefix(strings.ToLower(c.RepoURL), SchemeHTTPS+"://") {
+			problems = append(problems, fmt.Errorf("%s is set, and only an https:// repository takes a token: it is never "+
+				"sent over another transport", EnvTokenFile))
+		}
+		if c.SSHKeyFile != "" {
+			problems = append(problems, fmt.Errorf("%s and %s are both set, and a repository takes one of them", EnvTokenFile, EnvSSHKeyFile))
 		}
 	}
 	return problems

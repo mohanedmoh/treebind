@@ -790,3 +790,14 @@ func TestSaysThePushIsNotTriedWhileAVolumeCheckFails(t *testing.T) {
 		return ok && got.Outcome == outcomeSkipped && got.Reason == preflight.ReasonNotChecked && strings.Contains(got.Message, "a volume check failed")
 	})
 }
+
+func TestAPushThatTheHostDidNotLetInWaitsLongerAsOneThatGotNoAnswer(t *testing.T) {
+	for reason, want := range map[string]bool{
+		push.ReasonPushFailed: true, push.ReasonAuthenticationFailed: true,
+		push.ReasonPushRejected: false, push.ReasonNonFastForward: false,
+	} {
+		if got := backsOffPush(reason); got != want {
+			t.Errorf("backsOffPush(%s) = %v, want %v", reason, got, want)
+		}
+	}
+}

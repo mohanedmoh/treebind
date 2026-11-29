@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-11-11
 - Issue: #135
+- Extended by: [0049](0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md), which mounts the Secret of `auth.tokenSecretRef` the
+  same way, as a directory with mode 0444
 
 ## Context
 

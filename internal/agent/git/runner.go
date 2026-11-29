@@ -96,6 +96,11 @@ type Options struct {
 	// SSH says how Git connects to an ssh:// repository.
 	SSH SSH
 
+	// Token, when its File is set, is the token with which Git authenticates to the https:// repository of its URL
+	// (docs/adr/0049). The Runner gives Git a credential helper that reads the file at every question, and never reads
+	// the token itself.
+	Token Token
+
 	// CABundle is a file of certificate authorities for https hosts, in place of
 	// the system's. Empty means the system's bundle, which is looked for in the
 	// usual places and handed to Git by name, because that is the only way to
@@ -164,6 +169,8 @@ type Runner struct {
 	verify    bool
 	path      string
 	ssh       SSH
+	token     Token
+	origin    string
 	caBundle  string
 	timeout   time.Duration
 	maxOutput int64
@@ -237,9 +244,21 @@ func New(o Options) (*Runner, error) {
 		{"SSH.IdentityFile", o.SSH.IdentityFile},
 		{"SSH.KnownHostsFile", o.SSH.KnownHostsFile},
 		{"CABundle", o.CABundle},
+		{"Token.File", o.Token.File},
+		{"Token.Helper", o.Token.Helper},
 	} {
 		if p.value != "" && !safePath.MatchString(p.value) {
 			return nil, fmt.Errorf("git: %s %q must be an absolute path of letters, digits and . _ / + @ -", p.name, p.value)
+		}
+	}
+	var origin string
+	if o.Token != (Token{}) {
+		if o.Token.File == "" || o.Token.Helper == "" {
+			return nil, errors.New("git: a Token needs its File, its URL and its Helper")
+		}
+		var err error
+		if origin, err = tokenOrigin(o.Token.URL); err != nil {
+			return nil, err
 		}
 	}
 	if o.Timeout < 0 || o.MaxOutput < 0 {
@@ -259,6 +278,8 @@ func New(o Options) (*Runner, error) {
 		verify:    o.VerifyGitDir,
 		path:      defaultPath,
 		ssh:       o.SSH,
+		token:     o.Token,
+		origin:    origin,
 		caBundle:  o.CABundle,
 		timeout:   o.Timeout,
 		maxOutput: o.MaxOutput,
@@ -659,6 +680,7 @@ func classify(ctx context.Context, sub string, timeout time.Duration, stdout *bo
 			e.ExitCode = exit.ExitCode()
 			// Git runs in another process, so a full volume reaches the agent only as the words of its message.
 			e.Errno = volumeErrno(stderr)
+			e.Auth = authenticationFailed(sub, stderr)
 		}
 	}
 	return e

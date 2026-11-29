@@ -122,7 +122,7 @@ Treebind is alpha, and its releases are pre-releases. Do not use it with data yo
 
 | Topic | Page |
 | :-- | :-- |
-| Get started | [Quickstart](docs/quickstart.md) · [Examples](#examples) |
+| Get started | [Quickstart](docs/quickstart.md) · [Credentials](docs/credentials.md) · [Examples](#examples) |
 | How the sync behaves | [Pulling](docs/pull.md) · [Local changes and commits](docs/local-changes.md) · [Conflicts](docs/conflicts.md) · [Deletion guard](docs/deletion-guard.md) · [Echo loops](docs/echo-loops.md) |
 | When something is wrong | [Recovering from a conflict or a rejected push](docs/recovering-from-a-conflict-or-a-rejected-push.md) · [Reading the agent's status](docs/agent-status.md) |
 | Running it | [Operator replicas](docs/operator-replicas.md) · [RBAC](docs/rbac.md) · [Pod Security and file ownership](docs/pod-security.md) · [Metrics and events](docs/metrics-and-events.md) · [Deleting a Treebind](docs/deleting-a-treebind.md) |

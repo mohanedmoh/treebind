@@ -20,6 +20,13 @@ spec:
       knownHostsConfigMapRef:
         name: git-known-hosts
         key: known_hosts
+    # An https:// repository takes a token instead, in place of both references above,
+    # with the least access the sync needs (docs/credentials.md):
+    #   url: https://github.com/acme/dashboards.git
+    #   auth:
+    #     tokenSecretRef:
+    #       name: dashboards-token
+    #       key: token
   target:
     claimName: grafana-data
     subPath: dashboards

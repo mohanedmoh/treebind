@@ -84,8 +84,14 @@ const (
 	// own state, and a checkout would write it there.
 	ReasonReservedPath = "ReservedPath"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot
-	// be reached, the key is refused, or the repository does not exist.
+	// be reached, its host key is not trusted, or the repository does not exist. A host that
+	// refused the credentials is ReasonAuthenticationFailed.
 	ReasonFetchFailed = "FetchFailed"
+	// ReasonAuthenticationFailed means the Git host did not let the agent in: it refused the token or the key, as for
+	// one that is wrong, expired or revoked, or a push with one that has no write access, or it asked for a credential
+	// that the agent does not have for it (docs/adr/0049). A 403 of a fetch is ReasonFetchFailed. It is the reason of the pull and the push for the same cause, and it
+	// clears at the first command that the host lets in, as after the Secret was rotated.
+	ReasonAuthenticationFailed = "AuthenticationFailed"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
 	// ReasonGitDirUnsafe means the Git directory holds something that the agent did not put
@@ -561,7 +567,28 @@ func fail(reason, format string, args ...any) *Error {
 	if refusal, ok := Refusal(e.Err); ok {
 		return refusal
 	}
+	if reason == ReasonFetchFailed {
+		return Unauthenticated(e)
+	}
 	return e
+}
+
+// AuthenticationHint is what the message of an AuthenticationFailed adds to the words of Git. It covers the three causes
+// that the words of Git tell apart only by the host they name: a credential that the host refused, a repository that
+// asks for one and a Treebind that gives none, and a host that a redirect led to, which gets no credential.
+const AuthenticationHint = "; the Git host did not let the agent in: when spec.repository.auth names a Secret, put a " +
+	"token or a key in it that the host accepts, and the next try reads it without a restart; when it names none, the " +
+	"repository needs one; when the host in the words of Git is not the one of spec.repository.url, the host redirected " +
+	"there, which gets no credential, and spec.repository.url is what to correct"
+
+// Unauthenticated returns the error with ReasonAuthenticationFailed when the Git command underneath it was not let
+// in by the host (git.AuthenticationFailed), and as it is otherwise. The pull and the push turn their failures that
+// did not reach the repository into the same reason with it.
+func Unauthenticated(e *Error) *Error {
+	if !git.AuthenticationFailed(e.Err) {
+		return e
+	}
+	return &Error{Reason: ReasonAuthenticationFailed, Message: e.Message + AuthenticationHint, Err: e.Err}
 }
 
 // Refusal returns the *Error, with ReasonGitDirUnsafe, for an error that is a refusal to run
