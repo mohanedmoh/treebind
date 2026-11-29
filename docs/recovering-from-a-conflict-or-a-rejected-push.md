@@ -97,6 +97,7 @@ its section here is for the page that the last column names.
 | `TooManyCommits` | `Pull`, `Commit` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
 | `Refused` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved), and [the lock](#another-agent-holds-the-lock) |
 | `PullFailed` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
+| `InsufficientSpace` | `Writable`, `GitDir`, `Checkout`, `Pull`, `Commit`, `Push` | `False` | [Room on the claim](git-directory.md#room-on-the-claim): make the claim larger or remove files, and the agent goes on by itself |
 | `Diverged` | `Pull`, a Treebind that only pulls | `False` | [A branch that was rewritten](#a-branch-that-was-rewritten-under-a-treebind-that-only-pulls) |
 | `LockFailed` | `Lock` | `False` | [Another agent holds the lock](#another-agent-holds-the-lock) |
 | `CommitFailed`, `ScanFailed` | `Commit`, `Changes` | `False` | [My change has not reached the repository](#my-change-has-not-reached-the-repository) |
@@ -476,9 +477,10 @@ replacement takes it at once, and one that was lost with its node is waited for 
 stops this one with the exit code 3, and the line `the writer lock was lost to another agent` is in the log of the container before
 the restart (`--previous`); its restart waits for the lock again. A pod that restarts again and again with that line has a second agent
 on its volume. `Refused`, `CommitFailed` and `PushFailed` say so too, when the lock could not be checked. An agent whose heartbeat the
-volume refused for 30 seconds, as a full one does, stops with the exit code 3 as well, because another agent may take the lock then,
-and its line says instead that `the heartbeat of the writer lock could not be written`, with the error of the volume: make room on
-the claim.
+volume refused for 30 seconds, as one that turned read-only or has no file left does, stops with the exit code 3 as well, because
+another agent may take the lock then, and its line says instead that `the heartbeat of the writer lock could not be written`, with
+the error of the volume. A volume that is only full of data does not stop the agent: it keeps the lock, and `Synced` says
+`InsufficientSpace` for the step that waits for [room on the claim](git-directory.md#room-on-the-claim).
 
 ### An update that was cut off
 
