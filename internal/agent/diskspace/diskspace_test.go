@@ -109,3 +109,24 @@ func TestExhausted(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomIsWhatIsLeftBesideTheReserve(t *testing.T) {
+	room, ok := RoomOf(probe(Free{Bytes: Reserve + 1000, Files: ReserveFiles + 3, CountsFiles: true}, nil), "dir")
+
+	if !ok || room.Bytes != 1000 || room.Files != 3 || !room.Fits(Need{Bytes: 1000, Files: 3}) || room.Fits(Need{Bytes: 1001}) {
+		t.Errorf("room = %+v, %t", room, ok)
+	}
+	// A volume below its reserve has room for nothing, not even for a step that writes nothing.
+	room, _ = RoomOf(probe(Free{Bytes: Reserve - 1}, nil), "dir")
+	if room.Fits(Need{}) || room.Shortfall(Need{Bytes: 5}).Need.Bytes != Reserve+5 {
+		t.Errorf("room = %+v", room)
+	}
+	// A file system that does not count its files has no limit on them.
+	room, _ = RoomOf(probe(Free{Bytes: Reserve}, nil), "dir")
+	if !room.Fits(Need{Files: 1 << 40}) {
+		t.Errorf("room = %+v", room)
+	}
+	if _, ok := RoomOf(probe(Free{}, fs.ErrNotExist), "dir"); ok {
+		t.Error("a volume that cannot be asked has a room")
+	}
+}

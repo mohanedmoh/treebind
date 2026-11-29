@@ -208,10 +208,13 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if len(list) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone}, nil
 	}
-	// The files stay where they are, and the scans give them again until there is room.
-	if err := diskspace.Check(c.o.Free, c.o.Layout.GitDir, c.writes(changes)); err != nil {
-		return Result{}, &Error{Reason: ReasonInsufficientSpace, Err: err,
-			Message: "nothing was committed: " + err.Error() + diskspace.NothingWritten + diskspace.Remedy}
+	// The files that do not fit stay where they are, and the scans give them again until there is room.
+	kept, left, err := c.fit(ctx, changes)
+	if err != nil {
+		return Result{}, err
+	}
+	if left > 0 {
+		list, gone, _ = c.pathsOf(kept)
 	}
 	if err := c.allow(ctx); err != nil {
 		return Result{}, err
@@ -227,6 +230,9 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 		return Result{}, c.fail(err, "the changes of the directory cannot be committed: %v", err)
 	}
 	result.Gone = gone
+	if left > 0 {
+		result.Warning = strings.Trim(result.Warning+"; "+leftNote(left), "; ")
+	}
 	return result, nil
 }
 
@@ -244,22 +250,6 @@ func (c *Committer) allow(ctx context.Context) error {
 		return &Error{Reason: breaker.ReasonTooManyCommits, Message: held.Error(), Err: err}
 	}
 	return c.fail(err, "nothing was committed, because the commits of the last hour cannot be counted: %v", err)
-}
-
-// writes is the most that the objects of the changes take: a file of its own for each, which is no larger than the file it is
-// of, but for what compression adds to a file that does not compress, which the reserve covers.
-func (c *Committer) writes(changes []scan.Change) diskspace.Need {
-	var need diskspace.Need
-	for _, change := range changes {
-		info, err := os.Lstat(filepath.Join(c.o.Layout.WorkTree, filepath.FromSlash(change.Path)))
-		if err != nil || info.IsDir() {
-			// A file that is gone adds no object.
-			continue
-		}
-		need.Bytes += diskspace.Blocks(info.Size())
-		need.Files++
-	}
-	return need
 }
 
 // pathsOf is the literal pathspecs of the changes, and how many were left out because the file is gone. A path

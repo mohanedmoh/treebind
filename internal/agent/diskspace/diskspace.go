@@ -98,18 +98,44 @@ func tenths(n int64) float64 { return float64(n) * 10 / (1 << 20) }
 // Check returns a *Shortfall when the volume of dir has less free than the step writes and the reserve, and nil otherwise. A
 // nil probe is Of. A volume that cannot be asked is not refused: the step runs, and says what the volume refuses.
 func Check(probe Probe, dir string, writes Need) error {
+	room, ok := RoomOf(probe, dir)
+	if !ok || room.Fits(writes) {
+		return nil
+	}
+	return room.Shortfall(writes)
+}
+
+// Room is what a step may write on a volume beside the reserve.
+type Room struct {
+	// Free is what the volume has.
+	Free Free
+	// Bytes and Files are the most that a step may write, and are below zero when the volume has less than the reserve. Files is
+	// as large as can be for a file system that does not count them.
+	Bytes, Files int64
+}
+
+// RoomOf is the room that the volume of dir has, and false when it cannot be asked, as for Check. A nil probe is Of.
+func RoomOf(probe Probe, dir string) (Room, bool) {
 	if probe == nil {
 		probe = Of
 	}
 	free, err := probe(dir)
 	if err != nil {
-		return nil //nolint:nilerr // see above
+		return Room{}, false
 	}
-	need := Need{Bytes: sum(writes.Bytes, Reserve), Files: sum(writes.Files, ReserveFiles)}
-	if free.Bytes < need.Bytes || (free.CountsFiles && free.Files < need.Files) {
-		return &Shortfall{Free: free, Need: need}
+	room := Room{Free: free, Bytes: free.Bytes - Reserve, Files: math.MaxInt64}
+	if free.CountsFiles {
+		room.Files = free.Files - ReserveFiles
 	}
-	return nil
+	return room, true
+}
+
+// Fits says whether a step that writes this much leaves the reserve free.
+func (r Room) Fits(writes Need) bool { return writes.Bytes <= r.Bytes && writes.Files <= r.Files }
+
+// Shortfall is the error of a step that writes this much and does not fit.
+func (r Room) Shortfall(writes Need) *Shortfall {
+	return &Shortfall{Free: r.Free, Need: Need{Bytes: sum(writes.Bytes, Reserve), Files: sum(writes.Files, ReserveFiles)}}
 }
 
 // sum adds two counts that are not negative, and stops at the largest.
