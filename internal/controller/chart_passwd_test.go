@@ -52,21 +52,21 @@ func TestTheBaseAndTheChartLeaveThePasswdFileOffAndTheChartTakesItFromItsValue(t
 	}
 }
 
-// Real Helm writes true only for a value of true, and false for the rest, also for a release whose values have no
-// agent.arbitraryUserID, as helm upgrade --reuse-values of a release before it gives. The operator stops on a value
-// that is not a boolean, so the chart never writes one.
+// Real Helm writes true only for a value of true, and false for false and for no value, also for a release whose values
+// have no agent.arbitraryUserID, as helm upgrade --reuse-values of a release before it gives. The operator stops on a
+// value that is not a boolean, so the chart never writes one.
 func TestRealHelmGivesTheOperatorTrueOnlyForTrue(t *testing.T) {
 	helmBinary(t)
 	for name, test := range map[string]struct {
 		values map[string]any
 		want   string
 	}{
-		"the default":     {nil, envFalse},
-		"true":            {arbitraryUserIDValue(true), envTrue},
-		"false":           {arbitraryUserIDValue(false), envFalse},
-		"taken away":      {arbitraryUserIDValue(nil), envFalse},
-		"the string true": {arbitraryUserIDValue(envTrue), envTrue},
-		"another string":  {arbitraryUserIDValue("yes"), envFalse},
+		"the default":      {nil, envFalse},
+		"true":             {arbitraryUserIDValue(true), envTrue},
+		"false":            {arbitraryUserIDValue(false), envFalse},
+		"taken away":       {arbitraryUserIDValue(nil), envFalse},
+		"the string true":  {arbitraryUserIDValue(envTrue), envTrue},
+		"the string false": {arbitraryUserIDValue(envFalse), envFalse},
 	} {
 		t.Run(name, func(t *testing.T) {
 			output, stderr, err := helmTemplate(t, test.values)
@@ -77,6 +77,15 @@ func TestRealHelmGivesTheOperatorTrueOnlyForTrue(t *testing.T) {
 				t.Errorf("%s is %q, want %q", arbitraryUserIDVariable, got, test.want)
 			}
 		})
+	}
+}
+
+// The schema refuses every other value, which the template would write false for without saying so.
+func TestRealHelmRefusesAnotherWordForTheSwitchOfThePasswdFile(t *testing.T) {
+	helmBinary(t)
+	for _, value := range []any{"yes", "True", 1} {
+		_, said, err := helmTemplate(t, arbitraryUserIDValue(value))
+		refusedBySchema(t, said, err, atArbitraryUserID, "value must be one of")
 	}
 }
 

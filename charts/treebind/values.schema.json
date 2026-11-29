@@ -1,9 +1,34 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Helm refuses values that do not match. No value is required, because helm upgrade --reuse-values gives the values of an earlier release. A value may be null or empty where the templates take that for not set. Every value of values.yaml and of the templates has to be here.",
+  "$comment": "Helm refuses values that do not match. Required are only the blocks and ports that a template cannot do without, which Helm takes away when they are set to null. Require nothing that an earlier release does not have, because helm upgrade --reuse-values gives its values. A value may be null or empty where the templates take that for not set. Every value of values.yaml and of the templates has to be here.",
   "title": "Treebind chart values",
   "type": "object",
   "additionalProperties": false,
+  "required": ["manager", "rbac", "serviceAccount", "crd", "metrics", "prometheus", "networkPolicy"],
+  "allOf": [
+    {
+      "$comment": "What only the Deployment of the manager reads.",
+      "if": { "properties": { "manager": { "required": ["enabled"], "properties": { "enabled": { "enum": [false, ""] } } } } },
+      "else": {
+        "required": ["agent"],
+        "properties": {
+          "manager": {
+            "required": ["image", "healthProbe", "podDisruptionBudget"],
+            "properties": { "healthProbe": { "required": ["port"] } }
+          },
+          "agent": { "required": ["image"], "properties": { "image": { "required": ["repository"] } } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "metrics": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } } },
+      "then": { "properties": { "metrics": { "required": ["port"] } } }
+    },
+    {
+      "if": { "properties": { "prometheus": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } } },
+      "then": { "required": ["certManager"] }
+    }
+  ],
   "definitions": {
     "switch": {
       "enum": [true, false, null, ""]
@@ -13,7 +38,13 @@
     },
     "number": {
       "type": ["integer", "string", "null"],
-      "pattern": "^[0-9]*$"
+      "pattern": "^[0-9]*$",
+      "minimum": 0
+    },
+    "port": {
+      "type": ["integer", "string"],
+      "pattern": "^0*[1-9][0-9]*$",
+      "minimum": 1
     },
     "map": {
       "anyOf": [
@@ -34,7 +65,7 @@
     "nameOverride": { "$ref": "#/definitions/text" },
     "fullnameOverride": { "$ref": "#/definitions/text" },
     "manager": {
-      "type": ["object", "null"],
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": { "$ref": "#/definitions/switch" },
@@ -56,7 +87,7 @@
           "type": ["object", "null"],
           "additionalProperties": false,
           "properties": {
-            "port": { "$ref": "#/definitions/number" }
+            "port": { "$ref": "#/definitions/port" }
           }
         },
         "imagePullSecrets": { "$ref": "#/definitions/list" },
@@ -74,11 +105,12 @@
             "enabled": { "$ref": "#/definitions/switch" },
             "maxUnavailable": {
               "type": ["integer", "string", "null"],
-              "pattern": "^([0-9]+%?)?$"
+              "pattern": "^([0-9]+%?)?$",
+              "minimum": 0
             }
           }
         },
-        "priorityClassName": { "$ref": "#/definitions/text" },
+        "priorityClassName": { "type": ["string", "integer", "boolean", "null"] },
         "topologySpreadConstraints": { "$ref": "#/definitions/list" },
         "terminationGracePeriodSeconds": { "$ref": "#/definitions/number" },
         "labels": { "$ref": "#/definitions/map" },
@@ -110,13 +142,14 @@
           }
         },
         "arbitraryUserID": {
-          "type": ["boolean", "string", "null"]
+          "enum": [true, false, "true", "false", "", null]
         }
       }
     },
     "rbac": {
-      "type": ["object", "null"],
+      "type": "object",
       "additionalProperties": false,
+      "required": ["volumeRead", "helpers"],
       "properties": {
         "namespaced": { "$ref": "#/definitions/switch" },
         "namespaces": {
@@ -126,14 +159,14 @@
           ]
         },
         "volumeRead": {
-          "type": ["object", "null"],
+          "type": "object",
           "additionalProperties": false,
           "properties": {
             "enabled": { "$ref": "#/definitions/switch" }
           }
         },
         "helpers": {
-          "type": ["object", "null"],
+          "type": "object",
           "additionalProperties": false,
           "properties": {
             "enabled": { "$ref": "#/definitions/switch" }
@@ -142,7 +175,7 @@
       }
     },
     "serviceAccount": {
-      "type": ["object", "null"],
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": { "$ref": "#/definitions/switch" },
@@ -152,7 +185,7 @@
       }
     },
     "crd": {
-      "type": ["object", "null"],
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": { "$ref": "#/definitions/switch" },
@@ -160,11 +193,11 @@
       }
     },
     "metrics": {
-      "type": ["object", "null"],
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": { "$ref": "#/definitions/switch" },
-        "port": { "$ref": "#/definitions/number" },
+        "port": { "$ref": "#/definitions/port" },
         "secure": { "$ref": "#/definitions/switch" }
       }
     },
@@ -184,7 +217,7 @@
       }
     },
     "prometheus": {
-      "type": ["object", "null"],
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": { "$ref": "#/definitions/switch" },
@@ -193,7 +226,7 @@
       }
     },
     "networkPolicy": {
-      "type": ["object", "null"],
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": { "$ref": "#/definitions/switch" }

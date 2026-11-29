@@ -34,6 +34,17 @@ import (
 // schema to values.yaml and to the templates, so that a new value cannot be forgotten, and hold real Helm with the
 // schema to what it has to refuse, and to what it has to take.
 
+// The places in the values, and the words, that several of the cases name.
+const (
+	atManager, atRBAC = "/manager", "/rbac"
+	atReplicas        = "/manager/replicas"
+	atHealthPort      = "/manager/healthProbe/port"
+	atMetricsPort     = "/metrics/port"
+	atArbitraryUserID = "/agent/arbitraryUserID"
+	missingImage      = "missing property 'image'"
+	flagSetString     = "--set-string"
+)
+
 // passThrough are the values that the chart hands to Kubernetes, or to nothing, as they are, so the schema names no keys
 // below them. A value that is not here has every key named, which refuses a mistyped one.
 var passThrough = []string{
@@ -228,28 +239,30 @@ func TestRealHelmRefusesMistypedKeysAndValuesOfTheWrongType(t *testing.T) {
 		notDigits = "does not match pattern"
 		gotString = "got string, want"
 		gotNumber = "got number, want"
+		// belowMinimum is what Helm says of a number that is too small.
+		belowMinimum = "minimum: got"
 	)
 	for _, test := range []struct {
 		values, at, says string
 	}{
 		{"replicaCount: 1", "", "'replicaCount' not allowed"},
-		{"manager: {replica: 1}", "/manager", "'replica' not allowed"},
+		{"manager: {replica: 1}", atManager, "'replica' not allowed"},
 		{"manager: {image: {tags: v1}}", "/manager/image", "'tags' not allowed"},
-		{"manager: {env: []}", "/manager", "'env' not allowed"},
+		{"manager: {env: []}", atManager, "'env' not allowed"},
 		{"manager: {pod: {label: {a: b}}}", "/manager/pod", "'label' not allowed"},
 		{"agent: {arbitraryUserId: true}", "/agent", "'arbitraryUserId' not allowed"},
 		{"agent: {image: {pullPolicy: Always}}", "/agent/image", "'pullPolicy' not allowed"},
-		{"rbac: {namespace: [apps]}", "/rbac", "'namespace' not allowed"},
+		{"rbac: {namespace: [apps]}", atRBAC, "'namespace' not allowed"},
 		{"typo: null", "", "'typo' not allowed"},
 
 		// A quoted false is true to a template, which takes every string that is not empty for true.
 		{`manager: {enabled: "false"}`, "/manager/enabled", notOneOf},
 		{`crd: {keep: "no"}`, "/crd/keep", notOneOf},
 		{"metrics: {secure: 0}", "/metrics/secure", notOneOf},
-		{"manager: {replicas: two}", "/manager/replicas", notDigits},
-		{"manager: {replicas: 1.5}", "/manager/replicas", gotNumber},
-		{"manager: {healthProbe: {port: health}}", "/manager/healthProbe/port", notDigits},
-		{"metrics: {port: https}", "/metrics/port", notDigits},
+		{"manager: {replicas: two}", atReplicas, notDigits},
+		{"manager: {replicas: 1.5}", atReplicas, gotNumber},
+		{"manager: {healthProbe: {port: health}}", atHealthPort, notDigits},
+		{"metrics: {port: https}", atMetricsPort, notDigits},
 		{"manager: {terminationGracePeriodSeconds: 10s}", "/manager/terminationGracePeriodSeconds", notDigits},
 		{"manager: {podDisruptionBudget: {maxUnavailable: half}}", "/manager/podDisruptionBudget/maxUnavailable", notDigits},
 		{"manager: {image: {tag: 1.5}}", "/manager/image/tag", gotNumber},
@@ -266,6 +279,42 @@ func TestRealHelmRefusesMistypedKeysAndValuesOfTheWrongType(t *testing.T) {
 		{"nameOverride: [a]", "/nameOverride", "got array, want"},
 		{"serviceAccount: {name: 5}", "/serviceAccount/name", gotNumber},
 		{"crd: false", "/crd", "got boolean, want"},
+
+		// The operator takes true or false, and the chart would write false for every other word.
+		{`agent: {arbitraryUserID: "yes"}`, atArbitraryUserID, notOneOf},
+		{`agent: {arbitraryUserID: "True"}`, atArbitraryUserID, notOneOf},
+		{"agent: {arbitraryUserID: 1}", atArbitraryUserID, notOneOf},
+
+		{"manager: {replicas: -1}", atReplicas, belowMinimum},
+		{"manager: {terminationGracePeriodSeconds: -1}", "/manager/terminationGracePeriodSeconds", belowMinimum},
+		{"manager: {podDisruptionBudget: {maxUnavailable: -1}}", "/manager/podDisruptionBudget/maxUnavailable", belowMinimum},
+		{"manager: {healthProbe: {port: 0}}", atHealthPort, belowMinimum},
+		{"metrics: {port: -5}", atMetricsPort, belowMinimum},
+		{`metrics: {port: "0"}`, atMetricsPort, notDigits},
+		{`metrics: {port: ""}`, atMetricsPort, notDigits},
+		{`manager: {healthProbe: {port: ""}}`, atHealthPort, notDigits},
+		{"webhook: {port: -1}", "/webhook/port", belowMinimum},
+
+		// Helm takes a key that is set to null away, and a template cannot do without these.
+		{"manager: null", "", "missing property 'manager'"},
+		{"rbac: null", "", "missing property 'rbac'"},
+		{"serviceAccount: null", "", "missing property 'serviceAccount'"},
+		{"crd: null", "", "missing property 'crd'"},
+		{"metrics: null", "", "missing property 'metrics'"},
+		{"prometheus: null", "", "missing property 'prometheus'"},
+		{"networkPolicy: null", "", "missing property 'networkPolicy'"},
+		{"rbac: {volumeRead: null}", atRBAC, "missing property 'volumeRead'"},
+		{"rbac: {helpers: null}", atRBAC, "missing property 'helpers'"},
+		{"agent: null", "", "missing property 'agent'"},
+		{"agent: {image: null}", "/agent", missingImage},
+		{"agent: {image: {repository: null}}", "/agent/image", "missing property 'repository'"},
+		{"manager: {image: null}", atManager, missingImage},
+		{"manager: {healthProbe: null}", atManager, "missing property 'healthProbe'"},
+		{"manager: {healthProbe: {port: null}}", "/manager/healthProbe", "missing property 'port'"},
+		{"manager: {podDisruptionBudget: null}", atManager, "missing property 'podDisruptionBudget'"},
+		{"manager: {enabled: null, image: null}", atManager, missingImage},
+		{"metrics: {port: null}", "/metrics", "missing property 'port'"},
+		{"{prometheus: {enabled: true}, certManager: null}", "", "missing property 'certManager'"},
 	} {
 		t.Run(test.values, func(t *testing.T) {
 			_, said, err := helmTemplateText(t, test.values)
@@ -304,7 +353,8 @@ func documentedFlags() map[string][]string {
 		"the helper roles": set("rbac.helpers.enabled=true"),
 		// --set reads a number and a boolean where a name or a string is meant.
 		"names that read as a number or a boolean": set("rbac.namespaced=true", "rbac.namespaces={123,true}"),
-		"numbers as strings":                       {"--set-string", "manager.replicas=1", "--set-string", "metrics.port=8443"},
+		"numbers and the switch of the agent as strings": {flagSetString, "manager.replicas=1", flagSetString, "metrics.port=8443",
+			flagSetString, "agent.arbitraryUserID=true"},
 	}
 }
 
@@ -360,7 +410,6 @@ manager:
   image: {repository: null, tag: null, pullPolicy: null}
   args: null
   replicas: 1
-  healthProbe: {port: null}
   imagePullSecrets: null
   podSecurityContext: null
   securityContext: null
@@ -382,7 +431,7 @@ agent: {image: {tag: null}, arbitraryUserID: null}
 rbac: {namespaced: null, namespaces: null}
 serviceAccount: {name: null, annotations: null, labels: null}
 crd: {enabled: null, keep: null}
-metrics: {enabled: null, port: null, secure: null}
+metrics: {enabled: null, secure: null}
 certManager: null
 webhook: null
 prometheus: {enabled: null, labels: null, annotations: null}
@@ -397,7 +446,14 @@ prometheus: {enabled: true, labels: "", annotations: ""}`,
 		"empty switches": `
 metrics: {secure: ""}
 prometheus: {enabled: ""}`,
-		"a budget in percent":                            `manager: {podDisruptionBudget: {maxUnavailable: 25%}, terminationGracePeriodSeconds: "30"}`,
+		"a budget in percent": `manager: {podDisruptionBudget: {maxUnavailable: 25%}, terminationGracePeriodSeconds: "30"}`,
+		"zeros":               `manager: {replicas: 0, terminationGracePeriodSeconds: 0, podDisruptionBudget: {maxUnavailable: 0}}`,
+		"the quoted forms of the switch of the agent": `agent: {arbitraryUserID: "false"}`,
+		"nulls for what is switched off": `
+manager: {enabled: false, image: null, healthProbe: null, podDisruptionBudget: null}
+agent: null
+metrics: {enabled: false, port: null}
+certManager: null`,
 		"an account of the user":                         `serviceAccount: {enabled: false, name: default}`,
 		"no spread (operator-replicas.md)":               `manager: {topologySpreadConstraints: []}`,
 		"a strict spread (operator-replicas.md)":         `manager: {strategy: {rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}, affinity: {podAntiAffinity: {}}}`,
@@ -470,4 +526,27 @@ func TestRealHelmTakesTheValuesThatAChartThatDependsOnThisOneHandsDown(t *testin
 	}
 	_, said, err = helmTemplateChart(t, parent, "treebind: {replicaCount: 1}\n")
 	refusedBySchema(t, said, err, "", "'replicaCount' not allowed")
+}
+
+// --set reads digits as a number and true as a boolean, and the template quotes the name of the priority class, so
+// each of them is a name that the chart has always written.
+func TestRealHelmTakesAPriorityClassNameThatReadsAsANumberOrABoolean(t *testing.T) {
+	helmBinary(t)
+	for _, name := range []string{"123", "true", "high"} {
+		t.Run(name, func(t *testing.T) {
+			output, said, err := helmTemplateText(t, "", "--set", "manager.priorityClassName="+name)
+			if err != nil {
+				t.Fatalf("helm template failed: %v\n%s", err, said)
+			}
+			if want := `priorityClassName: "` + name + `"`; !strings.Contains(output, want) {
+				t.Errorf("helm template did not write %s", want)
+			}
+		})
+	}
+	// The template takes both of these for no name, and renders without one.
+	for _, name := range []string{"0", "false"} {
+		if _, said, err := helmTemplateText(t, "", "--set", "manager.priorityClassName="+name); err != nil {
+			t.Errorf("manager.priorityClassName=%s: %v\n%s", name, err, said)
+		}
+	}
 }
