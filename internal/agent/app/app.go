@@ -580,8 +580,21 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 			return checkedOut{}, false
 		case <-time.After(wait):
 		}
-		wait = min(wait*2, a.RetryMax)
+		wait = nextCheckoutWait(wait, result.Reason, a.RetryMax)
 	}
+}
+
+// spaceWaitFactor is how many times longer the wait after a checkout that lacked the room may grow than the wait after any other
+// failure of it: such a try fetches the branch from the Git host, and takes it back when the files do not fit, so one that is tried
+// again every minute for ever asks the host for the same objects every minute (R-19, docs/adr/0051).
+const spaceWaitFactor = 10
+
+// nextCheckoutWait is the wait after a checkout that failed with the reason, which doubles up to the limit.
+func nextCheckoutWait(wait time.Duration, reason string, limit time.Duration) time.Duration {
+	if reason == checkout.ReasonInsufficientSpace {
+		limit *= spaceWaitFactor
+	}
+	return min(wait*2, limit)
 }
 
 // executable is the path of the agent's binary, which Git starts as its credential helper.

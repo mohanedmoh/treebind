@@ -135,3 +135,31 @@ func TestAWriteBeforeTheCheckoutThatAFullVolumeRefusedSaysNoRoom(t *testing.T) {
 		t.Errorf("reason = %s, want InsufficientSpace", got.Reason)
 	}
 }
+
+// A first checkout that lacks the room for its files fetches the branch at each try and takes it back, so it is not tried again every
+// minute for ever as a repository that cannot be reached is: the wait grows to ten times as long (docs/adr/0051).
+func TestACheckoutThatLacksTheRoomWaitsLongerEachTimeThanOneThatFailsForAnotherReason(t *testing.T) {
+	const retryMax = time.Minute
+	wait := 5 * time.Second
+	var waits []time.Duration
+	for range 12 {
+		wait = nextCheckoutWait(wait, checkout.ReasonInsufficientSpace, retryMax)
+		waits = append(waits, wait)
+	}
+	if waits[0] != 10*time.Second || waits[3] != 80*time.Second || waits[len(waits)-1] != 10*retryMax {
+		t.Errorf("the waits are %v, want them to double up to %v", waits, 10*retryMax)
+	}
+	for _, reason := range []string{checkout.ReasonFetchFailed, checkout.ReasonCheckoutFailed, checkout.ReasonDirectoryNotEmpty} {
+		wait = 5 * time.Second
+		for range 12 {
+			wait = nextCheckoutWait(wait, reason, retryMax)
+		}
+		if wait != retryMax {
+			t.Errorf("after %s the wait is %v, want %v", reason, wait, retryMax)
+		}
+	}
+	// A wait that grew for want of room is not cut short by one failure of another kind: it is capped at that reason's limit.
+	if got := nextCheckoutWait(8*time.Minute, checkout.ReasonFetchFailed, retryMax); got != retryMax {
+		t.Errorf("wait = %v, want %v", got, retryMax)
+	}
+}
