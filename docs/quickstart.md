@@ -432,8 +432,8 @@ deleting the CRD deletes every Treebind of the cluster.
 - **The release that this page installs does not place the sync pod next to the application.** With a `ReadWriteOnce` claim
   on a cluster of several nodes, the scheduler can put the sync pod on another node than the application, where it cannot
   mount the claim. `spec.placement.appSelector`, which a later release has, keeps them on one node
-  ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)). Even with it, the sync pod does
-  not follow an application that moves later ([#113](https://github.com/mohanedmoh/treebind/issues/113)).
+  ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)), and the operator of that
+  release replaces the sync pod beside an application that moves later ([when the application moves](storage-support.md#when-the-application-moves)).
 - **Some fields are accepted and ignored.** `spec.placement.mode: sidecar`, `spec.agent.fsGroup` and
   `spec.agent.resources.claims` are not built yet, and a Treebind that sets one says so in its condition `SpecSupported`.
 - **The release that this page installs has only an ssh key as a credential.** An `https://` address is accepted, but that

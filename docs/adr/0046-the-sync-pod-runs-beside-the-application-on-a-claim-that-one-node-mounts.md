@@ -4,6 +4,10 @@
 - Date: 2026-11-28
 - Issue: #97
 - Extends: [0003](0003-reserved-placement-and-agent-fields.md), [0032](0032-the-operator-may-do-what-it-does-and-can-be-limited-to-namespaces.md), [0037](0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md), [0040](0040-ready-names-a-sync-pod-that-cannot-be-placed-and-a-node-that-is-not-ready-and-synced-is-unknown-without-a-report.md), [0041](0041-what-the-breaking-release-before-beta-changes-in-the-api.md)
+- Extended by: [0047](0047-the-operator-deletes-the-sync-pod-when-the-application-has-moved-to-another-node.md), on 2026-11-28,
+  which makes the sync pod follow the application: the operator deletes it when no selected pod is left on its node and
+  one has been on another node for 30 seconds, at most once in 2 minutes. The consequence below that the sync pod does
+  not follow the application no longer holds
 
 ## Context
 

@@ -14,14 +14,15 @@ never do, and says how to install it so that it works in the namespaces you choo
 | `statefulsets`, `services` | get, list, watch, create, update | The one-replica StatefulSet and the headless Service of each Treebind |
 | `configmaps` | create, patch | The public keys that the sync agent checks the operator's token against ([ADR 0015](adr/0015-the-operator-reads-the-agents-status.md)). It never reads one |
 | `events` of `events.k8s.io` | create, patch | An event on the Treebind for each change of `Synced` and `Conflict` ([metrics and events](metrics-and-events.md)). It reads none |
-| `pods` | get | The sync pod of a Treebind, while its StatefulSet has no ready pod, to say in `Ready` whether its container was killed for memory ([large files](agent-status.md#large-files)). The role cannot name the sync pods, because their names are made from the names of the Treebinds, so it may get any pod where the role applies: in every namespace with the ClusterRole of a cluster-wide install, and only in the namespaces of `rbac.namespaces` (the release namespace when it is empty) with the Roles of `rbac.namespaced=true`. It lists and watches no pod |
+| `pods` | get, list, delete | **get**: the sync pod of a Treebind, while its StatefulSet has no ready pod, to say in `Ready` why ([large files](agent-status.md#large-files)), and the sync pod of a Treebind whose sync pod has the affinity of `spec.placement.appSelector`. **list**: for such a Treebind, the pods that `appSelector` selects in its namespace, from the API server and about every 30 seconds, to see whether the application has moved to another node. **delete**: the sync pod of such a Treebind, and only a pod that its StatefulSet controls, by its name and UID and with its grace period, once the application has moved ([when the application moves](storage-support.md#when-the-application-moves)). The role cannot name the sync pods or the application's pods, so it may get, list and delete any pod where the role applies: in every namespace with the ClusterRole of a cluster-wide install, and only in the namespaces of `rbac.namespaces` (the release namespace when it is empty) with the Roles of `rbac.namespaced=true`. So the operator can see the spec and the status of every pod there, the values that a pod spec writes into its environment included, where it could before read only a pod whose name it knew. It watches no pod and keeps no cache of them |
 | `persistentvolumeclaims` | get | The claim of a Treebind with `spec.placement.appSelector`, for its access modes ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)). As for pods, the role may get any claim where it applies. It lists and watches none, and writes none |
 | `leases` (its own namespace) | get, create, update | Leader election ([operator replicas](operator-replicas.md)) |
 | `events` of the core group (its own namespace) | create, patch | The events that leader election records |
 | `serviceaccounts/token` (its own namespace) | create, for its own account only | The token that it calls the sync agents with |
 
-It deletes nothing. The StatefulSet, the Service and the ConfigMap of a Treebind carry it as their owner, and the
-garbage collector removes them when you delete the Treebind. Your claim and its data are not owned by anything
+It deletes nothing but the sync pod of a Treebind whose application moved, which its StatefulSet makes again. The
+StatefulSet, the Service and the ConfigMap of a Treebind carry it as their owner, and the garbage collector removes them
+when you delete the Treebind. Your claim and its data are not owned by anything
 the operator makes, and stay (see [deleting a Treebind](deleting-a-treebind.md)).
 
 ## What it can never do
