@@ -163,3 +163,64 @@ func TestACheckoutReopensWhenAFullVolumeRefusesItsFetch(t *testing.T) {
 		t.Errorf("reopen = %+v, %v", made, err)
 	}
 }
+
+// fullFor is a git whose every run of the subcommand is refused as by a full volume.
+func fullFor(t *testing.T, f *fixture, subcommand string) string {
+	t.Helper()
+	stand := filepath.Join(tempDir(t), "git")
+	script := `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = '` + subcommand + `' ]; then
+    echo 'fatal: unable to write new index file: No space left on device' >&2
+    exit 128
+  fi
+done
+exec '` + f.git + `' "$@"
+`
+	if err := os.WriteFile(stand, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return stand
+}
+
+// A first checkout that fetched and finds no room for what comes after the fetch leaves nothing that the next try keeps, which then
+// fetches again: it waits longer, as one that has no room for the files does, and gives the room of the fetch back at once. One
+// that wrote its marker is resumed with what it fetched.
+func TestAFirstCheckoutThatFetchedAndFindsNoRoomAfterItSaysSo(t *testing.T) {
+	for name, tc := range map[string]struct {
+		subcommand string
+		adopt      bool
+		fetched    bool
+	}{
+		"for the index of an adoption":  {"read-tree", true, true},
+		"for the branch of an adoption": {"update-ref", true, true},
+		"for the files, after the mark": {"checkout", false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(branchMain, tracked)
+			l := f.layout(subPath)
+			if tc.adopt {
+				for name, content := range tracked {
+					write(t, l, name, content)
+				}
+			}
+			o := f.options(l, branchMain)
+			o.Git.Git = fullFor(t, f, tc.subcommand)
+
+			_, err := Open(context.Background(), o)
+
+			got := errorOf(t, err, ReasonInsufficientSpace)
+			if got.Fetched != tc.fetched {
+				t.Errorf("fetched = %t, want %t: %v", got.Fetched, tc.fetched, err)
+			}
+			if objects, _ := os.ReadDir(filepath.Join(l.GitDir, "objects")); tc.fetched && len(objects) > 0 {
+				t.Errorf("what was fetched is kept: %d entries", len(objects))
+			}
+			o.Git.Git = f.git
+			if made, err := Open(context.Background(), o); err != nil || made.Commit == "" {
+				t.Fatalf("with room again: %+v, %v", made, err)
+			}
+		})
+	}
+}

@@ -408,6 +408,7 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 	if err := c.checkReserved(ctx, tip); err != nil {
 		return Result{}, c.refuse(err)
 	}
+	var result Result
 	if empty {
 		// Taken back as a refusal is, before a file or the marker is written: the directory is still not the agent's, and what
 		// was fetched gives its room back.
@@ -415,9 +416,19 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 			err.Fetched = true
 			return Result{}, c.refuse(err)
 		}
-		return c.populate(ctx, tip)
+		result, err = c.populate(ctx, tip)
+	} else {
+		result, err = c.adopt(ctx, tip)
 	}
-	return c.adopt(ctx, tip)
+	if short, ok := errors.AsType[*Error](err); ok && short.Reason == ReasonInsufficientSpace {
+		if _, marked := c.readMarker(); !marked {
+			// A first checkout with no marker is made again from the start, with the fetch, by the next try: the room of what was
+			// fetched is given back now, and the next try waits as long as one that had no room for the files.
+			short.Fetched = true
+			return Result{}, c.refuse(short)
+		}
+	}
+	return result, err
 }
 
 // populate writes the files of the commit into the directory and makes the branch. The
