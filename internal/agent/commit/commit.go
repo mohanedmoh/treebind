@@ -157,8 +157,8 @@ type Options struct {
 type Committer struct {
 	o   Options
 	git *git.Runner
-	// answers is whether Git has the content of a large file, by what the scan saw of it (see known).
-	answers map[scan.Seen]bool
+	// ids are the ids of the content of the files that a commit that did not fit looked up, by what the scan saw of them (see room).
+	ids map[scan.Seen]string
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that

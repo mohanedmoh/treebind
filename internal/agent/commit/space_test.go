@@ -21,6 +21,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -28,22 +29,29 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 )
 
+// withFiles is a volume that has the reserve and the bytes more, and room for the files more, whichever it says when it is asked.
+func withFiles(more, files *int64) func(*Options) {
+	return func(o *Options) {
+		o.Free = func(string) (diskspace.Free, error) {
+			return diskspace.Free{Bytes: diskspace.Reserve + *more, Files: diskspace.ReserveFiles + *files, CountsFiles: true, Uncompressed: true}, nil
+		}
+	}
+}
+
 func TestCommitWaitsForTheRoomForTheSettledFiles(t *testing.T) {
-	more := int64(-1)
-	w := newWorld(t, "grafana", base, func(o *Options) {
-		o.Free = func(string) (diskspace.Free, error) { return diskspace.Free{Bytes: diskspace.Reserve + more}, nil }
-	})
+	more, files := int64(-1), int64(1<<20)
+	w := newWorld(t, "grafana", base, withFiles(&more, &files))
 	w.write("big.bin", strings.Repeat("x", 1<<20))
 	before := w.git("rev-parse", "HEAD")
 
-	// Less than the reserve, and then the reserve with less than the file.
-	for _, room := range []int64{-1, 512 << 10} {
-		more = room
+	// Less than the reserve, and then the reserve with no room for one more file.
+	for _, room := range [][2]int64{{-1, 1 << 20}, {1 << 30, 0}} {
+		more, files = room[0], room[1]
 		_, err := w.committer.Commit(context.Background(), w.changes())
 
 		failure, ok := errors.AsType[*Error](err)
 		if !ok || failure.Reason != ReasonInsufficientSpace || !strings.Contains(failure.Message, "nothing was committed") {
-			t.Fatalf("with %d bytes more than the reserve: %v", room, err)
+			t.Fatalf("with %d bytes and %d files more than the reserve: %v", room[0], room[1], err)
 		}
 		if w.git("rev-parse", "HEAD") != before || w.fenced.Load() != 0 {
 			t.Error("something was written")
@@ -53,9 +61,75 @@ func TestCommitWaitsForTheRoomForTheSettledFiles(t *testing.T) {
 		}
 	}
 
-	more = 2 << 20
+	files = 1
 	if got := w.commit(); got.Outcome != Committed || got.Files != 1 {
 		t.Errorf("with room again: %+v", got)
+	}
+}
+
+// Git compresses what it keeps, so the size of a file says nothing of the room that its commit needs, and is not asked for.
+func TestACommitOfAFileLargerThanWhatIsFreeIsTried(t *testing.T) {
+	more, files := int64(64<<10), int64(1<<20)
+	w := newWorld(t, "grafana", base, withFiles(&more, &files))
+	w.write("big.log", strings.Repeat("a line of a log that compresses well\n", (1<<20)/37))
+
+	if got := w.commit(); got.Outcome != Committed || got.Files != 1 {
+		t.Errorf("a file of 1 MiB that compresses well, with room for 64 KiB: %+v", got)
+	}
+}
+
+// bigContent is 1 MiB that no other file of a test has, so that Git has an object for it only when a test commits it.
+func bigContent(tag string) string { return strings.Repeat(tag+"|", (1<<20)/(len(tag)+1)) }
+
+// Git has the content of a file that was renamed, copied, or whose mode changed, and keeps no new file for it, however small.
+func TestACommitOfContentThatGitHasAlreadyNeedsNoRoomForTheContent(t *testing.T) {
+	more, files := int64(1<<30), int64(0)
+	tree := map[string]string{fileA: "a\n", "big.bin": bigContent("tracked")}
+	for i := range 40 {
+		tree["small/"+strconv.Itoa(i)] = strconv.Itoa(i) + "\n"
+	}
+	w := newWorld(t, "grafana", tree, withFiles(&more, &files))
+
+	if err := os.Rename(w.path("big.bin"), w.path("renamed.bin")); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.commit(); got.Outcome != Committed || got.Files != 2 {
+		t.Fatalf("a rename of a file with room for no new file: %+v", got)
+	}
+	if err := os.Chmod(w.path("renamed.bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.commit(); got.Outcome != Committed || got.Files != 1 {
+		t.Errorf("a change of the mode of a file with room for no new file: %+v", got)
+	}
+	if err := os.Rename(w.path("small"), w.path("moved")); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.commit(); got.Outcome != Committed || got.Files != 80 {
+		t.Errorf("a rename of a directory of small files with room for no new file: %+v", got)
+	}
+	w.write("copy.txt", "a\n")
+	if got := w.commit(); got.Outcome != Committed || got.Files != 1 {
+		t.Errorf("a copy of a small file with room for no new file: %+v", got)
+	}
+}
+
+func TestACommitOfContentGitDoesNotHaveYetIsCountedOnce(t *testing.T) {
+	more, files := int64(1<<30), int64(1)
+	w := newWorld(t, "grafana", base, withFiles(&more, &files))
+	// Two files with the same content are one for Git.
+	w.write("one.bin", bigContent("new"))
+	w.write("two.bin", bigContent("new"))
+	if got := w.commit(); got.Outcome != Committed || got.Files != 2 {
+		t.Fatalf("two files of one new content with room for one: %+v", got)
+	}
+
+	w.write("three.bin", bigContent("three"))
+	w.write("four.bin", bigContent("four"))
+	_, err := w.committer.Commit(context.Background(), w.changes())
+
+	if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != ReasonInsufficientSpace || !strings.Contains(failure.Message, "257") {
+		t.Errorf("two new contents with room for one: %v", err)
 	}
 }
 
@@ -68,61 +142,18 @@ func TestACommitThatAFullVolumeRefusesSaysNoRoom(t *testing.T) {
 	}
 }
 
-// bigContent is 1 MiB that no other file of a test has, so that Git has an object for it only when a test commits it.
-func bigContent(tag string) string { return strings.Repeat(tag+"|", (1<<20)/(len(tag)+1)) }
-
-func worldWithRoom(t *testing.T, more *int64, files map[string]string) *world {
-	t.Helper()
-	return newWorld(t, "grafana", files, func(o *Options) {
-		o.Free = func(string) (diskspace.Free, error) { return diskspace.Free{Bytes: diskspace.Reserve + *more}, nil }
-	})
-}
-
-// Git has the content of a file that was renamed, or whose mode changed, and writes a tree and an index entry for it and no more.
-func TestACommitOfContentThatGitHasAlreadyNeedsNoRoomForTheContent(t *testing.T) {
-	more := int64(64 << 10)
-	files := map[string]string{fileA: "a\n", "big.bin": bigContent("tracked")}
-	w := worldWithRoom(t, &more, files)
-
-	if err := os.Rename(w.path("big.bin"), w.path("renamed.bin")); err != nil {
-		t.Fatal(err)
-	}
-	got := w.commit()
-	if got.Outcome != Committed || got.Files != 2 {
-		t.Fatalf("a rename of a file of 1 MiB with room for 64 KiB: %+v", got)
-	}
-
-	if err := os.Chmod(w.path("renamed.bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got = w.commit(); got.Outcome != Committed || got.Files != 1 {
-		t.Errorf("a change of the mode of a file of 1 MiB with room for 64 KiB: %+v", got)
-	}
-}
-
-func TestACommitOfAFileGitDoesNotHaveYetIsStillCountedByItsSize(t *testing.T) {
-	more := int64(64 << 10)
-	w := worldWithRoom(t, &more, base)
-	w.write("copy.bin", bigContent("new"))
-
-	_, err := w.committer.Commit(context.Background(), w.changes())
-
-	if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != ReasonInsufficientSpace {
-		t.Errorf("a new file of 1 MiB with room for 64 KiB: %v", err)
-	}
-}
-
 // A commit is made of all the changes or of none: a part of them can hold the removal of a rename without the new file, and a
 // path that stages what was left out below it.
 func TestACommitThatDoesNotFitAsAWholeCommitsNothing(t *testing.T) {
 	for name, change := range map[string]func(*world){
-		"one file is too large": func(w *world) {
+		"one file too many": func(w *world) {
 			w.write("big.bin", bigContent("big"))
 			w.write("small.txt", "one\n")
 		},
-		"a file that was replaced by one with new content under another name": func(w *world) {
+		"a file that was replaced by ones with new content under other names": func(w *world) {
 			w.remove(fileA)
 			w.write("renamed.bin", bigContent("renamed"))
+			w.write("other.bin", bigContent("other"))
 		},
 		"a file that a directory replaced": func(w *world) {
 			w.remove(fileA)
@@ -131,8 +162,8 @@ func TestACommitThatDoesNotFitAsAWholeCommitsNothing(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			more := int64(512 << 10)
-			w := worldWithRoom(t, &more, base)
+			more, files := int64(1<<30), int64(1)
+			w := newWorld(t, "grafana", base, withFiles(&more, &files))
 			change(w)
 			before := w.head()
 
@@ -146,7 +177,7 @@ func TestACommitThatDoesNotFitAsAWholeCommitsNothing(t *testing.T) {
 				t.Errorf("something was written: head moved %t, staged %v", w.head() != before, w.staged())
 			}
 
-			more = 4 << 20
+			files = 2
 			if got := w.commit(); got.Outcome != Committed || len(w.changes()) != 0 {
 				t.Errorf("with room again: %+v, left %v", got, w.changes())
 			}
@@ -157,9 +188,8 @@ func TestACommitThatDoesNotFitAsAWholeCommitsNothing(t *testing.T) {
 // A commit that is refused is asked for again at every scan, which must not read a large file each time.
 func TestACommitThatIsRefusedAgainDoesNotReadTheSameFileAgain(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "hashed")
-	more := int64(512 << 10)
-	w := newWorld(t, "grafana", base, func(o *Options) {
-		o.Free = func(string) (diskspace.Free, error) { return diskspace.Free{Bytes: diskspace.Reserve + more}, nil }
+	more, files := int64(1<<30), int64(0)
+	w := newWorld(t, "grafana", base, withFiles(&more, &files), func(o *Options) {
 		stand := filepath.Join(t.TempDir(), "git")
 		script := "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = hash-object ] && echo x >> '" + log + "'; done\nexec '" +
 			o.Git.Git + "' \"$@\"\n"
@@ -198,8 +228,8 @@ func TestACommitThatIsRefusedAgainDoesNotReadTheSameFileAgain(t *testing.T) {
 }
 
 func TestACommitWithRoomForNoneOfItsFilesSaysSoAndWritesNothing(t *testing.T) {
-	more := int64(-1)
-	w := worldWithRoom(t, &more, base)
+	more, files := int64(-1), int64(1<<20)
+	w := newWorld(t, "grafana", base, withFiles(&more, &files))
 	w.write("one.txt", "one\n")
 	before := w.git("rev-parse", "HEAD")
 
