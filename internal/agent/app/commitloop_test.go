@@ -606,3 +606,20 @@ func TestCommitsWhatTheApplicationWritesOnARealRepository(t *testing.T) {
 		return found && got.Outcome == outcomePassed && strings.HasPrefix(got.Message, "no local changes")
 	})
 }
+
+func TestSaysWhichFilesThatHadSettledWereNotCommittedWithTheOthers(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.NothingToCommit, Left: []string{"a", "b", "c", "d"}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	got, _ := commitCheck(t, r)
+	want := "the files that had settled came to nothing to commit: they were changed back, or are gone; " +
+		"4 files that had settled were not committed with the others and are tried again at the next scan: a, b, c and 1 more"
+	if got.Outcome != outcomePassed || got.Message != want {
+		t.Errorf("commit = %+v, want it passed with the message %q", got, want)
+	}
+}
