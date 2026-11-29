@@ -57,7 +57,7 @@ change whether the agent is ready.
 A resolution that cannot be made, for a file with a local edit, an untracked file in the way, too many deletions or the limit
 of commits of the hour, is a failed `Pull` whose message begins with `the conflict between the checkout and the branch ... was
 not resolved`, and it makes the `Conflict` check `Failed` with the reason of the update: `Blocked`, `TooManyDeletions`,
-`TooManyCommits`, `Refused` or `PullFailed`. An update that is no conflict fails with the same reasons and leaves the check as
+`TooManyCommits`, `Refused`, `InsufficientSpace` or `PullFailed`. An update that is no conflict fails with the same reasons and leaves the check as
 it was. The next pull that passes without a conflict puts the check back to what it said before, the last resolution or
 `Skipped`, and a pull that fails for another cause leaves it as it was. The push of what a resolution made is tried at the next scan, without waiting for the interval of a push
 that was refused. A resolution that made no commit has nothing new to push, and leaves that wait as it was.
@@ -79,7 +79,7 @@ What to do for each reason of a conflict that was not resolved is in
 
 A conflict that cannot be resolved is a failed step, so `Synced` is `False` with the same reason, and `Ready` follows that as
 [the status page](agent-status.md#ready) says. `Conflict` is not an input of `Ready`: with `TooManyDeletions`, `TooManyCommits`,
-`Refused` and `PullFailed`, which a person puts right, `Ready` turns `False` with `NotSynced`, and with `Blocked`, which the
+`Refused`, `InsufficientSpace` and `PullFailed`, which a person puts right, `Ready` turns `False` with `NotSynced`, and with `Blocked`, which the
 next scan and pull put right by committing the edit, it stays `True`. A resolution is not a conflict that waits: `ConflictResolved`
 is `False`, because the sync went on by the policy. The agent keeps what it knows in memory, so after a restart `Conflict` can
 say `NoConflict`, when `Synced` is `False` for another step, until a pull finds the conflict again.

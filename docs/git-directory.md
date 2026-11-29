@@ -237,6 +237,33 @@ touched: an edit stays an edit, as a change that is not staged.
 
 ## Room on the claim
 
+The agent asks what the claim has free before it writes, so that a claim that is about to be full does not leave a checkout half
+written. It keeps **4 MiB** and room for **256 files** free, beside what the step itself writes:
+
+| Before | Beside the 4 MiB and 256 files |
+| :-- | :-- |
+| A fetch, at the first checkout, at a start or at a pull | Nothing: how much a fetch brings is not known before it |
+| The files of the first checkout, of an update or of a resolved conflict | What the files grow by, and the files that are new |
+| A commit | The sizes of the files that are in it |
+
+A push is never held back: it writes next to nothing, and it takes your commits to the repository. A pull that finds nothing new,
+and a start whose checkout holds the tip of the branch, ask for nothing. The repack has a measure of its own, below. A file system
+that does not count its files, as some network file systems do not, is asked for bytes only.
+
+A step that lacks the room is not begun. Its check says `InsufficientSpace`, with what is free and what is needed, `Synced` is
+`False` with that reason, and `Ready` is `False` with `NotSynced`, or with `SyncPodNotReady` when no pull has passed since the
+agent started:
+
+```
+the branch main was not fetched: the volume has 3.1 MiB free, and 4.0 MiB are needed, of which 4.0 MiB stay free. Nothing was written. Make the claim larger or remove files from it, and the step is tried again by itself
+```
+
+Make the claim larger or remove files from it. The next try goes on, within one interval for a pull, with no restart. A write
+that a full volume or a quota refuses in spite of the check, as when the application fills the claim in the middle of a fetch,
+says `InsufficientSpace` too. The agent keeps the [writer lock](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)
+on a volume that has no room left for data, so a full claim does not restart it. The decisions are in
+[ADR 0051](adr/0051-the-agent-asks-for-room-on-the-volume-before-it-writes-and-keeps-the-lock-on-a-full-one.md).
+
 The Git directory holds the history of the branch, so the claim needs room for it besides
 the files. Every commit, fetch and resolved conflict adds objects to it, first each as a file of its own, which takes at least
 a block of the volume and an inode. The agent packs them: after a pull, when there are about 6,700 loose objects or 50 packs,
@@ -275,7 +302,7 @@ a fifth of what they take: give the claim that room before you upgrade. A repack
 killed for its memory, leaves the objects as they were and is put right by the next, which waits a day after the kill, and the
 `Pull` check says so. While a repack runs, the agent does not pull, scan, commit or push; that is seconds for the loose objects.
 
-A fetch that has no room on the claim fails, and the `Pull` check says `PullFailed` with what Git said, such as
+A fetch that has no room on the claim fails, and the `Pull` check says `InsufficientSpace` with what Git said, such as
 `No space left on device`. Git leaves the temporary files of the objects that it was writing in `.treebind/git/objects`,
 which keep the claim full, and so does a Git that is killed in the middle of a fetch. After a pull that the volume
 refused, the agent removes them and names them in the check:
@@ -284,8 +311,8 @@ refused, the agent removes them and names them in the check:
 removed the temporary object file that a Git command that failed left: objects/ab/tmp_obj_Xy12Ab
 ```
 
-It checks the writer lock first, as before it removes a lock file, and leaves them when the lock is lost; a volume
-that refuses the heartbeat of the lock, because it is full, does not stop it. When the agent starts, before the volume
+It does the same when a fetch is not begun for want of room. It checks the writer lock first, as before it removes a lock file,
+and leaves them when the lock is lost; a volume that refuses a slot of the lock, because it has no file left, does not stop it. When the agent starts, before the volume
 checks, it removes the ones that have not changed for 31 minutes, longer than a Git command of an agent may run, and
 says so in its log: it does not hold the writer lock yet then, and another agent may be writing the newer ones. It
 removes only a regular file whose name is one that `git prune` takes for a temporary file, `tmp_obj_*` in the

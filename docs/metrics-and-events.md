@@ -39,7 +39,7 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 | `Synced` to `False`, or to another reason while `False` | `Warning` | The reason of the step that failed: `PushRejected`, `FetchFailed`, `TooManyDeletions` and the others of [the table](recovering-from-a-conflict-or-a-rejected-push.md#which-section-deals-with-a-reason), or `SyncFailed` |
 | `Synced` to `Unknown` because the operator has not read the report for 3 minutes | `Warning` | `AgentUnreachable` |
 | `Synced` to `Unknown` for another reason | `Normal` | `SyncPending`, as after every start of the sync pod, or `AgentOutdated`, while the sync pod is replaced |
-| `Conflict` to `True`: a conflict that was not resolved | `Warning` | The reason of the update that could not be made: `Blocked`, `TooManyDeletions`, `TooManyCommits`, `Refused` or `PullFailed` |
+| `Conflict` to `True`: a conflict that was not resolved | `Warning` | The reason of the update that could not be made: `Blocked`, `TooManyDeletions`, `TooManyCommits`, `Refused`, `InsufficientSpace` or `PullFailed` |
 | `Conflict` to `False` with `ConflictResolved`: the policy resolved a conflict | `Normal` | `ConflictResolved` |
 | `Conflict` from `True` or `ConflictResolved` to `NoConflict` | `Normal` | `NoConflict` |
 
