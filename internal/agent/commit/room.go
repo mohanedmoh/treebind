@@ -127,7 +127,8 @@ func (c *Committer) unknown(ctx context.Context, files []scan.Change) int64 {
 
 // hash is the ids that the files are staged with, one for each, or nil when Git cannot give them all.
 func (c *Committer) hash(ctx context.Context, files []scan.Change) []string {
-	args := []string{"hash-object", "--"}
+	args := make([]string, 0, 2+len(files))
+	args = append(args, "hash-object", "--")
 	for _, file := range files {
 		args = append(args, file.Path)
 	}
