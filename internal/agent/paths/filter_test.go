@@ -104,7 +104,7 @@ func TestFilterLeavesOutWhatTheSpecCannotBringBack(t *testing.T) {
 			{"keys.txt", Synced},
 			{"a.keys", Synced},
 			{".gitignore", Synced},
-			{".github/workflows/ci.yml", Synced},
+			{"docs/.github/workflows/ci.yml", Synced},
 			{"a.git", Synced},
 			{".git.x", Synced},
 			{"git~2", Synced},
@@ -122,6 +122,30 @@ func TestFilterLeavesOutWhatTheSpecCannotBringBack(t *testing.T) {
 
 // The state directory is left out in any case, as the volume may fold case, and only when
 // it is in the work tree.
+// The files that make the host or a clone run or fetch something are left out at the top of the synced directory in any
+// case, whatever the spec includes, and nowhere else (docs/adr/0053).
+func TestFilterLeavesOutWhatTheHostOrACloneRuns(t *testing.T) {
+	for _, include := range [][]string{nil, {"**"}, {".github/"}} {
+		runFilterTests(t, newTestFilter(t, include, nil, Options{}), []filterTest{
+			{".gitmodules", RepositoryControl},
+			{".GitModules", RepositoryControl},
+			{".github/workflows/ci.yml", RepositoryControl},
+			{".GITHUB/CODEOWNERS", RepositoryControl},
+			{".gitlab-ci.yml", RepositoryControl},
+			{".gitlab/ci/x.yml", RepositoryControl},
+			{".gitea/workflows/x.yaml", RepositoryControl},
+			{".forgejo/workflows/x.yaml", RepositoryControl},
+			{".github/.env", RepositoryControl},
+		})
+	}
+	runFilterTests(t, newTestFilter(t, nil, nil, Options{}), []filterTest{
+		{"docs/.github/workflows/ci.yml", Synced},
+		{"a/.gitmodules", Synced},
+		{".githubx/a", Synced},
+		{".gitmodules.bak", Synced},
+	})
+}
+
 func TestFilterStateDirectory(t *testing.T) {
 	for _, tt := range []struct {
 		stateDir string
@@ -174,7 +198,7 @@ func TestNewFilterNamesTheListAndThePattern(t *testing.T) {
 }
 
 // reasons are all the reasons that a filter gives.
-var reasons = []Reason{Synced, GitPath, NestedRepository, StateDirectory, Transient, Secret, NotIncluded, Excluded}
+var reasons = []Reason{Synced, GitPath, NestedRepository, StateDirectory, Transient, RepositoryControl, Secret, NotIncluded, Excluded}
 
 // NewFilter compiles what Check takes, and whatever the pattern and the path, an exclude
 // wins over an include and the reason is one of those above. The seeds run as ordinary
@@ -230,6 +254,9 @@ func TestSkipsDirIsTrueOnlyWhenNothingBelowTheDirectoryCanBeSynced(t *testing.T)
 		"a.log":             false,
 		"a/.gitignore.d":    false,
 		"a/.github":         false,
+		".github":           true,
+		".GitHub/workflows": true,
+		".gitea/workflows":  true,
 		"sub/.git.backup":   false,
 		"sub/git~1x":        false,
 		"sub/.gitmodules.d": false,
