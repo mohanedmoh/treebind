@@ -152,6 +152,8 @@ var failedStepReasons = map[string]string{
 	treebindv1alpha1.ReasonPushRejected: "the repository refused the push, as for a protected branch, a hook or a rule",
 	treebindv1alpha1.ReasonPushFailed: "the push could not be made: the repository did not answer, the volume " +
 		"refused, or the lock could not be checked",
+	treebindv1alpha1.ReasonPushOutOfScope: "the agent did not push, because a commit that it would send changes a path " +
+		"that the Treebind does not sync, and the commits that wait have to be taken off the branch",
 }
 
 // syncFailedSentence is what a message says for a failed step whose reason this release does not define.

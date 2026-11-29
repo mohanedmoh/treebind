@@ -694,6 +694,12 @@ const (
 	// volume refused, or the lock could not be checked. The agent tries again with a growing
 	// wait. A host that refused the credentials is ReasonAuthenticationFailed.
 	ReasonPushFailed = "PushFailed"
+	// ReasonPushOutOfScope means the agent did not send the push, because a commit that it
+	// would send changes a path that the Treebind does not sync, outside spec.paths, outside
+	// spec.repository.path or one that the agent never commits, or because the commits could
+	// not all be checked. Nothing was sent. A person takes the commits off the branch of the
+	// checkout; the agent tries again after the interval (docs/adr/0053).
+	ReasonPushOutOfScope = "PushOutOfScope"
 
 	// ConditionAgentUnreachable is the type of the condition that says whether the
 	// operator can read the report of the sync agent. It is False while it can,

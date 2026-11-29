@@ -259,7 +259,8 @@ func TestSaysNothingToPushWhenTheCheckoutHasNoCommitOrTheRepositoryHasAllOfThem(
 func TestADivergedBranchIsNotForcedAndTheRepositoryIsAskedWhenItMayHaveMoved(t *testing.T) {
 	w := newWorld(t, base)
 	w.commit(fileB, "mine\n")
-	// Another writer pushes to the branch. The checkout has not fetched it, so a push is sent and the host refuses.
+	// Another writer pushes to the branch. The checkout has not fetched it, and the repository, asked where its branch is before
+	// what would be sent is checked (docs/adr/0053), says so: nothing is sent.
 	moved := w.f.Publish(branchMain, map[string]string{"other.json": "theirs\n"})
 
 	_, err := w.push()
@@ -271,8 +272,8 @@ func TestADivergedBranchIsNotForcedAndTheRepositoryIsAskedWhenItMayHaveMoved(t *
 	if w.remoteTip() != moved {
 		t.Errorf("the repository is at %s, want %s: the push was not forced", w.remoteTip(), moved)
 	}
-	if n := w.fenced.Load(); n != 1 {
-		t.Errorf("the writer lock was checked %d times, want once before the push", n)
+	if n := w.fenced.Load(); n != 0 {
+		t.Errorf("the writer lock was checked %d times, want none: nothing is sent", n)
 	}
 }
 
@@ -377,8 +378,9 @@ func TestTheWriterLockIsCheckedOnceBeforeThePushAndANoPushIsMadeWithoutIt(t *tes
 	if w.remoteTip() != before {
 		t.Error("a push was made without the lock")
 	}
-	if n := w.f.Sessions() - sessions; n != 0 {
-		t.Errorf("the repository was asked %d times without the lock", n)
+	// The repository is asked where its branch is, for the check of what would be sent (docs/adr/0053), and is sent nothing.
+	if n := w.f.Sessions() - sessions; n != 1 {
+		t.Errorf("the repository was asked %d times without the lock, want once: where its branch is", n)
 	}
 	if n := w.fenced.Load(); n != 1 {
 		t.Errorf("the writer lock was checked %d times, want once", n)

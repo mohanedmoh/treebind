@@ -89,6 +89,7 @@ its section here is for the page that the last column names.
 | `PushRejected` | `Push` | `False` | [A push that the host refused](#a-push-that-the-host-refused) |
 | `NonFastForward` | `Push` | stays `True` for a `bidirectional` Treebind | [A push that the host refused](#a-push-that-the-host-refused): the next pull puts it right |
 | `PushFailed` | `Push` | stays `True` | [A push that the host refused](#a-push-that-the-host-refused): the host or the key |
+| `PushOutOfScope` | `Push` | `False` | [A push that the agent refused](#a-push-that-the-agent-refused-a-commit-outside-what-the-treebind-syncs) |
 | `FetchFailed` | `Checkout`, `Pull` | stays `True` | [A push that the host refused](#a-push-that-the-host-refused): the host or the key |
 | `AuthenticationFailed` | `Checkout`, `Pull`, `Push` | `False` | [Credentials](credentials.md#when-the-host-does-not-let-the-agent-in): the token or the key |
 | `Blocked` | `Pull` | stays `True`; `False` for a Treebind that only pulls | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
@@ -228,6 +229,54 @@ git reset --mixed "refs/remotes/origin/$BRANCH"
 The files of those commits are changes of your application now, like any other: the agent finds them at its next scan, commits those
 that have settled, and pushes. That is why the file that the host refused has to be out of reach of the scan first. The commits that you
 kept are in the ref, and `git log` on the ref shows them.
+
+## A push that the agent refused: a commit outside what the Treebind syncs
+
+`Synced` is `False` with `PushOutOfScope`, and so is the `Push` check. Before every push the agent checks each commit that the
+push would send, from where the repository says its branch is, and sends nothing when one of them adds, changes or removes a path
+that the Treebind does not sync ([ADR 0053](adr/0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md)): one
+that `spec.paths` leaves out, one outside `spec.repository.path`, a name that the agent never commits (a secret name,
+`.gitmodules`, `.github/` and the other directories of a host's workflows, a submodule), or more commits than it checks. The
+message names the first such commit, oldest first, and up to three of its paths, each with the rule that leaves it out:
+
+```
+the push was refused: nothing was pushed, because the commit 3f71f2a1..., which the push to the branch main would send, changes ".github/workflows/x.yml" (RepositoryControl), which the Treebind does not sync. ...
+```
+
+The agent commits only what its filter takes, so such a commit was not made by it from the application's files. It is one of:
+
+- **A commit made before the spec changed**: a pattern added to `spec.paths.exclude`, or a `spec.repository.path` that changed,
+  while commits waited for a push. They are the agent's own, and it is safe to take them off and let the scan commit again.
+- **A commit that the state directory was given while it was open to a group**, as after a walk for an `fsGroup`
+  ([pod security](pod-security.md)): its author or its message is not the one of the agent's commits.
+
+### What the agent does by itself
+
+It sends nothing and tries again after the interval, give or take a fifth, as for `PushRejected`. A try that the commits the
+checkout knows of already refuse does not reach the host; one that needs to know where the repository's branch is asks it once
+(`git ls-remote`), which is lighter than the fetch of every pull. It keeps committing, and the commits wait behind the one that was
+refused. The check holds whatever the Git directory says: a tracking ref that was moved, or removed, does not change what is
+checked, because the start is where the repository says its branch is, and what is pushed is the commit that was checked, by its
+name.
+
+### What you do
+
+[See what waits](#a-push-that-the-host-refused) with the first block of the section above, which lists the commits and the files
+each changed, and the author of each. Check that `refs/remotes/origin/$BRANCH` is the commit that the host shows for the branch:
+
+<!-- tested: check-the-tracking-ref -->
+```sh
+export GIT_DIR="$MOUNT/.treebind/git" GIT_WORK_TREE="$MOUNT/$SUB"
+# The commit that the checkout last saw the repository at, to compare with the one the host shows for the branch:
+git rev-parse "refs/remotes/origin/$BRANCH"
+```
+
+When it is not, a pull fetches the right one; when it is, take the commits off the branch with the last block of the section
+above ([take the commits that wait off the branch](#a-push-that-the-host-refused)). The files of the volume are not touched:
+what is in the scope is committed again by the next scan and pushed, and what is outside it is never committed. A commit that you
+did not expect is a reason to look at who could write the claim, and at [pod security](pod-security.md).
+
+With `spec.repository.path` the commits of the checkout are snapshots of the directory, and these commands were not tried there.
 
 ## A conflict that was not resolved
 
