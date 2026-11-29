@@ -27,6 +27,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 )
 
 const (
@@ -105,15 +107,20 @@ func highest(slots []uint64) uint64 {
 	return slices.Max(slots)
 }
 
+// errBareSlot is in the error of a slot that was made, and made durable, on a volume that had no room for its record.
+var errBareSlot = errors.New("the slot is there without its record")
+
 // makeSlot makes slot n with an exclusive create, which only one agent can win,
 // and writes the record into it. made says whether the slot is this agent's now:
 // it is even when the record could not be written, and then the error says why.
-// When the slot exists already, the error is fs.ErrExist.
+// When the slot exists already, the error is fs.ErrExist. When the volume has no room
+// for the record, being full or over its quota, the slot is made durable all the same
+// and the error is also errBareSlot.
 //
 // The slot and its directory entry are synced, so that a slot an agent relied on
 // is not undone by a crash of the storage. Only its maker may write to a slot,
 // because nobody ever changes one.
-func makeSlot(dir string, n uint64, rec record) (made bool, err error) {
+func makeSlot(dir string, n uint64, rec record, write func(*os.File, []byte) error) (made bool, err error) {
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return false, fmt.Errorf("lock: encode the record: %w", err)
@@ -122,20 +129,31 @@ func makeSlot(dir string, n uint64, rec record) (made bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("lock: make slot %d: %w", n, err)
 	}
-	_, err = file.Write(append(data, '\n'))
-	if err == nil {
-		err = file.Sync()
-	}
+	err = write(file, append(data, '\n'))
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil {
-		err = syncDir(dir)
+	bare := diskspace.Exhausted(err)
+	if err == nil || bare {
+		if syncErr := syncDir(dir); syncErr != nil {
+			err, bare = syncErr, false
+		}
+	}
+	if bare {
+		return true, fmt.Errorf("lock: write the record of slot %d: %w: %w", n, errBareSlot, err)
 	}
 	if err != nil {
 		return true, fmt.Errorf("lock: write the record of slot %d: %w", n, err)
 	}
 	return true, nil
+}
+
+// writeRecord writes the record into the file of a slot and syncs it.
+func writeRecord(file *os.File, data []byte) error {
+	if _, err := file.Write(data); err != nil {
+		return err
+	}
+	return file.Sync()
 }
 
 // syncDir makes the entries of the directory durable.
