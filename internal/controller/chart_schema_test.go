@@ -95,7 +95,7 @@ func (s chartSchema) lacks(path string) string {
 		properties := s.resolve(node).Properties
 		child, ok := properties[key]
 		if !ok {
-			return "the schema has no property " + key + " in " + strings.Join(append([]string{"the values"}, keys[:i]...), ".")
+			return "the schema has no property " + strings.Join(keys[:i+1], ".")
 		}
 		node = child
 	}
