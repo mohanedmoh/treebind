@@ -115,6 +115,10 @@ replaced once when you set or change one.
 - **A user without a group** runs in group 65532, the image's, and not in group 0,
   which is what the runtime gives a pod that sets only `runAsUser`. The files of the
   claim are shared with that group (below). Set `runAsGroup` for another.
+- **A group without a user** runs as user 65532, the image's, because a pod that
+  names a group and no user does not start. With
+  [any user ID](#any-user-id) turned on, the user is left to the platform, which
+  has to give one.
 - **`runAsUser: 0`** gets no sync pod: the kubelet would refuse to start a pod that
   is non-root as root. `Ready` is `False` with `UnsupportedAgentUser`, the operator
   creates or changes no sync object, and a sync pod that the Treebind had runs on as

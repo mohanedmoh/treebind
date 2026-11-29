@@ -295,6 +295,41 @@ func TestAUserWithoutAGroupRunsInTheImagesGroup(t *testing.T) {
 	}
 }
 
+// A pod with a group and no user does not start: the runtime refuses it ("user group is specified without user"). So a
+// group that is set alone gets the image's user. An operator that runs the pods under any user ID leaves the user to the
+// platform, which gives one where the pod names none (docs/pod-security.md).
+func TestAGroupWithoutAUserRunsAsTheImagesUser(t *testing.T) {
+	user, group := int64(1000), int64(3000)
+	imageSettings := agentSettings{Image: testImage, StatusIssuer: testIssuer, StatusSubject: testSubject}
+	for name, tt := range map[string]struct {
+		agent    *treebindv1alpha1.AgentSpec
+		settings agentSettings
+		wantUser *int64
+	}{
+		"no user and no group": {agent: &treebindv1alpha1.AgentSpec{}, settings: imageSettings},
+		"a group only":         {agent: &treebindv1alpha1.AgentSpec{RunAsGroup: &group}, settings: imageSettings, wantUser: new(imageUserID)},
+		"a user and a group": {
+			agent: &treebindv1alpha1.AgentSpec{RunAsUser: &user, RunAsGroup: &group}, settings: imageSettings, wantUser: &user,
+		},
+		"a group only, any user ID": {agent: &treebindv1alpha1.AgentSpec{RunAsGroup: &group}, settings: arbitraryUserIDSettings()},
+	} {
+		treebind := newTreebind(testTreebindName)
+		treebind.Spec.Agent = tt.agent
+		statefulSet, err := desiredStatefulSet(treebind, tt.settings)
+		if err != nil {
+			t.Fatalf("%s: desiredStatefulSet() error = %v", name, err)
+		}
+		pod := statefulSet.Spec.Template.Spec
+		if got := pod.SecurityContext.RunAsUser; !reflect.DeepEqual(got, tt.wantUser) {
+			t.Errorf("%s: runAsUser = %v, want %v", name, got, tt.wantUser)
+		}
+		// The image's user has its passwd entry, so a group alone asks for no init container of its own.
+		if tt.settings == imageSettings && tt.agent.RunAsUser == nil && len(pod.InitContainers) != 0 {
+			t.Errorf("%s: %d init containers, want none", name, len(pod.InitContainers))
+		}
+	}
+}
+
 // The annotations of the deprecated security fields would loosen the profile of the pod on a cluster that still reads
 // them, and the sync pod keeps its own (docs/adr/0044). Every other annotation is passed on.
 func TestSpecAgentAnnotationsCannotLoosenTheSecurityOfThePod(t *testing.T) {
