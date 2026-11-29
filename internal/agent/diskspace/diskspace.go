@@ -22,6 +22,7 @@ package diskspace
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"syscall"
 )
@@ -56,6 +57,16 @@ func Blocks(size int64) int64 {
 		return size
 	}
 	return (size + block - 1) / block * block
+}
+
+// Taken is the room that a file takes on its volume: the blocks that the system says it has, and at least the whole blocks of 4 KiB
+// of its size, which is what a file that is replaced by one of its size or smaller gives back for it.
+func Taken(info fs.FileInfo) int64 {
+	taken := Blocks(info.Size())
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Blocks > 0 {
+		taken = max(taken, product(uint64(st.Blocks), 512)) //nolint:gosec // it is positive
+	}
+	return taken
 }
 
 // Free is what the file system of a directory has free for a user who is not root.

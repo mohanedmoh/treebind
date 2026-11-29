@@ -34,7 +34,7 @@ import (
 // whose mode changed needs no room, and a directory that is renamed no files either.
 //
 // It counts on the side of too little (docs/adr/0051): a file by its size, which it takes at least on a file system that does not
-// compress, and a file that is removed by the whole blocks that it may give back. A step that it lets through and that does not fit
+// compress, and a file that is removed by the blocks that it takes, at least the whole blocks of its size. A step that it lets through and that does not fit
 // is refused by the volume, which the step says, and a step that it refused would never be tried. It only reads. A listing that
 // fails, as one of a tree too large for the Runner does, counts as nothing, and the reserve is then all that the step asks for: the
 // step itself says what is wrong with a commit that cannot be read.
@@ -54,8 +54,8 @@ func Writes(ctx context.Context, runner *git.Runner, l layout.Layout, from, to s
 				added[name] = true
 				continue
 			}
-			if size, there := onDisk(l, name); there {
-				bytes, files = bytes-diskspace.Blocks(size), files-1
+			if taken, there := onDisk(l, name); there {
+				bytes, files = bytes-taken, files-1
 			}
 		}
 		if len(added) == 0 {
@@ -78,9 +78,12 @@ func Writes(ctx context.Context, runner *git.Runner, l layout.Layout, from, to s
 			// A submodule has no size, and nothing is written for it.
 			continue
 		}
-		bytes += size
-		if was, there := onDisk(l, name); there {
-			bytes -= diskspace.Blocks(was)
+		// A link that is short is kept in its inode, and a longer one is counted as nothing too, which is the side of too little.
+		if fields[0] != modeLink {
+			bytes += size
+		}
+		if taken, there := onDisk(l, name); there {
+			bytes -= taken
 		} else {
 			files++
 		}
@@ -88,12 +91,15 @@ func Writes(ctx context.Context, runner *git.Runner, l layout.Layout, from, to s
 	return diskspace.Need{Bytes: max(bytes, 0), Files: max(files, 0)}
 }
 
-// onDisk is the size of what the work tree has at the path, and false when it has nothing there that is not a directory: a
-// directory that a file replaces is removed with the files below it, which the update removes too.
+// modeLink is the mode of a symbolic link in a tree.
+const modeLink = "120000"
+
+// onDisk is the room that what the work tree has at the path gives back when it is removed, and false when it has nothing there
+// that is not a directory: a directory that a file replaces is removed with the files below it, which the update removes too.
 func onDisk(l layout.Layout, name string) (int64, bool) {
 	info, err := os.Lstat(filepath.Join(l.WorkTree, filepath.FromSlash(name)))
 	if err != nil || info.IsDir() {
 		return 0, false
 	}
-	return info.Size(), true
+	return diskspace.Taken(info), true
 }

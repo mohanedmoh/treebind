@@ -17,6 +17,8 @@ limitations under the License.
 package diskspace
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"syscall"
 	"testing"
@@ -60,5 +62,29 @@ func TestOnlyAFileSystemThatDoesNotCompressIsAskedForBytes(t *testing.T) {
 				t.Errorf("Uncompressed = %t, want %t", got.Uncompressed, tc.want)
 			}
 		})
+	}
+}
+
+// A file that has more blocks than its size, as one that space was set aside for, gives them all back when it is removed.
+func TestAFileTakesTheBlocksThatItHas(t *testing.T) {
+	file, err := os.Create(filepath.Join(t.TempDir(), "kept"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	const keepSize = 1
+	if err := syscall.Fallocate(int(file.Fd()), keepSize, 0, 1<<20); err != nil {
+		t.Skipf("the file system does not set room aside: %v", err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := Taken(info); info.Size() != 0 || got < 1<<20 {
+		t.Errorf("Taken = %d of a file of %d bytes with 1 MiB set aside", got, info.Size())
+	}
+	if got := Blocks(1); got != 4096 {
+		t.Errorf("Blocks(1) = %d", got)
 	}
 }
