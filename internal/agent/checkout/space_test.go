@@ -146,6 +146,10 @@ func TestAFetchThatAFullVolumeRefusesIsNotAFailureOfTheRepository(t *testing.T) 
 	if !strings.Contains(got.Message, "No space left on device") || !errors.Is(err, syscall.ENOSPC) || !got.Fetched {
 		t.Errorf("error = %v", err)
 	}
+	// What the fetch wrote before the volume refused it is taken back, as the next try fetches again.
+	if left, err := os.ReadDir(o.Layout.GitDir); err != nil || len(left) != 0 {
+		t.Errorf("the Git directory holds %d entries, %v", len(left), err)
+	}
 }
 
 func TestACheckoutReopensWhenAFullVolumeRefusesItsFetch(t *testing.T) {

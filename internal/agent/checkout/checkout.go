@@ -408,6 +408,11 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 		if refusal, ok := errors.AsType[*Error](err); ok && refusal.Reason == ReasonPathNotFound {
 			return Result{}, c.refuse(refusal)
 		}
+		// So is a fetch that a full volume cut off, whose objects and packs the next try, which has no marker to resume, fetches again:
+		// their room is given back now.
+		if short, ok := errors.AsType[*Error](err); ok && short.Reason == ReasonInsufficientSpace && short.Fetched {
+			return Result{}, c.refuse(short)
+		}
 		return Result{}, err
 	}
 	if err := c.checkReserved(ctx, tip); err != nil {
