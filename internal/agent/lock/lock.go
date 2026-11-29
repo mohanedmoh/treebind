@@ -57,9 +57,8 @@ var (
 	ErrNewerVersion = errors.New("lock: held by a newer version of Treebind")
 	// ErrNotRenewed is the ErrLost of a holder that could not renew the lock for a
 	// whole TTL, because the volume refused every slot, as one that has no file left
-	// or turned read-only does. No other
-	// holder was seen, but one may take over now, so the lock is lost all the same,
-	// and errors.Is(err, ErrLost) is true of it.
+	// or turned read-only does. No other holder was seen, but one may take over now,
+	// so the lock is lost all the same, and errors.Is(err, ErrLost) is true of it.
 	ErrNotRenewed error = notRenewed{}
 )
 
