@@ -30,6 +30,9 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
 )
 
+// committer is the author of the commits of a resolution in these tests.
+var committer = git.Identity{Name: "bot", Email: "bot@example.org"}
+
 // bigFile is a file that compresses to next to nothing and takes 1 MiB in the directory.
 const bigFile = "big.bin"
 
@@ -179,7 +182,7 @@ func TestPullDoesNotResolveAConflictWithoutTheRoom(t *testing.T) {
 	v := &volume{}
 	v.room(1 << 20)
 	policy := func(o *Options) {
-		o.Policy, o.Git.Identity = FollowRemote, git.Identity{Name: "bot", Email: "bot@example.org"}
+		o.Policy, o.Git.Identity = FollowRemote, committer
 	}
 	w.use(t, v, policy)
 	w.local(t, map[string]string{fileA: mine})
@@ -223,7 +226,7 @@ func TestAResolutionIsNotRefusedForTheFilesThatTheVolumeWins(t *testing.T) {
 	v := &volume{}
 	v.room(64 << 10)
 	w.use(t, v, func(o *Options) {
-		o.Policy, o.Git.Identity = FollowLocal, git.Identity{Name: "bot", Email: "bot@example.org"}
+		o.Policy, o.Git.Identity = FollowLocal, committer
 	})
 	w.local(t, map[string]string{fileA: mine})
 	w.f.Publish(branchMain, map[string]string{fileA: strings.Repeat("x", 1<<20)})
@@ -245,7 +248,7 @@ func TestAResolutionThatWritesTheRepositorysFilesWaitsForTheRoomOfTheFiles(t *te
 	v := &volume{}
 	v.room(512 << 10)
 	w.use(t, v, func(o *Options) {
-		o.Policy, o.Git.Identity = FollowRemote, git.Identity{Name: "bot", Email: "bot@example.org"}
+		o.Policy, o.Git.Identity = FollowRemote, committer
 	})
 	w.local(t, map[string]string{fileB: mine})
 	w.f.Publish(branchMain, map[string]string{bigFile: strings.Repeat("x", 1<<20)})

@@ -147,7 +147,7 @@ func TestAWriteBeforeTheCheckoutThatAFullVolumeRefusedSaysNoRoom(t *testing.T) {
 func TestACheckoutThatLacksTheRoomWaitsLongerEachTimeThanOneThatFailsForAnotherReason(t *testing.T) {
 	const retryMax = time.Minute
 	wait := 5 * time.Second
-	var waits []time.Duration
+	waits := make([]time.Duration, 0, 12)
 	for range 12 {
 		wait = nextCheckoutWait(wait, checkout.ReasonInsufficientSpace, retryMax)
 		waits = append(waits, wait)
@@ -176,6 +176,9 @@ func (c refusedCommitter) Commit(context.Context, []scan.Change) (commit.Result,
 	return commit.Result{}, c.err
 }
 
+// settledFile is the file that the commits of these tests are asked for.
+const settledFile = "settled.txt"
+
 // What a Git that was stopped left among the objects keeps the volume full, and a commit that is not made for want of room is
 // where nothing else would ever come to remove it: a push does not write, and a pull may find nothing new.
 func TestACommitThatWasRefusedForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
@@ -186,7 +189,7 @@ func TestACommitThatWasRefusedForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
 		Err: errors.New("short")}
 	s := &scans{a: a, p: &progress{}, committer: refusedCommitter{refused}, layout: layout.Layout{GitDir: gitDir}}
 
-	committed := s.commitSettled(context.Background(), []scan.Change{{Path: "a.txt", Kind: scan.Added}})
+	committed := s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
 
 	got := s.p.commit
 	if committed || got.Outcome != preflight.Failed || got.Reason != commit.ReasonInsufficientSpace ||
@@ -200,7 +203,7 @@ func TestACommitThatWasRefusedForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
 	// Another failure does not look: Git left nothing that a commit that failed for another cause is the matter of.
 	left = plantLock(t, gitDir, tempLeft)
 	s.committer = refusedCommitter{&commit.Error{Reason: commit.ReasonCommitFailed, Message: "git commit failed", Err: errors.New("x")}}
-	s.commitSettled(context.Background(), []scan.Change{{Path: "a.txt", Kind: scan.Added}})
+	s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
 	if !gittest.Exists(left) || strings.Contains(s.p.commit.Message, "temporary") {
 		t.Errorf("commit = %+v, want nothing removed for a commit that failed for another cause", s.p.commit)
 	}

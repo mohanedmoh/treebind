@@ -158,8 +158,8 @@ func Of(dir string) (Free, error) {
 // freeOf is what a statfs says is free. The fields are narrower or signed integers on some systems, so they are converted.
 func freeOf(st *syscall.Statfs_t) Free {
 	return Free{
-		Bytes:       product(uint64(st.Bavail), unitOf(st)),
-		Files:       product(uint64(st.Ffree), 1), //nolint:unconvert // see above
+		Bytes:       product(uint64(st.Bavail), unitOf(st)), //nolint:unconvert // Bavail is narrower or signed on some systems
+		Files:       product(uint64(st.Ffree), 1),           //nolint:unconvert // see above
 		CountsFiles: st.Files > 0,
 	}
 }
