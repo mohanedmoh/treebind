@@ -46,12 +46,17 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
   that the count refused would never be tried. Where the agent cannot cheaply know, it counts less. Only the reserve is a firm
   limit. Three reviews found counts that refused work that fits, and each part of a count that could not be made to err on this
   side was taken out rather than refined.
-- **A file counts by its size, less what the update removes.** Git removes the files that an update removes or replaces before it
-  writes the new ones (`unpack-trees` unlinks first), so a rename, a file replaced by one of its size or smaller, and a change of
-  mode need no room, and a renamed directory needs no files. A file that is removed is credited with the blocks that `stat` says
-  it has, and at least the whole blocks of 4 KiB of its size; a new one is counted by its size, which it takes at least on a file
-  system that does not compress, and not by whole blocks, which a file system that keeps a small file in its inode does not use.
-  A symbolic link counts no bytes. The total is never below nothing.
+- **An update counts the files in the order that Git writes them.** Git (`check_updates` of `unpack-trees`) first removes the
+  files that the update removes, and then writes the others one after the other in the order of their paths, each in place of
+  the one it replaces. So the update needs the most that the volume holds at any point of that order: a removal gives its room
+  to every file, and a file that shrinks only to the ones after it. A rename, a file replaced by one of its size or smaller, and
+  a change of mode need no room, and a renamed directory needs no files; a file that grows before one that shrinks needs what
+  it grows by. A file that is removed is credited with the blocks that `stat` says it has, and at least the whole blocks of
+  4 KiB of its size, but nothing for one that has another name, which keeps them. A new file is counted by its size, which it
+  takes at least on a file system that does not compress, and not by whole blocks, which a file system that keeps a small file
+  in its inode does not use. A symbolic link counts no bytes. An update lists only the files that it changes, by literal
+  pathspecs in batches of 64 KiB. A listing that fails counts nothing, and the `Pull` warning or the `Checkout` check says that
+  only the reserve was asked for.
 - **Bytes are asked for only on ext4, XFS and tmpfs** (`statfs` `f_type`), which keep a file in no less room than its size. ZFS
   and Btrfs may compress, and a network file system does not say what its server does, so a file there can take less room than
   its size, and an update that fits would be refused for it. There the reserve and the files are asked for. Other systems than
@@ -71,7 +76,15 @@ The reserve is **4 MiB** and **256 files**, and beside it what the step can coun
   which names the ones that Git has, loose or packed. The Runner gives no command anything to read, so the ids go on the command
   line, in batches of 64 KiB. The ids are remembered by what the scan saw of the file, so that a commit refused at every scan
   does not read a large file at each; whether Git has them is asked again, which reads no file, so that what a commit that the
-  volume cut off wrote counts as had. A file that cannot be read, and every file of a look that fails, counts nothing.
+  volume cut off wrote counts as had. When a batch fails, as for one file that is gone or cannot be read, its files are asked one
+  by one, and only that file counts nothing; every file of a look for what Git has that fails counts nothing.
+- **A commit that a full volume refused while it was written is not tried again at each scan.** With no bytes counted, a large
+  file that does not compress is tried by Git, fills the volume for as long as the try runs, also for the application, and is
+  refused. The agent remembers the changes of that try, as the scan saw them (paths, sizes, times), and what the volume had free
+  before it, and does not try the same changes again until the volume has the reserve more free, or a wait has passed that
+  starts at one minute and doubles to ten. The wait is for room that `statfs` does not show, as a quota that was raised.
+  Changes that differ, as when the file is moved out of the directory, are tried at once. The `Commit` check says
+  `InsufficientSpace` while they wait, and when they are tried again.
 - **A commit is of all the settled changes or of none.** When they do not fit, nothing is written and the failure is
   `InsufficientSpace`. A commit of the part that fits was considered and left out: it can hold the removal of a rename or of a
   replacement without the new file, which a push would take to the repository; the path of a file that a directory replaced
@@ -115,8 +128,11 @@ volume refused. A first checkout that fetched and has no room for what comes aft
 index or the branch of an adoption, the marker itself), takes the fetch back at once, and one whose fetch the volume
 refused leaves nothing that the next try keeps, so both ask for the same objects again, and their wait grows to ten times that
 of any other failure of the checkout, ten minutes, and not one minute: asking the Git host for the same objects every minute for
-ever is what R-19 is against. A checkout that was refused before it asked for an object keeps the wait of a checkout, so that it
-goes on within a minute of there being room. A pull, a checkout or a commit that fails for room, the removal of the lock files that a stopped Git left before it included,
+ever is what R-19 is against. A first checkout whose fetch the volume cut off is taken back at once too, so that the objects and
+packs it wrote give their room back during the wait. That wait looks at the volume every few seconds (`RetryMin`) and ends once
+the volume has what the checkout lacked, or, after a write that the volume refused, the reserve more than it had after it: a
+claim that a person makes larger goes on at once, and one that stays full is not asked for the objects again. A checkout that
+was refused before it asked for an object keeps the wait of a checkout, so that it goes on within a minute of there being room. A pull, a checkout or a commit that fails for room, the removal of the lock files that a stopped Git left before it included,
 first removes the temporary object files that a Git which was stopped left, which would otherwise keep the volume full with no step left to
 fail and have them removed.
 
@@ -143,13 +159,14 @@ that.
   does not see a quota of a user or a project, or the real room of some network file systems. A write that is refused then
   fails as before, is repaired as before (ADR 0028), and says `InsufficientSpace`.
 - A first checkout that is refused for the room of its files is taken back, as one that is refused for the directory is
-  (ADR 0017), so it fetches again at each try, which is why its wait grows to ten minutes. A claim that has room again waits
-  for the end of that wait. The size that was needed is not remembered between tries, which would have to be kept on a volume
-  that has no room to keep it.
-- A commit is not asked for bytes, so a large new file that does not compress is tried by Git on a volume that cannot take it:
-  for a moment the volume is full, also for the application, the commit fails with `InsufficientSpace` and its temporary
-  objects are removed. That happens again at each scan until there is room. The objects that it finished stay, and the next
-  try does not write them again.
+  (ADR 0017), so it fetches again at each try, which is why its wait grows to ten minutes. A claim that gains the room it
+  lacked ends that wait. The size that was needed is remembered only in memory, and not between starts, which would have to
+  be kept on a volume that has no room to keep it.
+- A commit is not asked for bytes, so a large new file that does not compress is tried by Git once on a volume that cannot take
+  it: for as long as the try runs the volume is full, also for the application, then the commit fails with `InsufficientSpace`
+  and its temporary objects are removed. It is tried again only when the volume has gained the reserve, or after its wait of up
+  to ten minutes, and not at each scan. The objects that it finished stay, and the next try does not write them again. What is
+  remembered is in memory: a restart tries the commit once more.
 - An update that is counted too little is begun and cut off by the volume, and is put back by the journal (ADR 0028).
 - One new file that does not fit holds back the commits of every other file, until the claim has room, or the file is moved
   out of the directory or left out with `spec.paths.exclude`. The condition says so to the person who can act.
@@ -158,7 +175,8 @@ that.
 - The maintenance is tried after a pull that was not run for room, but not after a write that the volume refused. A claim whose
   repack needs more room than it has, as the claim that loose objects have filled may, is still not packed, and the `Pull`
   check says how much the repack needs.
-- A listing of a tree too large for the Runner (over 16 MiB of output) counts nothing, and the reserve alone is asked for.
+- A listing of a tree too large for the Runner (over 16 MiB of output) counts nothing, and the reserve alone is asked for; the
+  step says so.
 - The messages say to make the claim larger or to free room on it, and not to remove files: a synced file that a person
   removes is a change, and is committed as a removal once there is room.
 - Whether a file system with no free block can still make an empty file is its own matter. One that has its inodes set aside
@@ -171,7 +189,9 @@ Each way that a count could refuse a step that fits, or let a step leave a parti
 
 | Case | What the count does |
 | :-- | :-- |
-| A rename or a move of a large file, in an update or a resolution | Credits the old path: needs nothing (was refused) |
+| A rename or a move of a large file, in an update or a resolution | Credits the old path, which Git removes first: needs nothing (was refused) |
+| A file that grows before, in the order of paths, one that shrinks | Needs what it grows by: Git writes it before the other gives room back (the sum let it through) |
+| A file that shrinks before one that grows | Its room is counted for the one after it |
 | A renamed directory of many small files, in an update | Files removed against files added: needs no files (was refused) |
 | The same in a commit | Every file is looked up, however small: needs no files (was refused) |
 | A copy | In the work tree a full new file, which Git writes; in a commit nothing, since Git has the content |
@@ -180,7 +200,7 @@ Each way that a count could refuse a step that fits, or let a step leave a parti
 | A file that compresses, or a file system that compresses | Commit: no bytes. Work tree: bytes only on ext4, XFS and tmpfs |
 | A sparse file, or one with room set aside | Credited with what `stat` says it has, and at least its size in blocks |
 | A file system with blocks larger than 4 KiB | Credited by what `stat` says, so a small file that is replaced is not counted |
-| A hard link that is removed | Credited, though the other name keeps its blocks: too little, which is the safe side |
+| A file with another name that is removed or replaced | Not credited: the other name keeps its blocks and its inode |
 | A case-only rename on a file system that ignores case | The new name is found on disk and credited twice: too little |
 | A deletion | Credited in an update; nothing in a commit |
 | A file replaced by a directory, or a directory by a file | The files below are removals and credited; the one at the path is new |
@@ -190,7 +210,10 @@ Each way that a count could refuse a step that fits, or let a step leave a parti
 | Two new files of one content in a commit | One file |
 | Content that an earlier commit cut off by the volume wrote | Had, since whether Git has it is asked at each try |
 | A file that `.gitattributes` converts | Its id is taken with the attributes of its path, which is the id that it is staged with |
-| A file that cannot be read, or a look that fails | Counts nothing; the commit says what is wrong |
+| A file that cannot be read, or a look that fails | Counts nothing; the commit says what is wrong. The other files of a batch that it fails are asked one by one |
+| A large commit that does not compress, on a nearly full claim | Tried once, then held until the claim gains the reserve or a wait of up to ten minutes passes |
+| A listing that fails or is too large | Counts nothing, and the step says that only the reserve was asked for |
+| A first fetch that the volume cut off | Taken back at once; the wait ends when the claim has room |
 | Git's temporary room: the index beside the old one, packs and objects of a fetch, ref locks | The reserve. An index larger than it, of some 40,000 files, is too little, and is cut off and put back |
 | A commit of part of the changes | Not made: all or none, as above |
 | An update cut off in its files | Put back by the journal before the next pull (ADR 0028) |

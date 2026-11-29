@@ -243,7 +243,7 @@ written. It keeps **4 MiB** and room for **256 files** free, beside what the ste
 | Before | Beside the 4 MiB and 256 files |
 | :-- | :-- |
 | A fetch, at the first checkout, at a start or at a pull | Nothing: how much a fetch brings is not known before it |
-| The files of the first checkout, of an update or of a resolved conflict | The bytes and the files that it adds, less the ones that it removes: a rename, or a file that is replaced by one of its size, needs nothing |
+| The files of the first checkout, of an update or of a resolved conflict | The most that the files hold at any point as Git writes them, in the order of their paths, after it has removed the ones that go: a rename, or a file that is replaced by one of its size, needs nothing |
 | A resolved conflict | The reserve, and then, before its commit, what moves at its update: a file that your directory wins is not written |
 | A commit | One file for each content that Git does not have yet. A rename, a copy or a change of mode needs nothing, and the bytes are not asked for: Git compresses what it keeps |
 
@@ -274,7 +274,10 @@ Make the claim larger, or free room on it. Free it with files that the Treebind 
 from the directory is a change like any other, and is committed as a removal once there is room. The next try goes on, within
 one interval for a pull and a commit, with no restart. A first checkout that fetched and found no room for what comes after the fetch, and a
 checkout whose fetch a full volume refused, ask the host again at the next try, so they wait longer each time, up to ten
-minutes, and so does a pull or a push that a full volume refused. A write
+minutes, unless the claim gains the room that was missing, which the agent looks at every few seconds; so does a pull or a
+push that a full volume refused. A commit that a full volume refused while Git wrote it, as one of a large file that does
+not compress, is not tried again until the claim has 4 MiB more free than before, or after a wait that grows to ten
+minutes, so that Git does not fill the claim at every scan; a change of the files is tried at once. A write
 that a full volume or a quota refuses in spite of the check, as when the application fills the claim in the middle of a fetch,
 says `InsufficientSpace` too. The agent keeps the [writer lock](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)
 on a volume that has no room left for data and can still make an empty file, so that such a claim does not restart it. The
