@@ -472,6 +472,14 @@ func commitResult(result commit.Result, err error, cleared []string) preflight.R
 		if result.Warning != "" {
 			checked.Message += "; " + result.Warning
 		}
+		if len(result.Left) > 0 {
+			verb := "were not committed with the others and are tried again"
+			if len(result.Left) == 1 {
+				verb = "was not committed with the others and is tried again"
+			}
+			checked.Message += fmt.Sprintf("; %s that had settled %s at the next scan: %s",
+				plural(len(result.Left), "file", "files"), verb, named(result.Left))
+		}
 		if result.Gone > 0 {
 			if result.Gone == 1 {
 				checked.Message += "; 1 file that had settled was gone before it could be committed"
@@ -545,4 +553,13 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// named names the first few of the paths of a list, and says how many more there are.
+func named(list []string) string {
+	const most = 3
+	if len(list) <= most {
+		return strings.Join(list, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(list[:most], ", "), len(list)-most)
 }

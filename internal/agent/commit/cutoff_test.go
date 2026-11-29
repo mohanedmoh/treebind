@@ -21,6 +21,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -128,7 +129,7 @@ func TestNothingIsCommittedWhileAnUpdateThatWasCutOffIsNotPutRightAndTheApplicat
 		t.Fatalf("the scan lists %q, want %q: the update's files are what it takes for changes", got, want)
 	}
 	got, err := w.committer.Commit(context.Background(), listed)
-	if err != nil || got != (Result{Outcome: Deferred}) {
+	if err != nil || !reflect.DeepEqual(got, Result{Outcome: Deferred}) {
 		t.Fatalf("Commit = %+v, %v, want it deferred, with nothing else said", got, err)
 	}
 	if w.head() != before {

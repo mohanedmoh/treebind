@@ -27,6 +27,10 @@ limitations under the License.
 //     has no standard input, so the file is in the state directory of the agent, which the scan leaves out.
 //   - A path that was added and is gone by now is left out, because Git refuses the whole list for one that
 //     matches nothing. What changes after the scan is for the next scan.
+//   - Only the paths that were given are committed. A literal path takes in everything below a directory of its name,
+//     and the files of a directory when a file takes its place, so whatever else is staged is taken out of the index.
+//     The one exception is the removal of a file below a given file that took the name of its directory: a tree
+//     cannot hold both, and a removal discloses nothing. A given path that this took out is in Result.Left.
 //   - The files that are in the commit are the ones that the index differs by from HEAD, which is how many
 //     files the message says and also how nothing to commit is told: a file that was changed back is no change.
 //   - The message is kept verbatim, so that it is stored as the template rendered it: the default cleanup of Git
@@ -50,6 +54,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,6 +83,9 @@ const (
 	// literal is the magic of a pathspec that makes the rest of it a path and not a pattern.
 	literal = ":(literal)"
 
+	// removed is the status of a staged removal.
+	removed = "D"
+
 	// emptyTree is the tree that a commit that has no parent is compared with. The agent's repositories use SHA-1.
 	emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -93,7 +101,8 @@ const (
 	// Committed means a commit was made.
 	Committed Outcome = "Committed"
 	// NothingToCommit means the changes that were given came to nothing: they were all gone, or were changed
-	// back, so that the index equals HEAD. It is not a failure, and nothing was committed.
+	// back, or could not be staged without paths that were not given (Result.Left), so that the index equals HEAD.
+	// It is not a failure, and nothing was committed.
 	NothingToCommit Outcome = "NothingToCommit"
 	// Deferred means nothing was looked at and nothing was committed, because an update of the checkout was cut off and
 	// a pull has not put it right yet (pull.UpdateCutOff). It is not a failure: the changes are given again by the scans
@@ -110,6 +119,9 @@ type Result struct {
 	Files int
 	// Gone is how many of the changes that were given were left out because the file was gone by then.
 	Gone int
+	// Left are the paths of the changes that were given and are not in the commit, because Git could not stage them
+	// without paths that were not given. It is not an error, and the files are still changes at the next scan.
+	Left []string
 	// Warning says what did not work after a commit that did: it could not be counted by the breaker, so that the limit may be
 	// exceeded by it. It is empty when there is nothing to say.
 	Warning string
@@ -292,13 +304,12 @@ func (c *Committer) write(ctx context.Context, list []string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	out, err := c.git.Run(ctx, "diff-index", "--cached", "--name-only", "-z", "--no-renames", against)
+	files, taken, err := c.keepOnly(ctx, against, list)
 	if err != nil {
 		return Result{}, err
 	}
-	files := strings.Count(string(out.Stdout), "\x00")
 	if files == 0 {
-		return Result{Outcome: NothingToCommit}, nil
+		return Result{Outcome: NothingToCommit, Left: taken}, nil
 	}
 	message, err := commitmsg.Render(c.o.MessageTemplate, commitmsg.Data{Count: files})
 	if err != nil {
@@ -318,11 +329,103 @@ func (c *Committer) write(ctx context.Context, list []string) (Result, error) {
 		}
 		return Result{}, err
 	}
-	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Warning: warning}, nil
+	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Warning: warning}, nil
 }
 
-// stage gives Git the paths in a file of the state directory, which is removed when Git has read it.
+// keepOnly takes out of the index every staged path that is not one of the list, except the removal of a file that the
+// list's file takes the name of a directory of: a tree cannot hold the file dir and the file dir/x, so that removal is a
+// part of the commit of the file, and it discloses no content. It returns how many files are left to commit, and the
+// given paths that the taking out took with it.
+func (c *Committer) keepOnly(ctx context.Context, against string, list []string) (files int, taken []string, err error) {
+	given := make(map[string]bool, len(list))
+	for _, spec := range list {
+		given[strings.TrimPrefix(spec, literal)] = true
+	}
+	staged, err := c.staged(ctx, against)
+	if err != nil {
+		return 0, nil, err
+	}
+	others := strays(staged, given)
+	if len(others) == 0 {
+		return len(staged), nil, nil
+	}
+	for i, p := range others {
+		others[i] = literal + p
+	}
+	if err := c.withList(ctx, others, "reset", "--quiet"); err != nil {
+		return 0, nil, err
+	}
+	// A path that was taken out can have taken a given one with it, as a file below a directory does a file of the name
+	// of the directory, so what is left is listed again.
+	after, err := c.staged(ctx, against)
+	return len(after), left(staged, after, given), err
+}
+
+// stagedPath is a path that the index differs from the commit by, with the status of the difference.
+type stagedPath struct{ status, path string }
+
+// strays are the staged paths that are not to be committed: the ones that were not given, but the removals that a given
+// file forces, by taking the name of a directory that they were in.
+func strays(staged []stagedPath, given map[string]bool) []string {
+	var files []string
+	for _, s := range staged {
+		if given[s.path] && s.status != removed {
+			files = append(files, s.path)
+		}
+	}
+	var others []string
+	for _, s := range staged {
+		if given[s.path] || s.status == removed && underAny(s.path, files) {
+			continue
+		}
+		others = append(others, s.path)
+	}
+	return others
+}
+
+// underAny reports whether the path is below one of the directories, by name.
+func underAny(p string, dirs []string) bool {
+	return slices.ContainsFunc(dirs, func(dir string) bool { return strings.HasPrefix(p, dir+"/") })
+}
+
+// left are the paths that were given and staged before, and are not staged after.
+func left(before, after []stagedPath, given map[string]bool) []string {
+	now := make(map[string]bool, len(after))
+	for _, s := range after {
+		now[s.path] = true
+	}
+	var gone []string
+	for _, s := range before {
+		if given[s.path] && !now[s.path] {
+			gone = append(gone, s.path)
+		}
+	}
+	return gone
+}
+
+// staged is what the index differs from the commit by.
+func (c *Committer) staged(ctx context.Context, against string) ([]stagedPath, error) {
+	out, err := c.git.Run(ctx, "diff-index", "--cached", "--name-status", "-z", "--no-renames", against)
+	if err != nil {
+		return nil, err
+	}
+	// A status, a NUL, the path and a NUL.
+	fields := strings.Split(strings.TrimSuffix(string(out.Stdout), "\x00"), "\x00")
+	var staged []stagedPath
+	for i := 0; i+1 < len(fields); i += 2 {
+		staged = append(staged, stagedPath{status: fields[i], path: fields[i+1]})
+	}
+	return staged, nil
+}
+
+// stage stages the paths.
 func (c *Committer) stage(ctx context.Context, list []string) error {
+	return c.withList(ctx, list, "add", "--all")
+}
+
+// withList runs a command of Git on the pathspecs, which it gets in a file of the state directory that is removed when
+// Git has read it.
+func (c *Committer) withList(ctx context.Context, list []string, command ...string) error {
 	file := filepath.Join(c.o.Layout.StateDir, listFile)
 	// A file that a run that was killed left is not read: it is replaced.
 	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -340,7 +443,7 @@ func (c *Committer) stage(ctx context.Context, list []string) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("the file of paths cannot be written: %w", err)
 	}
-	_, err = c.git.Run(ctx, "add", "--all", "--pathspec-from-file="+file, "--pathspec-file-nul")
+	_, err = c.git.Run(ctx, slices.Concat(command, []string{"--pathspec-from-file=" + file, "--pathspec-file-nul"})...)
 	return err
 }
 
