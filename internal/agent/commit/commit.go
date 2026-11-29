@@ -70,7 +70,7 @@ const (
 	ReasonCommitFailed = "CommitFailed"
 	// ReasonInsufficientSpace is the reason of a commit that was not made for want of room, or that a full volume refused
 	// (docs/adr/0051). It is the reason of the checkout for the same cause.
-	ReasonInsufficientSpace = checkout.ReasonInsufficientSpace
+	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
 
 	// listFile is the file in the state directory that holds the paths of a commit for Git to read.
 	listFile = "commit-paths"

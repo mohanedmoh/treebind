@@ -46,18 +46,23 @@ func TestOnlyAWriteThatAFullVolumeRefusedMakesTheNextWaitGrow(t *testing.T) {
 	}
 }
 
+// shortVolume is a volume that has less than the reserve free while short is set.
+type shortVolume struct{ short atomic.Bool }
+
+func (v *shortVolume) free(string) (diskspace.Free, error) {
+	if v.short.Load() {
+		return diskspace.Free{Bytes: diskspace.Reserve - 1}, nil
+	}
+	return diskspace.Free{Bytes: 1 << 30}, nil
+}
+
 func TestAnAgentOnAVolumeWithoutRoomSaysSoKeepsRunningAndGoesOnOnceThereIs(t *testing.T) {
 	f := gittest.New(t)
 	f.Publish(testBranch, map[string]string{jsonA: "a\n"})
 	where := f.Layout(subDir)
 	clock := newGatedClock()
-	var short atomic.Bool
-	probe := func(string) (diskspace.Free, error) {
-		if short.Load() {
-			return diskspace.Free{Bytes: diskspace.Reserve - 1}, nil
-		}
-		return diskspace.Free{Bytes: 1 << 30}, nil
-	}
+	volume := &shortVolume{}
+	probe := volume.free
 	r := start(t, func(o *Options) {
 		o.Config.MountPath, o.Config.SubPath = f.Claim, subDir
 		o.Config.RepoURL, o.Config.RepoBranch = f.URL, testBranch
@@ -75,7 +80,7 @@ func TestAnAgentOnAVolumeWithoutRoomSaysSoKeepsRunningAndGoesOnOnceThereIs(t *te
 	clock.wait(t).pass()
 	waiting := clock.wait(t)
 
-	short.Store(true)
+	volume.short.Store(true)
 	f.Publish(testBranch, map[string]string{jsonB: "b\n"})
 	// A file that a Git which was stopped left, which takes room.
 	left := plantLock(t, where.GitDir, tempLeft)
@@ -96,7 +101,7 @@ func TestAnAgentOnAVolumeWithoutRoomSaysSoKeepsRunningAndGoesOnOnceThereIs(t *te
 		t.Error("the update was written")
 	}
 
-	short.Store(false)
+	volume.short.Store(false)
 	waiting.pass()
 	clock.wait(t)
 	if got, _ = pullCheck(t, r); got.Outcome != outcomePassed || gittest.Read(t, where, jsonB) != "b\n" {

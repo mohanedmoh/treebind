@@ -130,7 +130,7 @@ const (
 	ReasonPullFailed = "PullFailed"
 	// ReasonInsufficientSpace means the volume has too little room: nothing was fetched or applied, or the volume refused a
 	// write for it. It is the reason of the checkout for the same cause (docs/adr/0051).
-	ReasonInsufficientSpace = checkout.ReasonInsufficientSpace
+	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
 )
 
 // Error is a pull that could not be done. The message is for people and holds no credential:

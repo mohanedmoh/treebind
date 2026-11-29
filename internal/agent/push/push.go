@@ -72,7 +72,7 @@ const (
 	ReasonPushOutOfScope = "PushOutOfScope"
 	// ReasonInsufficientSpace means that a full volume refused a write of the push. A push is not refused beforehand for want
 	// of room: it writes next to nothing, and it takes the commits of the volume to the repository (docs/adr/0051).
-	ReasonInsufficientSpace = checkout.ReasonInsufficientSpace
+	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
 
 	// DefaultTimeout is how long a push may take. It is the one of a fetch: a repository over a slow link takes
 	// far longer than the Runner's own timeout.

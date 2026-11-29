@@ -29,6 +29,9 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 )
 
+// bigFile is a file that compresses to next to nothing and takes 1 MiB in the directory.
+const bigFile = "big.bin"
+
 // volume is a volume that has what the test says free, for the Free of the options.
 type volume struct{ free diskspace.Free }
 
@@ -111,7 +114,7 @@ func TestPullDoesNotBeginAnUpdateWhoseFilesDoNotFit(t *testing.T) {
 	v := &volume{}
 	v.room(512 << 10)
 	w.use(t, v)
-	tip := w.f.Publish(branchMain, map[string]string{"big.bin": strings.Repeat("x", 1<<20)})
+	tip := w.f.Publish(branchMain, map[string]string{bigFile: strings.Repeat("x", 1<<20)})
 	before := w.head()
 	fenced := false
 	w.puller.o.Fence = func(context.Context) error { fenced = true; return nil }
@@ -128,26 +131,26 @@ func TestPullDoesNotBeginAnUpdateWhoseFilesDoNotFit(t *testing.T) {
 	if cut, err := UpdateCutOff(w.l); cut || err != nil {
 		t.Errorf("an update is recorded as begun: %t, %v", cut, err)
 	}
-	if w.head() != before || exists(w, "big.bin") || fenced {
+	if w.head() != before || exists(w, bigFile) || fenced {
 		t.Error("something of the update was written")
 	}
 
 	v.room(2 << 20)
-	if result, err := w.pull(t); err != nil || result.Outcome != Advanced || !exists(w, "big.bin") {
+	if result, err := w.pull(t); err != nil || result.Outcome != Advanced || !exists(w, bigFile) {
 		t.Fatalf("with room again: %+v, %v", result, err)
 	}
 }
 
 func TestPullCountsWhatAReplacedFileGrowsByAndNotItsSize(t *testing.T) {
 	w := newWorld(t, subPath)
-	w.f.Publish(branchMain, map[string]string{"big.bin": strings.Repeat("x", 1<<20)})
+	w.f.Publish(branchMain, map[string]string{bigFile: strings.Repeat("x", 1<<20)})
 	if _, err := w.pull(t); err != nil {
 		t.Fatal(err)
 	}
 	v := &volume{}
 	v.room(64 << 10)
 	w.use(t, v)
-	w.f.Publish(branchMain, map[string]string{"big.bin": strings.Repeat("y", 1<<20)})
+	w.f.Publish(branchMain, map[string]string{bigFile: strings.Repeat("y", 1<<20)})
 
 	if result, err := w.pull(t); err != nil || result.Outcome != Advanced {
 		t.Errorf("an update that replaces a file by one of its size: %+v, %v", result, err)
