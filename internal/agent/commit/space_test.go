@@ -332,3 +332,25 @@ func TestACommitThatAFullVolumeRefusedIsNotTriedAgainAtEachScan(t *testing.T) {
 		t.Errorf("with room: %+v", got)
 	}
 }
+
+// One file that cannot be read fails a look at many: the others are looked at one by one, and still count.
+func TestAFileThatCannotBeReadDoesNotTurnTheCountOfTheOthersOff(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file that nobody may read")
+	}
+	more, files := int64(1<<30), int64(1)
+	w := newWorld(t, "grafana", base, withFiles(&more, &files))
+	w.write("three.bin", bigContent("three"))
+	w.write("four.bin", bigContent("four"))
+	w.write("locked.bin", bigContent("locked"))
+	if err := os.Chmod(w.path("locked.bin"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(w.path("locked.bin"), 0o644) })
+
+	_, err := w.committer.Commit(context.Background(), w.changes())
+
+	if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != ReasonInsufficientSpace {
+		t.Errorf("two new contents with room for one, beside a file that cannot be read: %v", err)
+	}
+}

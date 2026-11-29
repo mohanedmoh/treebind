@@ -71,8 +71,8 @@ func (c *Committer) room(ctx context.Context, changes []scan.Change, room disksp
 // remembered for the file as the scan saw it, so that a commit that is refused at every scan does not read the same large file at
 // each, and only whether Git has it is asked again, which reads no file: what a commit that the volume cut off wrote is had.
 //
-// A file whose id cannot be had, because it is gone or cannot be read, counts as nothing, and so does every file of a look that
-// fails: the commit says what is wrong with it.
+// A file whose id cannot be had, because it is gone or cannot be read, counts as nothing, and so does every file of a look for
+// what Git has that fails: the commit says what is wrong with it.
 func (c *Committer) unknown(ctx context.Context, files []scan.Change) int64 {
 	remembered := make(map[scan.Seen]string, len(files))
 	missing := map[string]bool{}
@@ -85,16 +85,21 @@ func (c *Committer) unknown(ctx context.Context, files []scan.Change) int64 {
 		}
 	}
 	for _, group := range batches(ask, func(f scan.Change) string { return f.Path }) {
-		args := []string{"hash-object", "--"}
-		for _, file := range group {
-			args = append(args, file.Path)
-		}
-		out, err := c.git.Run(ctx, args...)
-		ids := strings.Fields(string(out.Stdout))
-		if err != nil || len(ids) != len(group) {
-			continue
+		ids := c.hash(ctx, group)
+		if ids == nil {
+			// One file that is gone or cannot be read fails the whole command: each is asked alone then, so that it alone counts as
+			// nothing.
+			ids = make([]string, len(group))
+			for i, file := range group {
+				if one := c.hash(ctx, []scan.Change{file}); one != nil {
+					ids[i] = one[0]
+				}
+			}
 		}
 		for i, file := range group {
+			if ids[i] == "" {
+				continue
+			}
 			if missing[ids[i]] = true; file.Seen.Present {
 				remembered[file.Seen] = ids[i]
 			}
@@ -118,6 +123,20 @@ func (c *Committer) unknown(ctx context.Context, files []scan.Change) int64 {
 		}
 	}
 	return int64(len(missing))
+}
+
+// hash is the ids that the files are staged with, one for each, or nil when Git cannot give them all.
+func (c *Committer) hash(ctx context.Context, files []scan.Change) []string {
+	args := []string{"hash-object", "--"}
+	for _, file := range files {
+		args = append(args, file.Path)
+	}
+	out, err := c.git.Run(ctx, args...)
+	ids := strings.Fields(string(out.Stdout))
+	if err != nil || len(ids) != len(files) {
+		return nil
+	}
+	return ids
 }
 
 // batches splits the items so that the words that name them in one command stay under batch bytes.
