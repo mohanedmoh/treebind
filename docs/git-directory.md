@@ -243,12 +243,17 @@ written. It keeps **4 MiB** and room for **256 files** free, beside what the ste
 | Before | Beside the 4 MiB and 256 files |
 | :-- | :-- |
 | A fetch, at the first checkout, at a start or at a pull | Nothing: how much a fetch brings is not known before it |
-| The files of the first checkout, of an update or of a resolved conflict | What the files grow by, and the files that are new |
+| The files of the first checkout, of an update or of a resolved conflict | The bytes and the files that it adds, less the ones that it removes: a rename, or a file that is replaced by one of its size, needs nothing |
 | A resolved conflict | The reserve, and then, before its commit, what moves at its update: a file that your directory wins is not written |
-| A commit | The sizes of the files that are in it, but for content that Git already has, as a file that was renamed or whose mode changed |
+| A commit | One file for each content that Git does not have yet. A rename, a copy or a change of mode needs nothing, and the bytes are not asked for: Git compresses what it keeps |
+
+The agent counts on the side of too little, so that it never refuses a step that would fit: what it lets through and does not
+fit is refused by the claim, which says `InsufficientSpace` all the same. Only the reserve is a firm limit. The bytes of the
+files are asked for only on ext4, XFS and tmpfs, which keep a file in no less room than its size; on ZFS and Btrfs, which may
+compress, and on a network file system, only the reserve and the files are.
 
 A commit is made of all the files that have settled or of none, so that a rename or a replacement is never committed by half.
-One new file that is too large for the claim therefore holds back the commits of the others, until the claim has room, or you
+One new file that the claim cannot take therefore holds back the commits of the others, until the claim has room, or you
 move the file out of the directory or leave it out with `spec.paths.exclude`. A push is never held back: it writes next to
 nothing, and it takes your commits to the repository. A pull that finds nothing new,
 and a start whose checkout holds the tip of the branch, ask for nothing. A start with a checkout that is behind, on a claim
@@ -267,7 +272,7 @@ the branch main was not fetched: the volume has 3.1 MiB free, and 4.0 MiB are ne
 
 Make the claim larger, or free room on it. Free it with files that the Treebind does not sync: a synced file that you remove
 from the directory is a change like any other, and is committed as a removal once there is room. The next try goes on, within
-one interval for a pull and a commit, with no restart. A first checkout that fetched and found no room for the files, and a
+one interval for a pull and a commit, with no restart. A first checkout that fetched and found no room for what comes after the fetch, and a
 checkout whose fetch a full volume refused, ask the host again at the next try, so they wait longer each time, up to ten
 minutes, and so does a pull or a push that a full volume refused. A write
 that a full volume or a quota refuses in spite of the check, as when the application fills the claim in the middle of a fetch,
