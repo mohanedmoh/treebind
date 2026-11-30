@@ -1,7 +1,7 @@
 # Metrics and events: seeing the outcome of a sync
 
 Every outcome of a sync is a condition, an event and a metric (NFR-6). The operator makes all three in the one place where
-the outcome changes: when it writes `Synced` and `Conflict` from the report of the sync agent
+the outcome changes: when it writes `Synced`, `Conflict` and `FilesLeftOut` from the report of the sync agent
 ([the status page](agent-status.md#what-synced-and-conflict-say)). An event says that something changed and when, the
 metrics let Prometheus keep the history and alert on it, and the conditions say what holds now. The decisions are in
 [ADR 0038](adr/0038-the-operator-records-an-event-and-a-metric-where-it-writes-a-condition-of-the-sync.md).
@@ -12,8 +12,8 @@ sees, not every pull and push of the agent.
 
 ## Events
 
-The operator records an event on the Treebind, in its namespace, for each change of the status or the reason of `Synced` or
-`Conflict` that it writes. A poll that finds what the last one found records none, so a push that the host refuses at every
+The operator records an event on the Treebind, in its namespace, for each change of the status or the reason of `Synced`,
+`Conflict` or `FilesLeftOut` that it writes, except where the list below says that there is none. A poll that finds what the last one found records none, so a push that the host refuses at every
 interval for an hour is one event, at the start.
 
 <!-- tested: read-the-events -->
@@ -42,6 +42,8 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 | `Conflict` to `True`: a conflict that was not resolved | `Warning` | The reason of the update that could not be made: `Blocked`, `TooManyDeletions`, `TooManyCommits`, `Refused`, `InsufficientSpace` or `PullFailed` |
 | `Conflict` to `False` with `ConflictResolved`: the policy resolved a conflict | `Normal` | `ConflictResolved` |
 | `Conflict` from `True` or `ConflictResolved` to `NoConflict` | `Normal` | `NoConflict` |
+| `FilesLeftOut` to `True`, or to another reason while `True` | `Warning` | `FileUnreadable`, `FileBlocked`, `DatabaseInUse` or `OtherReason` |
+| `FilesLeftOut` from `True` to `False` | `Normal` | `NoFilesLeftOut` |
 
 - **The reason is the reason of the condition**, so a filter or an alert on events uses the words of the conditions. The
   message begins with the condition and its status, `Synced is False:` or `Conflict is True:`, and goes on with the message of
@@ -54,7 +56,7 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 - **No event for a newer commit alone.** A busy Treebind agrees at a new commit at almost every poll, which
   `status.lastSyncedCommit` and the metric `treebind_last_synced_commit_timestamp_seconds` say.
 - **The events are of the `events.k8s.io` API**, from the reporting controller `treebind-operator`, and their action is the
-  condition that changed: `Synced` or `Conflict`. `kubectl get events` shows them too. The API server keeps an event for an
+  condition that changed: `Synced`, `Conflict` or `FilesLeftOut`. `kubectl get events` shows them too. The API server keeps an event for an
   hour by default (its flag `--event-ttl`), so the history is for Prometheus.
 
 ### The event of a sync pod that follows the application
@@ -97,8 +99,8 @@ kill $FORWARD
 <!-- families -->
 | Name | Type | Labels | What it says |
 | :-- | :-- | :-- | :-- |
-| `treebind_status_condition` | gauge | `namespace`, `name`, `condition`, `status`, `reason` | A condition of the Treebind with its status and its reason, of value 1. Each condition has one series, of what it says now: `Ready`, `SpecSupported`, `Synced`, `Conflict` and `AgentUnreachable` |
-| `treebind_sync_outcome_changes_total` | counter | `namespace`, `name`, `condition`, `status`, `reason` | The changes of `Synced` and `Conflict` that the operator wrote, by what they changed to. One for each event above |
+| `treebind_status_condition` | gauge | `namespace`, `name`, `condition`, `status`, `reason` | A condition of the Treebind with its status and its reason, of value 1. Each condition has one series, of what it says now: `Ready`, `SpecSupported`, `Synced`, `Conflict`, `FilesLeftOut` and `AgentUnreachable` |
+| `treebind_sync_outcome_changes_total` | counter | `namespace`, `name`, `condition`, `status`, `reason` | The changes of `Synced`, `Conflict` and `FilesLeftOut` that the operator wrote, by what they changed to. One for each event above |
 | `treebind_sync_interval_seconds` | gauge | `namespace`, `name` | `spec.sync.interval`, in seconds |
 | `treebind_last_synced_commit_timestamp_seconds` | gauge | `namespace`, `name` | `status.lastSyncTime`: when the volume and the repository came to agree at `status.lastSyncedCommit`. It moves only when the commit changes, and is absent until there is one |
 | `treebind_in_sync_last_seen_timestamp_seconds` | gauge | `namespace`, `name` | When the operator last read a report that said `InSync`. It stops while the sync fails, is pending, or cannot be read, and while the sync pod does not run |

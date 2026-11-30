@@ -72,7 +72,7 @@ type AgentReader interface {
 
 // StatusPollerReconciler polls the sync agent of every Treebind and says in the
 // AgentUnreachable condition whether it can read its report (docs/adr/0015), and in
-// the Synced and Conflict conditions, status.lastSyncedCommit and status.lastSyncTime
+// the Synced, Conflict and FilesLeftOut conditions, status.lastSyncedCommit and status.lastSyncTime
 // what the report says of the sync (sync_conditions.go). It is a controller of its
 // own, apart from the reconcile of the spec, so that an agent that does not answer
 // cannot hold up the creation of anything, and it runs only on the leader like the
@@ -93,7 +93,7 @@ type StatusPollerReconciler struct {
 	// StatusKeys puts the keys where the agents read them.
 	StatusKeys *StatusKeyPublisher
 
-	// Recorder records an event on the Treebind for each change of Synced and Conflict that the poller writes, and
+	// Recorder records an event on the Treebind for each change of Synced, Conflict and FilesLeftOut that is news, and
 	// Metrics holds the metrics of what the poller writes (sync_events.go, metrics.go). Both are shared with nothing
 	// but the reconcile of the spec, which records its own conditions in the same Metrics.
 	Recorder events.EventRecorder
@@ -182,13 +182,13 @@ func (r *StatusPollerReconciler) recovered(key types.NamespacedName) {
 	delete(r.unreadSince, key)
 }
 
-// The events of a change of Synced and Conflict are recorded on the Treebind, in its namespace, through the
+// The events of a change of Synced, Conflict and FilesLeftOut are recorded on the Treebind, in its namespace, through the
 // events.k8s.io API (sync_events.go). rbac_exact_test.go holds the list.
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile polls the agent of one Treebind once, writes AgentUnreachable and what
 // the report says of the sync if they changed, records an event for each change of
-// Synced and Conflict, updates the metrics, and asks to be called again after the
+// Synced, Conflict and FilesLeftOut, updates the metrics, and asks to be called again after the
 // time of the next poll.
 func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
@@ -287,6 +287,7 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			"unreachable", condition.Status, "reason", condition.Reason,
 			"synced", conditionSummary(conditions, treebindv1alpha1.ConditionSynced),
 			"conflict", conditionSummary(conditions, treebindv1alpha1.ConditionConflict),
+			"filesLeftOut", conditionSummary(conditions, treebindv1alpha1.ConditionFilesLeftOut),
 			"lastSyncedCommit", treebind.Status.LastSyncedCommit)
 	}
 	r.report(treebind, before, polled.synced)
@@ -297,7 +298,7 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	return ctrl.Result{RequeueAfter: jittered(statusPollInterval)}, nil
 }
 
-// report records an event for each change of Synced and Conflict from the conditions before the poll to the ones of
+// report records an event for each change of Synced, Conflict and FilesLeftOut that is news, from the conditions before the poll to the ones of
 // the status now, and counts it, and makes the metrics say what the status says. It is called once the status that
 // the poll made is stored, or when the poll changed nothing, so that the change is one that the next poll reads back and
 // does not make again. polled is the Synced condition that the poll made from the agent's report, nil when it made none.
@@ -312,7 +313,7 @@ func (r *StatusPollerReconciler) report(
 		r.Metrics.recordOutcomeChange(treebind, change)
 	}
 	r.Metrics.recordConditions(treebind, treebindv1alpha1.ConditionSynced, treebindv1alpha1.ConditionConflict,
-		treebindv1alpha1.ConditionAgentUnreachable)
+		treebindv1alpha1.ConditionFilesLeftOut, treebindv1alpha1.ConditionAgentUnreachable)
 	r.Metrics.recordSync(treebind, polled, r.clock())
 }
 

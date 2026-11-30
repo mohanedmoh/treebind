@@ -132,6 +132,9 @@ type scans struct {
 	committer Committer
 	// last is what the Commit check says of files that waited or were left out, and is nil when it says none.
 	last *lastCommit
+	// out is what is left out of the commits, and scannedAt the time of the last scan that it was told of.
+	out       *leftOut
+	scannedAt time.Time
 	// again is true when the last commit left files to settle again, and a scan is to come soon.
 	again  bool
 	layout layout.Layout
@@ -179,6 +182,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 		return nil
 	}
 	s.layout = l
+	s.out = newLeftOut(func(path string) bool { return filter.Reason(path) == paths.Synced })
 	if a.commitsFollow() {
 		p.commit = notTried(CheckCommit, commitNotSettled)
 		committer, err := a.NewCommitter(commit.Options{
@@ -272,6 +276,9 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 		return 0
 	}
 	seen := s.tracker.Observe(now, result.Changes)
+	s.out.scanned(result, now)
+	s.scannedAt = now
+	s.p.leftOut = s.out.report(now)
 	s.report(preflight.Result{Check: CheckChanges, Outcome: preflight.Passed, Message: shortened(s.message(result, seen))})
 	// What the last commit says of files that waited or were left out is said while they do, and not after.
 	s.refreshCommit(result)
@@ -452,6 +459,10 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	if failure, ok := errors.AsType[*commit.Error](err); ok && failure.Reason == commit.ReasonInsufficientSpace {
 		// What a Git that was stopped left among the objects can be what keeps the volume full, and nothing else would remove it.
 		checked.Message = tidied(ctx, s.layout.GitDir, s.a.fence, checked.Message)
+	}
+	if err == nil {
+		s.out.committed(settled, result)
+		s.p.leftOut = s.out.report(s.scannedAt)
 	}
 	s.reportCommit(checked)
 	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable) > 0 {

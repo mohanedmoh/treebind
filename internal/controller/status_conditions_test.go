@@ -573,7 +573,8 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 		}
 	}
 	synced, conflict := treebindv1alpha1.ConditionSynced, treebindv1alpha1.ConditionConflict
-	unreachable := treebindv1alpha1.ConditionAgentUnreachable
+	unreachable, leftOut := treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionFilesLeftOut
+	leftOutTrue := existing(leftOut, metav1.ConditionTrue, treebindv1alpha1.ReasonDatabaseInUse)
 	syncedTrue := existing(synced, metav1.ConditionTrue, reasonInSync)
 	conflictTrue := existing(conflict, metav1.ConditionTrue, reasonConflictParked)
 	syncedFalse := existing(synced, metav1.ConditionFalse, reasonSyncFailed)
@@ -589,7 +590,7 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 			name:      "all three are added as Unknown when absent",
 			wantAdded: true,
 			wantByType: map[string]metav1.Condition{
-				synced: awaiting(synced), conflict: awaiting(conflict), unreachable: awaiting(unreachable),
+				synced: awaiting(synced), conflict: awaiting(conflict), leftOut: awaiting(leftOut), unreachable: awaiting(unreachable),
 			},
 		},
 		{
@@ -597,29 +598,34 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 			conditions: []metav1.Condition{syncedTrue},
 			wantAdded:  true,
 			wantByType: map[string]metav1.Condition{
-				synced: syncedTrue, conflict: awaiting(conflict), unreachable: awaiting(unreachable),
+				synced: syncedTrue, conflict: awaiting(conflict), leftOut: awaiting(leftOut), unreachable: awaiting(unreachable),
 			},
 		},
 		{
-			name:       "AgentUnreachable is added to a Treebind that was made before the operator knew it",
+			name:       "AgentUnreachable and FilesLeftOut are added to a Treebind that was made before the operator knew them",
 			conditions: []metav1.Condition{syncedTrue, conflictTrue},
 			wantAdded:  true,
-			wantByType: map[string]metav1.Condition{synced: syncedTrue, conflict: conflictTrue, unreachable: awaiting(unreachable)},
+			wantByType: map[string]metav1.Condition{
+				synced: syncedTrue, conflict: conflictTrue, leftOut: awaiting(leftOut), unreachable: awaiting(unreachable),
+			},
 		},
 		{
 			name:       "existing conditions are never overwritten, whatever their value",
-			conditions: []metav1.Condition{syncedFalse, conflictTrue, unreachableTrue},
-			wantByType: map[string]metav1.Condition{synced: syncedFalse, conflict: conflictTrue, unreachable: unreachableTrue},
+			conditions: []metav1.Condition{syncedFalse, conflictTrue, leftOutTrue, unreachableTrue},
+			wantByType: map[string]metav1.Condition{
+				synced: syncedFalse, conflict: conflictTrue, leftOut: leftOutTrue, unreachable: unreachableTrue,
+			},
 		},
 		{
 			name: "an Unknown that is already there is left as it is",
 			conditions: []metav1.Condition{
-				existing(synced, metav1.ConditionUnknown, "Other"), conflictTrue,
+				existing(synced, metav1.ConditionUnknown, "Other"), conflictTrue, leftOutTrue,
 				existing(unreachable, metav1.ConditionUnknown, treebindv1alpha1.ReasonPollFailing),
 			},
 			wantByType: map[string]metav1.Condition{
 				synced:      existing(synced, metav1.ConditionUnknown, "Other"),
 				conflict:    conflictTrue,
+				leftOut:     leftOutTrue,
 				unreachable: existing(unreachable, metav1.ConditionUnknown, treebindv1alpha1.ReasonPollFailing),
 			},
 		},

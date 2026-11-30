@@ -32,7 +32,7 @@ import (
 // EventReporter is the name of the operator in the events that it records.
 const EventReporter = "treebind-operator"
 
-// syncEvent is an event that a change of Synced or Conflict makes, and that the counter of the changes counts.
+// syncEvent is an event that a change of Synced, Conflict or FilesLeftOut makes, and that the counter of the changes counts.
 type syncEvent struct {
 	// eventType is Normal or Warning.
 	eventType string
@@ -46,14 +46,16 @@ type syncEvent struct {
 	note string
 }
 
-// syncEventsOf returns the events of the changes of Synced and Conflict from the conditions before a poll to the ones
-// after it, Synced first. A condition makes an event when its status or its reason changed: a change of the message
+// syncEventsOf returns the events of the changes of Synced, Conflict and FilesLeftOut from the conditions before a poll
+// to the ones after it, Synced first. A condition makes an event when its status or its reason changed: a change of the message
 // alone, as for a newer commit, or of the generation alone makes none. Conflict makes none while it is Unknown, which it
 // is exactly when Synced is and with the same reason, and none when it comes to NoConflict from Unknown or from
-// nothing, which every start of the agent makes it do.
+// nothing, which every start of the agent makes it do. leftOutChangeIsNews says which changes of FilesLeftOut make one.
 func syncEventsOf(before, after []metav1.Condition) []syncEvent {
 	var events []syncEvent
-	for _, conditionType := range []string{treebindv1alpha1.ConditionSynced, treebindv1alpha1.ConditionConflict} {
+	for _, conditionType := range []string{
+		treebindv1alpha1.ConditionSynced, treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionFilesLeftOut,
+	} {
 		now := meta.FindStatusCondition(after, conditionType)
 		if now == nil {
 			continue
@@ -63,6 +65,9 @@ func syncEventsOf(before, after []metav1.Condition) []syncEvent {
 			continue
 		}
 		if conditionType == treebindv1alpha1.ConditionConflict && !conflictChangeIsNews(was, now) {
+			continue
+		}
+		if conditionType == treebindv1alpha1.ConditionFilesLeftOut && !leftOutChangeIsNews(was, now) {
 			continue
 		}
 		events = append(events, syncEvent{
@@ -84,12 +89,25 @@ func conflictChangeIsNews(was, now *metav1.Condition) bool {
 	return (was != nil && was.Status != metav1.ConditionUnknown) || now.Reason != treebindv1alpha1.ReasonNoConflict
 }
 
+// leftOutChangeIsNews says whether a change of FilesLeftOut is told: that files are left out, and that none is any more.
+// That none is from the start, or that the operator cannot tell, is no news.
+func leftOutChangeIsNews(was, now *metav1.Condition) bool {
+	switch now.Status {
+	case metav1.ConditionTrue:
+		return true
+	case metav1.ConditionFalse:
+		return was != nil && was.Status == metav1.ConditionTrue
+	}
+	return false
+}
+
 // eventTypeOf is Warning for a condition that says that a person should look, and Normal for the others: Synced False,
-// Conflict True, and Synced Unknown because the operator has not read the agent's report for minutes.
+// Conflict True, FilesLeftOut True, and Synced Unknown because the operator has not read the agent's report for minutes.
 func eventTypeOf(condition metav1.Condition) string {
 	switch {
 	case condition.Type == treebindv1alpha1.ConditionSynced && condition.Status == metav1.ConditionFalse,
 		condition.Type == treebindv1alpha1.ConditionConflict && condition.Status == metav1.ConditionTrue,
+		condition.Type == treebindv1alpha1.ConditionFilesLeftOut && condition.Status == metav1.ConditionTrue,
 		condition.Type == treebindv1alpha1.ConditionSynced && condition.Reason == treebindv1alpha1.ReasonAgentUnreachable:
 		return corev1.EventTypeWarning
 	}

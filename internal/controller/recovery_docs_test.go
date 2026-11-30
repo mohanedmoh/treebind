@@ -35,6 +35,7 @@ import (
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	"github.com/mohanedmoh/treebind/internal/agent/app"
+	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
 
 // The kubectl commands of docs/recovering-from-a-conflict-or-a-rejected-push.md read the fields of a Treebind, so they are
@@ -119,13 +120,16 @@ func listOf(items ...*treebindv1alpha1.Treebind) map[string]any {
 }
 
 // refusedPush is a Treebind whose last push the host refused, with the conditions that the code makes for it, in the order
-// that the page shows them: the reconcile writes SpecSupported and Ready, and the poller Synced, Conflict and AgentUnreachable.
+// that the page shows them: the reconcile writes SpecSupported and Ready, and the poller Synced, Conflict, FilesLeftOut and
+// AgentUnreachable.
 func refusedPush(t *testing.T) *treebindv1alpha1.Treebind {
 	t.Helper()
 	treebind := syncTreebind(bidirectional, treebindv1alpha1.TreebindStatus{})
 	treebind.Spec.Sync.Interval = &metav1.Duration{Duration: 30 * time.Second}
-	synced := syncStatusOf(treebind, syncReport(bidirectional, commitOne, failedCheck(app.CheckPush, reasonPushRejected)),
-		metav1.ConditionFalse, 0, hashOfSpec)
+	report := syncReport(bidirectional, commitOne, failedCheck(app.CheckPush, reasonPushRejected))
+	// Nothing is left out, which an agent that has scanned says.
+	report.LeftOut = []status.LeftOut{}
+	synced := syncStatusOf(treebind, report, metav1.ConditionFalse, 0, hashOfSpec)
 	if synced.synced == nil || synced.synced.Reason != reasonPushRejected {
 		t.Fatalf("Synced = %+v, want it False with PushRejected", synced.synced)
 	}

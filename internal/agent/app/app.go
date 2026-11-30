@@ -204,6 +204,8 @@ type checked struct {
 	// were first seen to, which is published with the checks so that a report never pairs a check with an agreement of
 	// another moment.
 	synced status.LastSynced
+	// leftOut is of the same moment as the checks.
+	leftOut []status.LeftOut
 }
 
 // Run serves the status endpoint and checks the volume until ctx is done, and then
@@ -360,6 +362,7 @@ func (a *agent) report() status.Report {
 	report.TemplateHash = a.Config.TemplateHash
 	if latest := a.checks.Load(); latest != nil {
 		report.CheckedAt, report.Checks, report.LastSynced = latest.at, latest.checks, latest.synced
+		report.LeftOut = latest.leftOut
 	}
 	return report
 }
@@ -387,6 +390,9 @@ type progress struct {
 	// synced is the step that first saw the checkout and the branch at the commit that they last agreed on, and is zero
 	// until one has. agreed says which steps count.
 	synced status.LastSynced
+	// leftOut is the report's LeftOut, which the scans make. It is nil until one has looked, and is never changed in
+	// place: a report that was published holds it.
+	leftOut []status.LeftOut
 }
 
 // prepare checks the volume, and once it is in order takes the writer lock, which is held
@@ -535,7 +541,7 @@ func (a *agent) publish(p *progress) {
 			results = append(results, *step)
 		}
 	}
-	a.checks.Store(&checked{at: a.Now().UTC(), checks: status.ChecksFrom(results), synced: p.synced})
+	a.checks.Store(&checked{at: a.Now().UTC(), checks: status.ChecksFrom(results), synced: p.synced, leftOut: p.leftOut})
 }
 
 // checkedOut is what the checkout was asked for and what it made, which the pulls that follow need.

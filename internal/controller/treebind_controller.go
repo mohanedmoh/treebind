@@ -332,6 +332,7 @@ func addAwaitingReportConditions(treebind *treebindv1alpha1.Treebind) bool {
 	for _, conditionType := range []string{
 		treebindv1alpha1.ConditionSynced,
 		treebindv1alpha1.ConditionConflict,
+		treebindv1alpha1.ConditionFilesLeftOut,
 		treebindv1alpha1.ConditionAgentUnreachable,
 	} {
 		if meta.FindStatusCondition(treebind.Status.Conditions, conditionType) != nil {
