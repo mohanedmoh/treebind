@@ -184,7 +184,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 		committer, err := a.NewCommitter(commit.Options{
 			Layout: l, Git: done.options.Git, Fence: a.fence,
 			AuthorName: a.Config.CommitAuthorName, AuthorEmail: a.Config.CommitAuthorEmail,
-			MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate, Now: a.Now,
+			MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate, Filter: filter, Now: a.Now,
 		})
 		if err != nil {
 			// A wrong author or template is a failed check, and the scans and the pulls go on: the files wait for a
@@ -552,6 +552,9 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 		if note := leftNote(result.Left); note != "" {
 			checked.Message += "; " + note
 		}
+		if note := blockedNote(result.Blocked); note != "" {
+			checked.Message += "; " + note
+		}
 		if result.Gone > 0 {
 			if result.Gone == 1 {
 				checked.Message += "; 1 file that had settled was gone before it could be committed"
@@ -602,6 +605,19 @@ func unreadableNote(files []string) string {
 		verb = "cannot be read by the agent and is not committed"
 	}
 	return fmt.Sprintf("%s that had settled %s: %s", plural(len(files), "file", "files"), verb, firstOf(files))
+}
+
+// blockedNote says what keeps a given file out of the commits, or nothing when nothing does. Such a file is not
+// committed while the repository holds the other: its commit would remove it, and the push refuses that (docs/adr/0053).
+func blockedNote(blocked []commit.Blocked) string {
+	if len(blocked) == 0 {
+		return ""
+	}
+	files := make([]string, len(blocked))
+	for i, b := range blocked {
+		files[i] = fmt.Sprintf("%s (%s)", b.Path, b.By)
+	}
+	return "not committed while the repository holds a file under the same name that the Treebind does not sync: " + firstOf(files)
 }
 
 // leftNote says which of the files that had settled could not be staged without paths that were not given, or nothing

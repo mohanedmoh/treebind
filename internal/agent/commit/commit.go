@@ -57,6 +57,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -70,6 +71,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
 )
@@ -130,6 +132,8 @@ type Result struct {
 	// without paths that were not given, or only beside a given path that is not committed. It is not an error, and the
 	// files are still changes at the next scan.
 	Left []string
+	// Blocked are the given files, among Left, that cannot be committed while the repository holds another file.
+	Blocked []Blocked
 	// Unsettled are the paths of the changes that were given and are not committed, because the file is not what it was
 	// judged settled with any more: it was written, removed or made again, or it is a database that came into use. They
 	// are to settle again.
@@ -143,6 +147,12 @@ type Result struct {
 	// Warning says what did not work after a commit that did: it could not be counted by the breaker, so that the limit may be
 	// exceeded by it. It is empty when there is nothing to say.
 	Warning string
+}
+
+// Blocked is a given file that took the name of a directory in which the repository holds a file that is not synced.
+type Blocked struct {
+	// Path is the given file, and By the file that is not synced, whose removal a commit of Path would force.
+	Path, By string
 }
 
 // Error is a commit that could not be made.
@@ -172,6 +182,9 @@ type Options struct {
 	AuthorName, AuthorEmail string
 	// MessageTemplate is the template of the message of a commit. commitmsg.DefaultTemplate when it is empty.
 	MessageTemplate string
+	// Filter says which files are synced: the one of the scan and of the push. The filter of a Treebind with no patterns
+	// when nil.
+	Filter *paths.Filter
 	// Fence is called immediately before the first write, and nothing is written when it returns an error. It is
 	// the check that the agent still holds the writer lock (docs/adr/0023). With none, nothing is checked.
 	Fence func(ctx context.Context) error
@@ -217,6 +230,13 @@ func New(o Options) (*Committer, error) {
 	}
 	if _, err := commitmsg.Render(o.MessageTemplate, commitmsg.Data{Count: 1}); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
+	}
+	if o.Filter == nil {
+		filter, err := paths.NewFilter(nil, nil, o.Layout.NeverSynced(), paths.Options{})
+		if err != nil {
+			return nil, fmt.Errorf("commit: %w", err)
+		}
+		o.Filter = filter
 	}
 	options := o.Git
 	options.Identity = git.Identity{Name: o.AuthorName, Email: o.AuthorEmail}
@@ -346,7 +366,7 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 	if err != nil {
 		return Result{}, err
 	}
-	_, taken, err := c.keepOnly(ctx, against, list)
+	_, taken, blocked, err := c.keepOnly(ctx, against, list)
 	if err != nil {
 		return Result{}, err
 	}
@@ -358,7 +378,7 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 	taken = append(taken, lost...)
 	unsettled = append(dropped, unsettled...)
 	if files == 0 {
-		return Result{Outcome: NothingToCommit, Left: taken, Unsettled: unsettled, LeftForDatabase: forDatabase}, nil
+		return Result{Outcome: NothingToCommit, Left: taken, Blocked: blocked, Unsettled: unsettled, LeftForDatabase: forDatabase}, nil
 	}
 	message, err := commitmsg.Render(c.o.MessageTemplate, commitmsg.Data{Count: files})
 	if err != nil {
@@ -378,37 +398,67 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 		}
 		return Result{}, err
 	}
-	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Unsettled: unsettled,
+	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Blocked: blocked, Unsettled: unsettled,
 		LeftForDatabase: forDatabase, Warning: warning}, nil
 }
 
 // keepOnly takes out of the index every staged path that is not one of the list, except the removal of a file that the
 // list's file takes the name of a directory of: a tree cannot hold the file dir and the file dir/x, so that removal is a
-// part of the commit of the file, and it discloses no content. It returns how many files are left to commit, and the
-// given paths that the taking out took with it.
-func (c *Committer) keepOnly(ctx context.Context, against string, list []string) (files int, taken []string, err error) {
+// part of the commit of the file, and it discloses no content. A given file that would force the removal of a file that is
+// not synced is taken out itself, because the push refuses a commit that changes such a path (docs/adr/0053). It returns
+// how many files are left to commit, the given paths that the taking out took with it, and the ones that were blocked.
+func (c *Committer) keepOnly(ctx context.Context, against string, list []string) (
+	files int, taken []string, blocked []Blocked, err error) {
 	given := make(map[string]bool, len(list))
 	for _, spec := range list {
 		given[strings.TrimPrefix(spec, literal)] = true
 	}
 	staged, err := c.staged(ctx, against)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	others := strays(staged, given)
+	blocked = c.blocked(staged, given)
+	wanted := maps.Clone(given)
+	for _, b := range blocked {
+		delete(wanted, b.Path)
+	}
+	others := strays(staged, wanted)
 	if len(others) == 0 {
-		return len(staged), nil, nil
+		return len(staged), nil, nil, nil
 	}
 	for i, p := range others {
 		others[i] = literal + p
 	}
 	if err := c.withList(ctx, others, "reset", "--quiet"); err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	// A path that was taken out can have taken a given one with it, as a file below a directory does a file of the name
 	// of the directory, so what is left is listed again.
 	after, err := c.staged(ctx, against)
-	return len(after), left(staged, after, given), err
+	return len(after), left(staged, after, given), blocked, err
+}
+
+// blocked are the given files that take the name of a directory in which a staged removal is of a file that is not
+// synced, and that was therefore not given.
+func (c *Committer) blocked(staged []stagedPath, given map[string]bool) []Blocked {
+	files := map[string]bool{}
+	for _, s := range staged {
+		if given[s.path] && s.status != removed {
+			files[s.path] = true
+		}
+	}
+	var found []Blocked
+	named := map[string]bool{}
+	for _, s := range staged {
+		if s.status != removed || given[s.path] || c.o.Filter.Reason(s.path) == paths.Synced {
+			continue
+		}
+		if dir, under := above(s.path, files); under && !named[dir] {
+			named[dir] = true
+			found = append(found, Blocked{Path: dir, By: s.path})
+		}
+	}
+	return found
 }
 
 // stagedPath is a path that the index differs from the commit by, with the status of the difference.
@@ -417,15 +467,15 @@ type stagedPath struct{ status, path string }
 // strays are the staged paths that are not to be committed: the ones that were not given, but the removals that a given
 // file forces, by taking the name of a directory that they were in.
 func strays(staged []stagedPath, given map[string]bool) []string {
-	var files []string
+	files := map[string]bool{}
 	for _, s := range staged {
 		if given[s.path] && s.status != removed {
-			files = append(files, s.path)
+			files[s.path] = true
 		}
 	}
 	var others []string
 	for _, s := range staged {
-		if given[s.path] || s.status == removed && underAny(s.path, files) {
+		if _, forced := above(s.path, files); given[s.path] || s.status == removed && forced {
 			continue
 		}
 		others = append(others, s.path)
@@ -433,9 +483,14 @@ func strays(staged []stagedPath, given map[string]bool) []string {
 	return others
 }
 
-// underAny reports whether the path is below one of the directories, by name.
-func underAny(p string, dirs []string) bool {
-	return slices.ContainsFunc(dirs, func(dir string) bool { return strings.HasPrefix(p, dir+"/") })
+// above returns the one of the names that the path is below, as a directory, and whether there is one.
+func above(p string, names map[string]bool) (string, bool) {
+	for i, c := range []byte(p) {
+		if c == '/' && names[p[:i]] {
+			return p[:i], true
+		}
+	}
+	return "", false
 }
 
 // left are the paths that were given and staged before, and are not staged after.
