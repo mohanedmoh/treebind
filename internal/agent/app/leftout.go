@@ -36,16 +36,22 @@ type leftOut struct {
 	databases map[string]time.Time
 	// unreadable and blocked are the files that a commit could not take, for as long as they are changes.
 	unreadable, blocked map[string]bool
+	// synced says whether the Treebind syncs a path. A scan names a database in use when it lists a file beside it, also
+	// one that spec.paths leaves out, and what is left out by the spec is not counted.
+	synced func(path string) bool
 }
 
-func newLeftOut() *leftOut {
-	return &leftOut{unreadable: map[string]bool{}, blocked: map[string]bool{}}
+func newLeftOut(synced func(path string) bool) *leftOut {
+	return &leftOut{unreadable: map[string]bool{}, blocked: map[string]bool{}, synced: synced}
 }
 
 // scanned takes what a scan found at now.
 func (l *leftOut) scanned(found scan.Result, now time.Time) {
 	databases := make(map[string]time.Time, len(found.InUse))
 	for _, database := range found.InUse {
+		if !l.synced(database.Path) {
+			continue
+		}
 		since, known := l.databases[database.Path]
 		if !known {
 			since = now
@@ -64,12 +70,21 @@ func (l *leftOut) scanned(found scan.Result, now time.Time) {
 }
 
 // committed takes what a commit did with the files that it was given. A commit that was put off looked at none of them,
-// and one that had its fill did not look at all of them, so neither says that a file is taken now.
+// one that had its fill did not look at all of them, and one that left a file for another reason, to settle again or for a
+// database, did not come to say whether it could take it: none of these says that a file is taken now.
 func (l *leftOut) committed(given []scan.Change, result commit.Result) {
 	if result.Outcome != commit.Deferred && result.Rest == 0 {
+		undecided := map[string]bool{}
+		for _, list := range [][]string{result.Unsettled, result.LeftForDatabase, result.Left} {
+			for _, path := range list {
+				undecided[path] = true
+			}
+		}
 		for _, change := range given {
-			delete(l.unreadable, change.Path)
-			delete(l.blocked, change.Path)
+			if !undecided[change.Path] {
+				delete(l.unreadable, change.Path)
+				delete(l.blocked, change.Path)
+			}
 		}
 	}
 	for _, path := range result.Unreadable {

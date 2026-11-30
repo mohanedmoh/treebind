@@ -128,6 +128,10 @@ func TestABlockedFileCountsUntilACommitThatLooksAtItTakesIt(t *testing.T) {
 		"it was put off":       {next: commit.Result{Outcome: commit.Deferred}, want: []status.LeftOut{blockedFile}},
 		"it had its fill":      {next: commit.Result{Outcome: commit.Committed, Commit: testCommit, Rest: 1}, want: []status.LeftOut{blockedFile}},
 		"it is of other files": {next: committed, others: true, want: []status.LeftOut{blockedFile}},
+		"it changed under it": {next: commit.Result{Outcome: commit.NothingToCommit, Unsettled: []string{fileOne}},
+			want: []status.LeftOut{blockedFile}},
+		"a database came into use": {next: commit.Result{Outcome: commit.NothingToCommit, LeftForDatabase: []string{fileOne}},
+			want: []status.LeftOut{blockedFile}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld()
@@ -160,5 +164,21 @@ func TestABlockedFileCountsUntilACommitThatLooksAtItTakesIt(t *testing.T) {
 			}
 			wantLeftOut(t, r, "after the second commit", c.want...)
 		})
+	}
+}
+
+// A scan names a database in use when it lists a file beside it, which a pattern of spec.paths need not leave out.
+func TestADatabaseThatTheSpecLeavesOutIsNeverCounted(t *testing.T) {
+	w := newWorld()
+	r := start(t, w.with(func(o *Options) { o.Config.PathsExclude = []string{"*.db"} }))
+	begun := w.scanner.awaitBegun(t)
+	first := begun
+	for {
+		at := begun
+		begun = w.next(t, inUse())
+		wantLeftOut(t, r, "an excluded database")
+		if t.Failed() || at-first > 6*time.Minute {
+			break
+		}
 	}
 }

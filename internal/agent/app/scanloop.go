@@ -159,7 +159,7 @@ type scans struct {
 // after saying so in the check, when the scanner cannot be made: the pulls go on without it.
 func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *scans {
 	p.changes = notTried(CheckChanges, "running: the result of the first scan is here when it ends")
-	s := &scans{a: a, p: p, tracker: settle.New(a.Config.SettleTime), interval: a.ScanInterval, out: newLeftOut()}
+	s := &scans{a: a, p: p, tracker: settle.New(a.Config.SettleTime), interval: a.ScanInterval}
 	if s.interval <= 0 {
 		s.interval = syncloop.DefaultScanInterval
 	}
@@ -182,6 +182,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 		return nil
 	}
 	s.layout = l
+	s.out = newLeftOut(func(path string) bool { return filter.Reason(path) == paths.Synced })
 	if a.commitsFollow() {
 		p.commit = notTried(CheckCommit, commitNotSettled)
 		committer, err := a.NewCommitter(commit.Options{
