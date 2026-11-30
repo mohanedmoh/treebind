@@ -128,6 +128,8 @@ type Result struct {
 	Files int
 	// Gone is how many of the changes that were given were left out because the file was gone by then.
 	Gone int
+	// Rest is how many of the changes that were given are for later commits, because this one had its fill.
+	Rest int
 	// Left are the paths of the changes that were given and are not in the commit, because Git could not stage them
 	// without paths that were not given, or only beside a given path that is not committed. It is not an error, and the
 	// files are still changes at the next scan.
@@ -211,6 +213,11 @@ type Committer struct {
 	beforeAdd func()
 	// readTimeout is how long the reading of the files of one commit may take.
 	readTimeout time.Duration
+	// maxFiles and maxBytes are the budget of one commit.
+	maxFiles int
+	maxBytes int64
+	// later are the paths that the last commit had no place for.
+	later map[string]bool
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that
@@ -249,7 +256,7 @@ func New(o Options) (*Committer, error) {
 	if readTimeout == 0 {
 		readTimeout = git.DefaultTimeout
 	}
-	return &Committer{o: o, git: runner, readTimeout: readTimeout}, nil
+	return &Committer{o: o, git: runner, readTimeout: readTimeout, maxFiles: commitMaxFiles, maxBytes: commitMaxBytes}, nil
 }
 
 // Commit commits the changes, which are the paths of a scan. It makes one commit, or none when they come to
@@ -288,12 +295,12 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	}
 	// What the files hold is read before the lock is checked, so that the check is still immediately before the first
 	// write however long the reading takes.
-	held, settled, unsettled, unreadable, err := c.look(ctx, given)
+	held, settled, unsettled, unreadable, rest, err := c.look(ctx, given)
 	if err != nil {
 		return Result{}, c.fail(err, "nothing was committed, because a file that had settled cannot be read: %v", err)
 	}
 	if len(settled) == 0 {
-		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled, Unreadable: unreadable}, nil
+		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled, Unreadable: unreadable, Rest: len(rest)}, nil
 	}
 	if c.o.Fence != nil {
 		if err := c.o.Fence(ctx); err != nil {
@@ -310,6 +317,7 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	c.refused = nil
 	result.Gone = gone
 	result.Unreadable = unreadable
+	result.Rest = len(rest)
 	result.Unsettled = append(result.Unsettled, unsettled...)
 	slices.Sort(result.Unsettled)
 	return result, nil
@@ -523,14 +531,19 @@ func (c *Committer) staged(ctx context.Context, against string) ([]stagedPath, e
 	return staged, nil
 }
 
-// stage stages the paths.
-func (c *Committer) stage(ctx context.Context, list []string) error {
-	return c.withList(ctx, list, "add", "--all")
+// stage stages the paths. git add reads every file, so it is given the time that the bytes take.
+func (c *Committer) stage(ctx context.Context, timeout time.Duration, list []string) error {
+	return c.withListWithin(ctx, timeout, list, "add", "--all")
 }
 
 // withList runs a command of Git on the pathspecs, which it gets in a file of the state directory that is removed when
 // Git has read it.
 func (c *Committer) withList(ctx context.Context, list []string, command ...string) error {
+	return c.withListWithin(ctx, 0, list, command...)
+}
+
+// withListWithin is withList with a timeout of its own; zero is the one of a command.
+func (c *Committer) withListWithin(ctx context.Context, timeout time.Duration, list []string, command ...string) error {
 	file := filepath.Join(c.o.Layout.StateDir, listFile)
 	// A file that a run that was killed left is not read: it is replaced.
 	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -548,7 +561,7 @@ func (c *Committer) withList(ctx context.Context, list []string, command ...stri
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("the file of paths cannot be written: %w", err)
 	}
-	_, err = c.git.Run(ctx, slices.Concat(command, []string{"--pathspec-from-file=" + file, "--pathspec-file-nul"})...)
+	_, err = c.git.RunTimeout(ctx, timeout, slices.Concat(command, []string{"--pathspec-from-file=" + file, "--pathspec-file-nul"})...)
 	return err
 }
 

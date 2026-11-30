@@ -295,7 +295,8 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	return seen.Next
 }
 
-// scanSoon is the time to the next scan that a file that is to settle again asks for. It is any time that is not zero.
+// scanSoon is the time to the next scan that a commit asks for, for files that are to settle again or that it had no
+// place for. It is any time that is not zero.
 const scanSoon = time.Millisecond
 
 // pushSoon says that a resolution made a commit that waits for a push, and that the wait of a push that was refused is
@@ -456,8 +457,9 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable) > 0 {
 		s.last = &lastCommit{result: result, cleared: cleared}
 	}
-	// A file that is to settle again is seen again at the next scan, and its quiet period begins there.
-	s.again = len(result.Unsettled) > 0
+	// A file that is to settle again is seen again at the next scan, and its quiet period begins there. The files that a
+	// commit had no place for have settled, and are for the next, which is soon while commits are made.
+	s.again = len(result.Unsettled) > 0 || result.Rest > 0 && err == nil && result.Outcome == commit.Committed
 	return err == nil && result.Outcome == commit.Committed
 }
 
@@ -533,7 +535,7 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 			checked.Message = fmt.Sprintf("committed %s as %s", plural(result.Files, "file", "files"), shortOf(result.Commit))
 		default:
 			checked.Message = "the files that had settled came to nothing to commit: they were changed back, or are gone"
-			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Left) > 0 {
+			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Left)+result.Rest > 0 {
 				checked.Message = "nothing was committed"
 			}
 		}
@@ -554,6 +556,11 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 		}
 		if note := blockedNote(result.Blocked); note != "" {
 			checked.Message += "; " + note
+		}
+		if result.Rest == 1 {
+			checked.Message += "; 1 more file that had settled is for the next commits"
+		} else if result.Rest > 1 {
+			checked.Message += fmt.Sprintf("; %d more files that had settled are for the next commits", result.Rest)
 		}
 		if result.Gone > 0 {
 			if result.Gone == 1 {

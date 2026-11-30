@@ -25,6 +25,7 @@ package commit
 // file, or the target of a link, and its name is the SHA-1 of them.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -34,10 +35,12 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
@@ -54,6 +57,14 @@ const (
 	stageAttempts = 3
 	// removeBatch is how many paths one command is given to remove from the index.
 	removeBatch = 100
+
+	// commitMaxFiles and commitMaxBytes are the budget of one commit. A first sync, or a directory that was restored,
+	// is several commits, each of which ends in a bounded time, and not one that never does.
+	commitMaxFiles = 10000
+	commitMaxBytes = 1 << 30
+	// slowestRead is the bytes a second at which files are reckoned to be read at the least, for the time that a read
+	// or a git add of them is given beside the timeout of a command.
+	slowestRead = 2 << 20
 )
 
 // errUnreadable is a file that the agent may not read.
@@ -61,6 +72,60 @@ var errUnreadable = errors.New("the agent may not read the file")
 
 // errChanged is a file that is not what the scan saw while it is read.
 var errChanged = errors.New("the file changed while it was read")
+
+func (c *Committer) timeFor(bytes int64) time.Duration {
+	return c.readTimeout + time.Duration(bytes/slowestRead)*time.Second
+}
+
+// inOrder is the changes in the order in which a commit takes them: the ones with content before the removals, so that
+// a renamed file is in the repository under its new name before the old one is gone, and of each the ones that the last
+// commit had no place for first, so that none waits for ever behind newer ones.
+func (c *Committer) inOrder(changes []scan.Change) []scan.Change {
+	rank := func(change scan.Change) int {
+		r := 0
+		if !holdsContent(change.Seen) {
+			r = 2
+		}
+		if !c.later[change.Path] {
+			r++
+		}
+		return r
+	}
+	ordered := slices.Clone(changes)
+	slices.SortStableFunc(ordered, func(a, b scan.Change) int { return cmp.Compare(rank(a), rank(b)) })
+	return ordered
+}
+
+// taken is what a commit has taken so far of the changes that it was given.
+type taken struct {
+	files int
+	bytes int64
+	// paths are the files and links, and dirs the directories on the way to them.
+	paths, dirs map[string]bool
+}
+
+// full reports whether a file of the size has no place any more. A commit takes one file, however large.
+func (t *taken) full(c *Committer, size int64) bool {
+	return t.files >= c.maxFiles || t.files > 0 && t.bytes+size > c.maxBytes
+}
+
+// forces reports whether a file that is taken forces the removal of the path: they cannot be in one tree.
+func (t *taken) forces(path string) bool {
+	_, under := above(path, t.paths)
+	return under || t.dirs[path]
+}
+
+func (t *taken) take(change scan.Change) {
+	t.files++
+	if !holdsContent(change.Seen) {
+		return
+	}
+	t.bytes += change.Seen.Size
+	t.paths[change.Path] = true
+	for dir := path.Dir(change.Path); dir != "."; dir = path.Dir(dir) {
+		t.dirs[dir] = true
+	}
+}
 
 // unread says what a failure to read the file of a change comes to. The file is looked at again, from the top: when it is
 // not what the scan saw, a directory on the way having become a link among it, it changed and settles again. A file that
@@ -96,49 +161,87 @@ func holdsContent(s scan.Seen) bool {
 	return s.Present && (s.Mode.IsRegular() || s.Mode&fs.ModeSymlink != 0)
 }
 
-// look reads what the changes hold now. A change whose file is still what the scan saw is in held, by its path, and in
-// settled. Any other was written, removed or made since it was judged settled, and is unsettled. The reading takes no
-// longer than readTimeout, which is promised to what watches the agent as a command of Git is, and stops with ctx.
+// look reads what the changes hold now, as many as one commit takes. A change whose file is still what the scan saw is
+// in held, by its path, and in settled. Any other was written, removed or made since it was judged settled, and is
+// unsettled, or may not be read. rest are the paths that have no place in this commit: they are as they were, and the
+// next commit takes of them. A removal waits until every file has a place, but one that a file of the commit forces.
+// Each file is read in a time that grows with its size, which is promised to what watches the agent as a command of
+// Git is, and the reading stops with ctx.
 func (c *Committer) look(ctx context.Context, changes []scan.Change) (held map[string]content, settled []scan.Change,
-	unsettled, unreadable []string, err error) {
-	bounded, cancel := context.WithTimeout(ctx, c.readTimeout)
-	defer cancel()
-	if running := c.o.Git.Running; running != nil {
-		if done := running(c.readTimeout); done != nil {
-			defer done()
-		}
-	}
+	unsettled, unreadable, rest []string, err error) {
 	root, err := os.OpenRoot(c.o.Layout.WorkTree)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	defer func() { _ = root.Close() }()
 	held = make(map[string]content, len(changes))
 	observer := scan.NewObserver(c.o.Layout.WorkTree)
-	for _, change := range changes {
-		var now content
-		if err = bounded.Err(); err == nil {
-			if now, err = c.read(bounded, root, observer, change); err != nil && !errors.Is(err, errChanged) && bounded.Err() == nil {
-				err = c.unread(change, err)
+	got := taken{paths: map[string]bool{}, dirs: map[string]bool{}}
+	filesWait := false
+	for _, change := range c.inOrder(changes) {
+		switch {
+		case holdsContent(change.Seen):
+			if got.full(c, change.Seen.Size) {
+				filesWait = true
+				rest = append(rest, change.Path)
+				continue
 			}
+		case (filesWait || got.full(c, 0)) && !got.forces(change.Path):
+			rest = append(rest, change.Path)
+			continue
 		}
+		now, err := c.readWithin(ctx, root, observer, change)
 		switch {
 		case errors.Is(err, errChanged):
 			unsettled = append(unsettled, change.Path)
 		case errors.Is(err, errUnreadable):
 			unreadable = append(unreadable, change.Path)
-		case ctx.Err() != nil:
-			return nil, nil, nil, nil, ctx.Err()
-		case bounded.Err() != nil:
-			return nil, nil, nil, nil, fmt.Errorf("the files that had settled cannot be read within %s", c.readTimeout)
 		case err != nil:
-			return nil, nil, nil, nil, fmt.Errorf("%s: %w", change.Path, err)
+			return nil, nil, nil, nil, nil, err
 		default:
 			held[change.Path] = now
 			settled = append(settled, change)
+			got.take(change)
 		}
 	}
-	return held, settled, unsettled, unreadable, nil
+	c.later = make(map[string]bool, len(rest))
+	for _, p := range rest {
+		c.later[p] = true
+	}
+	return held, settled, unsettled, unreadable, rest, nil
+}
+
+// readWithin is read in the time that a file of the size is given.
+func (c *Committer) readWithin(ctx context.Context, root *os.Root, observer *scan.Observer, change scan.Change) (content, error) {
+	var size int64
+	if holdsContent(change.Seen) {
+		size = change.Seen.Size
+	}
+	bound := c.timeFor(size)
+	bounded, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	if running := c.o.Git.Running; running != nil && holdsContent(change.Seen) {
+		if done := running(bound); done != nil {
+			defer done()
+		}
+	}
+	var now content
+	err := bounded.Err()
+	if err == nil {
+		now, err = c.read(bounded, root, observer, change)
+	}
+	switch {
+	case err == nil || errors.Is(err, errChanged):
+		return now, err
+	case ctx.Err() != nil:
+		return content{}, ctx.Err()
+	case bounded.Err() != nil:
+		return content{}, fmt.Errorf("%s cannot be read within %s", change.Path, bound)
+	}
+	if err = c.unread(change, err); errors.Is(err, errChanged) || errors.Is(err, errUnreadable) {
+		return content{}, err
+	}
+	return content{}, fmt.Errorf("%s: %w", change.Path, err)
 }
 
 // add stages the settled files, and returns the paths of those that it staged, as literal pathspecs, and the ones that it dropped. A removal behind a directory that is a link now is taken out of the index by name,
@@ -159,7 +262,7 @@ func (c *Committer) add(ctx context.Context, settled []scan.Change, held map[str
 		if len(list) == 0 {
 			return specsOf(settled), dropped, nil
 		}
-		failed := c.stage(ctx, list)
+		failed := c.stage(ctx, c.timeFor(bytesOf(settled)), list)
 		if failed == nil {
 			return specsOf(settled), dropped, nil
 		}
@@ -190,6 +293,17 @@ func (c *Committer) add(ctx context.Context, settled []scan.Change, held map[str
 		}
 		settled = kept
 	}
+}
+
+// bytesOf is the size of the files of the changes.
+func bytesOf(changes []scan.Change) int64 {
+	var bytes int64
+	for _, change := range changes {
+		if holdsContent(change.Seen) {
+			bytes += change.Seen.Size
+		}
+	}
+	return bytes
 }
 
 // specsOf is the literal pathspecs of the changes.

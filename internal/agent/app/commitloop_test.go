@@ -817,3 +817,39 @@ func TestTheCommitterHasTheFilterOfTheTreebindAndTheReportSaysWhatBlocksAFile(t 
 		t.Errorf("message = %q, want %q", got.Message, want)
 	}
 }
+
+func TestTheRestOfACommitThatHadItsFillIsCommittedBySoonScans(t *testing.T) {
+	for name, c := range map[string]struct {
+		result  commit.Result
+		message string
+		wait    time.Duration
+	}{
+		"after a commit": {
+			result:  commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1, Rest: 5},
+			message: "committed 1 file as " + shortOf(testCommit) + "; 5 more files that had settled are for the next commits",
+			wait:    scanGap,
+		},
+		// With nothing committed, the same files could be taken again: the interval is the wait then.
+		"after nothing": {
+			result:  commit.Result{Outcome: commit.NothingToCommit, Rest: 1},
+			message: "nothing was committed; 1 more file that had settled is for the next commits",
+			wait:    time.Minute,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			w.committer.answer = func(int, []scan.Change) (commit.Result, error) { return c.result, nil }
+			r := start(t, w.with(func(o *Options) { o.ScanInterval = time.Minute }))
+			w.scanner.awaitBegun(t)
+			same := found(changed(fileOne, scan.Modified, 1))
+			w.next(t, same) // seen at 0s, settled at 5s
+
+			if got := w.next(t, same); got != settleFor+c.wait {
+				t.Errorf("the scan after the commit began at %v, want %v", got, settleFor+c.wait)
+			}
+			if got, _ := commitCheck(t, r); got.Message != c.message {
+				t.Errorf("message = %q, want %q", got.Message, c.message)
+			}
+		})
+	}
+}
