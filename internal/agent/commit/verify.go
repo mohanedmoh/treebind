@@ -179,13 +179,26 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 	filesWait := false
 	secrets := map[string]leftSecret{}
 	// What makes a secret new is the version at HEAD, which a pull or a resolution can change while the file on the volume
-	// stays as it is, so what was left out is looked at again once HEAD is another commit.
-	head, err := c.head(ctx)
-	if err != nil {
-		return looked{}, err
+	// stays as it is, so what was left out is looked at again once HEAD is another commit. HEAD is asked for only when a file
+	// was left out or is now: a commit of files that hold no secret runs no command of Git before the writer lock is checked.
+	var head string
+	headKnown := false
+	headNow := func() (string, error) {
+		var err error
+		if !headKnown {
+			head, err = c.head(ctx)
+			headKnown = err == nil
+		}
+		return head, err
 	}
-	if head != c.leftHead {
-		clear(c.leftForSecrets)
+	if len(c.leftForSecrets) > 0 {
+		now, err := headNow()
+		if err != nil {
+			return looked{}, err
+		}
+		if now != c.leftHead {
+			clear(c.leftForSecrets)
+		}
 	}
 	for _, change := range c.inOrder(changes) {
 		switch {
@@ -237,7 +250,14 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 	for _, p := range l.rest {
 		c.later[p] = true
 	}
-	c.leftForSecrets, c.leftHead = secrets, head
+	if len(secrets) > 0 {
+		now, err := headNow()
+		if err != nil {
+			return looked{}, err
+		}
+		c.leftHead = now
+	}
+	c.leftForSecrets = secrets
 	for _, p := range slices.Sorted(maps.Keys(secrets)) {
 		l.secrets = append(l.secrets, Secret{Path: p, Rules: secrets[p].rules})
 	}
