@@ -42,7 +42,7 @@ const (
 	MaxScanned = 10 << 20
 
 	// slowestScan is the bytes a second at which content is reckoned to be scanned at the least, for the time that the scan of
-	// a file is given beside its reading. The default rules scan 7 to 30 MB a second on one core of the machine that they were
+	// a file is given beside its reading. The default rules scan 6 to 30 MB a second on one core of the machine that they were
 	// measured on (BenchmarkScan of package secretscan); this leaves room for a node many times slower: 40 seconds more for a
 	// file of MaxScanned.
 	slowestScan = 256 << 10

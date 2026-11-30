@@ -25,7 +25,7 @@ import (
 
 // The benchmarks scan 10 MiB, the largest file that the agent scans, of a few kinds of text, written in the pieces of 32
 // KiB in which a file is read. They are how the time that a scan is given was chosen (slowestScan of package commit):
-// on one core of an 8-core x86-64 machine, about 7 to 30 MB/s with the default rules, and 1.2 to 2.5 MB/s with GenericRule.
+// on one core of an 8-core x86-64 machine, about 6 to 30 MB/s with the default rules, and 1.1 to 2.7 MB/s with GenericRule.
 
 const benchSize = 10 << 20
 

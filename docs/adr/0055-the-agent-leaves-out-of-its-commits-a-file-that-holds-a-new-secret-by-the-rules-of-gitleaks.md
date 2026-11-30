@@ -77,7 +77,7 @@ A file counts until a scan no longer lists it as a change, or a commit that look
 **Bounded time and memory.** The scan reads a file in windows of 1 MiB that overlap by 64 KiB, so a match of up to 64 KiB is
 found wherever the windows are cut, a private key among them. A rule whose every match holds one of its keywords and is of
 a bounded length, which the parse of its expression shows, is matched only in regions around the places of its keywords,
-which a test holds to find what the whole window finds. On one core of an 8-core x86-64 machine the default rules scan 7 to
+which a test holds to find what the whole window finds. On one core of an 8-core x86-64 machine the default rules scan 6 to
 30 MB a second, the rules take about 5 MiB of memory, and a whole process that scans a file of 10 MiB peaks at 16 to 19 MB.
 The default memory limit of 128 Mi stays. The read of a file is given 1 second more for every 256 KiB, 40 seconds for 10 MiB,
 which the watch of the agent is promised as the read is (ADR 0030).
