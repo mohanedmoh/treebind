@@ -77,6 +77,27 @@ type Report struct {
 	// changes nothing. It is absent until a step has, since the agent started, and a step that fails afterwards leaves it as
 	// it is: a failure says nothing about the commit that the two last agreed on.
 	LastSynced LastSynced `json:"lastSynced,omitzero"`
+	// LeftOut is the changed files that are not committed for a reason that the configuration does not give, as one entry
+	// for each reason that has any. It is absent until a scan has looked, and for a Treebind that only pulls, and empty,
+	// not absent, when a scan has looked and nothing is left out. It names no file: the log and the Commit check do.
+	LeftOut []LeftOut `json:"leftOut,omitzero"`
+}
+
+// The reasons of a LeftOut. They are API in the sense of docs/adr/0004: the operator matches on them.
+const (
+	// LeftOutDatabaseInUse is a SQLite database that has been in use, with changes that are not committed, for some
+	// minutes (docs/adr/0052).
+	LeftOutDatabaseInUse = "DatabaseInUse"
+	// LeftOutUnreadable is a file that the agent may not read.
+	LeftOutUnreadable = "FileUnreadable"
+	// LeftOutBlocked is a file that took the name of a directory in which the repository holds a file that is not synced.
+	LeftOutBlocked = "FileBlocked"
+)
+
+// LeftOut is how many changed files are left out of the commits for one reason.
+type LeftOut struct {
+	Reason string `json:"reason"`
+	Count  int    `json:"count"`
 }
 
 // The steps that a LastSynced is by. They are API in the sense of docs/adr/0004: the operator matches on them.

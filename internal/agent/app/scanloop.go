@@ -132,6 +132,9 @@ type scans struct {
 	committer Committer
 	// last is what the Commit check says of files that waited or were left out, and is nil when it says none.
 	last *lastCommit
+	// out is what is left out of the commits, and scannedAt the time of the last scan that it was told of.
+	out       *leftOut
+	scannedAt time.Time
 	// again is true when the last commit left files to settle again, and a scan is to come soon.
 	again  bool
 	layout layout.Layout
@@ -156,7 +159,7 @@ type scans struct {
 // after saying so in the check, when the scanner cannot be made: the pulls go on without it.
 func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *scans {
 	p.changes = notTried(CheckChanges, "running: the result of the first scan is here when it ends")
-	s := &scans{a: a, p: p, tracker: settle.New(a.Config.SettleTime), interval: a.ScanInterval}
+	s := &scans{a: a, p: p, tracker: settle.New(a.Config.SettleTime), interval: a.ScanInterval, out: newLeftOut()}
 	if s.interval <= 0 {
 		s.interval = syncloop.DefaultScanInterval
 	}
@@ -272,6 +275,9 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 		return 0
 	}
 	seen := s.tracker.Observe(now, result.Changes)
+	s.out.scanned(result, now)
+	s.scannedAt = now
+	s.p.leftOut = s.out.report(now)
 	s.report(preflight.Result{Check: CheckChanges, Outcome: preflight.Passed, Message: shortened(s.message(result, seen))})
 	// What the last commit says of files that waited or were left out is said while they do, and not after.
 	s.refreshCommit(result)
@@ -452,6 +458,10 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	if failure, ok := errors.AsType[*commit.Error](err); ok && failure.Reason == commit.ReasonInsufficientSpace {
 		// What a Git that was stopped left among the objects can be what keeps the volume full, and nothing else would remove it.
 		checked.Message = tidied(ctx, s.layout.GitDir, s.a.fence, checked.Message)
+	}
+	if err == nil {
+		s.out.committed(settled, result)
+		s.p.leftOut = s.out.report(s.scannedAt)
 	}
 	s.reportCommit(checked)
 	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable) > 0 {
