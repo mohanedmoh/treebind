@@ -187,11 +187,17 @@ func TestGitReadsTheNotesAsTrailers(t *testing.T) {
 	}
 	message := WithNotes("treebind: sync 1 file(s)\n\nA body.", notes)
 	cmd := exec.Command(git, "interpret-trailers", "--parse")
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C")
+	// A directory of its own, out of any repository: a checkout that is mounted without its Git directory is one that Git
+	// refuses to start in.
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "HOME="+cmd.Dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C",
+		"GIT_CEILING_DIRECTORIES="+filepath.Dir(cmd.Dir))
 	cmd.Stdin = strings.NewReader(message + "\n")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("git interpret-trailers: %v\n%s", err, stderr.String())
 	}
 	trailers := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	want := strings.Split(message, "\n")[4:]
