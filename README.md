@@ -43,7 +43,7 @@ Treebind puts such a directory under Git, **in both directions**:
 ## Features
 
 - **Two-way, or pull-only.** `bidirectional` commits and pushes the application's edits. `pull` is a read-only mirror of the repository.
-- **Safe by default.** It never force-pushes and never writes over an uncommitted local edit. It refuses an update that would remove more than 100 files at once ([deletion guard](docs/deletion-guard.md)), and it never commits files named like secrets, such as `.env` and private keys.
+- **Safe by default.** It never force-pushes and never writes over an uncommitted local edit. It refuses an update that would remove more than 100 files at once ([deletion guard](docs/deletion-guard.md)), it never commits files named like secrets, such as `.env` and private keys, and it leaves out of its commits a file that holds what looks like a new token or private key ([secret scan](docs/local-changes.md#it-leaves-out-a-file-that-holds-a-new-secret)).
 - **Breaks echo loops.** `commit.maxPerHour` (60 by default) stops an application and a repository that answer each other from committing for ever ([echo loops](docs/echo-loops.md)).
 - **Syncs exactly what you mean.** `repository.path` syncs one directory of a monorepo, and `paths.include` / `paths.exclude` take `.gitignore` patterns.
 - **Observable.** `kubectl get treebind` shows `Ready`, `Synced` and `Conflict`. Changes of `Synced`, `Conflict` and `FilesLeftOut` are also events and Prometheus metrics, with alert expressions in the [docs](docs/metrics-and-events.md).
