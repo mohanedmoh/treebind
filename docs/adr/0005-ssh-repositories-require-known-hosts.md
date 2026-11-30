@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-11
 - Issue: #28
+- Extended by: [0056](0056-the-agent-says-that-ssh-refused-a-host-key-and-whether-the-key-changed-or-the-host-is-unknown.md), which names the reasons for a refused host key
 
 ## Context
 
