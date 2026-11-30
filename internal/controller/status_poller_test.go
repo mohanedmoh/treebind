@@ -435,13 +435,13 @@ var _ = Describe("The status poller", func() {
 			meta.SetStatusCondition(&resource.Status.Conditions, condition)
 		}
 		Expect(k8sClient.Status().Update(ctx, resource)).To(Succeed())
-		// AgentUnreachable, Synced and Conflict are the poller's.
+		// AgentUnreachable, Synced, Conflict and FilesLeftOut are the poller's.
 		others := func(conditions []metav1.Condition) []metav1.Condition {
 			var kept []metav1.Condition
 			for _, condition := range conditions {
 				switch condition.Type {
 				case treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionSynced,
-					treebindv1alpha1.ConditionConflict:
+					treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionFilesLeftOut:
 				default:
 					kept = append(kept, condition)
 				}

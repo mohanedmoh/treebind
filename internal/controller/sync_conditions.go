@@ -184,8 +184,8 @@ func WaitsForRepository(reason string, direction treebindv1alpha1.SyncDirection)
 // status.lastSyncedCommit and status.lastSyncTime record. A condition that is nil is left as the status has it, and an
 // empty lastSyncedCommit leaves both fields as they are: they are never cleared.
 type syncStatus struct {
-	synced, conflict *metav1.Condition
-	lastSyncedCommit string
+	synced, conflict, filesLeftOut *metav1.Condition
+	lastSyncedCommit               string
 	// lastSyncTime is in whole seconds, as the API server keeps it.
 	lastSyncTime *metav1.Time
 }
@@ -241,7 +241,8 @@ func syncStatusOf(
 	direction := treebind.Spec.Sync.Direction
 	synced := syncedConditionOf(report, direction, agreedCommit, generation)
 	conflict := conflictConditionOf(report, direction, synced, generation)
-	result.synced, result.conflict = &synced, &conflict
+	leftOut := filesLeftOutConditionOf(report, direction, generation)
+	result.synced, result.conflict, result.filesLeftOut = &synced, &conflict, &leftOut
 	return result
 }
 
@@ -250,7 +251,7 @@ func syncStatusOf(
 // lastTransitionTime only when its status changes, and the two fields are written only for another commit.
 func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 	changed := false
-	for _, condition := range []*metav1.Condition{s.synced, s.conflict} {
+	for _, condition := range []*metav1.Condition{s.synced, s.conflict, s.filesLeftOut} {
 		if condition != nil {
 			changed = meta.SetStatusCondition(&st.Conditions, *condition) || changed
 		}
@@ -263,7 +264,7 @@ func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 	return changed
 }
 
-// unknownSyncStatus is both conditions Unknown with the reason, and no agreement.
+// unknownSyncStatus is the conditions Unknown with the reason, and no agreement.
 func unknownSyncStatus(reason, message string, generation int64) syncStatus {
 	synced := metav1.Condition{
 		Type: treebindv1alpha1.ConditionSynced, Status: metav1.ConditionUnknown,
@@ -271,7 +272,9 @@ func unknownSyncStatus(reason, message string, generation int64) syncStatus {
 	}
 	conflict := synced
 	conflict.Type = treebindv1alpha1.ConditionConflict
-	return syncStatus{synced: &synced, conflict: &conflict}
+	leftOut := synced
+	leftOut.Type = treebindv1alpha1.ConditionFilesLeftOut
+	return syncStatus{synced: &synced, conflict: &conflict, filesLeftOut: &leftOut}
 }
 
 // wholeSeconds is the time as the status keeps it. metav1.Time is written in whole seconds, so a time with a fraction

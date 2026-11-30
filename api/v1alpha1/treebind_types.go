@@ -558,6 +558,33 @@ const (
 	// that it cannot take is Synced False. It never changes Ready.
 	ConditionConflict = "Conflict"
 
+	// ConditionFilesLeftOut is the type of the condition that says whether changed
+	// files are left out of the commits for a reason that the spec does not give. It
+	// is True with a reason while some are, False while none is, and Unknown while
+	// the operator cannot tell. Its message counts the files and names none: the log
+	// of the sync pod does. Files that spec.paths or the default secret names leave
+	// out, and files that wait for their quiet period, are not counted. It changes
+	// neither Synced nor Ready.
+	ConditionFilesLeftOut = "FilesLeftOut"
+
+	// ReasonFileUnreadable means that the agent may not read a changed file. The
+	// condition is True. It is the reason when there are several kinds of file left
+	// out, as the first that a person has to act on.
+	ReasonFileUnreadable = "FileUnreadable"
+	// ReasonFileBlocked means that a file took the name of a directory in which the
+	// repository holds a file that is not synced. The condition is True.
+	ReasonFileBlocked = "FileBlocked"
+	// ReasonDatabaseInUse means that a SQLite database with changes has been in use
+	// for some minutes, so that none of it is committed. The condition is True.
+	ReasonDatabaseInUse = "DatabaseInUse"
+	// ReasonOtherReason means that the agent, of another release than the operator,
+	// leaves files out for a reason that the operator does not know. The condition
+	// is True.
+	ReasonOtherReason = "OtherReason"
+	// ReasonNoFilesLeftOut means that no changed file is left out, which is also so
+	// for a Treebind that only pulls and commits none. The condition is False.
+	ReasonNoFilesLeftOut = "NoFilesLeftOut"
+
 	// ReasonAwaitingAgentReport means the sync agent has not reported yet, so the
 	// condition is Unknown.
 	ReasonAwaitingAgentReport = "AwaitingAgentReport"
