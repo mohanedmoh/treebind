@@ -258,6 +258,39 @@ printed by `hack/quickstart-version.sh`, and the release workflow refuses a tag 
 
 When a change to the code changes what a page shows, such as the message of a condition, change the page in the same pull request.
 
+## The upgrade
+
+`make test-upgrade` upgrades the newest release to the checkout on a kind cluster that it creates and deletes, which is how a user
+upgrades, and checks that nothing that a cluster has stored is lost. It is the test of the risk that a change to the CRD or to the
+behaviour of the operator or the agent breaks the Treebinds that a cluster already has. The script is `hack/test-upgrade.sh`, and CI runs
+it as the job `upgrade` for a pull request that changes code, with the same node image as `e2e`, and every night on each supported
+Kubernetes version. It needs what `make test-chart` needs, and `curl` and `jq`, and takes about six minutes on a machine with a warm Go cache,
+of which the kind cluster, the two image builds and the wait for the new sync pod to be `Synced` are most.
+
+It installs the release from `oci://ghcr.io/mohanedmoh/charts/treebind`, with one value of its own, and a Treebind that syncs in both
+directions against the ssh remote of `make dev-ssh`, with files on the volume and on the remote. It records the uid of the Treebind and of
+its claim, the spec, the sync pod and the tip of the remote, builds the operator and the agent image from the checkout with ko into the
+cluster, and runs `helm upgrade --reuse-values` with the chart of the checkout and those images. After that:
+
+- the Treebind and the claim are the same objects, the spec has every field that it had with the same value (a field that the new CRD
+  gives a default may be added), and the value of the release is kept;
+- the CRD of the cluster is the CRD of the checkout, and serves every version that objects are stored in;
+- the operator runs the images of the checkout, and the sync pod is replaced by one with the new agent image, without a commit that the
+  upgrade made on the remote;
+- every file is intact on the volume and on the remote, and a file from the pod and a commit from the remote reach the other side, with
+  no other commit;
+- the status names the new tip of the remote, and the Treebind is `Synced` and `Ready`, within `RESYNC_BOUND` seconds (600 unless set)
+  of the upgrade;
+- `.treebind` is mode 0700, the sync pod was replaced once, neither it nor the operator has restarted, and the log of the operator has no
+  error but the conflict of a status update.
+
+The release is read from the tags of the chart in GHCR, which needs no token. Set `FROM_VERSION` to upgrade from another one, for example
+`make test-upgrade FROM_VERSION=0.0.1-alpha.5`. A failure prints the state of the cluster, takes away what the test put there and keeps the
+cluster, as `make test-chart` does; `make cleanup-test-e2e` deletes it.
+
+A change that this test turns red is a change that a cluster feels when it upgrades. Fix the change, or, when the break is meant (the API
+is `v1alpha1`), write what to do in the upgrade notes of the release and adapt the test in the same pull request.
+
 ## Make targets
 
 | Target | What it does | Status |
@@ -270,6 +303,7 @@ When a change to the code changes what a page shows, such as the message of a co
 | `make test-e2e-failures` | Only the end-to-end specs that cause a failure (label `failure`), on a kind cluster, created if missing | Available |
 | `make test-chart` | Installs the Helm chart on a kind cluster, created if missing and deleted after, and syncs a Treebind through it (`hack/test-chart.sh`) | Available |
 | `make test-quickstart` | Runs the commands of the quickstart and of the worked examples on a kind cluster, created if missing and deleted after, with the chart and images of the checkout, or of the release with `RELEASED=1` (`hack/test-quickstart.sh`) | Available |
+| `make test-upgrade` | Installs the newest release (or `FROM_VERSION`) on a kind cluster, created if missing and deleted after, syncs a Treebind, upgrades to the checkout and checks that nothing is lost (`hack/test-upgrade.sh`) | Available |
 | `make cleanup-test-e2e` | Deletes the kind cluster used by the e2e suite | Available |
 | `make install` / `make uninstall` | Installs or removes the CRD in the current cluster | Available |
 | `make build` | Builds the operator (`cmd/operator`) and agent (`cmd/agent`) binaries into `bin/` | Available |
