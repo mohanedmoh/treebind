@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"strconv"
 	"strings"
 	"text/template"
 	"unicode"
@@ -102,6 +103,95 @@ func (l *limitedBuilder) Write(p []byte) (int, error) {
 }
 
 func (l *limitedBuilder) String() string { return l.b.String() }
+
+// The keys of the lines that the agent puts at the end of the message of a commit, one for each file that it left out
+// or committed without a scan for secrets (docs/adr/0055). They are trailers, as Git reads them.
+const (
+	TrailerLeftOut    = "Treebind-Left-Out"
+	TrailerNotScanned = "Treebind-Not-Scanned"
+)
+
+// MaxFileNotes is the most lines of files that WithNotes adds. The files that have no line are counted in a line of their
+// key.
+const MaxFileNotes = 20
+
+// FileNote is a file that the message of a commit names in a line of its own.
+type FileNote struct {
+	// Key is TrailerLeftOut or TrailerNotScanned.
+	Key string
+	// Path is the path of the file, which is written quoted.
+	Path string
+	// Why says why, in the agent's own words: the name of a rule, and never a text of the file.
+	Why string
+}
+
+// WithNotes returns the message with a line for each note at its end, after a blank line, so that the lines are the
+// trailers of the message:
+//
+//	Treebind-Left-Out: "config/app.yaml" (secret: github-pat)
+//
+// The path is quoted as Go quotes a string, so that a name that holds a newline, a quote or a control character adds no line
+// and no trailer of its own, and strconv.Unquote gives it back. There are at most MaxFileNotes lines of files, and the
+// message never gets longer than MaxMessageBytes: the files that have no line are counted, in a line of their key such as
+// "Treebind-Left-Out: 3 more files", and a template that leaves no room for that gets no lines.
+func WithNotes(message string, notes []FileNote) string {
+	if len(notes) == 0 {
+		return message
+	}
+	var keys []string
+	counts := map[string]int{}
+	for _, n := range notes {
+		if counts[n.Key] == 0 {
+			keys = append(keys, n.Key)
+		}
+		counts[n.Key]++
+	}
+	// The room of the lines of files keeps a place for a line that counts for each key.
+	room := MaxMessageBytes - len(message) - len("\n")
+	for _, key := range keys {
+		room -= len(countLine(key, counts[key])) + len("\n")
+	}
+	var lines []string
+	listed := map[string]int{}
+	for _, n := range notes {
+		line := fmt.Sprintf("%s: %s (%s)", n.Key, strconv.Quote(n.Path), plain(n.Why))
+		if len(lines) == MaxFileNotes || len(line)+len("\n") > room {
+			continue
+		}
+		lines = append(lines, line)
+		room -= len(line) + len("\n")
+		listed[n.Key]++
+	}
+	for _, key := range keys {
+		if more := counts[key] - listed[key]; more > 0 {
+			lines = append(lines, countLine(key, more))
+		}
+	}
+	for len(lines) > 0 && len(message)+len("\n")+len(strings.Join(lines, "\n"))+len("\n") > MaxMessageBytes {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) == 0 {
+		return message
+	}
+	return message + "\n\n" + strings.Join(lines, "\n")
+}
+
+func countLine(key string, more int) string {
+	if more == 1 {
+		return key + ": 1 more file"
+	}
+	return fmt.Sprintf("%s: %d more files", key, more)
+}
+
+// plain is the text with each control character as a space, so that it is one line.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
 
 // ValidateAuthor checks the name and the email that every commit of the agent has as its author. The name must have
 // something in it, no control character, and no '<' or '>', which Git takes for the start and the end of the address.

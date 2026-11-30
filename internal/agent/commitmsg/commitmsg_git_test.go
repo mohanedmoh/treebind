@@ -175,3 +175,27 @@ func TestACommandCannotBeGivenANulByte(t *testing.T) {
 		t.Errorf("error = %v, want the command not to start at all", err)
 	}
 }
+
+// TestGitReadsTheNotesAsTrailers holds that Git reads the notes as the trailers of the message, one for each, whatever the
+// names hold.
+func TestGitReadsTheNotesAsTrailers(t *testing.T) {
+	git := gitBinary(t)
+	notes := []FileNote{
+		{Key: TrailerLeftOut, Path: "config/app.yaml", Why: whyPAT},
+		{Key: TrailerLeftOut, Path: "a\nSigned-off-by: x <x@example.org>", Why: "secret: private-key"},
+		{Key: TrailerNotScanned, Path: "exports/dump: \"x\".json", Why: whyLarge},
+	}
+	message := WithNotes("treebind: sync 1 file(s)\n\nA body.", notes)
+	cmd := exec.Command(git, "interpret-trailers", "--parse")
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C")
+	cmd.Stdin = strings.NewReader(message + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	trailers := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	want := strings.Split(message, "\n")[4:]
+	if strings.Join(trailers, "\n") != strings.Join(want, "\n") {
+		t.Errorf("Git reads the trailers\n%s\nwant\n%s", out, strings.Join(want, "\n"))
+	}
+}
