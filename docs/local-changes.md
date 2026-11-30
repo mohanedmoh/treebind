@@ -51,7 +51,8 @@ written, removed or replaced in between is not committed now. It is seen again a
 settle time once more, the other files are committed, and the `Commit` check names it for as long as the file is a
 change. A removal waits in the same way when the file comes back, and so does a new file that is gone by then. A file
 that the agent may not read, for example one that your application wrote with the mode `0600` as another user, is left
-out and named in the check, and the others are committed. See
+out and named in the check, the condition [`FilesLeftOut`](agent-status.md#filesleftout) says so, and the others are
+committed. See
 [ADR 0052](adr/0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md).
 
 ## Write your files in one step
@@ -92,8 +93,9 @@ The `Changes` check and the log of the sync pod name the databases that are in u
 ```
 
 **In WAL mode, an application that keeps the database open usually keeps `-wal` for as long as it runs, so the
-database is not committed while it runs.** The `Synced` condition does not say so; the report and the log do. To get
-the data into the repository, do one of these:
+database is not committed while it runs.** `Synced` stays `True`. Once the database has been in use for five minutes,
+the condition [`FilesLeftOut`](agent-status.md#filesleftout) says that something is left out, and the log of the sync
+pod names it. To get the data into the repository, do one of these:
 
 - Write a copy from the application, or with the `sqlite3` tool, and rename it into place:
   `sqlite3 app.db "VACUUM INTO 'app-copy.tmp'" && mv app-copy.tmp app-copy.db`. The copy has nothing beside it, so

@@ -11,7 +11,7 @@ service account. The decisions behind this are in
 Whether the operator can read the report is the condition `AgentUnreachable`. It is
 about the operator's view of the agent, not about the sync, so it never changes
 `Ready`: the sync can work while the operator cannot read it. What the report says of
-the sync is in the conditions `Synced` and `Conflict` and in `status.lastSyncedCommit`
+the sync is in the conditions `Synced`, `Conflict` and `FilesLeftOut` and in `status.lastSyncedCommit`
 and `status.lastSyncTime`, which [a section of their own](#what-synced-and-conflict-say)
 describes.
 
@@ -42,11 +42,11 @@ seconds.
 
 ## What `Synced` and `Conflict` say
 
-From the same report the operator writes two more conditions and two fields of the status, in the same write as
+From the same report the operator writes three more conditions and two fields of the status, in the same write as
 `AgentUnreachable` and only when something changed. `kubectl describe treebind <name>` shows them, and `kubectl get treebind`
 shows `Ready`, `Synced` and `Conflict`. The decisions behind them are in
 [ADR 0037](adr/0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md).
-Each change of `Synced` and `Conflict` is also an event on the Treebind, and every condition is a metric:
+Changes of `Synced`, `Conflict` and [`FilesLeftOut`](#filesleftout) are also events on the Treebind, and every condition is a metric:
 [metrics and events](metrics-and-events.md). [The quickstart](quickstart.md#7-read-the-outcome-in-kubectl-describe) shows them on
 a Treebind that syncs, and [an example](examples/dashboards-edited-in-the-application.md) after a conflict that the policy resolved.
 
@@ -103,6 +103,27 @@ The agent keeps what it knows of a conflict in memory. After a restart the `Conf
 been resolved, so `Conflict` can say `NoConflict` before a pull has run, while `Synced` is `False` for another step, even though the pull
 before the restart could not resolve a conflict. The next pull that finds the conflict again makes it `True`.
 
+### FilesLeftOut
+
+Whether changed files are left out of the commits for a reason that your spec does not give. It does not change `Synced` or
+`Ready`: the files that can be committed are, and the volume and the repository can be in sync otherwise
+([ADR 0054](adr/0054-the-treebind-says-that-changed-files-are-left-out-in-a-condition-that-names-none.md)).
+
+| Status | Reason | Means | What to check |
+| :-- | :-- | :-- | :-- |
+| `True` | `FileUnreadable` | The agent may not read a changed file | The `Commit` check and the log name it. Give the user of the sync pod the right to read it |
+| `True` | `FileBlocked` | A file took the name of a directory in which the repository holds a file that is not synced | The `Commit` check names both. [A commit changes only what is synced](local-changes.md) |
+| `True` | `DatabaseInUse` | A SQLite database with changes has been in use for five minutes or more | [SQLite databases](local-changes.md#sqlite-databases) |
+| `True` | `OtherReason` | The agent is of another release than the operator and gives a reason that the operator does not know | The log of the sync pod |
+| `False` | `NoFilesLeftOut` | No changed file is left out, which is also the answer for a `pull` Treebind, which commits none | Nothing |
+| `Unknown` | `SyncPending` | The agent has not scanned the volume since it started | `Synced` |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+
+With several kinds of file the reason is the first of the table, and the message counts each kind. The message names no
+file, because everyone who can read the Treebind reads it: the log of the sync pod does. Files that `spec.paths` or the
+default secret names leave out, and files that wait for their quiet period, are not counted. The agent keeps what it
+knows in memory, so after a restart a database counts again after five minutes.
+
 ### Ready
 
 When the sync pod is ready, `Ready` is `False` with the reason `NotSynced` only when `Synced` is `False` for the current spec
@@ -129,7 +150,7 @@ leaves in place until the next poll. `Conflict` is not an input: a conflict that
 Every sync pod is replaced once when the operator is upgraded to the release that writes these conditions. The pod template
 gains the variable `TREEBIND_TEMPLATE_HASH`, the hash of the rest of the template, which the agent reports so that the operator
 can tell a report of the current spec from one of the spec before. While a pod is replaced `Ready` says `SyncPodNotReady`, and
-`Synced` and `Conflict` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
+`Synced`, `Conflict` and `FilesLeftOut` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
 and with `SyncPending` once it reads the new one. After that no pod is replaced for a change that the agent does not see, such as
 writing out `mountPath: /work`, which is the default.
 
@@ -288,7 +309,8 @@ condition says `KeysUnavailable` when that is why the agent refuses the token.
 The report lists the agent's checks, in the order the agent runs them, each with an outcome
 (`Passed`, `Failed` or `Skipped`), a reason when it did not pass, and a message. `Writable`, `GitDir`, `Checkout`, `Pull`,
 `Commit`, `Push` and `Conflict` can each fail with `InsufficientSpace`, for a volume with too little
-[room](git-directory.md#room-on-the-claim):
+[room](git-directory.md#room-on-the-claim). Beside the checks, `leftOut` counts the changed files that are left out of the
+commits, by reason ([`FilesLeftOut`](#filesleftout)):
 
 | Check | What it is | More |
 | :-- | :-- | :-- |
@@ -305,5 +327,5 @@ The report lists the agent's checks, in the order the agent runs them, each with
 
 A check that cannot be tried because one before it failed, or that waits, is `Skipped`, with the reason
 `NotChecked` and the check that failed in the message. The operator shows what the checks say of the
-sync as the conditions `Synced` and `Conflict` ([above](#what-synced-and-conflict-say)). The checks themselves,
+sync as the conditions `Synced`, `Conflict` and `FilesLeftOut` ([above](#what-synced-and-conflict-say)). The checks themselves,
 with their messages, which name files and quote the Git host, are in the report and in the agent's log.
