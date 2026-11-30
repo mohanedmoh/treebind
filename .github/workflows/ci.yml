@@ -472,13 +472,28 @@ jobs:
     with:
       quickstart: true
 
+  # The newest release is installed on a kind cluster with a Treebind that syncs, and upgraded to the chart and the images of the
+  # pull request the way a user upgrades, and nothing may be lost: the Treebind, its spec, the files on both sides and the sync
+  # (hack/test-upgrade.sh, `make test-upgrade`). It is the check that a change to the CRD or to the behaviour of the operator or
+  # the agent does not break what a cluster has stored. It runs on every code change, as chart-install does: it takes about as
+  # long as the quickstart, and the e2e-failures job above takes longer, so the pull request waits for it no longer than before.
+  upgrade:
+    name: upgrade
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      upgrade: true
+
   # The only required check besides dco. A required job that a path filter
   # skips would stay pending and block the merge; this gate treats a skipped
   # job as passing and fails only on a failure or a cancellation.
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [approve, changes, lint, vulncheck, unit, envtest, build, image, chart, dco, pr-title, e2e, e2e-failures, chart-install, quickstart]
+    needs: [approve, changes, lint, vulncheck, unit, envtest, build, image, chart, dco, pr-title, e2e, e2e-failures, chart-install, upgrade, quickstart]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any needed job failed or was cancelled
