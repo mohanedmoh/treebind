@@ -41,6 +41,12 @@ var leftOutReasons = []struct {
 	reported, reason string
 	says             func(count int) string
 }{
+	{status.LeftOutSecret, treebindv1alpha1.ReasonSecretFound, func(count int) string {
+		if count == 1 {
+			return "1 that holds what looks like a secret"
+		}
+		return fmt.Sprintf("%d that hold what looks like a secret", count)
+	}},
 	{status.LeftOutUnreadable, treebindv1alpha1.ReasonFileUnreadable, func(count int) string {
 		return fmt.Sprintf("%d that the sync agent may not read", count)
 	}},

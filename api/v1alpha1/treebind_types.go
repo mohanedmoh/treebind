@@ -282,6 +282,51 @@ type CommitSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=10000
 	MaxPerHour *int32 `json:"maxPerHour,omitempty"`
+
+	// secretScan controls the scan for secrets of what the agent commits, which is on unless it says otherwise. The agent
+	// scans every file that it is to commit, up to 10 MiB, with the rules of gitleaks for tokens of a known form and
+	// private keys; the rule generic-api-key, which finds a value that looks random beside a name such as password, is
+	// off. A file in which the scan finds what the version of the file in the repository does not hold is left out of the
+	// commits, and the other files are committed and pushed. The FilesLeftOut condition counts such a file with the reason
+	// SecretFound, and the log of the sync pod, its report and the message of every commit made meanwhile name the file
+	// and the rule, never what was found. A larger file is committed without a scan, and the message of its commit says
+	// so. The settings come from the Treebind only, never from the repository or a comment in a file (docs/adr/0055).
+	// +optional
+	SecretScan *SecretScanSpec `json:"secretScan,omitempty"`
+}
+
+// SecretScanMode says what the agent does with a changed file that holds what looks like a secret.
+// +kubebuilder:validation:Enum=leaveOut;disabled
+type SecretScanMode string
+
+const (
+	// SecretScanLeaveOut leaves a file that holds what looks like a secret out of the commits.
+	SecretScanLeaveOut SecretScanMode = "leaveOut"
+	// SecretScanDisabled commits every file without a scan.
+	SecretScanDisabled SecretScanMode = "disabled"
+)
+
+// SecretScanSpec controls the scan for secrets of what the agent commits (docs/adr/0055).
+type SecretScanSpec struct {
+	// mode is leaveOut, the default, to leave a file with a new finding out of the commits, or disabled, to commit every
+	// file without a scan.
+	// +optional
+	// +kubebuilder:default=leaveOut
+	Mode SecretScanMode `json:"mode,omitempty"`
+
+	// exclude lists the patterns of the files that are committed without a scan, such as test fixtures that hold keys
+	// that are not secret. The patterns are those of spec.paths.
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.map(p, size(p)).sum() <= 16384",message="the patterns of a list must have at most 16384 characters in all"
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=512
+	// +kubebuilder:validation:items:XValidation:rule="!self.startsWith('/') && !('..' in self.split('/'))",message="patterns must be relative and must not contain '..'"
+	// +kubebuilder:validation:items:XValidation:rule="!self.startsWith('!')",message="patterns must not start with '!': there is no negation; write '\\!' for a name that starts with '!'"
+	// +kubebuilder:validation:items:XValidation:rule="!self.matches(r'\\x00')",message="patterns must not contain a NUL"
+	// +kubebuilder:validation:items:XValidation:rule="!self.matches(r'(^|/)\\.?/|(^|/)\\.$')",message="patterns must not have an empty or '.' segment"
+	// +kubebuilder:validation:items:XValidation:rule="self.matches(r'^(?:(?:\\*\\*|\\*?(?:(?:\\\\[^/]|\\[(?:[!^](?:\\]|\\\\[^/]|[^\\\\\\[\\]/])|\\]|\\\\[^/]|[^\\\\\\[\\]/!^])(?:\\\\[^/]|[^\\\\\\[\\]/])*\\]|[^\\\\\\[*/])\\*?)*)(?:/|$))+$')",message="patterns must close each '[' within its segment, must have no '[' or '/' in a class and no '\\' at the end or before a '/', and may have '**' only as a whole segment"
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // PathsSpec limits which files of the synced directory the agent commits. The files of the
@@ -567,9 +612,14 @@ const (
 	// neither Synced nor Ready.
 	ConditionFilesLeftOut = "FilesLeftOut"
 
+	// ReasonSecretFound means that a changed file holds what looks like a secret that
+	// the version of the file in the repository does not hold, so the agent does not
+	// commit it (spec.commit.secretScan). The condition is True. It is the reason when
+	// there are several kinds of file left out, as the first that a person has to act
+	// on.
+	ReasonSecretFound = "SecretFound"
 	// ReasonFileUnreadable means that the agent may not read a changed file. The
-	// condition is True. It is the reason when there are several kinds of file left
-	// out, as the first that a person has to act on.
+	// condition is True.
 	ReasonFileUnreadable = "FileUnreadable"
 	// ReasonFileBlocked means that a file took the name of a directory in which the
 	// repository holds a file that is not synced. The condition is True.

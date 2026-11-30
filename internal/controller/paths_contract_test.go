@@ -204,26 +204,33 @@ func TestNoPathsVariablesWithoutLists(t *testing.T) {
 var _ = Describe("spec.paths", func() {
 	// valid says whether the API server takes a Treebind with the lists, and why not. The dry run
 	// validates it without keeping it.
-	valid := func(ctx context.Context, include, exclude []string) error {
+	valid := func(ctx context.Context, include, exclude, notScanned []string) error {
 		GinkgoHelper()
 		treebind := newTreebind("paths")
 		treebind.Spec.Paths = &treebindv1alpha1.PathsSpec{Include: include, Exclude: exclude}
+		if notScanned != nil {
+			treebind.Spec.Commit = &treebindv1alpha1.CommitSpec{SecretScan: &treebindv1alpha1.SecretScanSpec{Exclude: notScanned}}
+		}
 		err := k8sClient.Create(ctx, treebind, client.DryRunAll)
 		if err != nil && !apierrors.IsInvalid(err) {
-			Fail(fmt.Sprintf("the API server failed to judge %q and %q: %v", include, exclude, err))
+			Fail(fmt.Sprintf("the API server failed to judge %q, %q and %q: %v", include, exclude, notScanned, err))
 		}
 		return err
 	}
-	// agree fails when the API server and the agent do not agree on a list, in either place.
+	// agree fails when the API server and the agent do not agree on a list, in any place: the patterns of the files that are
+	// not scanned for secrets are the patterns of spec.paths.
 	agree := func(ctx context.Context, list []string) bool {
 		GinkgoHelper()
 		agentErr := agentconfig.CheckPathPatterns(list)
-		for _, place := range []string{"include", "exclude"} {
+		for _, place := range []string{"include", "exclude", "commit.secretScan.exclude"} {
 			var err error
-			if place == "include" {
-				err = valid(ctx, list, nil)
-			} else {
-				err = valid(ctx, nil, list)
+			switch place {
+			case "include":
+				err = valid(ctx, list, nil, nil)
+			case "exclude":
+				err = valid(ctx, nil, list, nil)
+			default:
+				err = valid(ctx, nil, nil, list)
 			}
 			if (err == nil) != (agentErr == nil) {
 				Fail(fmt.Sprintf("%q in spec.paths.%s: the API server takes it = %v (%v), the agent takes it = %v (%v)",
@@ -298,8 +305,8 @@ var _ = Describe("spec.paths", func() {
 			`b\`:              messageSyntax,
 			"ab**/c":          "may have '**' only as a whole segment",
 		} {
-			Expect(valid(ctx, nil, []string{pattern})).To(MatchError(ContainSubstring(message)), "%q", pattern)
+			Expect(valid(ctx, nil, []string{pattern}, nil)).To(MatchError(ContainSubstring(message)), "%q", pattern)
 		}
-		Expect(valid(ctx, []string{strings.Repeat("a", 513)}, nil)).To(MatchError(ContainSubstring("512")))
+		Expect(valid(ctx, []string{strings.Repeat("a", 513)}, nil, nil)).To(MatchError(ContainSubstring("512")))
 	})
 })

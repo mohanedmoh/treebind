@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -449,5 +450,81 @@ var _ = Describe("commit.maxPerHour", func() {
 		Expect(got.Spec.Commit.MaxPerHour).To(HaveValue(BeEquivalentTo(agentconfig.DefaultCommitMaxPerHour)))
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: without.Namespace, Name: without.Name}, &got)).To(Succeed())
 		Expect(got.Spec.Commit).To(BeNil())
+	})
+})
+
+func TestTheAgentIsToldOfTheSecretScanOnlyWhenItIsNotTheDefault(t *testing.T) {
+	defaulted := &treebindv1alpha1.SecretScanSpec{Mode: treebindv1alpha1.SecretScanLeaveOut}
+	for name, c := range map[string]*treebindv1alpha1.CommitSpec{
+		"no section of the commit": nil,
+		"no secret scan section":   {},
+		"an empty secret scan":     {SecretScan: &treebindv1alpha1.SecretScanSpec{}},
+		"the default, filled in":   {SecretScan: defaulted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			treebind := newTreebind(testTreebindName)
+			treebind.Spec.Commit = c
+
+			config, env, err := agentConfigOf(t, treebind)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, variable := range []string{agentconfig.EnvCommitSecretScan, agentconfig.EnvCommitSecretScanExclude} {
+				if value, set := env[variable]; set {
+					t.Errorf("%s = %q, want it left out, so that the pod template of a Treebind without the setting does not change", variable, value)
+				}
+			}
+			if config.SecretScan != agentconfig.SecretScanLeaveOut || config.SecretScanExclude != nil {
+				t.Errorf("the agent reads %q with %q, want the scan on", config.SecretScan, config.SecretScanExclude)
+			}
+		})
+	}
+
+	treebind := newTreebind(testTreebindName)
+	treebind.Spec.Commit = &treebindv1alpha1.CommitSpec{SecretScan: &treebindv1alpha1.SecretScanSpec{
+		Mode: treebindv1alpha1.SecretScanDisabled, Exclude: []string{"fixtures/**", "$(HOME)/x", "a$$b"},
+	}}
+
+	config, env, err := agentConfigOf(t, treebind)
+
+	if err != nil {
+		t.Fatalf("the agent refuses the environment of its own pod: %v", err)
+	}
+	if env["TREEBIND_COMMIT_SECRET_SCAN"] != "disabled" || config.SecretScan != agentconfig.SecretScanDisabled {
+		t.Errorf("TREEBIND_COMMIT_SECRET_SCAN = %q and the agent reads %q, want disabled", env["TREEBIND_COMMIT_SECRET_SCAN"], config.SecretScan)
+	}
+	if want := []string{"fixtures/**", "$(HOME)/x", "a$$b"}; !slices.Equal(config.SecretScanExclude, want) {
+		t.Errorf("the agent reads the patterns %q, want %q as the spec writes them", config.SecretScanExclude, want)
+	}
+	if strings.Contains(env[agentconfig.EnvCommitSecretScanExclude], "$") {
+		t.Errorf("%s = %s, which has a '$' that the kubelet would expand", agentconfig.EnvCommitSecretScanExclude, env[agentconfig.EnvCommitSecretScanExclude])
+	}
+}
+
+func TestTheAgentScansForSecretsByDefaultAsTheCRDDoes(t *testing.T) {
+	if agentconfig.DefaultSecretScan != string(treebindv1alpha1.SecretScanLeaveOut) ||
+		agentconfig.SecretScanDisabled != string(treebindv1alpha1.SecretScanDisabled) {
+		t.Errorf("the agent has %q and %q, the API %q and %q", agentconfig.DefaultSecretScan, agentconfig.SecretScanDisabled,
+			treebindv1alpha1.SecretScanLeaveOut, treebindv1alpha1.SecretScanDisabled)
+	}
+}
+
+var _ = Describe("commit.secretScan", func() {
+	It("fills in leaveOut and takes only the modes that the agent takes", func() {
+		ctx := context.Background()
+		treebind := newTreebind("secret-scan-default")
+		treebind.Spec.Commit = &treebindv1alpha1.CommitSpec{SecretScan: &treebindv1alpha1.SecretScanSpec{Exclude: []string{"x"}}}
+		Expect(k8sClient.Create(ctx, treebind, client.DryRunAll)).To(Succeed())
+		Expect(string(treebind.Spec.Commit.SecretScan.Mode)).To(Equal(agentconfig.DefaultSecretScan))
+		for i, mode := range []string{agentconfig.SecretScanLeaveOut, agentconfig.SecretScanDisabled, "off", "Disabled", ""} {
+			object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(newTreebind(fmt.Sprintf("secret-scan-%d", i)))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(unstructured.SetNestedField(object, mode, "spec", "commit", "secretScan", "mode")).To(Succeed())
+			treebind := &unstructured.Unstructured{Object: object}
+			treebind.SetGroupVersionKind(treebindv1alpha1.GroupVersion.WithKind("Treebind"))
+			err = k8sClient.Create(ctx, treebind, client.DryRunAll)
+			Expect(err == nil).To(Equal(agentconfig.CheckSecretScan(mode) == nil), "mode %q: %v", mode, err)
+		}
 	})
 })
