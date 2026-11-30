@@ -88,6 +88,9 @@ const (
 	// LeftOutDatabaseInUse is a SQLite database that has been in use, with changes that are not committed, for some
 	// minutes (docs/adr/0052).
 	LeftOutDatabaseInUse = "DatabaseInUse"
+	// LeftOutSecret is a file that holds what looks like a secret that the committed version of the file does not hold
+	// (docs/adr/0055).
+	LeftOutSecret = "SecretFound"
 	// LeftOutUnreadable is a file that the agent may not read.
 	LeftOutUnreadable = "FileUnreadable"
 	// LeftOutBlocked is a file that took the name of a directory in which the repository holds a file that is not synced.

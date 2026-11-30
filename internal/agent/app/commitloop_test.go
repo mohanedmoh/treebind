@@ -21,6 +21,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,13 +57,13 @@ func commitCheck(t *testing.T, r *running) (status.Check, bool) {
 	return status.Check{}, false
 }
 
-// settle takes one file through the scans that make it settle, which are three, and returns once the scan that
+// settle takes the files through the scans that make them settle, which are three, and returns once the scan that
 // finds it settled is in the report, with the commit that follows it.
-func (w *world) settle(t *testing.T, change scan.Change) {
+func (w *world) settle(t *testing.T, changes ...scan.Change) {
 	t.Helper()
 	w.scanner.awaitBegun(t)
 	for range 3 {
-		w.next(t, found(change))
+		w.next(t, found(changes...))
 	}
 }
 
@@ -852,5 +853,51 @@ func TestTheRestOfACommitThatHadItsFillIsCommittedBySoonScans(t *testing.T) {
 				t.Errorf("message = %q, want %q", got.Message, c.message)
 			}
 		})
+	}
+}
+
+func TestNamesTheFilesLeftOutForASecretWithTheRulesWhileTheyAreChanges(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1,
+			Secrets: []commit.Secret{{Path: fileTwo, Rules: []string{"github-pat", "private-key"}}}, NotScanned: []string{fileOne}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1), changed(fileTwo, scan.Modified, 1))
+
+	done := "committed 1 file as " + shortOf(testCommit)
+	want := done + "; 1 file that had settled holds what looks like a secret and is not committed: " + fileTwo + " (github-pat, private-key)" +
+		"; 1 file is committed without a scan for secrets, because it is larger than 10 MiB: " + fileOne
+	if got, _ := commitCheck(t, r); got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+	w.next(t, found())
+	if got, _ := commitCheck(t, r); got.Message != done+"; 1 file is committed without a scan for secrets, because it is larger than 10 MiB: "+fileOne {
+		t.Errorf("message = %q once the file is no change, want it without the secret", got.Message)
+	}
+}
+
+func TestTheCommitterScansForSecretsAsTheSpecSays(t *testing.T) {
+	for _, c := range []struct {
+		mode    string
+		exclude []string
+		scans   bool
+	}{
+		{config.SecretScanLeaveOut, nil, true},
+		{config.SecretScanLeaveOut, []string{"fixtures/**"}, true},
+		{config.SecretScanDisabled, nil, false},
+	} {
+		w := newWorld()
+		start(t, w.with(func(o *Options) { o.Config.SecretScan, o.Config.SecretScanExclude = c.mode, c.exclude }))
+		var options commit.Options
+		select {
+		case options = <-w.commitOpt:
+		case <-time.After(10 * time.Second):
+			t.Fatal("no committer was made")
+		}
+		if (options.Secrets != nil) != c.scans || !slices.Equal(options.SecretScanExclude, c.exclude) {
+			t.Errorf("%s with %q: the committer scans %v with %q, want %v", c.mode, c.exclude, options.Secrets != nil, options.SecretScanExclude, c.scans)
+		}
 	}
 }
