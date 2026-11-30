@@ -219,9 +219,9 @@ func handWritten() corpus {
 	hex32 := func(seed uint64) string { return random(seed, 32, "0123456789abcdef") }
 	digits := func(seed uint64, n int) string { return random(seed, n, "0123456789") }
 	pem := privateKey(1002, 25)
-	opensshKey := "-----" + "BEGIN OPENSSH PRIVATE" + " KEY-----\n" + random(1003, 70, base64) + "\n" + random(1004, 70, base64) +
+	opensshKey := "-----" + "BEGIN OPENSSH PRIVATE" + " KEY-----\n" + random(1003, 70, alphabet64) + "\n" + random(1004, 70, alphabet64) +
 		"\n-----" + "END OPENSSH PRIVATE" + " KEY-----\n"
-	base64Value := func(seed uint64) string { return random(seed, 24, base64) + "==" }
+	base64Value := func(seed uint64) string { return random(seed, 24, alphabet64) + "==" }
 	kubernetesSecret := "apiVersion: v1\nkind: Secret\nmetadata:\n  name: app\ntype: Opaque\ndata:\n  password: " + base64Value(1005) + "\n"
 	vaultTail := random(1006, 24, alnum)
 	vaultTail = vaultTail[:3] + "7" + vaultTail[4:]
@@ -256,7 +256,7 @@ func handWritten() corpus {
 			`token: true`,
 			`key = "{{ .Values.key }}"`,
 			`credential: "` + strings.Repeat("a", 20) + `"`,
-			`auth_token=` + random(1018, 40, base64) + `9`,
+			`auth_token=` + random(1018, 40, alphabet64) + `9`,
 			`client_secret: '` + random(1019, 20, alnum) + `5'`,
 			`access_key = "AbCdEfGhIjKlMnOpQrSt"`,
 		}, "\n") + "\n",

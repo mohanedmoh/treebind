@@ -21,8 +21,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"testing"
@@ -35,8 +37,8 @@ const (
 	ruleGitHubPAT  = "github-pat"
 	rulePrivateKey = "private-key"
 
-	alnum  = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	base64 = alnum + "+/"
+	alnum      = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	alphabet64 = alnum + "+/"
 )
 
 // random is n bytes of the alphabet, from a source of the seed.
@@ -57,7 +59,7 @@ func privateKey(seed uint64, lines int) string {
 	var b strings.Builder
 	b.WriteString("-----" + "BEGIN RSA PRIVATE" + " KEY-----\n")
 	for i := range lines {
-		b.WriteString(random(seed+uint64(i), 64, base64) + "\n")
+		b.WriteString(random(seed+uint64(i), 64, alphabet64) + "\n")
 	}
 	b.WriteString("-----" + "END RSA PRIVATE" + " KEY-----\n")
 	return b.String()
@@ -248,6 +250,86 @@ func TestNoMatchedTextIsHeld(t *testing.T) {
 	}
 }
 
+// TestRegionsFindWhatTheWholeWindowFinds holds that matching a rule only around the places of its keywords finds what
+// matching it over the whole window finds, on texts that have many keywords and secrets among other lines.
+func TestRegionsFindWhatTheWholeWindowFinds(t *testing.T) {
+	c := buildCorpus()
+	var mixed strings.Builder
+	for i, p := range slices.Sorted(maps.Keys(c)) {
+		mixed.WriteString(c[p])
+		if i%3 == 0 {
+			mixed.WriteString(random(uint64(i), 300, alphabet64+" \n"))
+		}
+	}
+	// The corpus is cut in pieces, which have fewer keywords each: a rule over a whole window costs about a second a MiB.
+	texts := map[string]string{}
+	for i, rest := 0, mixed.String(); len(rest) > 0; i++ {
+		cut := min(len(rest), 16<<10)
+		if line := strings.IndexByte(rest[cut:], '\n'); line >= 0 {
+			cut += line + 1
+		} else {
+			cut = len(rest)
+		}
+		texts[fmt.Sprintf("corpus %d", i)], rest = rest[:cut], rest[cut:]
+	}
+	for _, kind := range kinds {
+		size := 200 << 10
+		if kind == kindBase64 {
+			size = 64 << 10
+		}
+		texts[kind] = string(benchText(kind, size))
+	}
+	for _, generic := range []bool{false, true} {
+		regions, whole := newScanner(t, Options{Generic: generic}), newScanner(t, Options{Generic: generic})
+		whole.noRegions = true
+		for _, s := range []*Scanner{regions, whole} {
+			s.window, s.overlap = 96<<10, 16<<10
+		}
+		for name, text := range texts {
+			got, want := findingsOf(regions, corpus{name: text}), findingsOf(whole, corpus{name: text})
+			if missed, extra := difference(want, got), difference(got, want); len(missed)+len(extra) > 0 {
+				t.Errorf("%s, generic %v: around the keywords %d findings are missed (%v) and %d more (%v)", name, generic, len(missed),
+					missed[:min(3, len(missed))], len(extra), extra[:min(3, len(extra))])
+			}
+		}
+	}
+}
+
+func TestEveryMatchHoldsAKeyword(t *testing.T) {
+	cases := []struct {
+		regex    string
+		keywords []string
+		want     bool
+		span     int
+	}{
+		{`ghp_[0-9a-zA-Z]{36}`, []string{"ghp_"}, true, 40},
+		{`(?i)[\w.-]{0,50}?(?:adafruit)(?:[ \t\w.-]{0,20})=([a-z0-9]{32})`, []string{"adafruit"}, true,
+			// With the case folded, \w and [a-z] take the Kelvin sign, of three bytes, and s takes the long s, of two.
+			3*50 + 8 + 3*20 + 1 + 3*32},
+		{`\b(pat[[:alnum:]]{14}\.[a-f0-9]{64})\b`, []string{"airtable"}, false, 3 + 14 + 1 + 64},
+		{`(?:ghu|ghs)_[0-9a-zA-Z]{36}`, []string{"ghu_", "ghs_"}, true, 40},
+		{`(?i)(?:access|(?-i:[Aa]pi|API))=x`, []string{"access", "api"}, true, 6 + 2 + 2},
+		{`(?:access|token)=x`, []string{"access"}, false, 8},
+		{`-----BEGIN[ A-Z]{0,9}KEY-----[\s\S]{64,}?END`, []string{"-----begin"}, true, -1},
+		{`hooks.slack.com/x`, []string{"hooks.slack.com"}, false, 23},
+		{`(?:A3T[A-Z0-9]|AKIA|ASIA)[A-Z2-7]{16}`, []string{"a3t", "akia", "asia"}, true, 20},
+		{`x(?:abc)+y`, []string{"abc"}, true, -1},
+		{`é{2}`, nil, false, 4},
+	}
+	for _, tc := range cases {
+		re, err := syntax.Parse(tc.regex, syntax.Perl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := requires(re, tc.keywords); got != tc.want {
+			t.Errorf("requires(%s, %q) = %v, want %v", tc.regex, tc.keywords, got, tc.want)
+		}
+		if got := span(re); got != tc.span {
+			t.Errorf("span(%s) = %d, want %d", tc.regex, got, tc.span)
+		}
+	}
+}
+
 func TestKeywordIndex(t *testing.T) {
 	k := newKeywordIndex([]string{"he", "she", "his", "hers", "ghp_", "s."})
 	cases := map[string][]bool{
@@ -258,11 +340,25 @@ func TestKeywordIndex(t *testing.T) {
 		"g h p _":    {false, false, false, false, false, false},
 	}
 	for text, want := range cases {
+		h := newHits(6)
+		k.find([]byte(text), h)
 		found := make([]bool, 6)
-		k.find([]byte(text), found)
+		for i := range found {
+			found[i] = h.present(i)
+		}
 		if !slices.Equal(found, want) {
 			t.Errorf("%q: %v, want %v", text, found, want)
 		}
+	}
+	h := newHits(6)
+	k.find([]byte("this.ghp_ she ghp_"), h)
+	if !slices.Equal(h.at[4], []int{9, 18}) || !slices.Equal(h.at[1], []int{13}) || !slices.Equal(h.at[5], []int{5}) {
+		t.Errorf("the ends of ghp_, she and s. are %v, %v and %v, want [9 18], [13] and [5]", h.at[4], h.at[1], h.at[5])
+	}
+	h = newHits(6)
+	k.find([]byte(strings.Repeat("ghp_", maxHits+1)), h)
+	if !h.dense[4] || len(h.at[4]) > maxHits || !h.present(4) {
+		t.Errorf("a keyword that is everywhere is not dense: %v, %d places", h.dense[4], len(h.at[4]))
 	}
 }
 

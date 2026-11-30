@@ -33,7 +33,8 @@ limitations under the License.
 // the overlap is in a whole window wherever the cuts fall, and a match is reported by the one window that it starts in,
 // before the part that the next window has again. A window ends after a line, when it can, so that a match that starts at
 // the start of a line sees one. The keywords are looked for in a window, which can make a rule match in a window in which
-// a rule file scanned whole would not have matched it.
+// a rule file scanned whole would not have matched it. A rule whose every match holds one of its keywords is matched only
+// around the places of its keywords (regions.go), which finds what the whole window has and takes a fraction of the time.
 //
 // A comment that allows a line, as gitleaks reads one, is not honoured: what is allowed is decided by the configuration
 // of the Treebind, which the repository cannot change.
@@ -49,6 +50,7 @@ import (
 	"maps"
 	"math"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 )
@@ -81,8 +83,12 @@ type Options struct {
 type Scanner struct {
 	rules    []*compiledRule
 	keywords *keywordIndex
+	// lengths are the lengths of the keywords, by their numbers.
+	lengths []int
 	// window and overlap are defaultWindow and defaultOverlap, and smaller in a test.
 	window, overlap int
+	// noRegions matches every rule against the whole window, for a test (regions.go).
+	noRegions bool
 }
 
 type compiledRule struct {
@@ -93,6 +99,8 @@ type compiledRule struct {
 	entropy  float64
 	// keywords are the numbers of the keywords of the rule in the index, and nil when it has none.
 	keywords []int
+	// span is the most bytes of a match when every match holds a keyword (regions.go), and -1 when not.
+	span int
 	// allowlists are those of the rule file that are for this rule, and then its own.
 	allowlists []*compiledAllowlist
 }
@@ -154,15 +162,29 @@ func New(o Options) (*Scanner, error) {
 		s.rules = append(s.rules, compiled)
 	}
 	s.keywords = newKeywordIndex(keywords)
+	for _, keyword := range keywords {
+		s.lengths = append(s.lengths, len(keyword))
+	}
 	return s, nil
 }
 
 func compileRule(r rule) (*compiledRule, error) {
-	c := &compiledRule{id: r.id, group: r.secretGroup, entropy: r.entropy}
+	c := &compiledRule{id: r.id, group: r.secretGroup, entropy: r.entropy, span: -1}
 	var err error
 	if r.regex != "" {
 		if c.re, err = regexp.Compile(r.regex); err != nil {
 			return nil, err
+		}
+		parsed, err := syntax.Parse(r.regex, syntax.Perl)
+		if err != nil {
+			return nil, err
+		}
+		keywords := make([]string, len(r.keywords))
+		for i, keyword := range r.keywords {
+			keywords[i] = strings.ToLower(keyword)
+		}
+		if requires(parsed, keywords) {
+			c.span = span(parsed)
 		}
 		if c.group > c.re.NumSubexp() {
 			return nil, fmt.Errorf("the secret group %d is not a group of the regular expression", c.group)
@@ -199,7 +221,7 @@ func compileAllowlist(a allowlist) (*compiledAllowlist, error) {
 // File begins the scan of the content of the file at path, which is relative to the synced directory and has slashes.
 // The content is written to it, and Close returns what it found.
 func (s *Scanner) File(path string) *File {
-	f := &File{s: s, path: path, present: make([]bool, s.keywords.count)}
+	f := &File{s: s, path: path, hits: newHits(s.keywords.count)}
 	for _, r := range s.rules {
 		if r.path != nil && !r.path.MatchString(path) {
 			continue
@@ -223,9 +245,9 @@ type File struct {
 	// buf is the window that is being filled, and base where it starts in the content.
 	buf  []byte
 	base int64
-	// present are the keywords that the window holds, by their numbers.
-	present []bool
-	result  Findings
+	// hits are where the keywords of the window are.
+	hits   *hits
+	result Findings
 	// found, when it is set, is told of each finding, with where it is in the content: it is for the tests.
 	found func(rule string, start, end int64, secret []byte)
 }
@@ -274,8 +296,7 @@ func (f *File) match(limit int) {
 	if len(window) == 0 {
 		return
 	}
-	clear(f.present)
-	f.s.keywords.find(window, f.present)
+	f.s.keywords.find(window, f.hits)
 	// A finding of GenericRule is not one when another rule found the same secret on the same line: the other says better
 	// what it is. The lines are told apart by where they start in the window.
 	type place struct {
@@ -286,10 +307,10 @@ func (f *File) match(limit int) {
 	var genericRule *compiledRule
 	others := map[place]bool{}
 	for _, r := range f.rules {
-		if !r.triggered(f.present) {
+		if !r.triggered(f.hits) {
 			continue
 		}
-		for _, m := range r.re.FindAllSubmatchIndex(window, -1) {
+		for _, m := range f.matches(r, window) {
 			if m[0] >= limit {
 				break
 			}
@@ -319,16 +340,32 @@ func (f *File) match(limit int) {
 // lineStart is where the line of the byte at i starts in the window.
 func lineStart(window []byte, i int) int { return bytes.LastIndexByte(window[:i], '\n') + 1 }
 
-func (r *compiledRule) triggered(present []bool) bool {
+func (r *compiledRule) triggered(h *hits) bool {
 	if r.keywords == nil {
 		return true
 	}
-	for _, k := range r.keywords {
-		if present[k] {
-			return true
+	return slices.ContainsFunc(r.keywords, h.present)
+}
+
+// matches are the matches of the rule in the window, in order: in the regions around its keywords when it has them, else
+// in the whole window. The places are in the window.
+func (f *File) matches(r *compiledRule, window []byte) [][]int {
+	regions, ok := regionsOf(r, f.hits, f.s.lengths, window)
+	if !ok || f.s.noRegions {
+		return r.re.FindAllSubmatchIndex(window, -1)
+	}
+	var all [][]int
+	for _, region := range regions {
+		for _, m := range r.re.FindAllSubmatchIndex(window[region[0]:region[1]], -1) {
+			for i := range m {
+				if m[i] >= 0 {
+					m[i] += region[0]
+				}
+			}
+			all = append(all, m)
 		}
 	}
-	return false
+	return all
 }
 
 // secretOf is the secret of a match: the group of the rule, or else the first group that took part, or else the match.

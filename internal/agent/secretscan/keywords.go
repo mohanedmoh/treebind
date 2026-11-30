@@ -77,16 +77,21 @@ func newKeywordIndex(keywords []string) *keywordIndex {
 	return k
 }
 
-// find marks in found, which has a place for every keyword, the keywords that the text holds.
-func (k *keywordIndex) find(text []byte, found []bool) {
+// find puts in h where the keywords end in the text, as many as it keeps of each.
+func (k *keywordIndex) find(text []byte, h *hits) {
+	h.reset()
 	if len(k.next) == 1 {
 		return
 	}
 	state := uint16(0)
-	for _, c := range text {
+	for i, c := range text {
 		state = k.next[state][c]
 		for _, number := range k.ends[state] {
-			found[number] = true
+			if len(h.at[number]) < maxHits {
+				h.at[number] = append(h.at[number], i+1)
+			} else {
+				h.dense[number] = true
+			}
 		}
 	}
 }
