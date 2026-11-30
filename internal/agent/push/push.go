@@ -59,13 +59,17 @@ const (
 	ReasonPushRejected = "PushRejected"
 	// ReasonPushFailed means that the push could not be made: the repository did not answer, the volume
 	// refused, or the writer lock could not be checked (a host that refused the credentials is
-	// ReasonAuthenticationFailed). The agent tries again with a growing
-	// wait.
+	// ReasonAuthenticationFailed, and one whose key known_hosts does not list ReasonHostKeyMismatch or
+	// ReasonHostKeyUnknown). The agent tries again with a growing wait.
 	ReasonPushFailed = "PushFailed"
 	// ReasonAuthenticationFailed means that the Git host refused the token or the key, or one without the access to
 	// write, or asked for a credential that the agent does not have for it. It is the reason of the checkout and the
 	// pull for the same cause (docs/adr/0049). The agent tries again with a growing wait.
 	ReasonAuthenticationFailed = checkout.ReasonAuthenticationFailed
+	// ReasonHostKeyMismatch and ReasonHostKeyUnknown mean that ssh did not accept the key of the Git host, as for
+	// the checkout (docs/adr/0056). Nothing was sent.
+	ReasonHostKeyMismatch = checkout.ReasonHostKeyMismatch
+	ReasonHostKeyUnknown  = checkout.ReasonHostKeyUnknown
 	// ReasonPushOutOfScope means that the agent did not send the push, because a commit that it would send changes a path
 	// that the Treebind does not sync, or the commits could not all be checked (docs/adr/0053). A person looks at the
 	// commits that wait and takes them off the branch. The agent tries again after the interval.
@@ -414,6 +418,9 @@ func pushedFlag(flag byte) bool { return strings.ContainsRune("* =", rune(flag))
 func (p *Pusher) fail(err error, format string, args ...any) *Error {
 	if refusal, ok := checkout.Refusal(err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
+	}
+	if reason, hint, refused := checkout.RefusedHostKey(err); refused {
+		return &Error{Reason: reason, Message: fmt.Sprintf(format, args...) + hint, Err: err}
 	}
 	if git.AuthenticationFailed(err) {
 		return &Error{Reason: ReasonAuthenticationFailed, Message: fmt.Sprintf(format, args...) + checkout.AuthenticationHint, Err: err}

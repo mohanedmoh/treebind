@@ -18,6 +18,8 @@
   `UnsupportedAgentUser` for `spec.agent.runAsUser: 0`, and makes `SyncPodOOMKilled` name the `passwd` init container too
 - Extended by: [0049](0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md), which gives `Synced` the reason `AuthenticationFailed`
   for a Git host that refused the token or the key, which makes `Ready` `False` with `NotSynced`
+- Extended by: [0056](0056-the-agent-says-that-ssh-refused-a-host-key-and-whether-the-key-changed-or-the-host-is-unknown.md), which gives `Synced` the reasons `HostKeyMismatch` and
+  `HostKeyUnknown` for a host key that ssh refused, which make `Ready` `False` with `NotSynced`
 
 ## Context
 

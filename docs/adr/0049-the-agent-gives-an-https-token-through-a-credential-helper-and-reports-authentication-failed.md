@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-11-28
 - Issue: #58, #79
+- Extended by: [0056](0056-the-agent-says-that-ssh-refused-a-host-key-and-whether-the-key-changed-or-the-host-is-unknown.md), which gives a host key that is not in the known hosts reasons
+  of its own, where this record leaves it `FetchFailed`
 - Extends: [0013](0013-git-runs-only-through-a-runner-with-a-fixed-configuration.md),
   [0018](0018-the-operator-tells-the-agent-which-repository-to-sync-with.md),
   [0007](0007-ssh-key-is-mounted-readable-by-the-agent.md),

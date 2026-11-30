@@ -85,14 +85,22 @@ const (
 	// own state, and a checkout would write it there.
 	ReasonReservedPath = "ReservedPath"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot
-	// be reached, its host key is not trusted, or the repository does not exist. A host that
-	// refused the credentials is ReasonAuthenticationFailed.
+	// be reached, its host key is not trusted for another cause than a change or a missing
+	// line, as for one that known_hosts marks as revoked, or the repository does not exist. A
+	// host that refused the credentials is ReasonAuthenticationFailed, and a host key that
+	// known_hosts does not list is ReasonHostKeyMismatch or ReasonHostKeyUnknown.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host did not let the agent in: it refused the token or the key, as for
 	// one that is wrong, expired or revoked, or a push with one that has no write access, or it asked for a credential
 	// that the agent does not have for it (docs/adr/0049). A 403 of a fetch is ReasonFetchFailed. It is the reason of the pull and the push for the same cause, and it
 	// clears at the first command that the host lets in, as after the Secret was rotated.
 	ReasonAuthenticationFailed = "AuthenticationFailed"
+	// ReasonHostKeyMismatch means ssh did not accept the key that the Git host offered: known_hosts lists keys for the
+	// host and it is none of them, as after the host changed its key, or when something else answers in its place
+	// (docs/adr/0056). It is the reason of the pull and the push for the same cause.
+	ReasonHostKeyMismatch = "HostKeyMismatch"
+	// ReasonHostKeyUnknown means known_hosts lists no key at all for the Git host, under the name that ssh looks up.
+	ReasonHostKeyUnknown = "HostKeyUnknown"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
 	// ReasonInsufficientSpace means the volume has too little room: the step was not run, or the volume refused a write for
@@ -629,9 +637,44 @@ func fail(reason, format string, args ...any) *Error {
 		return e
 	}
 	if reason == ReasonFetchFailed {
+		if why, hint, refused := RefusedHostKey(e.Err); refused {
+			return &Error{Reason: why, Message: e.Message + hint, Err: e.Err}
+		}
 		return Unauthenticated(e)
 	}
 	return e
+}
+
+// hostKeyAdvice is what both messages of a host key that ssh refused end with: where the keys are, and that nothing has
+// to be restarted.
+const hostKeyAdvice = " the ConfigMap that spec.repository.auth.knownHostsConfigMapRef names; the next try after the " +
+	"kubelet has updated the file reads it, with no restart (docs/host-keys.md)"
+
+// RefusedHostKey returns, for the error of a Git command whose connection ssh ended because of the host key
+// (git.HostKeyRefused), the reason of the step and what its message adds to the words of Git: the host, the type of
+// the key that was offered and its fingerprint when ssh says it, and what to do. All of it is public, and of a fixed
+// shape. The pull and the push take both from here.
+func RefusedHostKey(err error) (reason, hint string, refused bool) {
+	key, refused := git.HostKeyRefused(err)
+	if !refused {
+		return "", "", false
+	}
+	offered := "a key"
+	if key.Type != "" {
+		offered += " of type " + key.Type
+	}
+	if !key.Mismatch {
+		return ReasonHostKeyUnknown, "; known_hosts lists no key for " + key.Host + ", and the host offered " + offered +
+			", whose fingerprint ssh does not say for a host that it has no key for. Compare the keys of the host with the " +
+			"fingerprints that it publishes, and add them, under that name, to" + hostKeyAdvice, true
+	}
+	if key.Fingerprint != "" {
+		offered += " with the fingerprint " + key.Fingerprint
+	}
+	return ReasonHostKeyMismatch, "; the host key of " + key.Host + " is not accepted: the host offered " + offered +
+		", which is none of the keys that known_hosts lists for it. The host may have changed its key, or something else " +
+		"may be answering in its place: compare the fingerprint with the ones that the host publishes before you change" +
+		hostKeyAdvice, true
 }
 
 // AuthenticationHint is what the message of an AuthenticationFailed adds to the words of Git. It covers the three causes

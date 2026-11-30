@@ -791,8 +791,11 @@ func TestOnlyAPullThatTheRepositoryOrTheVolumeCouldNotAnswerMakesTheNextWaitGrow
 		pull.ReasonFetchFailed: true,
 		// A host that did not let the agent in is not asked at every interval with a token it refuses (docs/adr/0049).
 		pull.ReasonAuthenticationFailed: true,
-		pull.ReasonPullFailed:           true,
-		pull.ReasonRefused:              true,
+		// So is one whose key ssh does not accept, which a person puts right in known_hosts (docs/adr/0056).
+		pull.ReasonHostKeyMismatch: true,
+		pull.ReasonHostKeyUnknown:  true,
+		pull.ReasonPullFailed:      true,
+		pull.ReasonRefused:         true,
 		// A directory that is not one, and a checkout that is for another: the projection did not hold the repository's tip, so the
 		// next pull fetches again, and the wait grows so that a Git host is not asked more for it (R-19).
 		pull.ReasonPathNotFound:     true,

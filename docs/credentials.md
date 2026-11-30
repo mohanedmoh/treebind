@@ -99,7 +99,8 @@ few minutes, by its sync period and how long it keeps the Secret in its cache. B
 3. Revoke the old token at the host. A sync that fails with `AuthenticationFailed` after that is a pod that still had the old one:
    it clears by itself once the kubelet has updated the file.
 
-The same holds for the key of `sshKeySecretRef` and for the known hosts of `knownHostsConfigMapRef`.
+The same holds for the key of `sshKeySecretRef` and for the known hosts of `knownHostsConfigMapRef`. A Git host that
+rotates its own key is [another matter](host-keys.md): verify the new key before you add it.
 
 ## When the host does not let the agent in
 
@@ -122,5 +123,5 @@ These are not `AuthenticationFailed`, because Git cannot tell them apart from ot
 - GitHub answers *Repository not found* for a private repository that the token cannot see: `FetchFailed`.
 - A `403` of a fetch: `FetchFailed`. It can be a token that the host forbids, and it can as well be a rate limit, an abuse block, an
   allow list of addresses or a firewall, which a new token would not put right. The message has the host's words.
-- A host key that is not in the known hosts: `FetchFailed`.
+- A host key that the known hosts do not have: `HostKeyMismatch` or `HostKeyUnknown` ([host keys](host-keys.md)).
 - A push with an ssh key that has no write access on another host than GitHub: what that host says, `PushRejected` or `PushFailed`.

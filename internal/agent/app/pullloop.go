@@ -443,11 +443,12 @@ func pullResult(result pull.Result, err error) (preflight.Result, bool) {
 // are refused after the fetch and before the repository's tip is held, so that the next pull fetches again, and
 // the wait grows for them (docs/adr/0036). A host that refused the credentials is asked again with the same wait as
 // one that did not answer, so that a token that is wrong is not tried at every interval, and the first try after the
-// Secret was rotated clears it (docs/adr/0049).
+// Secret was rotated clears it (docs/adr/0049). So is a host whose key ssh does not accept, and the first try after
+// known_hosts was put right clears it (docs/adr/0056).
 func backsOff(reason string) bool {
 	switch reason {
-	case pull.ReasonFetchFailed, pull.ReasonAuthenticationFailed, pull.ReasonPullFailed, pull.ReasonRefused,
-		pull.ReasonPathNotFound, pull.ReasonPathMismatch:
+	case pull.ReasonFetchFailed, pull.ReasonAuthenticationFailed, pull.ReasonHostKeyMismatch, pull.ReasonHostKeyUnknown,
+		pull.ReasonPullFailed, pull.ReasonRefused, pull.ReasonPathNotFound, pull.ReasonPathMismatch:
 		return true
 	}
 	return false
