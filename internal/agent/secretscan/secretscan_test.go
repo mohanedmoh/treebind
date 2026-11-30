@@ -402,7 +402,7 @@ func TestRegionsInALongLineFindWhatTheWholeWindowFinds(t *testing.T) {
 // The states of the index are numbers of 16 bits: more keywords than they can number are refused, and do not wrap around
 // into an index that silently skips rules.
 func TestAKeywordIndexTooLargeForItsStatesIsRefused(t *testing.T) {
-	var keywords []string
+	keywords := make([]string, 0, 5000)
 	for i := range 5000 {
 		keywords = append(keywords, random(uint64(i), 16, "abcdefghijklmnopqrstuvwxyz"))
 	}
