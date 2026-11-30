@@ -64,6 +64,8 @@ type Error struct {
 	// Auth is set when a command that failed says that the host refused its credentials, or asked for credentials
 	// that it was not given (see AuthenticationFailed).
 	Auth bool
+	// HostKey is set when ssh ended the connection of a command because of the host key (see HostKeyRefused).
+	HostKey *HostKey
 	// Stderr is the last lines of the standard error, on one line, with the
 	// credentials of any URL removed.
 	Stderr string

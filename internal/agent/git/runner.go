@@ -657,7 +657,13 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	if stdout.each == nil {
 		result.Stdout = stdout.buf.Bytes()
 	}
-	return result, classify(ctx, sub, timeout, stdout, result.Stderr, err)
+	failure := classify(ctx, sub, timeout, stdout, result.Stderr, err)
+	// A command that ended by itself and was not let in for the key of the host, which only a command that asks a
+	// repository over ssh can be.
+	if e, ok := errors.AsType[*Error](failure); ok && e.ExitCode != 0 {
+		e.HostKey = refusedHostKey(sshHostName(args), result.Stderr)
+	}
+	return result, failure
 }
 
 // command builds the command without starting it. The process gets a group of its
