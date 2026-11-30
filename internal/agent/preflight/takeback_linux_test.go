@@ -154,6 +154,9 @@ func TestVolumeWaitsForTheTakeBack(t *testing.T) {
 	takeBackState = func(ctx context.Context, where layout.Layout) (*layout.TakenBack, error) {
 		time.Sleep(4 * checkTimeout)
 		ended = true
+		// The short timeout is for the wait that this test is about. The GitDir check that follows does real work on the
+		// file system, which a busy runner can take longer than that for, so it gets the timeout it has in the agent.
+		checkTimeout = Timeout
 		return where.TakeBack(ctx)
 	}
 	t.Cleanup(func() {
