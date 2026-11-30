@@ -30,6 +30,9 @@ const (
 	leftOutUnsaidMessage = "The sync agent has not said which changed files it leaves out since it started"
 	leftOutNoneMessage   = "No changed file is left out of the commits for a reason that the spec does not give"
 	leftOutPullMessage   = "The Treebind only pulls, so it commits no file"
+	// mostLeftOut bounds a count of the report and their sum, which no volume comes near: a number that wrapped around
+	// would make a condition that the API refuses, and the whole status with it.
+	mostLeftOut = 1_000_000_000
 )
 
 // leftOutReasons are the reasons of the report that the operator knows, those that a person has to act on first, each
@@ -73,9 +76,9 @@ func filesLeftOutConditionOf(
 	counts := map[string]int{}
 	total := 0
 	for _, entry := range report.LeftOut {
-		if entry.Count > 0 {
-			counts[entry.Reason] += entry.Count
-			total += entry.Count
+		if count := min(entry.Count, mostLeftOut); count > 0 {
+			counts[entry.Reason] = min(counts[entry.Reason]+count, mostLeftOut)
+			total = min(total+count, mostLeftOut)
 		}
 	}
 	if total == 0 {

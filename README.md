@@ -46,7 +46,7 @@ Treebind puts such a directory under Git, **in both directions**:
 - **Safe by default.** It never force-pushes and never writes over an uncommitted local edit. It refuses an update that would remove more than 100 files at once ([deletion guard](docs/deletion-guard.md)), and it never commits files named like secrets, such as `.env` and private keys.
 - **Breaks echo loops.** `commit.maxPerHour` (60 by default) stops an application and a repository that answer each other from committing for ever ([echo loops](docs/echo-loops.md)).
 - **Syncs exactly what you mean.** `repository.path` syncs one directory of a monorepo, and `paths.include` / `paths.exclude` take `.gitignore` patterns.
-- **Observable.** `kubectl get treebind` shows `Ready`, `Synced` and `Conflict`. Each change of `Synced` and `Conflict` is also an event and a Prometheus metric, with alert expressions in the [docs](docs/metrics-and-events.md).
+- **Observable.** `kubectl get treebind` shows `Ready`, `Synced` and `Conflict`. Changes of `Synced`, `Conflict` and `FilesLeftOut` are also events and Prometheus metrics, with alert expressions in the [docs](docs/metrics-and-events.md).
 - **Locked down.** Two operator replicas with leader election. Pods run under the `restricted` Pod Security level. The operator never reads a Secret and can be limited to the namespaces you name ([RBAC](docs/rbac.md)). The chart and images are signed, with SBOMs, for amd64 and arm64.
 
 ## See it work

@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -145,6 +146,35 @@ func TestAnEventTellsThatFilesBeganAndStoppedBeingLeftOut(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if got := about(c.before, c.after); !slices.Equal(got, c.want) {
 				t.Errorf("events = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// The metrics are what an alert is made of, and the poller says which conditions they hold.
+func TestThePollerPutsFilesLeftOutInTheMetrics(t *testing.T) {
+	m, registry := newTestMetrics(t)
+	treebind := metricsTreebind(testTreebindName, "one",
+		condition(treebindv1alpha1.ConditionFilesLeftOut, yes, treebindv1alpha1.ReasonDatabaseInUse, agreedAt))
+
+	(&StatusPollerReconciler{Metrics: m}).report(treebind, nil, nil)
+
+	want := conditionLabels(treebind, treebindv1alpha1.ConditionFilesLeftOut, "True", treebindv1alpha1.ReasonDatabaseInUse)
+	if _, there := gathered(t, registry, metricCondition)[want]; !there {
+		t.Errorf("no series %q in %v", want, gathered(t, registry, metricCondition))
+	}
+}
+
+// Counts that no agent can have would wrap around, and the status that held the condition would be refused.
+func TestCountsTooLargeToAddStillMakeAConditionTheAPITakes(t *testing.T) {
+	for name, entries := range map[string][]status.LeftOut{
+		"unknown reasons":   {{Reason: "a", Count: math.MaxInt}, {Reason: "b", Count: math.MaxInt}},
+		"known and unknown": {{Reason: status.LeftOutBlocked, Count: math.MaxInt}, {Reason: "b", Count: math.MaxInt}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := leftOutCondition(t, answered(awaiting(), leftOutReport(entries...)))
+			if got.Status != metav1.ConditionTrue || got.Reason == "" || strings.Contains(got.Message, "-") {
+				t.Errorf("condition = %s %q %q", got.Status, got.Reason, got.Message)
 			}
 		})
 	}

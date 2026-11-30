@@ -485,9 +485,9 @@ type TreebindStatus struct {
 	// condition has a unique type. The status of each condition is one of True,
 	// False, or Unknown.
 	//
-	// SpecSupported and Ready are set by the reconciler. Synced and Conflict are
-	// set by the status poller from the sync agent's reports, and are Unknown
-	// until the first report arrives. AgentUnreachable is set by the status poller
+	// SpecSupported and Ready are set by the reconciler. Synced, Conflict and
+	// FilesLeftOut are set by the status poller from the sync agent's reports, and
+	// are Unknown until the first report arrives. AgentUnreachable is set by the status poller
 	// and says whether the operator can read the agent's report. It does not
 	// change Ready.
 	// +listType=map

@@ -917,6 +917,7 @@ var _ = Describe("The status poller", func() {
 			Expect(conditionSeries()).To(Equal([]string{
 				series(treebindv1alpha1.ConditionAgentUnreachable, "False", treebindv1alpha1.ReasonReportReceived),
 				series(treebindv1alpha1.ConditionConflict, "False", reasonNoConflict),
+				series(treebindv1alpha1.ConditionFilesLeftOut, "Unknown", treebindv1alpha1.ReasonSyncPending),
 				series(treebindv1alpha1.ConditionSynced, "False", reasonPushRejected),
 			}))
 		})
