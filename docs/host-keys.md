@@ -11,7 +11,7 @@ the new key in the ConfigMap. This page says how to do that safely.
 | Reason of `Synced` `False` | What ssh found | What to do |
 | :-- | :-- | :-- |
 | `HostKeyMismatch` | `known_hosts` has keys for the host, and the key that the host offered is none of them: the host changed its key, or something else answers in its place | [Rotate the host key](#rotate-a-host-key), after you have verified the new one |
-| `HostKeyUnknown` | `known_hosts` has no key at all for the host, under [the name that ssh looks up](#the-name-in-known_hosts): a new Treebind with the wrong ConfigMap or key, or a changed `spec.repository.url` | [Verify the keys of the host](#rotate-a-host-key) and add them |
+| `HostKeyUnknown` | `known_hosts` has no key at all for the host, under [the name that ssh looks up](#the-name-in-known_hosts): a new Treebind with the wrong ConfigMap or key, or a changed `spec.repository.url`. It can also be a [key that changed](#the-name-in-known_hosts) | [Verify the keys of the host](#rotate-a-host-key) and add them |
 
 `Ready` is `False` with `NotSynced` for both. ssh ends the connection before it logs in, so the host gets no signature of
 your deploy key, and nothing is fetched or pushed. The reason can come from the `Checkout`, `Pull` or `Push` check, and the
@@ -28,7 +28,7 @@ The message of the condition is fixed. The log of the sync pod names the host, t
 its SHA256 fingerprint as ssh prints it:
 
 ```sh
-kubectl logs <name>-sync-0 | grep 'reason=HostKey'
+kubectl -n <namespace> logs <name>-sync-0 | grep 'reason=HostKey'
 ```
 
 The line holds what Git and ssh wrote, and ends with a summary such as this one:
@@ -70,6 +70,7 @@ name of the ConfigMap and of its key as `knownHostsConfigMapRef` has them, here 
 ```sh
 kubectl -n <namespace> get configmap git-known-hosts -o jsonpath='{.data.known_hosts}' > known_hosts
 ssh-keygen -R <host> -f known_hosts          # '[<host>]:<port>' for a port other than 22
+echo >> known_hosts                          # or a value without a last newline takes the first new key into its last line
 cat known_hosts.new >> known_hosts
 kubectl -n <namespace> create configmap git-known-hosts --from-file=known_hosts=known_hosts \
   --dry-run=client -o yaml | kubectl apply -f -
@@ -134,3 +135,10 @@ ssh looks a host up by the name in `spec.repository.url`:
 
 A name and an IP address are different hosts: the line has to name what the `url` names. `ssh-keyscan` writes the right form
 for the host and port that you give it.
+
+**A changed key can read as `HostKeyUnknown`.** Check every key before you add it, whatever the reason says:
+
+- On a port other than 22, ssh also accepts a line with the host alone while the key matches. Once the key changes it does
+  not say that it changed: it says that it knows no key for `[host]:port`. `ssh-keygen -R '[<host>]:<port>'` leaves the line
+  without the port, so remove it too, with `ssh-keygen -R <host>`.
+- A host that you trust through a `@cert-authority` line reads the same way when its certificate is of another authority.

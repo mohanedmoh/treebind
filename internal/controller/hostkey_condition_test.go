@@ -32,7 +32,7 @@ func TestARefusedHostKeyIsAReasonThatWaitsForAPersonAndSaysWhatToDo(t *testing.T
 			"not one that known_hosts lists", "log of the sync pod", "compare", "knownHostsConfigMapRef",
 		},
 		treebindv1alpha1.ReasonHostKeyUnknown: {
-			"lists no key for the Git host", "compare", "knownHostsConfigMapRef",
+			"knows no key for the Git host and its port", "compare", "knownHostsConfigMapRef", "A key that changed reads like this too",
 		},
 	}
 	for reason, wants := range says {

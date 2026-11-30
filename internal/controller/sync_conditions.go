@@ -134,9 +134,10 @@ var failedStepReasons = map[string]string{
 		"it, because the host changed its key or because something else answers in its place: compare the fingerprint " +
 		"in the log of the sync pod with the ones that the host publishes before you change the ConfigMap of " +
 		"spec.repository.auth.knownHostsConfigMapRef",
-	treebindv1alpha1.ReasonHostKeyUnknown: "known_hosts lists no key for the Git host: add its keys to the ConfigMap " +
-		"of spec.repository.auth.knownHostsConfigMapRef, after you compare their fingerprints with the ones that the " +
-		"host publishes",
+	treebindv1alpha1.ReasonHostKeyUnknown: "ssh knows no key for the Git host and its port: compare the fingerprints of " +
+		"the keys that the host offers with the ones that it publishes before you add them to the ConfigMap of " +
+		"spec.repository.auth.knownHostsConfigMapRef. A key that changed reads like this too where known_hosts lists " +
+		"the host without its port, or trusts it through a certificate authority",
 	treebindv1alpha1.ReasonCheckoutFailed: "the checkout could not be made on the volume",
 	treebindv1alpha1.ReasonPathNotFound:   "the branch has no directory at spec.repository.path",
 	treebindv1alpha1.ReasonPathMismatch: "the checkout was made for another directory of the repository than " +

@@ -36,6 +36,14 @@ wrong ConfigMap, a changed `url` or a line without the port, and what a person d
 changed key should not fire for a typing mistake. The line between them is ssh's: a file that lists only another key type for
 the host is `HostKeyMismatch`, although the message of ssh for the second row names a type.
 
+ssh's line does not always follow the cause. It says that it knows no key when the key changed in two cases: on a port
+other than 22, where the known hosts list the host without the port, which ssh accepts only while the key matches; and
+where the host is trusted through a `@cert-authority` line and its certificate is of another authority. Both are
+`HostKeyUnknown`. Telling them apart would take reading the known hosts file, hashed names among it, and a second opinion
+beside ssh's. The message of `HostKeyUnknown` and the runbook say instead that a changed key can read this way, and tell
+the reader to verify every key before adding it. An alert for someone answering in the host's place has to include
+`HostKeyUnknown` in those two setups.
+
 Both wait for a person, so `Ready` is `False` with `NotSynced`, as for `AuthenticationFailed`: no later try passes unless the
 known hosts change or the host goes back to a key that they have. The agent still asks again with the wait that grows to ten
 minutes, and in the checkout step, at the start of the sync pod, at least every minute. ssh reads the file at every connection and the ConfigMap is
