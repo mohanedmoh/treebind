@@ -128,8 +128,11 @@ runs the first before it publishes:
   can make a commit. Then it runs the image as a random user ID with group 0, as a
   platform may run the sync pod: the agent writes the passwd file as its init
   container does, and clones over ssh from a throwaway server started from
-  `alpine`, which installs OpenSSH from the network. `make check-agent-image`
-  builds the image and runs it.
+  `alpine`, which installs OpenSSH from the network. Against the same server it
+  checks that a changed and an unknown host key are reported as
+  `HostKeyMismatch` and `HostKeyUnknown`, because the agent reads them from the
+  words of the image's ssh. `make check-agent-image` builds the image and runs
+  it.
 
 ### When Git ships a security release
 

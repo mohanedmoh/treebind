@@ -311,7 +311,7 @@ is `v1alpha1`), write what to do in the upgrade notes of the release and adapt t
 | `make docker-build` | Builds the operator image | Available |
 | `make dev` | kind cluster, images built and loaded, operator deployed, dev Git remote started | Available |
 | `make dev-down` | Deletes the kind cluster used by `make dev` | Available |
-| `make check-agent-image` | Builds the agent image with ko and checks that it runs Git and ssh on a read-only root filesystem, as its user and as a random user ID with the passwd file of `AGENT_ARBITRARY_USER_ID`, for which the agent clones over ssh from a throwaway server. It needs network access, to pull `alpine` and install OpenSSH and Git in it | Available |
+| `make check-agent-image` | Builds the agent image with ko and checks that it runs Git and ssh on a read-only root filesystem, as its user and as a random user ID with the passwd file of `AGENT_ARBITRARY_USER_ID`, for which the agent clones over ssh from a throwaway server, and that it names a changed and an unknown host key. It needs network access, to pull `alpine` and install OpenSSH and Git in it | Available |
 | `make conformance STORAGE_CLASS=<name>` | Storage conformance suite against a storage class | Planned |
 | `make docs-check` | Link and example check for the docs | Planned |
 

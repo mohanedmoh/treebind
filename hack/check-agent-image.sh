@@ -149,3 +149,44 @@ esac
 docker exec "$sshd" ls /claim/check.txt > /dev/null 2>&1 || fail "the clone has no check.txt in the claim"
 
 echo "ok: $image runs as uid $uid and group 0 with the passwd file of its init container, and clones over ssh"
+
+# The agent reads its reasons for a refused host key from the words of the ssh of its image (docs/adr/0056), which an
+# update of the base image can change: a known hosts file with another key than the server's, and one with no line for it.
+docker rm -f "$agent" > /dev/null
+fingerprint="$(docker exec "$sshd" ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
+docker exec "$sshd" sh -ec '
+  ssh-keygen -q -t ed25519 -N "" -C other -f /tmp/other
+  echo "['"$sshd"']:2222 $(cut -d" " -f1,2 /tmp/other.pub)" > /keys/known_hosts.HostKeyMismatch
+  : > /keys/known_hosts.HostKeyUnknown'
+for reason in HostKeyMismatch HostKeyUnknown; do
+  docker run -d --name "$agent" "${pod[@]}" "${passwd_mount[@]}" \
+    -v "$keys:/etc/treebind/ssh:ro" --tmpfs /work:mode=1777 \
+    -e TREEBIND_NAME=check -e TREEBIND_NAMESPACE=check -e TREEBIND_POD_NAME=check-sync-0 \
+    -e TREEBIND_MOUNT_PATH=/work -e TREEBIND_SYNC_DIRECTION=pull \
+    -e "TREEBIND_REPO_URL=ssh://git@$sshd:2222/srv/check.git" -e TREEBIND_REPO_BRANCH=main \
+    -e TREEBIND_SSH_KEY_FILE=/etc/treebind/ssh/id_ed25519 \
+    -e "TREEBIND_KNOWN_HOSTS_FILE=/etc/treebind/ssh/known_hosts.$reason" \
+    -e TREEBIND_STATUS_ADDR=:8080 -e TREEBIND_STATUS_ISSUER=https://kubernetes.default.svc \
+    -e TREEBIND_STATUS_AUDIENCE=treebind.example.org/check/check \
+    -e TREEBIND_STATUS_SUBJECT=system:serviceaccount:treebind-system:treebind-controller-manager \
+    "$image" > /dev/null
+  line=""
+  for _ in $(seq 60); do
+    line="$(docker logs "$agent" 2>&1 | grep -m 1 'check=Checkout outcome=')" && break
+    sleep 1
+  done
+  case "$line" in
+    *"outcome=Failed reason=$reason "*) ;;
+    *) fail "a host key that the known hosts do not have is not reported as $reason: $(docker logs "$agent" 2>&1 | tail -n 5)" ;;
+  esac
+  # ssh says the fingerprint of the key that it offered for a changed key only.
+  if [ "$reason" = HostKeyMismatch ]; then
+    case "$line" in
+      *"offered a key of type ED25519 with the fingerprint $fingerprint,"*) ;;
+      *) fail "the log of $reason does not name the fingerprint $fingerprint of the server's key: $line" ;;
+    esac
+  fi
+  docker rm -f "$agent" > /dev/null
+done
+
+echo "ok: $image reports a changed and an unknown host key with their own reasons"
