@@ -191,6 +191,8 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, s.fail("the directory cannot be opened: %v", err)
 	}
+	observer := NewObserver(s.o.Layout.WorkTree)
+	observer.lstat = s.lstat
 	defer func() { _ = root.Close() }()
 	var (
 		result   Result
@@ -210,7 +212,7 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 			result.leave(reason)
 			continue
 		}
-		seen, err := s.observe(path)
+		seen, err := observer.Observe(path)
 		if err != nil {
 			return Result{}, s.fail("%s cannot be looked at: %v", path, err)
 		}
@@ -293,50 +295,38 @@ func kindOf(inCommit, inDirectory string) (Kind, bool) {
 	return Modified, true
 }
 
-// Observe looks at a file of a work tree as a scan does, so that what is seen later can be compared with what a scan
-// saw. The path is one that a scan lists.
-func Observe(workTree, path string) (Seen, error) {
-	return look(os.Lstat, workTree, path)
+// Observer looks at files of a work tree as a scan does, so that what is seen later can be compared with what a scan saw.
+// It looks at each directory on the way to the files once, so a look at many files of one directory is not a look at the
+// directory for each. It is for one scan or one commit: what it remembers of a directory is not looked at again.
+type Observer struct {
+	workTree string
+	// lstat looks at a file. It is os.Lstat, and a test gives another.
+	lstat func(name string) (fs.FileInfo, error)
+	// dirs says, for a directory that was looked at, what it is: ok is a directory, link is a link, and gone is not there.
+	dirs map[string]dirState
 }
 
-// observe looks at a file as Git listed it.
-func (s *Scanner) observe(path string) (Seen, error) {
-	return look(s.lstat, s.o.Layout.WorkTree, path)
+type dirState int
+
+const (
+	dirOK dirState = iota
+	dirLink
+	dirGone
+)
+
+// NewObserver returns an Observer of a work tree.
+func NewObserver(workTree string) *Observer {
+	return &Observer{workTree: workTree, lstat: os.Lstat, dirs: map[string]dirState{}}
 }
 
-// BeyondLink reports whether a directory on the way to the path is a link. Git takes nothing behind a link for a file
-// of the work tree, and the agent does not follow it, wherever it leads.
-func BeyondLink(workTree, path string) (bool, error) {
-	return beyondLink(os.Lstat, workTree, path)
-}
-
-func beyondLink(lstat func(string) (fs.FileInfo, error), workTree, path string) (bool, error) {
-	for i, c := range []byte(path) {
-		if c != '/' {
-			continue
-		}
-		info, err := lstat(filepath.Join(workTree, filepath.FromSlash(path[:i])))
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// look looks at a file without following a link, the file or a directory on the way to it. A file that is not there,
-// or whose directory is not or is a link now, is seen absent.
-func look(lstat func(string) (fs.FileInfo, error), workTree, path string) (Seen, error) {
-	beyond, err := beyondLink(lstat, workTree, path)
+// Observe looks at a file as Git listed it, without following a link, the file or a directory on the way to it. A file
+// that is not there, or whose directory is not or is a link now, is seen absent. The path is one that a scan lists.
+func (o *Observer) Observe(path string) (Seen, error) {
+	beyond, err := o.BeyondLink(path)
 	if err != nil || beyond {
 		return Seen{}, err
 	}
-	info, err := lstat(filepath.Join(workTree, filepath.FromSlash(path)))
+	info, err := o.lstat(filepath.Join(o.workTree, filepath.FromSlash(path)))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return Seen{}, nil
 	}
@@ -347,6 +337,50 @@ func look(lstat func(string) (fs.FileInfo, error), workTree, path string) (Seen,
 	seen.ChangeTime, seen.Inode = identityOf(info)
 	return seen, nil
 }
+
+// BeyondLink reports whether a directory on the way to the path is a link. Git takes nothing behind a link for a file
+// of the work tree, and the agent does not follow it, wherever it leads.
+func (o *Observer) BeyondLink(path string) (bool, error) {
+	for i, c := range []byte(path) {
+		if c != '/' {
+			continue
+		}
+		switch state, err := o.dir(path[:i]); {
+		case err != nil:
+			return false, err
+		case state == dirGone:
+			return false, nil
+		case state == dirLink:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// dir says what a directory on the way is, and looks at it the first time only.
+func (o *Observer) dir(name string) (dirState, error) {
+	if state, ok := o.dirs[name]; ok {
+		return state, nil
+	}
+	info, err := o.lstat(filepath.Join(o.workTree, filepath.FromSlash(name)))
+	state := dirOK
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		state = dirGone
+	case err != nil:
+		return dirOK, err
+	case info.Mode()&fs.ModeSymlink != 0:
+		state = dirLink
+	}
+	o.dirs[name] = state
+	return state, nil
+}
+
+// Observe looks at one file of a work tree. A caller that looks at many makes an Observer.
+func Observe(workTree, path string) (Seen, error) { return NewObserver(workTree).Observe(path) }
+
+// BeyondLink is Observer.BeyondLink for one path.
+func BeyondLink(workTree, path string) (bool, error) { return NewObserver(workTree).BeyondLink(path) }
 
 // maxNamed is how many paths a message names.
 const maxNamed = 3

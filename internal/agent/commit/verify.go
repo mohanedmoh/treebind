@@ -97,10 +97,11 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (held map[s
 	}
 	defer func() { _ = root.Close() }()
 	held = make(map[string]content, len(changes))
+	observer := scan.NewObserver(c.o.Layout.WorkTree)
 	for _, change := range changes {
 		var now content
 		if err = bounded.Err(); err == nil {
-			now, err = c.read(bounded, root, change)
+			now, err = c.read(bounded, root, observer, change)
 		}
 		switch {
 		case errors.Is(err, errChanged):
@@ -123,7 +124,7 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (held map[s
 // because git add refuses a path beyond a link. Git stages none of a list that has a path it cannot take, so after a
 // failure the files that are not as they were any more are dropped, from held too, and the rest is tried again.
 func (c *Committer) add(ctx context.Context, settled []scan.Change, held map[string]content) (given, dropped []string, err error) {
-	behind, list, err := c.split(settled, held)
+	behind, list, err := c.split(scan.NewObserver(c.o.Layout.WorkTree), settled, held)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -145,8 +146,9 @@ func (c *Committer) add(ctx context.Context, settled []scan.Change, held map[str
 			return nil, nil, failed
 		}
 		var kept []scan.Change
+		observer := scan.NewObserver(c.o.Layout.WorkTree)
 		for _, change := range settled {
-			now, err := scan.Observe(c.o.Layout.WorkTree, change.Path)
+			now, err := observer.Observe(change.Path)
 			if err != nil {
 				return nil, nil, errors.Join(failed, err)
 			}
@@ -158,7 +160,7 @@ func (c *Committer) add(ctx context.Context, settled []scan.Change, held map[str
 			kept = append(kept, change)
 		}
 		before := len(behind)
-		if behind, list, err = c.split(kept, held); err != nil {
+		if behind, list, err = c.split(observer, kept, held); err != nil {
 			return nil, nil, errors.Join(failed, err)
 		}
 		// With nothing that is different, the next try would fail as this one did.
@@ -179,9 +181,9 @@ func specsOf(changes []scan.Change) []string {
 }
 
 // split tells the removals behind a link, as paths, from what git add takes, as literal pathspecs.
-func (c *Committer) split(settled []scan.Change, held map[string]content) (behind, list []string, err error) {
+func (c *Committer) split(observer *scan.Observer, settled []scan.Change, held map[string]content) (behind, list []string, err error) {
 	for _, change := range settled {
-		beyond, err := scan.BeyondLink(c.o.Layout.WorkTree, change.Path)
+		beyond, err := observer.BeyondLink(change.Path)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", change.Path, err)
 		}
@@ -206,8 +208,8 @@ func (c *Committer) forget(ctx context.Context, names []string) error {
 
 // read returns what the file of a change holds, and errChanged when it is not what the scan saw: it is looked at before
 // and after it is read.
-func (c *Committer) read(ctx context.Context, root *os.Root, change scan.Change) (content, error) {
-	before, err := scan.Observe(c.o.Layout.WorkTree, change.Path)
+func (c *Committer) read(ctx context.Context, root *os.Root, observer *scan.Observer, change scan.Change) (content, error) {
+	before, err := observer.Observe(change.Path)
 	if err != nil {
 		return content{}, err
 	}
@@ -232,7 +234,9 @@ func (c *Committer) read(ctx context.Context, root *os.Root, change scan.Change)
 	if err != nil {
 		return content{}, err
 	}
-	after, err := scan.Observe(c.o.Layout.WorkTree, change.Path)
+	// The directories on the way are not looked at again: a file behind a link that took the place of one of them is
+	// another file, or is refused by the root that it is read through.
+	after, err := observer.Observe(change.Path)
 	if err != nil {
 		return content{}, err
 	}
