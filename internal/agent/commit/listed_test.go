@@ -114,6 +114,18 @@ func (w *world) wantNoExcluded(allowed ...string) []string {
 	return names
 }
 
+// wantNothingRead fails the test when Git has the content of a file that is left out. git add of the name that a directory
+// has taken reads all that is in the directory, which can take far longer than a commit is given.
+func (w *world) wantNothingRead(name string) {
+	w.t.Helper()
+	objects := w.git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+	for _, file := range excluded {
+		if strings.Contains(objects, w.git("hash-object", name+"/"+file)) {
+			w.t.Errorf("Git has the content of %s/%s, which the commit was not given", name, file)
+		}
+	}
+}
+
 func TestAFileThatBecameADirectoryTakesNothingOfItIntoTheCommit(t *testing.T) {
 	for _, name := range []string{fileA, "glob[1]*?.txt"} {
 		t.Run(name, func(t *testing.T) {
@@ -127,6 +139,7 @@ func TestAFileThatBecameADirectoryTakesNothingOfItIntoTheCommit(t *testing.T) {
 				t.Errorf("result = %+v, want the removal committed, and nothing left", got)
 			}
 			w.wantCommitted("D " + name)
+			w.wantNothingRead(name)
 			if names := w.wantNoExcluded(); !slices.Equal(names, []string{fileB}) {
 				t.Errorf("the commit at HEAD holds %q, want %s alone", names, fileB)
 			}
@@ -162,6 +175,7 @@ func TestAFileThatBecomesADirectoryAfterTheScanTakesNothingOfItIntoTheCommit(t *
 			before := w.head()
 
 			got := w.commitOnly(given)
+			w.wantNothingRead(file)
 
 			if got.Outcome != c.outcome || got.Files != len(c.want) || len(got.Left) != 0 {
 				t.Errorf("result = %+v, want %s with %d files, and nothing left", got, c.outcome, len(c.want))

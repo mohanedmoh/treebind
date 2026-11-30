@@ -244,8 +244,8 @@ func (c *Committer) readWithin(ctx context.Context, root *os.Root, observer *sca
 	return content{}, fmt.Errorf("%s: %w", change.Path, err)
 }
 
-// add stages the settled files, and returns the paths of those that it staged, as literal pathspecs, and the ones that it dropped. A removal behind a directory that is a link now is taken out of the index by name,
-// because git add refuses a path beyond a link. Git stages none of a list that has a path it cannot take, so after a
+// add stages the settled files, and returns the paths of those that it staged, as literal pathspecs, and the ones that it dropped. A removal behind a directory that is a link now, or of a name that a directory has taken, is
+// taken out of the index by name, because git add refuses a path beyond a link and reads all that is in a directory. Git stages none of a list that has a path it cannot take, so after a
 // failure the files that are not as they were any more are dropped, from held too, and the rest is tried again.
 func (c *Committer) add(ctx context.Context, settled []scan.Change, held map[string]content) (given, dropped []string, err error) {
 	behind, list, err := c.split(scan.NewObserver(c.o.Layout.WorkTree), settled, held)
@@ -315,16 +315,23 @@ func specsOf(changes []scan.Change) []string {
 	return list
 }
 
-// split tells the removals behind a link, as paths, from what git add takes, as literal pathspecs.
+// split tells the removals that git add is not given, behind a link or of a name that is a directory now, as paths, from
+// what it takes, as literal pathspecs.
 func (c *Committer) split(observer *scan.Observer, settled []scan.Change, held map[string]content) (behind, list []string, err error) {
 	for _, change := range settled {
 		beyond, err := observer.BeyondLink(change.Path)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", change.Path, err)
 		}
-		if beyond && held[change.Path].blob == "" {
-			behind = append(behind, change.Path)
-			continue
+		if held[change.Path].blob == "" {
+			now, err := observer.Observe(change.Path)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", change.Path, err)
+			}
+			if beyond || now.Mode.IsDir() {
+				behind = append(behind, change.Path)
+				continue
+			}
 		}
 		list = append(list, literal+change.Path)
 	}

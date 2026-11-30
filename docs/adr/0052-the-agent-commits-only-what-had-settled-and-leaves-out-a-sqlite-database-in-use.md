@@ -48,7 +48,9 @@ ending, filter or encoding changes a file on its way in. The agent computes the 
 command is added to the Runner. A file is read as a stream.
 
 A removal is committed only while there is still no file and no link at the path. A file that a directory has taken the
-place of is a removal too, and what is in the directory is not given.
+place of is a removal too, and what is in the directory is not given. It is taken out of the index by name as well,
+because `git add` of that name reads everything in the directory, which the commit was not given and was not allowed time
+for.
 
 The check of the blobs runs after the paths that were not given are out, so what it reads is what was given and the
 removals that a given file forces. It keeps those removals by the same rule: a listed file with content, that is itself
@@ -79,9 +81,11 @@ or a directory that was restored, can be tens of GiB. So one commit takes at mos
 is larger. The rest has settled all the same: it is not made to settle again, the `Commit` check counts it, and a scan
 follows as soon as the gap allows for as long as commits are made.
 
-- The files come before the removals, and the removals wait until every file has a place, so that a renamed file is in
-  the repository under its new name before the old one is gone, whatever happens between two commits. A removal that a
-  file of the commit forces is in that commit.
+- The files come before the removals, and the removals wait until every file has a place, so that the budget never
+  commits the removal of the old name of a renamed file before its new name. A removal that a file of the commit forces
+  is in that commit. A new name that is left out for another reason, because it cannot be read, has not settled or is
+  blocked, does not hold the removals back: the repository then has neither name until the new one is committed, and its
+  history keeps the old one. Holding every removal back for such a file would keep them out for as long as it is.
 - What a commit had no place for comes first in the next, so that nothing waits for ever behind newer files. A file that
   is not committed, unsettled or unreadable, takes no part of the budget.
 - Room on the claim (ADR 0051) is still asked for all the changes that have settled, before the budget: when there is not
