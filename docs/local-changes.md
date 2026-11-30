@@ -123,8 +123,9 @@ of them, and a file that settles at another scan is in another commit.
 
 One commit takes at most 10000 files and 1 GiB, or one file that is larger. A first sync or a restored directory is
 therefore several commits, made one after the other: the `Commit` check says how many files are for the next ones. The
-files come first and the removals last, so a renamed file is in the repository under its new name before the old one
-goes. Each commit counts for `spec.commit.maxPerHour`.
+files come first and the removals last, so the limit never takes the old name of a renamed file out before its new name
+is in. A new name that is left out for another reason, as the `Commit` check says, does not keep the removal of the old
+one back. Each commit counts for `spec.commit.maxPerHour`.
 
 ```yaml
 spec:
