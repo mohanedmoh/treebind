@@ -67,7 +67,13 @@ func TestAFirstCheckoutFromAHostWhoseKeyIsRefusedSaysWhy(t *testing.T) {
 
 			f.AcceptHostKey()
 			if made, err := checkout.Open(context.Background(), options); err != nil || made.Outcome != checkout.Cloned {
-				t.Errorf("once the key is accepted: %+v, %v, want the checkout", made, err)
+				t.Fatalf("once the key is accepted: %+v, %v, want the checkout", made, err)
+			}
+
+			// A sync pod that starts again asks the host before it opens the checkout that is there.
+			f.RefuseHostKey(c.mismatch)
+			if _, err := checkout.Open(context.Background(), options); !errors.As(err, &got) || got.Reason != c.reason {
+				t.Errorf("a checkout that is there was opened with %v, want %s", err, c.reason)
 			}
 		})
 	}

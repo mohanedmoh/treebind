@@ -38,7 +38,7 @@ the host is `HostKeyMismatch`, although the message of ssh for the second row na
 
 Both wait for a person, so `Ready` is `False` with `NotSynced`, as for `AuthenticationFailed`: no later try passes unless the
 known hosts change or the host goes back to a key that they have. The agent still asks again with the wait that grows to ten
-minutes, and a checkout that was never made at least every minute. ssh reads the file at every connection and the ConfigMap is
+minutes, and in the checkout step, at the start of the sync pod, at least every minute. ssh reads the file at every connection and the ConfigMap is
 mounted as a directory, so the first try after the kubelet has updated it clears the reason, with no restart.
 
 ### Where the details go

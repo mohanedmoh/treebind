@@ -14,9 +14,10 @@ the new key in the ConfigMap. This page says how to do that safely.
 | `HostKeyUnknown` | `known_hosts` has no key at all for the host, under [the name that ssh looks up](#the-name-in-known_hosts): a new Treebind with the wrong ConfigMap or key, or a changed `spec.repository.url` | [Verify the keys of the host](#rotate-a-host-key) and add them |
 
 `Ready` is `False` with `NotSynced` for both. ssh ends the connection before it logs in, so the host gets no signature of
-your deploy key, and nothing is fetched or pushed. A `bidirectional` Treebind that has its checkout goes on committing,
-and pushes the commits once the host is accepted. The reason can come from the `Checkout`, `Pull` or `Push` check. The
-agent asks again by itself.
+your deploy key, and nothing is fetched or pushed. The reason can come from the `Checkout`, `Pull` or `Push` check, and the
+agent asks again by itself. A `bidirectional` Treebind whose sync pod keeps running goes on committing, and pushes the
+commits once the host is accepted. A sync pod that starts meanwhile asks the host before anything else, so it commits
+nothing until then; the files stay on the volume.
 
 A key that `known_hosts` marks `@revoked` is not one of these two: it is `FetchFailed`, or `PushFailed` for a push, and the
 log has ssh's warning `REVOKED HOST KEY DETECTED`. Find out why the host still offers it before you change anything.
@@ -94,8 +95,8 @@ in the running pod, and ssh reads that file at every connection. Two waits add u
   five minutes cover them ([Kubernetes
   documentation](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)).
 - **The next try of the agent.** A pull or a push that failed waits longer each time, up to ten minutes; with a
-  `sync.interval` of more than ten minutes it waits the interval, give or take a fifth. A checkout that was never made, on a
-  first start, tries again at least every minute.
+  `sync.interval` of more than ten minutes it waits the interval, give or take a fifth. A sync pod that is still starting,
+  in the `Checkout` check, tries again at least every minute.
 
 The operator then reads the report within about 30 seconds. To skip both waits, delete the sync pod. The new pod mounts the
 ConfigMap as it is now, and asks the host within one `sync.interval`:
