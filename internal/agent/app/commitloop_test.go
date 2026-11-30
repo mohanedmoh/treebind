@@ -726,3 +726,51 @@ func TestStopsSayingThatAFileWaitsOnceItIsNoChangeAnyMore(t *testing.T) {
 		t.Errorf("commit = %+v, want it to say no more than that nothing was committed", got)
 	}
 }
+
+func TestSaysWhichFilesThatHadSettledWereNotCommittedWithTheOthers(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.NothingToCommit, Left: []string{"a", "b", "c", "d"}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	got, _ := commitCheck(t, r)
+	// Nothing says that they were changed back, or are gone: they are on the volume as they were.
+	want := "nothing was committed; " +
+		"4 files that had settled were not committed with the others and are tried again at the next scan: a, b, c and 1 more"
+	if got.Outcome != outcomePassed || got.Message != want {
+		t.Errorf("commit = %+v, want it passed with the message %q", got, want)
+	}
+}
+
+func TestOnlyTheScanRightAfterAFileWasLeftToSettleAgainIsSooner(t *testing.T) {
+	for name, c := range map[string]struct {
+		after scanAnswer
+		// wait is how long after the scan that sees the file anew, or not at all, the next one begins.
+		wait time.Duration
+	}{
+		"the file waits for its quiet period": {after: found(changed(fileOne, scan.Modified, 1)), wait: settleFor},
+		"the file is not a change any more":   {after: found(), wait: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+				return commit.Result{Outcome: commit.NothingToCommit, Unsettled: []string{fileOne}}, nil
+			}
+			start(t, w.with(func(o *Options) { o.ScanInterval = time.Minute }))
+			w.scanner.awaitBegun(t)
+			same := found(changed(fileOne, scan.Modified, 1))
+			w.next(t, same) // seen at 0s
+			soon := w.next(t, same)
+			if soon != settleFor+scanGap {
+				t.Fatalf("the scan after the commit began at %v, want %v", soon, settleFor+scanGap)
+			}
+
+			if got := w.next(t, c.after); got != soon+c.wait {
+				t.Errorf("the next scan began at %v, want %v, and not a gap after the one before", got, soon+c.wait)
+			}
+		})
+	}
+}

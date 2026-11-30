@@ -275,6 +275,8 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	s.report(preflight.Result{Check: CheckChanges, Outcome: preflight.Passed, Message: shortened(s.message(result, seen))})
 	// What the last commit says of files that waited or were left out is said while they do, and not after.
 	s.refreshCommit(result)
+	// Only the commit of this scan can ask for the next one to be soon: what an earlier one left is waiting by now.
+	s.again = false
 	committed := false
 	if len(seen.Settled) > 0 {
 		committed = s.commitSettled(ctx, seen.Settled)
@@ -426,7 +428,6 @@ func (s *scans) endWait() {
 // that fails is tried again at the next scan, because the files are still there. It reports nothing of a commit
 // that was cut short by a stop.
 func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (committed bool) {
-	s.again = false
 	if s.committer == nil {
 		return false
 	}
@@ -531,7 +532,7 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 			checked.Message = fmt.Sprintf("committed %s as %s", plural(result.Files, "file", "files"), shortOf(result.Commit))
 		default:
 			checked.Message = "the files that had settled came to nothing to commit: they were changed back, or are gone"
-			if len(result.Unsettled)+len(result.LeftForDatabase) > 0 {
+			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Left) > 0 {
 				checked.Message = "nothing was committed"
 			}
 		}
@@ -543,6 +544,9 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 		}
 		if result.Warning != "" {
 			checked.Message += "; " + result.Warning
+		}
+		if note := leftNote(result.Left); note != "" {
+			checked.Message += "; " + note
 		}
 		if result.Gone > 0 {
 			if result.Gone == 1 {
@@ -582,6 +586,19 @@ func databaseNote(files []string) string {
 	}
 	return fmt.Sprintf("%d files that had settled were left out because of a SQLite database that is in use: %s",
 		len(files), firstOf(files))
+}
+
+// leftNote says which of the files that had settled could not be staged without paths that were not given, or nothing
+// when all could.
+func leftNote(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	verb := "were not committed with the others and are tried again"
+	if len(files) == 1 {
+		verb = "was not committed with the others and is tried again"
+	}
+	return fmt.Sprintf("%s that had settled %s at the next scan: %s", plural(len(files), "file", "files"), verb, firstOf(files))
 }
 
 // firstOf names the first few of the paths of a list, and says how many more there are.
