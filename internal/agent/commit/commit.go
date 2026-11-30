@@ -74,6 +74,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/mohanedmoh/treebind/internal/agent/secretscan"
 )
 
 const (
@@ -146,9 +147,23 @@ type Result struct {
 	// LeftForDatabase are the paths of the changes that were given and are not committed because of a SQLite database:
 	// one that came into use since the scan, or a file beside one. Their files need not have changed.
 	LeftForDatabase []string
+	// Secrets are the given files that hold what looks like a secret that their committed version does not hold, with the
+	// rules that found it (docs/adr/0055). They are not committed, are looked at again at every commit, and a commit that is
+	// made names them in its message.
+	Secrets []Secret
+	// NotScanned are the files of the commit that it holds without a scan for secrets, because they are larger than
+	// MaxScanned. The message of the commit names them.
+	NotScanned []string
 	// Warning says what did not work after a commit that did: it could not be counted by the breaker, so that the limit may be
 	// exceeded by it. It is empty when there is nothing to say.
 	Warning string
+}
+
+// Secret is a given file that is left out because it holds what looks like a secret, and the rules that found it. What
+// was found is never kept.
+type Secret struct {
+	Path  string
+	Rules []string
 }
 
 // Blocked is a given file that took the name of a directory in which the repository holds a file that is not synced.
@@ -197,6 +212,12 @@ type Options struct {
 	Free diskspace.Probe
 	// Now is the clock of the wait after a commit that a full volume refused (see held). time.Now when nil.
 	Now func() time.Time
+	// Secrets scans what is committed for secrets (docs/adr/0055): a file in which it finds what the committed version of the
+	// file does not hold is left out. With none, nothing is scanned.
+	Secrets *secretscan.Scanner
+	// SecretScanExclude are the patterns of the files that are committed without a scan, as spec.commit.secretScan.exclude
+	// gives them. A pattern that paths.Check refuses is an error of New.
+	SecretScanExclude []string
 }
 
 // Committer commits into one checkout. It is not safe for concurrent use: the agent commits one at a time,
@@ -218,6 +239,15 @@ type Committer struct {
 	maxBytes int64
 	// later are the paths that the last commit had no place for.
 	later map[string]bool
+	// notScanned are the compiled SecretScanExclude, and maxScanned the largest file that is scanned: MaxScanned, and
+	// less in a test.
+	notScanned []*paths.Pattern
+	maxScanned int64
+	// leftForSecrets are the files that the last commit left out for a secret, by their paths, with what the scan saw of
+	// them: one that a scan sees as it was is left out again without a read.
+	leftForSecrets map[string]leftSecret
+	// scanned, when it is set, is told of each file whose content is scanned, for a test.
+	scanned func(path string)
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that
@@ -256,7 +286,16 @@ func New(o Options) (*Committer, error) {
 	if readTimeout == 0 {
 		readTimeout = git.DefaultTimeout
 	}
-	return &Committer{o: o, git: runner, readTimeout: readTimeout, maxFiles: commitMaxFiles, maxBytes: commitMaxBytes}, nil
+	notScanned := make([]*paths.Pattern, 0, len(o.SecretScanExclude))
+	for _, pattern := range o.SecretScanExclude {
+		compiled, err := paths.Compile(pattern, paths.Options{})
+		if err != nil {
+			return nil, fmt.Errorf("commit: the pattern %q of the files that are not scanned for secrets: %w", pattern, err)
+		}
+		notScanned = append(notScanned, compiled)
+	}
+	return &Committer{o: o, git: runner, readTimeout: readTimeout, maxFiles: commitMaxFiles, maxBytes: commitMaxBytes,
+		notScanned: notScanned, maxScanned: MaxScanned}, nil
 }
 
 // Commit commits the changes, which are the paths of a scan. It makes one commit, or none when they come to
@@ -295,19 +334,21 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	}
 	// What the files hold is read before the lock is checked, so that the check is still immediately before the first
 	// write however long the reading takes.
-	held, settled, unsettled, unreadable, rest, err := c.look(ctx, given)
+	looked, err := c.look(ctx, given)
 	if err != nil {
 		return Result{}, c.fail(err, "nothing was committed, because a file that had settled cannot be read: %v", err)
 	}
+	held, settled, unsettled, unreadable, rest := looked.held, looked.settled, looked.unsettled, looked.unreadable, looked.rest
 	if len(settled) == 0 {
-		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled, Unreadable: unreadable, Rest: len(rest)}, nil
+		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled, Unreadable: unreadable, Rest: len(rest),
+			Secrets: looked.secrets}, nil
 	}
 	if c.o.Fence != nil {
 		if err := c.o.Fence(ctx); err != nil {
 			return Result{}, c.fail(err, "nothing was committed, because the writer lock could not be checked: %v", err)
 		}
 	}
-	result, err := c.write(ctx, settled, held)
+	result, err := c.write(ctx, settled, held, looked)
 	if err != nil {
 		c.undo(ctx)
 		failure := c.fail(err, "the changes of the directory cannot be committed: %v", err)
@@ -320,6 +361,7 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	result.Rest = len(rest)
 	result.Unsettled = append(result.Unsettled, unsettled...)
 	slices.Sort(result.Unsettled)
+	result.Secrets = looked.secrets
 	return result, nil
 }
 
@@ -362,7 +404,7 @@ func (c *Committer) pathsOf(changes []scan.Change) (given []scan.Change, gone in
 
 // write stages the paths, takes out of the index what is not what was judged settled, commits the rest, and returns
 // what it made.
-func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[string]content) (Result, error) {
+func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[string]content, looked looked) (Result, error) {
 	if _, err := c.git.Run(ctx, "reset", "--quiet"); err != nil {
 		return Result{}, err
 	}
@@ -392,6 +434,11 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 	if err != nil {
 		return Result{}, err
 	}
+	// A file that was not scanned is named when it is in the commit.
+	notScanned := slices.DeleteFunc(slices.Clone(looked.notScanned), func(p string) bool {
+		return slices.Contains(taken, p) || slices.Contains(unsettled, p) || slices.Contains(forDatabase, p)
+	})
+	message = commitmsg.WithNotes(message, c.notes(looked.secrets, notScanned))
 	if _, err := c.git.Run(ctx, "commit", "--quiet", "--cleanup=verbatim", "--message="+message); err != nil {
 		return Result{}, err
 	}
@@ -407,7 +454,7 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 		return Result{}, err
 	}
 	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Blocked: blocked, Unsettled: unsettled,
-		LeftForDatabase: forDatabase, Warning: warning}, nil
+		LeftForDatabase: forDatabase, NotScanned: notScanned, Warning: warning}, nil
 }
 
 // keepOnly takes out of the index every staged path that is not one of the list, except the removal of a file that the
