@@ -50,6 +50,12 @@ const (
 	NotIncluded Reason = "NotIncluded"
 	// Excluded is a file that an exclude pattern takes.
 	Excluded Reason = "Excluded"
+
+	// LiveDatabase is a SQLite database that is in use, and DatabaseSidecar is the journal, the write-ahead log or the
+	// index of a SQLite database. Filter does not give them, because they are told by what the files hold and not by
+	// their paths: the scan does (docs/adr/0052).
+	LiveDatabase    Reason = "LiveDatabase"
+	DatabaseSidecar Reason = "DatabaseSidecar"
 )
 
 // Filter says which files of the synced directory are synced: the rules that hold

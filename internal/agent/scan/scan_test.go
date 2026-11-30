@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -550,5 +551,86 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 	l := f.Layout("")
 	if _, err := New(Options{Layout: l, Git: f.GitOptions()}); err == nil {
 		t.Error("New with no filter succeeded")
+	}
+}
+
+func TestAFileBehindADirectoryThatBecameALinkIsSeenAbsent(t *testing.T) {
+	w := newWorld(t, "", map[string]string{fileC: "c\n", "other/c.txt": "other\n"})
+	if err := os.RemoveAll(w.path("dir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other", w.path("dir")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := w.scan()
+
+	wantKinds(t, got, map[string]Kind{"dir": Added, fileC: Deleted})
+	if seen := changes(t, got)[fileC].Seen; seen != (Seen{}) {
+		t.Errorf("%s is seen as %+v, want absent: the link is not followed", fileC, seen)
+	}
+	if seen, err := Observe(w.l.WorkTree, fileC); err != nil || seen != (Seen{}) {
+		t.Errorf("Observe = %+v, %v, want absent", seen, err)
+	}
+}
+
+func TestARepositoryThatTookTheNameOfAFileIsLeftOutAsANestedRepository(t *testing.T) {
+	w := newWorld(t, "", map[string]string{fileA: "a\n"})
+	if err := os.Remove(w.path(fileA)); err != nil {
+		t.Fatal(err)
+	}
+	w.write(fileA+"/x", "x\n")
+	w.f.Plain(w.path(fileA), "init", "-q")
+	w.f.Plain(w.path(fileA), "add", "-A")
+	w.f.Plain(w.path(fileA), "commit", "-q", "-m", "nested")
+
+	got := w.scan()
+
+	wantKinds(t, got, map[string]Kind{})
+	wantLeft(t, got, map[paths.Reason]int{paths.NestedRepository: 1})
+}
+
+func TestTheDirectoriesOnTheWayToTheFilesAreLookedAtOncePerScan(t *testing.T) {
+	w := newWorld(t, "", map[string]string{fileA: "a\n"})
+	const files = 50
+	for i := range files {
+		w.write(fmt.Sprintf("a/b/c/d/%03d.txt", i), "x\n")
+	}
+	var calls int
+	w.scanner.lstat = func(name string) (fs.FileInfo, error) { calls++; return os.Lstat(name) }
+
+	got := w.scan()
+
+	if len(got.Changes) != files {
+		t.Fatalf("the scan lists %d changes, want %d", len(got.Changes), files)
+	}
+	// One look at each file and one at each of the four directories, and not four for each file.
+	if want := files + 4; calls != want {
+		t.Errorf("the scan looked at the file system %d times, want %d", calls, want)
+	}
+}
+
+func TestAnObserverLooksAtTheDirectoriesOnceAndSeesALinkThatIsThere(t *testing.T) {
+	w := newWorld(t, "", map[string]string{fileC: "c\n", "other/c.txt": "o\n"})
+	if err := os.RemoveAll(w.path("dir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other", w.path("dir")); err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	o := NewObserver(w.l.WorkTree)
+	o.lstat = func(name string) (fs.FileInfo, error) { calls++; return os.Lstat(name) }
+
+	for range 3 {
+		if beyond, err := o.BeyondLink(fileC); err != nil || !beyond {
+			t.Fatalf("BeyondLink = %t, %v, want a link on the way", beyond, err)
+		}
+		if seen, err := o.Observe(fileC); err != nil || seen != (Seen{}) {
+			t.Fatalf("Observe = %+v, %v, want absent", seen, err)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("the observer looked at the file system %d times, want the directory once", calls)
 	}
 }

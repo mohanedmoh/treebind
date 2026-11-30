@@ -30,6 +30,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
 	"github.com/mohanedmoh/treebind/internal/agent/lock"
+	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
@@ -607,6 +608,125 @@ func TestCommitsWhatTheApplicationWritesOnARealRepository(t *testing.T) {
 	})
 }
 
+func TestSaysWhichFilesChangedBeforeTheyCouldBeCommittedAndLetsThemSettleAgain(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 3, Unsettled: []string{fileOne}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	got, _ := commitCheck(t, r)
+	if want := "committed 3 files as " + shortOf(testCommit) + "; 1 file that had settled changed before it could be committed " +
+		"and waits to settle again: " + fileOne; got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+
+	// The next scan sees what the last one saw, and the file waits all the same.
+	w.next(t, found(changed(fileOne, scan.Modified, 1)))
+	if check, _ := changesCheck(t, r); !strings.Contains(check.Message, "0 settled, 1 waiting") {
+		t.Errorf("changes = %q, want the file waiting for its quiet period again", check.Message)
+	}
+}
+
+func TestDoesNotSayThatFilesWereChangedBackWhenTheyAllChangedBeforeTheCommit(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.NothingToCommit, Unsettled: []string{"a", "b", "c", "d", "e"}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	got, _ := commitCheck(t, r)
+	want := "nothing was committed; 5 files that had settled changed before they could be committed and wait to settle " +
+		"again: a, b, c and 2 more"
+	if got.Outcome != outcomePassed || got.Message != want {
+		t.Errorf("commit = %+v, want it passed with the message %q", got, want)
+	}
+}
+
+func TestNamesTheDatabasesInUseThatAScanLeftOut(t *testing.T) {
+	w := newWorld()
+	r := start(t, w.with())
+	w.scanner.awaitBegun(t)
+
+	w.next(t, scanAnswer{result: scan.Result{
+		Left: map[paths.Reason]int{paths.LiveDatabase: 1, paths.DatabaseSidecar: 2},
+		InUse: []scan.Database{
+			{Path: "a.db", Beside: "a.db-wal"}, {Path: "b.db", Beside: "b.db-journal"},
+			{Path: "c.db", Beside: "c.db-wal"}, {Path: "d.db", Beside: "d.db-wal"},
+		},
+	}})
+
+	got, _ := changesCheck(t, r)
+	want := "no local changes; left out: DatabaseSidecar 2, LiveDatabase 1; the changes of a database that is in use are " +
+		"not committed: a.db (a.db-wal is not empty), b.db (b.db-journal is not empty), c.db (c.db-wal is not empty) and 1 more"
+	if got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+}
+
+func TestAScanComesSoonAfterAFileWasLeftToSettleAgain(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.NothingToCommit, Unsettled: []string{fileOne}}, nil
+	}
+	// With an interval that is long, the file settles at its own time, and a scan after the commit is at the interval
+	// unless the commit asks for one sooner.
+	start(t, w.with(func(o *Options) { o.ScanInterval = time.Minute }))
+	w.scanner.awaitBegun(t)
+	same := found(changed(fileOne, scan.Modified, 1))
+	if got := w.next(t, same); got != settleFor { // seen at 0s, and settles at 5s: the next scan is then
+		t.Fatalf("the second scan began at %v, want %v", got, settleFor)
+	}
+	// This scan commits, and the file is to settle again.
+	if after := w.next(t, same); after != settleFor+scanGap {
+		t.Errorf("the scan after the commit began at %v, want %v, the gap after it and not the interval", after, settleFor+scanGap)
+	}
+}
+
+func TestSaysWhichFilesWereLeftForADatabaseUntilNoDatabaseIsInUse(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1, LeftForDatabase: []string{"app.db"}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	done := "committed 1 file as " + shortOf(testCommit)
+	want := done + "; 1 file that had settled was left out because of a SQLite database that is in use: app.db"
+	if got, _ := commitCheck(t, r); got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+	inUse := scanAnswer{result: scan.Result{InUse: []scan.Database{{Path: "app.db", Beside: "app.db-wal"}}}}
+	w.next(t, inUse)
+	if got, _ := commitCheck(t, r); got.Message != want {
+		t.Errorf("message = %q while the database is in use, want %q", got.Message, want)
+	}
+	w.next(t, found())
+	if got, _ := commitCheck(t, r); got.Message != done {
+		t.Errorf("message = %q once no database is in use, want %q", got.Message, done)
+	}
+}
+
+func TestStopsSayingThatAFileWaitsOnceItIsNoChangeAnyMore(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.NothingToCommit, Unsettled: []string{fileOne}}, nil
+	}
+	r := start(t, w.with())
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	w.next(t, found())
+
+	if got, _ := commitCheck(t, r); got.Outcome != outcomePassed || got.Message != "nothing was committed" {
+		t.Errorf("commit = %+v, want it to say no more than that nothing was committed", got)
+	}
+}
+
 func TestSaysWhichFilesThatHadSettledWereNotCommittedWithTheOthers(t *testing.T) {
 	w := newWorld()
 	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
@@ -617,9 +737,120 @@ func TestSaysWhichFilesThatHadSettledWereNotCommittedWithTheOthers(t *testing.T)
 	w.settle(t, changed(fileOne, scan.Modified, 1))
 
 	got, _ := commitCheck(t, r)
-	want := "the files that had settled came to nothing to commit: they were changed back, or are gone; " +
+	// Nothing says that they were changed back, or are gone: they are on the volume as they were.
+	want := "nothing was committed; " +
 		"4 files that had settled were not committed with the others and are tried again at the next scan: a, b, c and 1 more"
 	if got.Outcome != outcomePassed || got.Message != want {
 		t.Errorf("commit = %+v, want it passed with the message %q", got, want)
+	}
+}
+
+func TestOnlyTheScanRightAfterAFileWasLeftToSettleAgainIsSooner(t *testing.T) {
+	for name, c := range map[string]struct {
+		after scanAnswer
+		// wait is how long after the scan that sees the file anew, or not at all, the next one begins.
+		wait time.Duration
+	}{
+		"the file waits for its quiet period": {after: found(changed(fileOne, scan.Modified, 1)), wait: settleFor},
+		"the file is not a change any more":   {after: found(), wait: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+				return commit.Result{Outcome: commit.NothingToCommit, Unsettled: []string{fileOne}}, nil
+			}
+			start(t, w.with(func(o *Options) { o.ScanInterval = time.Minute }))
+			w.scanner.awaitBegun(t)
+			same := found(changed(fileOne, scan.Modified, 1))
+			w.next(t, same) // seen at 0s
+			soon := w.next(t, same)
+			if soon != settleFor+scanGap {
+				t.Fatalf("the scan after the commit began at %v, want %v", soon, settleFor+scanGap)
+			}
+
+			if got := w.next(t, c.after); got != soon+c.wait {
+				t.Errorf("the next scan began at %v, want %v, and not a gap after the one before", got, soon+c.wait)
+			}
+		})
+	}
+}
+
+func TestNamesTheFilesThatTheAgentCannotReadWhileTheyAreChanges(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1, Unreadable: []string{fileOne}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	done := "committed 1 file as " + shortOf(testCommit)
+	want := done + "; 1 file that had settled cannot be read by the agent and is not committed: " + fileOne
+	if got, _ := commitCheck(t, r); got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+	w.next(t, found())
+	if got, _ := commitCheck(t, r); got.Message != done {
+		t.Errorf("message = %q once the file is no change, want %q", got.Message, done)
+	}
+}
+
+func TestTheCommitterHasTheFilterOfTheTreebindAndTheReportSaysWhatBlocksAFile(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.NothingToCommit, Left: []string{"dir", "dir/c.txt", "other.txt"},
+			Blocked: []commit.Blocked{{Path: "dir", By: "dir/private.txt"}}}, nil
+	}
+	r := start(t, w.with(func(o *Options) { o.Config.PathsExclude = []string{"private.txt"} }))
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	options := <-w.commitOpt
+	if options.Filter == nil || options.Filter.Reason("dir/private.txt") != paths.Excluded {
+		t.Errorf("the committer has the filter %v, want the one of spec.paths", options.Filter)
+	}
+	got, _ := commitCheck(t, r)
+	// No retry is promised for the blocked file, nor for what was below its name: nothing comes of one while it is blocked.
+	want := "nothing was committed; 1 file that had settled was not committed with the others and is tried again at the next " +
+		"scan: other.txt; not committed while the repository holds a file under the same name that the Treebind does not sync: " +
+		"dir (dir/private.txt)"
+	if got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+}
+
+func TestTheRestOfACommitThatHadItsFillIsCommittedBySoonScans(t *testing.T) {
+	for name, c := range map[string]struct {
+		result  commit.Result
+		message string
+		wait    time.Duration
+	}{
+		"after a commit": {
+			result:  commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1, Rest: 5},
+			message: "committed 1 file as " + shortOf(testCommit) + "; 5 more files that had settled are for the next commits",
+			wait:    scanGap,
+		},
+		// With nothing committed, the same files could be taken again: the interval is the wait then.
+		"after nothing": {
+			result:  commit.Result{Outcome: commit.NothingToCommit, Rest: 1},
+			message: "nothing was committed; 1 more file that had settled is for the next commits",
+			wait:    time.Minute,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			w.committer.answer = func(int, []scan.Change) (commit.Result, error) { return c.result, nil }
+			r := start(t, w.with(func(o *Options) { o.ScanInterval = time.Minute }))
+			w.scanner.awaitBegun(t)
+			same := found(changed(fileOne, scan.Modified, 1))
+			w.next(t, same) // seen at 0s, settled at 5s
+
+			if got := w.next(t, same); got != settleFor+c.wait {
+				t.Errorf("the scan after the commit began at %v, want %v", got, settleFor+c.wait)
+			}
+			if got, _ := commitCheck(t, r); got.Message != c.message {
+				t.Errorf("message = %q, want %q", got.Message, c.message)
+			}
+		})
 	}
 }

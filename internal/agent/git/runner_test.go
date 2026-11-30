@@ -1041,3 +1041,54 @@ func TestCheckVersion(t *testing.T) {
 		}
 	})
 }
+
+func TestEachGivesTheRecordsAsTheyComeWhateverTheyAddUpTo(t *testing.T) {
+	r, work := eachRunner(t)
+	const count = 2000
+	for i := range count {
+		if err := os.WriteFile(filepath.Join(work, fmt.Sprintf("file-%04d", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+
+	err := r.Each(context.Background(), func(record string) error { got = append(got, record); return nil },
+		"ls-files", "-z", "--others")
+
+	if err != nil || len(got) != count || got[0] != "file-0000" || got[count-1] != "file-1999" {
+		t.Errorf("Each gave %d records and %v, want the %d names, though they are more than the limit on output", len(got), err, count)
+	}
+	stop := errors.New("enough")
+	calls := 0
+	err = r.Each(context.Background(), func(string) error { calls++; return stop }, "ls-files", "-z", "--others")
+	if !errors.Is(err, stop) || calls != 1 {
+		t.Errorf("Each = %v after %d calls, want the error of the first", err, calls)
+	}
+	if err := r.Each(context.Background(), func(string) error { return nil }, "log"); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("Each(log) = %v, want it refused as Run refuses it", err)
+	}
+}
+
+// eachRunner is a Runner on a new repository, with a limit on output that a list of names is far above.
+func eachRunner(t *testing.T) (*Runner, string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(dir, "work")
+	if err := os.Mkdir(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Options{GitDir: filepath.Join(dir, "git"), WorkTree: work, MaxOutput: 1 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Run(context.Background(), "init", "--quiet", "--template="); err != nil {
+		t.Fatal(err)
+	}
+	return r, work
+}

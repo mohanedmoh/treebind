@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,6 +101,16 @@ type Result struct {
 	// Left counts the changes that the filter leaves out, by the rule that does. It is nil when there
 	// are none. They are not synced and are not changes of the Treebind, and the count is for the log.
 	Left map[paths.Reason]int
+	// InUse are the databases whose changes are not committed because they are in use, sorted by path. They are the
+	// ones of which a file is listed, the database or one beside it.
+	InUse []Database
+}
+
+// Database is a SQLite database that is in use.
+type Database struct {
+	// Path is the database file, and Beside the file that says it is in use. Both are relative to the synced
+	// directory, with slashes.
+	Path, Beside string
 }
 
 // Error is a scan that could not be done.
@@ -176,9 +187,17 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, s.fail("the changes of the directory cannot be listed: %v", err)
 	}
+	root, err := os.OpenRoot(s.o.Layout.WorkTree)
+	if err != nil {
+		return Result{}, s.fail("the directory cannot be opened: %v", err)
+	}
+	observer := NewObserver(s.o.Layout.WorkTree)
+	observer.lstat = s.lstat
+	defer func() { _ = root.Close() }()
 	var (
 		result   Result
 		unmerged []string
+		inUse    = map[string]string{}
 	)
 	for entry := range strings.SplitSeq(string(out.Stdout), "\x00") {
 		path, kind, ok, merged := parseEntry(entry)
@@ -190,15 +209,32 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 			continue
 		}
 		if reason := s.o.Filter.Reason(path); reason != paths.Synced {
-			if result.Left == nil {
-				result.Left = map[paths.Reason]int{}
-			}
-			result.Left[reason]++
+			result.leave(reason)
 			continue
 		}
-		seen, err := s.observe(path)
+		seen, err := observer.Observe(path)
 		if err != nil {
 			return Result{}, s.fail("%s cannot be looked at: %v", path, err)
+		}
+		// A file or a link that is a directory now, and is still listed, is a repository of its own, which Git would stage
+		// as a submodule. It is left out as one that is untracked is.
+		if kind == TypeChanged && seen.Mode.IsDir() {
+			result.leave(paths.NestedRepository)
+			continue
+		}
+		// A removal is a change whatever the file was: nothing of it is read.
+		if kind != Deleted && seen.Mode.IsRegular() && seen.Present {
+			reason, database, err := LookDatabase(root, path)
+			if err != nil {
+				return Result{}, s.fail("%s cannot be looked at: %v", path, err)
+			}
+			if database.Beside != "" {
+				inUse[database.Path] = database.Beside
+			}
+			if reason != paths.Synced {
+				result.leave(reason)
+				continue
+			}
 		}
 		result.Changes = append(result.Changes, Change{Path: path, Kind: kind, Seen: seen})
 	}
@@ -207,7 +243,18 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 			"guess which side is meant; finish or abort the merge in the Git directory of the checkout", len(unmerged), named(unmerged))
 	}
 	slices.SortFunc(result.Changes, func(a, b Change) int { return strings.Compare(a.Path, b.Path) })
+	for _, database := range slices.Sorted(maps.Keys(inUse)) {
+		result.InUse = append(result.InUse, Database{Path: database, Beside: inUse[database]})
+	}
 	return result, nil
+}
+
+// leave counts a change that is left out.
+func (r *Result) leave(reason paths.Reason) {
+	if r.Left == nil {
+		r.Left = map[paths.Reason]int{}
+	}
+	r.Left[reason]++
 }
 
 // parseEntry reads one entry of git status --porcelain=v2 -z. ok is false for an entry that is not a change
@@ -248,10 +295,38 @@ func kindOf(inCommit, inDirectory string) (Kind, bool) {
 	return Modified, true
 }
 
-// observe looks at a file as Git listed it, without following a link. A file that is not there, or whose
-// directory is not, is seen absent: it was removed between the listing and the look.
-func (s *Scanner) observe(path string) (Seen, error) {
-	info, err := s.lstat(filepath.Join(s.o.Layout.WorkTree, filepath.FromSlash(path)))
+// Observer looks at files of a work tree as a scan does, so that what is seen later can be compared with what a scan saw.
+// It looks at each directory on the way to the files once, so a look at many files of one directory is not a look at the
+// directory for each. It is for one scan or one commit: what it remembers of a directory is not looked at again.
+type Observer struct {
+	workTree string
+	// lstat looks at a file. It is os.Lstat, and a test gives another.
+	lstat func(name string) (fs.FileInfo, error)
+	// dirs says, for a directory that was looked at, what it is: ok is a directory, link is a link, and gone is not there.
+	dirs map[string]dirState
+}
+
+type dirState int
+
+const (
+	dirOK dirState = iota
+	dirLink
+	dirGone
+)
+
+// NewObserver returns an Observer of a work tree.
+func NewObserver(workTree string) *Observer {
+	return &Observer{workTree: workTree, lstat: os.Lstat, dirs: map[string]dirState{}}
+}
+
+// Observe looks at a file as Git listed it, without following a link, the file or a directory on the way to it. A file
+// that is not there, or whose directory is not or is a link now, is seen absent. The path is one that a scan lists.
+func (o *Observer) Observe(path string) (Seen, error) {
+	beyond, err := o.BeyondLink(path)
+	if err != nil || beyond {
+		return Seen{}, err
+	}
+	info, err := o.lstat(filepath.Join(o.workTree, filepath.FromSlash(path)))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return Seen{}, nil
 	}
@@ -262,6 +337,50 @@ func (s *Scanner) observe(path string) (Seen, error) {
 	seen.ChangeTime, seen.Inode = identityOf(info)
 	return seen, nil
 }
+
+// BeyondLink reports whether a directory on the way to the path is a link. Git takes nothing behind a link for a file
+// of the work tree, and the agent does not follow it, wherever it leads.
+func (o *Observer) BeyondLink(path string) (bool, error) {
+	for i, c := range []byte(path) {
+		if c != '/' {
+			continue
+		}
+		switch state, err := o.dir(path[:i]); {
+		case err != nil:
+			return false, err
+		case state == dirGone:
+			return false, nil
+		case state == dirLink:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// dir says what a directory on the way is, and looks at it the first time only.
+func (o *Observer) dir(name string) (dirState, error) {
+	if state, ok := o.dirs[name]; ok {
+		return state, nil
+	}
+	info, err := o.lstat(filepath.Join(o.workTree, filepath.FromSlash(name)))
+	state := dirOK
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		state = dirGone
+	case err != nil:
+		return dirOK, err
+	case info.Mode()&fs.ModeSymlink != 0:
+		state = dirLink
+	}
+	o.dirs[name] = state
+	return state, nil
+}
+
+// Observe looks at one file of a work tree. A caller that looks at many makes an Observer.
+func Observe(workTree, path string) (Seen, error) { return NewObserver(workTree).Observe(path) }
+
+// BeyondLink is Observer.BeyondLink for one path.
+func BeyondLink(workTree, path string) (bool, error) { return NewObserver(workTree).BeyondLink(path) }
 
 // maxNamed is how many paths a message names.
 const maxNamed = 3

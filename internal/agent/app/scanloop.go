@@ -130,7 +130,11 @@ type scans struct {
 	// committer is what commits the settled changes. It is nil when it could not be made, which the Commit
 	// check says, and when the agent has none.
 	committer Committer
-	layout    layout.Layout
+	// last is what the Commit check says of files that waited or were left out, and is nil when it says none.
+	last *lastCommit
+	// again is true when the last commit left files to settle again, and a scan is to come soon.
+	again  bool
+	layout layout.Layout
 	// loggedCommit is the last result of the Commit check that was logged, so that a commit that fails in the same
 	// way at every scan is one line of the log.
 	loggedCommit []string
@@ -180,7 +184,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 		committer, err := a.NewCommitter(commit.Options{
 			Layout: l, Git: done.options.Git, Fence: a.fence,
 			AuthorName: a.Config.CommitAuthorName, AuthorEmail: a.Config.CommitAuthorEmail,
-			MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate, Now: a.Now,
+			MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate, Filter: filter, Now: a.Now,
 		})
 		if err != nil {
 			// A wrong author or template is a failed check, and the scans and the pulls go on: the files wait for a
@@ -269,6 +273,10 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	}
 	seen := s.tracker.Observe(now, result.Changes)
 	s.report(preflight.Result{Check: CheckChanges, Outcome: preflight.Passed, Message: shortened(s.message(result, seen))})
+	// What the last commit says of files that waited or were left out is said while they do, and not after.
+	s.refreshCommit(result)
+	// Only the commit of this scan can ask for the next one to be soon: what an earlier one left is waiting by now.
+	s.again = false
 	committed := false
 	if len(seen.Settled) > 0 {
 		committed = s.commitSettled(ctx, seen.Settled)
@@ -280,8 +288,16 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	}
 	// The push is of what the turn committed, in the same turn, and never beside a pull (docs/adr/0024).
 	s.pushStep(ctx, now, committed)
+	if s.again && (seen.Next == 0 || seen.Next > scanSoon) {
+		// The loop does not scan sooner than the gap after the end of a scan, whatever this says.
+		return scanSoon
+	}
 	return seen.Next
 }
+
+// scanSoon is the time to the next scan that a commit asks for, for files that are to settle again or that it had no
+// place for. It is any time that is not zero.
+const scanSoon = time.Millisecond
 
 // pushSoon says that a resolution made a commit that waits for a push, and that the wait of a push that was refused is
 // over: the refusal was for a repository that had moved, which is what the resolution put right. It is called in the
@@ -430,18 +446,63 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 		return false
 	}
 	s.waiting = err == nil && result.Outcome == commit.Deferred
+	// A file that was not what it had settled as waits for the whole of its quiet period once more.
+	s.tracker.Restart(result.Unsettled...)
 	checked := commitResult(result, err, cleared)
 	if failure, ok := errors.AsType[*commit.Error](err); ok && failure.Reason == commit.ReasonInsufficientSpace {
 		// What a Git that was stopped left among the objects can be what keeps the volume full, and nothing else would remove it.
 		checked.Message = tidied(ctx, s.layout.GitDir, s.a.fence, checked.Message)
 	}
 	s.reportCommit(checked)
+	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable) > 0 {
+		s.last = &lastCommit{result: result, cleared: cleared}
+	}
+	// A file that is to settle again is seen again at the next scan, and its quiet period begins there. The files that a
+	// commit had no place for have settled, and are for the next, which is soon while commits are made.
+	s.again = len(result.Unsettled) > 0 || result.Rest > 0 && err == nil && result.Outcome == commit.Committed
 	return err == nil && result.Outcome == commit.Committed
+}
+
+// lastCommit is what the Commit check says, while it names files that waited or were left out.
+type lastCommit struct {
+	result  commit.Result
+	cleared []string
+}
+
+// refreshCommit takes from the Commit check the files that it names and that a scan does not find any more: a file that
+// waited and is not a change now, and a database that is not in use now. What the check says of the commit itself stays.
+func (s *scans) refreshCommit(found scan.Result) {
+	if s.last == nil {
+		return
+	}
+	waiting := make(map[string]bool, len(found.Changes))
+	for _, change := range found.Changes {
+		waiting[change.Path] = true
+	}
+	unsettled := slices.DeleteFunc(slices.Clone(s.last.result.Unsettled), func(p string) bool { return !waiting[p] })
+	forDatabase := slices.DeleteFunc(slices.Clone(s.last.result.LeftForDatabase), func(p string) bool {
+		return !slices.ContainsFunc(found.InUse, func(d scan.Database) bool {
+			return p == d.Path || strings.HasPrefix(p, d.Path+"-")
+		})
+	})
+	unreadable := slices.DeleteFunc(slices.Clone(s.last.result.Unreadable), func(p string) bool { return !waiting[p] })
+	checked := commitResultNoting(s.last.result, nil, s.last.cleared, unsettled, forDatabase, unreadable)
+	if s.p.commit != nil && *s.p.commit != checked {
+		s.putCommit(checked)
+	}
+	if len(unsettled)+len(forDatabase)+len(unreadable) == 0 {
+		s.last = nil
+	}
 }
 
 // reportCommit puts the result of a commit in the report and in the log, which has a line when what it says
 // changes and not at every scan that fails in the same way.
 func (s *scans) reportCommit(result preflight.Result) {
+	s.last = nil
+	s.putCommit(result)
+}
+
+func (s *scans) putCommit(result preflight.Result) {
 	s.p.commit = &result
 	s.a.publish(s.p)
 	s.loggedCommit = s.a.logChanges("commit", []preflight.Result{result}, s.loggedCommit)
@@ -450,6 +511,12 @@ func (s *scans) reportCommit(result preflight.Result) {
 // commitResult turns what a commit did, or why it could not, into the result of the check, with the lock files
 // that were removed before it.
 func commitResult(result commit.Result, err error, cleared []string) preflight.Result {
+	return commitResultNoting(result, err, cleared, result.Unsettled, result.LeftForDatabase, result.Unreadable)
+}
+
+// commitResultNoting is commitResult that names the files that are given as waiting and as left out for a database, which
+// are the files of the result, and fewer when some of them are not waiting or left out any more.
+func commitResultNoting(result commit.Result, err error, cleared, unsettled, forDatabase, unreadable []string) preflight.Result {
 	checked := preflight.Result{Check: CheckCommit, Outcome: preflight.Passed}
 	switch {
 	case err != nil:
@@ -468,17 +535,32 @@ func commitResult(result commit.Result, err error, cleared []string) preflight.R
 			checked.Message = fmt.Sprintf("committed %s as %s", plural(result.Files, "file", "files"), shortOf(result.Commit))
 		default:
 			checked.Message = "the files that had settled came to nothing to commit: they were changed back, or are gone"
+			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Left)+result.Rest > 0 {
+				checked.Message = "nothing was committed"
+			}
+		}
+		if note := unsettledNote(unsettled); note != "" {
+			checked.Message += "; " + note
+		}
+		if note := databaseNote(forDatabase); note != "" {
+			checked.Message += "; " + note
+		}
+		if note := unreadableNote(unreadable); note != "" {
+			checked.Message += "; " + note
 		}
 		if result.Warning != "" {
 			checked.Message += "; " + result.Warning
 		}
-		if len(result.Left) > 0 {
-			verb := "were not committed with the others and are tried again"
-			if len(result.Left) == 1 {
-				verb = "was not committed with the others and is tried again"
-			}
-			checked.Message += fmt.Sprintf("; %s that had settled %s at the next scan: %s",
-				plural(len(result.Left), "file", "files"), verb, named(result.Left))
+		if note := leftNote(notBlocked(result.Left, result.Blocked)); note != "" {
+			checked.Message += "; " + note
+		}
+		if note := blockedNote(result.Blocked); note != "" {
+			checked.Message += "; " + note
+		}
+		if result.Rest == 1 {
+			checked.Message += "; 1 more file that had settled is for the next commits"
+		} else if result.Rest > 1 {
+			checked.Message += fmt.Sprintf("; %d more files that had settled are for the next commits", result.Rest)
 		}
 		if result.Gone > 0 {
 			if result.Gone == 1 {
@@ -492,6 +574,89 @@ func commitResult(result commit.Result, err error, cleared []string) preflight.R
 		checked.Message += "; " + note
 	}
 	return checked
+}
+
+// unsettledNote says which of the files that had settled were not committed because they had changed since, or
+// nothing when all were.
+func unsettledNote(files []string) string {
+	switch len(files) {
+	case 0:
+		return ""
+	case 1:
+		return "1 file that had settled changed before it could be committed and waits to settle again: " + files[0]
+	}
+	return fmt.Sprintf("%d files that had settled changed before they could be committed and wait to settle again: %s",
+		len(files), firstOf(files))
+}
+
+// databaseNote says which of the files that had settled were left out because of a SQLite database that is in use, which
+// is not a change of the files, or nothing when there are none.
+func databaseNote(files []string) string {
+	switch len(files) {
+	case 0:
+		return ""
+	case 1:
+		return "1 file that had settled was left out because of a SQLite database that is in use: " + files[0]
+	}
+	return fmt.Sprintf("%d files that had settled were left out because of a SQLite database that is in use: %s",
+		len(files), firstOf(files))
+}
+
+// unreadableNote says which of the files that had settled the agent may not read, or nothing when it may read all.
+func unreadableNote(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	verb := "cannot be read by the agent and are not committed"
+	if len(files) == 1 {
+		verb = "cannot be read by the agent and is not committed"
+	}
+	return fmt.Sprintf("%s that had settled %s: %s", plural(len(files), "file", "files"), verb, firstOf(files))
+}
+
+// blockedNote says what keeps a given file out of the commits, or nothing when nothing does. Such a file is not
+// committed while the repository holds the other: its commit would remove it, and the push refuses that (docs/adr/0053).
+func blockedNote(blocked []commit.Blocked) string {
+	if len(blocked) == 0 {
+		return ""
+	}
+	files := make([]string, len(blocked))
+	for i, b := range blocked {
+		files[i] = fmt.Sprintf("%s (%s)", b.Path, b.By)
+	}
+	return "not committed while the repository holds a file under the same name that the Treebind does not sync: " + firstOf(files)
+}
+
+// notBlocked are the files of left that blockedNote does not account for: neither a blocked file, nor one below its name,
+// which no retry commits while the block lasts.
+func notBlocked(left []string, blocked []commit.Blocked) []string {
+	return slices.DeleteFunc(slices.Clone(left), func(p string) bool {
+		return slices.ContainsFunc(blocked, func(b commit.Blocked) bool {
+			return p == b.Path || strings.HasPrefix(p, b.Path+"/")
+		})
+	})
+}
+
+// leftNote says which of the files that had settled could not be staged without paths that were not given, or nothing
+// when all could.
+func leftNote(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	verb := "were not committed with the others and are tried again"
+	if len(files) == 1 {
+		verb = "was not committed with the others and is tried again"
+	}
+	return fmt.Sprintf("%s that had settled %s at the next scan: %s", plural(len(files), "file", "files"), verb, firstOf(files))
+}
+
+// firstOf names the first few of the paths of a list, and says how many more there are.
+func firstOf(list []string) string {
+	const most = 3
+	if len(list) <= most {
+		return strings.Join(list, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(list[:most], ", "), len(list)-most)
 }
 
 // report puts the result of a scan in the report and in the log, which has a line when what it says changes
@@ -523,6 +688,14 @@ func (s *scans) message(result scan.Result, seen settle.Observation) string {
 		}
 		text += "; left out: " + strings.Join(reasons, ", ")
 	}
+	// A database in use is named, because its data is not in the repository while it is.
+	if len(result.InUse) > 0 {
+		databases := make([]string, len(result.InUse))
+		for i, database := range result.InUse {
+			databases[i] = fmt.Sprintf("%s (%s is not empty)", database.Path, database.Beside)
+		}
+		text += "; the changes of a database that is in use are not committed: " + firstOf(databases)
+	}
 	return text + s.watchNote()
 }
 
@@ -553,13 +726,4 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
-}
-
-// named names the first few of the paths of a list, and says how many more there are.
-func named(list []string) string {
-	const most = 3
-	if len(list) <= most {
-		return strings.Join(list, ", ")
-	}
-	return fmt.Sprintf("%s and %d more", strings.Join(list[:most], ", "), len(list)-most)
 }

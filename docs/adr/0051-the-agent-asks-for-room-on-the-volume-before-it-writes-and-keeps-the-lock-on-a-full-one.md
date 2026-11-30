@@ -8,6 +8,10 @@
   record because the volume has no room for it
 - Extends: [0037](0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md)
   with a reason that waits for a person
+- Superseded in part by: [0052](0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md), which
+  bounds the files and bytes of one commit: room is still asked for all that has settled, and with room for all of it the
+  changes can be several commits
+
 
 ## Context
 

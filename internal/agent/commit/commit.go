@@ -26,11 +26,17 @@ limitations under the License.
 //     take in a1.txt), and a list of thousands of names does not fit in the arguments of a command. The Runner
 //     has no standard input, so the file is in the state directory of the agent, which the scan leaves out.
 //   - A path that was added and is gone by now is left out, because Git refuses the whole list for one that
-//     matches nothing. What changes after the scan is for the next scan.
+//     matches nothing.
 //   - Only the paths that were given are committed. A literal path takes in everything below a directory of its name,
 //     and the files of a directory when a file takes its place, so whatever else is staged is taken out of the index.
 //     The one exception is the removal of a file below a given file that took the name of its directory: a tree
 //     cannot hold both, and a removal discloses nothing. A given path that this took out is in Result.Left.
+//   - Only what was judged settled is committed (docs/adr/0052). A file that is not as the scan saw it is not
+//     staged, the content of the others is hashed before they are staged, and what the index then holds is compared
+//     with those hashes. What differs is taken out of the index again, and the file settles once more.
+//   - Git stages none of a list that has a path it cannot take, so a file that has gone since it was looked at is
+//     dropped and the rest is tried again. A removal behind a directory that is a link now is staged without git add,
+//     which refuses it.
 //   - The files that are in the commit are the ones that the index differs by from HEAD, which is how many
 //     files the message says and also how nothing to commit is told: a file that was changed back is no change.
 //   - The message is kept verbatim, so that it is stored as the template rendered it: the default cleanup of Git
@@ -51,6 +57,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -64,6 +71,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
 )
@@ -100,9 +108,10 @@ type Outcome string
 const (
 	// Committed means a commit was made.
 	Committed Outcome = "Committed"
-	// NothingToCommit means the changes that were given came to nothing: they were all gone, or were changed
-	// back, or could not be staged without paths that were not given (Result.Left), so that the index equals HEAD.
-	// It is not a failure, and nothing was committed.
+	// NothingToCommit means the changes that were given came to nothing: they were all gone, were changed back, could
+	// not be staged without paths that were not given (Result.Left), may not be read (Result.Unreadable), or are not what
+	// they were judged settled with (Result.Unsettled), so that the index equals HEAD. It is not a failure, and nothing
+	// was committed.
 	NothingToCommit Outcome = "NothingToCommit"
 	// Deferred means nothing was looked at and nothing was committed, because an update of the checkout was cut off and
 	// a pull has not put it right yet (pull.UpdateCutOff). It is not a failure: the changes are given again by the scans
@@ -119,12 +128,33 @@ type Result struct {
 	Files int
 	// Gone is how many of the changes that were given were left out because the file was gone by then.
 	Gone int
+	// Rest is how many of the changes that were given are for later commits, because this one had its fill.
+	Rest int
 	// Left are the paths of the changes that were given and are not in the commit, because Git could not stage them
-	// without paths that were not given. It is not an error, and the files are still changes at the next scan.
+	// without paths that were not given, or only beside a given path that is not committed. It is not an error, and the
+	// files are still changes at the next scan.
 	Left []string
+	// Blocked are the given files, among Left, that cannot be committed while the repository holds another file.
+	Blocked []Blocked
+	// Unsettled are the paths of the changes that were given and are not committed, because the file is not what it was
+	// judged settled with any more: it was written, removed or made again, or it is a database that came into use. They
+	// are to settle again.
+	Unsettled []string
+	// Unreadable are the paths of the changes that were given and are not committed, because the agent may not read them.
+	// The others are committed, and these are tried again at every scan.
+	Unreadable []string
+	// LeftForDatabase are the paths of the changes that were given and are not committed because of a SQLite database:
+	// one that came into use since the scan, or a file beside one. Their files need not have changed.
+	LeftForDatabase []string
 	// Warning says what did not work after a commit that did: it could not be counted by the breaker, so that the limit may be
 	// exceeded by it. It is empty when there is nothing to say.
 	Warning string
+}
+
+// Blocked is a given file that took the name of a directory in which the repository holds a file that is not synced.
+type Blocked struct {
+	// Path is the given file, and By the file that is not synced, whose removal a commit of Path would force.
+	Path, By string
 }
 
 // Error is a commit that could not be made.
@@ -154,6 +184,9 @@ type Options struct {
 	AuthorName, AuthorEmail string
 	// MessageTemplate is the template of the message of a commit. commitmsg.DefaultTemplate when it is empty.
 	MessageTemplate string
+	// Filter says which files are synced: the one of the scan and of the push. The filter of a Treebind with no patterns
+	// when nil.
+	Filter *paths.Filter
 	// Fence is called immediately before the first write, and nothing is written when it returns an error. It is
 	// the check that the agent still holds the writer lock (docs/adr/0023). With none, nothing is checked.
 	Fence func(ctx context.Context) error
@@ -175,6 +208,16 @@ type Committer struct {
 	ids map[scan.Seen]string
 	// refused is the last commit that a full volume refused while it was written, and is nil when the last one was not (see held).
 	refused *refusedTry
+	// beforeAdd is called between the look at what the files hold and the command that stages them, when it is set. It is
+	// for a test that writes a file at that moment, as an application does.
+	beforeAdd func()
+	// readTimeout is how long the reading of the files of one commit may take.
+	readTimeout time.Duration
+	// maxFiles and maxBytes are the budget of one commit.
+	maxFiles int
+	maxBytes int64
+	// later are the paths that the last commit had no place for.
+	later map[string]bool
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that
@@ -195,13 +238,25 @@ func New(o Options) (*Committer, error) {
 	if _, err := commitmsg.Render(o.MessageTemplate, commitmsg.Data{Count: 1}); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
+	if o.Filter == nil {
+		filter, err := paths.NewFilter(nil, nil, o.Layout.NeverSynced(), paths.Options{})
+		if err != nil {
+			return nil, fmt.Errorf("commit: %w", err)
+		}
+		o.Filter = filter
+	}
 	options := o.Git
 	options.Identity = git.Identity{Name: o.AuthorName, Email: o.AuthorEmail}
 	runner, err := git.New(checkout.RunnerOptions(o.Layout, options))
 	if err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
-	return &Committer{o: o, git: runner}, nil
+	// The files are read for their hashes and then by git add, so the reading is given as long as a command is.
+	readTimeout := o.Git.Timeout
+	if readTimeout == 0 {
+		readTimeout = git.DefaultTimeout
+	}
+	return &Committer{o: o, git: runner, readTimeout: readTimeout, maxFiles: commitMaxFiles, maxBytes: commitMaxBytes}, nil
 }
 
 // Commit commits the changes, which are the paths of a scan. It makes one commit, or none when they come to
@@ -219,11 +274,11 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if cut {
 		return Result{Outcome: Deferred}, nil
 	}
-	list, gone, err := c.pathsOf(changes)
+	given, gone, err := c.pathsOf(changes)
 	if err != nil {
 		return Result{}, c.fail(err, "the changes cannot be committed: %v", err)
 	}
-	if len(list) == 0 {
+	if len(given) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone}, nil
 	}
 	room, measured := diskspace.RoomOf(c.o.Free, c.o.Layout.GitDir)
@@ -238,12 +293,21 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if err := c.allow(ctx); err != nil {
 		return Result{}, err
 	}
+	// What the files hold is read before the lock is checked, so that the check is still immediately before the first
+	// write however long the reading takes.
+	held, settled, unsettled, unreadable, rest, err := c.look(ctx, given)
+	if err != nil {
+		return Result{}, c.fail(err, "nothing was committed, because a file that had settled cannot be read: %v", err)
+	}
+	if len(settled) == 0 {
+		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled, Unreadable: unreadable, Rest: len(rest)}, nil
+	}
 	if c.o.Fence != nil {
 		if err := c.o.Fence(ctx); err != nil {
 			return Result{}, c.fail(err, "nothing was committed, because the writer lock could not be checked: %v", err)
 		}
 	}
-	result, err := c.write(ctx, list)
+	result, err := c.write(ctx, settled, held)
 	if err != nil {
 		c.undo(ctx)
 		failure := c.fail(err, "the changes of the directory cannot be committed: %v", err)
@@ -252,6 +316,10 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	}
 	c.refused = nil
 	result.Gone = gone
+	result.Unreadable = unreadable
+	result.Rest = len(rest)
+	result.Unsettled = append(result.Unsettled, unsettled...)
+	slices.Sort(result.Unsettled)
 	return result, nil
 }
 
@@ -271,9 +339,9 @@ func (c *Committer) allow(ctx context.Context) error {
 	return c.fail(err, "nothing was committed, because the commits of the last hour cannot be counted: %v", err)
 }
 
-// pathsOf is the literal pathspecs of the changes, and how many were left out because the file is gone. A path
+// pathsOf is the changes that have something to stage, and how many were left out because the file is gone. A path
 // that is not a clean path of the synced directory is refused, because it is not what a scan lists.
-func (c *Committer) pathsOf(changes []scan.Change) (list []string, gone int, err error) {
+func (c *Committer) pathsOf(changes []scan.Change) (given []scan.Change, gone int, err error) {
 	for _, change := range changes {
 		p := change.Path
 		if p == "" || strings.ContainsRune(p, 0) || path.IsAbs(p) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
@@ -287,29 +355,38 @@ func (c *Committer) pathsOf(changes []scan.Change) (list []string, gone int, err
 				continue
 			}
 		}
-		list = append(list, literal+p)
+		given = append(given, change)
 	}
-	return list, gone, nil
+	return given, gone, nil
 }
 
-// write stages the paths and commits them, and returns what it made.
-func (c *Committer) write(ctx context.Context, list []string) (Result, error) {
+// write stages the paths, takes out of the index what is not what was judged settled, commits the rest, and returns
+// what it made.
+func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[string]content) (Result, error) {
 	if _, err := c.git.Run(ctx, "reset", "--quiet"); err != nil {
 		return Result{}, err
 	}
-	if err := c.stage(ctx, list); err != nil {
+	list, dropped, err := c.add(ctx, settled, held)
+	if err != nil {
 		return Result{}, err
 	}
 	against, err := c.parent(ctx)
 	if err != nil {
 		return Result{}, err
 	}
-	files, taken, err := c.keepOnly(ctx, against, list)
+	_, taken, blocked, err := c.keepOnly(ctx, against, list)
 	if err != nil {
 		return Result{}, err
 	}
+	// What is staged now is what was given, and each of it is held against what the file held when it settled.
+	files, unsettled, forDatabase, lost, err := c.check(ctx, against, held)
+	if err != nil {
+		return Result{}, err
+	}
+	taken = append(taken, lost...)
+	unsettled = append(dropped, unsettled...)
 	if files == 0 {
-		return Result{Outcome: NothingToCommit, Left: taken}, nil
+		return Result{Outcome: NothingToCommit, Left: taken, Blocked: blocked, Unsettled: unsettled, LeftForDatabase: forDatabase}, nil
 	}
 	message, err := commitmsg.Render(c.o.MessageTemplate, commitmsg.Data{Count: files})
 	if err != nil {
@@ -329,36 +406,67 @@ func (c *Committer) write(ctx context.Context, list []string) (Result, error) {
 		}
 		return Result{}, err
 	}
-	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Warning: warning}, nil
+	return Result{Outcome: Committed, Commit: strings.TrimSpace(string(head.Stdout)), Files: files, Left: taken, Blocked: blocked, Unsettled: unsettled,
+		LeftForDatabase: forDatabase, Warning: warning}, nil
 }
 
 // keepOnly takes out of the index every staged path that is not one of the list, except the removal of a file that the
 // list's file takes the name of a directory of: a tree cannot hold the file dir and the file dir/x, so that removal is a
-// part of the commit of the file, and it discloses no content. It returns how many files are left to commit, and the
-// given paths that the taking out took with it.
-func (c *Committer) keepOnly(ctx context.Context, against string, list []string) (files int, taken []string, err error) {
+// part of the commit of the file, and it discloses no content. A given file that would force the removal of a file that is
+// not synced is taken out itself, because the push refuses a commit that changes such a path (docs/adr/0053). It returns
+// how many files are left to commit, the given paths that the taking out took with it, and the ones that were blocked.
+func (c *Committer) keepOnly(ctx context.Context, against string, list []string) (
+	files int, taken []string, blocked []Blocked, err error) {
 	given := make(map[string]bool, len(list))
 	for _, spec := range list {
 		given[strings.TrimPrefix(spec, literal)] = true
 	}
 	staged, err := c.staged(ctx, against)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	others := strays(staged, given)
+	blocked = c.blocked(staged, given)
+	wanted := maps.Clone(given)
+	for _, b := range blocked {
+		delete(wanted, b.Path)
+	}
+	others := strays(staged, wanted)
 	if len(others) == 0 {
-		return len(staged), nil, nil
+		return len(staged), nil, nil, nil
 	}
 	for i, p := range others {
 		others[i] = literal + p
 	}
 	if err := c.withList(ctx, others, "reset", "--quiet"); err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	// A path that was taken out can have taken a given one with it, as a file below a directory does a file of the name
 	// of the directory, so what is left is listed again.
 	after, err := c.staged(ctx, against)
-	return len(after), left(staged, after, given), err
+	return len(after), left(staged, after, given), blocked, err
+}
+
+// blocked are the given files that take the name of a directory in which a staged removal is of a file that is not
+// synced, and that was therefore not given.
+func (c *Committer) blocked(staged []stagedPath, given map[string]bool) []Blocked {
+	files := map[string]bool{}
+	for _, s := range staged {
+		if given[s.path] && s.status != removed {
+			files[s.path] = true
+		}
+	}
+	var found []Blocked
+	named := map[string]bool{}
+	for _, s := range staged {
+		if s.status != removed || given[s.path] || c.o.Filter.Reason(s.path) == paths.Synced {
+			continue
+		}
+		if dir, under := above(s.path, files); under && !named[dir] {
+			named[dir] = true
+			found = append(found, Blocked{Path: dir, By: s.path})
+		}
+	}
+	return found
 }
 
 // stagedPath is a path that the index differs from the commit by, with the status of the difference.
@@ -367,15 +475,15 @@ type stagedPath struct{ status, path string }
 // strays are the staged paths that are not to be committed: the ones that were not given, but the removals that a given
 // file forces, by taking the name of a directory that they were in.
 func strays(staged []stagedPath, given map[string]bool) []string {
-	var files []string
+	files := map[string]bool{}
 	for _, s := range staged {
 		if given[s.path] && s.status != removed {
-			files = append(files, s.path)
+			files[s.path] = true
 		}
 	}
 	var others []string
 	for _, s := range staged {
-		if given[s.path] || s.status == removed && underAny(s.path, files) {
+		if _, forced := above(s.path, files); given[s.path] || s.status == removed && forced {
 			continue
 		}
 		others = append(others, s.path)
@@ -383,9 +491,14 @@ func strays(staged []stagedPath, given map[string]bool) []string {
 	return others
 }
 
-// underAny reports whether the path is below one of the directories, by name.
-func underAny(p string, dirs []string) bool {
-	return slices.ContainsFunc(dirs, func(dir string) bool { return strings.HasPrefix(p, dir+"/") })
+// above returns the one of the names that the path is below, as a directory, and whether there is one.
+func above(p string, names map[string]bool) (string, bool) {
+	for i, c := range []byte(p) {
+		if c == '/' && names[p[:i]] {
+			return p[:i], true
+		}
+	}
+	return "", false
 }
 
 // left are the paths that were given and staged before, and are not staged after.
@@ -418,14 +531,19 @@ func (c *Committer) staged(ctx context.Context, against string) ([]stagedPath, e
 	return staged, nil
 }
 
-// stage stages the paths.
-func (c *Committer) stage(ctx context.Context, list []string) error {
-	return c.withList(ctx, list, "add", "--all")
+// stage stages the paths. git add reads every file, so it is given the time that the bytes take.
+func (c *Committer) stage(ctx context.Context, timeout time.Duration, list []string) error {
+	return c.withListWithin(ctx, timeout, list, "add", "--all")
 }
 
 // withList runs a command of Git on the pathspecs, which it gets in a file of the state directory that is removed when
 // Git has read it.
 func (c *Committer) withList(ctx context.Context, list []string, command ...string) error {
+	return c.withListWithin(ctx, 0, list, command...)
+}
+
+// withListWithin is withList with a timeout of its own; zero is the one of a command.
+func (c *Committer) withListWithin(ctx context.Context, timeout time.Duration, list []string, command ...string) error {
 	file := filepath.Join(c.o.Layout.StateDir, listFile)
 	// A file that a run that was killed left is not read: it is replaced.
 	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -443,7 +561,7 @@ func (c *Committer) withList(ctx context.Context, list []string, command ...stri
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("the file of paths cannot be written: %w", err)
 	}
-	_, err = c.git.Run(ctx, slices.Concat(command, []string{"--pathspec-from-file=" + file, "--pathspec-file-nul"})...)
+	_, err = c.git.RunTimeout(ctx, timeout, slices.Concat(command, []string{"--pathspec-from-file=" + file, "--pathspec-file-nul"})...)
 	return err
 }
 

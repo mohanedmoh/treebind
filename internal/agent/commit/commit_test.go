@@ -365,7 +365,7 @@ func TestAPathThatWasRemovedBeforeTheCommitIsLeftOutAndTheRestIsCommitted(t *tes
 	w.wantCommitted("A "+fileNew, "M "+fileA)
 }
 
-func TestAFileOfTheCommitThatWasRemovedAfterTheScanIsCommittedAsRemoved(t *testing.T) {
+func TestAFileThatWasRemovedAfterTheScanWaitsToSettleAsRemoved(t *testing.T) {
 	w := newWorld(t, "", base)
 	w.write(fileA, "changed\n")
 	listed := w.changes()
@@ -378,8 +378,12 @@ func TestAFileOfTheCommitThatWasRemovedAfterTheScanIsCommittedAsRemoved(t *testi
 		t.Fatal(err)
 	}
 
-	if got.Outcome != Committed || got.Files != 1 || got.Gone != 0 {
-		t.Errorf("result = %+v, want the one file committed, and not counted as gone: it is a removal now", got)
+	if got.Outcome != NothingToCommit || got.Gone != 0 || !slices.Equal(got.Unsettled, []string{fileA}) {
+		t.Errorf("result = %+v, want nothing committed and the file left to settle, and not counted as gone", got)
+	}
+	// The removal is a change of its own, which is committed once it is what the scans see.
+	if next := w.commit(); next.Outcome != Committed || next.Files != 1 {
+		t.Errorf("the next commit = %+v, want the removal committed", next)
 	}
 	w.wantCommitted("D " + fileA)
 }
