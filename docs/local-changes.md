@@ -49,7 +49,9 @@ A file can be written between the scan that finds it settled and the commit. The
 before it stages it, and holds what Git staged against what it read, by the id of the content. A file that was
 written, removed or replaced in between is not committed now. It is seen again at the next scan, waits for the whole
 settle time once more, the other files are committed, and the `Commit` check names it for as long as the file is a
-change. A removal waits in the same way when the file comes back, and so does a new file that is gone by then. See
+change. A removal waits in the same way when the file comes back, and so does a new file that is gone by then. A file
+that the agent may not read, for example one that your application wrote with the mode `0600` as another user, is left
+out and named in the check, and the others are committed. See
 [ADR 0052](adr/0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md).
 
 ## Write your files in one step
@@ -117,6 +119,13 @@ When a file has settled, the agent commits it. Every commit is by one author, wh
 commit of the agent is easy to tell from one by a person. A scan that finds several settled files makes one commit
 of them, and a file that settles at another scan is in another commit.
 
+### How much one commit takes
+
+One commit takes at most 10000 files and 1 GiB, or one file that is larger. A first sync or a restored directory is
+therefore several commits, made one after the other: the `Commit` check says how many files are for the next ones. The
+files come first and the removals last, so a renamed file is in the repository under its new name before the old one
+goes. Each commit counts for `spec.commit.maxPerHour`.
+
 ```yaml
 spec:
   commit:
@@ -161,8 +170,11 @@ It is after `Changes`, and it says what came of the last commit, until the next 
 | `Passed` | | `the files that had settled came to nothing to commit`: they were changed back, or are gone. Nothing was committed, and nothing is wrong |
 | `Passed` | | `nothing was committed; 1 file that had settled changed before it could be committed and waits to settle again: app.log`. Nothing is wrong. If it says so again and again for a file, your application writes it again and again: [rename it into place](#write-your-files-in-one-step), set a longer `settleTime`, or exclude it |
 | `Passed` | | `1 file that had settled was left out because of a SQLite database that is in use: app.db`. The file did not change: a database came into use after the scan. See [SQLite databases](#sqlite-databases) |
+| `Passed` | | `1 file that had settled cannot be read by the agent and is not committed: secret.dat`. Give the user of the sync pod read access to it, or leave it out with `spec.paths.exclude` ([pod security](pod-security.md)) |
+| `Passed` | | `not committed while the repository holds a file under the same name that the Treebind does not sync: dir (dir/private.txt)`. A file has taken the name of a directory in which the repository still holds a file that you left out, and its commit would remove that file, which the push refuses. Give your file another name, or sync the other file, for example by taking its pattern out of `spec.paths.exclude`. Removing it from the repository alone does not help: the pull is then refused, because the volume has removed it too |
+| `Passed` | | `committed 10000 files as 1a2b3c4d5e6f; 52000 more files that had settled are for the next commits`. Nothing is wrong. See [how much one commit takes](#how-much-one-commit-takes) |
 | `Failed` | `CommitFailed` | The commit could not be made, and the message says why: what Git said, that the writer lock could not be checked, that the volume refused a write, or that the author or the template of the spec cannot be used. The files are still there, and the agent tries again at the next scan. A failure of the first kinds goes away from the report when the scans find no change at all; a wrong author or template stays until you put it right in the spec, and the files that settle are not committed until then |
-| `Failed` | `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): nothing was committed, or a full volume or a quota refused a write. The files are still there, and the agent commits them at the first scan that finds room. A commit is of all the settled files or of none, so one file that does not fit holds back the others. Changes that a full volume refused while Git wrote them are tried again once the claim has 4 MiB more free, or after a wait of up to ten minutes |
+| `Failed` | `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): nothing was committed, or a full volume or a quota refused a write. The files are still there, and the agent commits them at the first scan that finds room. Room is asked for all the settled files at once, so one file that does not fit holds back the others. Changes that a full volume refused while Git wrote them are tried again once the claim has 4 MiB more free, or after a wait of up to ten minutes |
 | `Failed` | `TooManyCommits` | The agent made as many commits in the last hour as `spec.commit.maxPerHour` allows, 60 by default, so it makes none until one of them is an hour old. The changes stay on the volume, and the next scan tries again. See [echo loops](echo-loops.md) |
 | `Failed` | `GitDirUnsafe` | The Git directory holds something that the agent did not put there. See [the Git directory](git-directory.md) |
 | `Skipped` | `NotChecked` | No file has settled yet, or the checkout is not made, or the scan cannot be set up |

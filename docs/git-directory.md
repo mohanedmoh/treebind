@@ -252,7 +252,9 @@ fit is refused by the claim, which says `InsufficientSpace` all the same. Only t
 files are asked for only on ext4, XFS and tmpfs, which keep a file in no less room than its size; on ZFS and Btrfs, which may
 compress, and on a network file system, only the reserve and the files are.
 
-A commit is made of all the files that have settled or of none, so that a rename or a replacement is never committed by half.
+Room is asked for all the files that have settled: when there is not room for all of them, nothing is committed. With room,
+more than 10000 files or 1 GiB are [several commits](local-changes.md#how-much-one-commit-takes), with the removals in the
+last, so that a renamed file is not removed before its new name is in the repository.
 One new file that the claim cannot take therefore holds back the commits of the others, until the claim has room, or you
 move the file out of the directory or leave it out with `spec.paths.exclude`. A push is never held back: it writes next to
 nothing, and it takes your commits to the repository. A pull that finds nothing new,

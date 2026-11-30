@@ -23,14 +23,15 @@ For each file that it is given, the commit step:
 
 1. looks at the file as a scan does, and leaves it out unless that is what the scan saw;
 2. hashes the content as Git does, `blob <size>`, a NUL and the bytes, or the target for a link, and looks at the
-   file again. The reading is a stream, stops with the stop of the agent, takes at most as long as a command of Git
-   may, and is promised to the liveness probe as a command is;
+   file again. The reading is a stream and stops with the stop of the agent. Each file is given the timeout of a command
+   and a second more for each 2 MiB, which is promised to the liveness probe as a command's is, and `git add` is given
+   the same for the bytes of all that it stages;
 3. stages the paths. Git stages none of a list that has a path it cannot take, so when it fails the files that are
    not as they were, a new file that is gone for one, are dropped and the rest is tried again, up to three times;
 4. takes out of the index every path that was not given, as the commit step has done since #328: a literal path stages
    everything below a directory of its name, and the files of a directory when a file takes its place, and only the
-   removal of a file below a given file that took the name of its directory is kept, because a tree cannot hold both
-   and a removal discloses nothing;
+   removal of a file below a given file that took the name of its directory is kept, because a tree cannot hold both,
+   and only of a file that the filter syncs (below);
 5. reads what the index differs from `HEAD` by, with the blobs (`git diff-index --cached --raw`), as Git writes it
    (`Runner.Each`), and not as a whole, and takes out of the index (`git reset` with literal paths) every entry that is
    not the blob and the type that it expected. It commits the rest.
@@ -52,8 +53,43 @@ place of is a removal too, and what is in the directory is not given.
 The check of the blobs runs after the paths that were not given are out, so what it reads is what was given and the
 removals that a given file forces. It keeps those removals by the same rule: a listed file with content, that is itself
 committed, is a part of the path. A given path that taking out the others took with it is `Result.Left`, which the
-`Commit` check names. If the check then finds the index holding other files than it counted, the commit fails and says how
-many files the index holds.
+`Commit` check names; so is a removal that went with a file that was written again, since the two cannot be apart. What is
+left is listed again and committed.
+
+A file that the agent may not read, as one that another user wrote for itself alone, is left out and named in the `Commit`
+check, and the others are committed. A read that fails because the path is not what the scan saw any more, a directory on
+the way having become a link among it, is a file that settles again.
+
+### A forced removal only of a file that is synced
+
+The push refuses a commit that changes a path that the Treebind does not sync, a removal too (ADR 0053), and a commit
+that is refused stays on the branch and keeps every later one from the repository. So the removal that a given file forces
+is committed only when the filter keeps its path. Otherwise the given file is not committed, and neither is what went with
+it; the `Commit` check says which file of the repository keeps it out, and the other files are committed. This narrows
+what #328 did, which committed the removal of an excluded file. The directory of `spec.repository.path` needs no rule of
+its own: the checkout holds only that directory. A person gets the file committed by giving it another name, or by having
+the Treebind sync the other one. Removing the other from the repository alone does not help (tried): the pull is refused,
+because the volume has removed it too and an update does not write over that (ADR 0020). A name that is never synced, as
+`.env`, leaves only the other name.
+
+### One commit takes a bounded part
+
+Reading every settled file for its hash and again for `git add` has no end that a timeout could be set for: a first sync,
+or a directory that was restored, can be tens of GiB. So one commit takes at most 10000 files and 1 GiB, or one file that
+is larger. The rest has settled all the same: it is not made to settle again, the `Commit` check counts it, and a scan
+follows as soon as the gap allows for as long as commits are made.
+
+- The files come before the removals, and the removals wait until every file has a place, so that a renamed file is in
+  the repository under its new name before the old one is gone, whatever happens between two commits. A removal that a
+  file of the commit forces is in that commit.
+- What a commit had no place for comes first in the next, so that nothing waits for ever behind newer files. A file that
+  is not committed, unsettled or unreadable, takes no part of the budget.
+- Room on the claim (ADR 0051) is still asked for all the changes that have settled, before the budget: when there is not
+  room for all of them, nothing is committed. This replaces what ADR 0051 says of one commit: with room for all, the
+  changes can be several commits, and a later one can be refused after earlier ones were made, with the removals still to
+  come.
+- Each commit counts for `spec.commit.maxPerHour`: with the default of 60, a backlog is at most 600000 files or about
+  60 GiB an hour.
 
 A file that is left out this way starts its quiet period again, even if the next scan sees of it what the last one
 saw, and a scan is made as soon as the gap since the last one allows, so that it does not wait for the interval. The
@@ -106,9 +142,12 @@ Nothing in the API turns this off, and no other database is told.
 - A sidecar that a repository already holds and that the application changes is now a local edit that stays, and so
   blocks the pulls that change it (ADR 0020), until it is removed from the volume.
 - Every file is read twice for a commit, once for its hash and once by Git.
-- The raw list that the check reads, with the ids of the content, is read as Git writes it and is not held, whatever the
-  number of files. The list of names that taking out the paths that were not given holds is as long as the scan's, and is
-  held to the same limit on the output of a command. The limit is not raised for the commit step.
+- The raw list that the check reads, with the ids of the content, is read as Git writes it and is not held. The list of
+  names that taking out the paths that were not given reads is still held, to the limit of 16 MiB on the output of a
+  command (a known limit, from #328): a directory that becomes a file while it holds very many files can pass it, and
+  the commit then fails.
+- A volume that is short of room has Git hash the files to see which contents it has (ADR 0051), in commands that have
+  the usual timeout and are not bounded by the budget.
 - What is left of R-10: a writer that pauses for longer than the settle time in the middle of a file has a file that
   settles, and half of it is committed. A file that is written after the add is in the commit as it had settled, and
   files that belong together can be in different commits. An atomic rename is what an application does about it.
