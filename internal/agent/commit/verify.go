@@ -178,6 +178,15 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 	got := taken{paths: map[string]bool{}, dirs: map[string]bool{}}
 	filesWait := false
 	secrets := map[string]leftSecret{}
+	// What makes a secret new is the version at HEAD, which a pull or a resolution can change while the file on the volume
+	// stays as it is, so what was left out is looked at again once HEAD is another commit.
+	head, err := c.head(ctx)
+	if err != nil {
+		return looked{}, err
+	}
+	if head != c.leftHead {
+		clear(c.leftForSecrets)
+	}
 	for _, change := range c.inOrder(changes) {
 		switch {
 		case holdsContent(change.Seen):
@@ -228,7 +237,7 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 	for _, p := range l.rest {
 		c.later[p] = true
 	}
-	c.leftForSecrets = secrets
+	c.leftForSecrets, c.leftHead = secrets, head
 	for _, p := range slices.Sorted(maps.Keys(secrets)) {
 		l.secrets = append(l.secrets, Secret{Path: p, Rules: secrets[p].rules})
 	}

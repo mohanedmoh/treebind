@@ -246,6 +246,8 @@ type Committer struct {
 	// leftForSecrets are the files that the last commit left out for a secret, by their paths, with what the scan saw of
 	// them: one that a scan sees as it was is left out again without a read.
 	leftForSecrets map[string]leftSecret
+	// leftHead is the commit that HEAD was at when leftForSecrets was made.
+	leftHead string
 	// scanned, when it is set, is told of each file whose content is scanned, for a test.
 	scanned func(path string)
 }
@@ -613,6 +615,19 @@ func (c *Committer) withListWithin(ctx context.Context, timeout time.Duration, l
 }
 
 // parent is what the index is compared with: HEAD, or the empty tree when the branch has no commit yet.
+// head is the commit at HEAD, or empty when there is none yet.
+func (c *Committer) head(ctx context.Context) (string, error) {
+	out, err := c.git.Run(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err == nil {
+		return strings.TrimSpace(string(out.Stdout)), nil
+	}
+	if gitErr, ok := errors.AsType[*git.Error](err); ok && gitErr.ExitCode == 1 {
+		return "", nil
+	}
+	return "", err
+}
+
+// parent is what a commit is made against: HEAD, or the empty tree when there is none yet.
 func (c *Committer) parent(ctx context.Context) (string, error) {
 	_, err := c.git.Run(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err == nil {

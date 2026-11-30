@@ -22,9 +22,9 @@ package secretscan
 // one of their keywords, and is not longer than a bound. Such a rule is matched only in the regions of the window around the
 // places of its keywords, which hold every match that the whole window has.
 //
-// A region begins at a newline and ends after one, when there is one near, so that what a match sees before and after it,
-// for \b and the like, is what it sees in the whole window. A rule whose keywords are in too many places is matched against
-// the whole window.
+// A region begins at a newline or the start of the window and ends after a newline or at the end of it, so that what a match
+// sees before and after it, for \b and the like, is what it sees in the whole window. A rule whose keywords are in too many
+// places, or in a line too long for that, is matched against the whole window.
 
 import (
 	"regexp/syntax"
@@ -83,7 +83,13 @@ func regionsOf(r *compiledRule, h *hits, lengths []int, window []byte) ([][2]int
 		}
 	}
 	for i := range spans {
-		spans[i] = [2]int{lineBefore(window, spans[i][0]), lineAfter(window, spans[i][1])}
+		from, onLine := lineBefore(window, spans[i][0])
+		to, afterLine := lineAfter(window, spans[i][1])
+		if !onLine || !afterLine {
+			// A region cut inside a line makes \b, ^ and the like see an edge of the text where the whole window has more.
+			return nil, false
+		}
+		spans[i] = [2]int{from, to}
 	}
 	slices.SortFunc(spans, func(a, b [2]int) int { return a[0] - b[0] })
 	merged := spans[:0]
@@ -104,33 +110,28 @@ func regionsOf(r *compiledRule, h *hits, lengths []int, window []byte) ([][2]int
 	return merged, true
 }
 
-// lineBefore is the newline at or before i, when there is one within lineReach, else i, or the start of the window.
-func lineBefore(window []byte, i int) int {
+// lineBefore is the newline at or before i, when there is one within lineReach, or the start of the window, and false when
+// there is neither: a region that begins there begins inside a line.
+func lineBefore(window []byte, i int) (int, bool) {
 	from := max(0, i-lineReach)
 	for j := i - 1; j >= from; j-- {
 		if window[j] == '\n' {
-			return j
+			return j, true
 		}
 	}
-	if from == 0 {
-		return 0
-	}
-	return i
+	return 0, from == 0
 }
 
-// lineAfter is the place after the newline at or after i, when there is one within lineReach, else i, or the end of the
-// window.
-func lineAfter(window []byte, i int) int {
+// lineAfter is the place after the newline at or after i, when there is one within lineReach, or the end of the window, and
+// false when there is neither: a region that ends there ends inside a line.
+func lineAfter(window []byte, i int) (int, bool) {
 	to := min(len(window), i+lineReach)
 	for j := i; j < to; j++ {
 		if window[j] == '\n' {
-			return j + 1
+			return j + 1, true
 		}
 	}
-	if to == len(window) {
-		return len(window)
-	}
-	return i
+	return len(window), to == len(window)
 }
 
 // span is the most bytes that the expression matches, or -1 when there is no bound.

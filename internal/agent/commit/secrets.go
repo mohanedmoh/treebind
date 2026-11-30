@@ -54,7 +54,10 @@ type leftSecret struct {
 	rules []string
 }
 
-func scanTimeFor(bytes int64) time.Duration { return time.Duration(bytes/slowestScan) * time.Second }
+// scanTimeFor is the time that the scan of a file of the size is given beside its reading, rounded up to whole seconds.
+func scanTimeFor(bytes int64) time.Duration {
+	return time.Duration((bytes+slowestScan-1)/slowestScan) * time.Second
+}
 
 // scanOf is the scan of the content of a change, or nil when it is not scanned: there is no scanner, it holds no content,
 // or a pattern of the spec takes it. tooLarge says that it is not scanned because it is larger than the limit.

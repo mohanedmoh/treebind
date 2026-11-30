@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
 	"github.com/mohanedmoh/treebind/internal/agent/secretscan"
@@ -249,5 +250,44 @@ func TestAContextThatEndsStopsTheScan(t *testing.T) {
 	cancel()
 	if _, err := w.committer.Commit(ctx, w.changes()); err == nil {
 		t.Errorf("a commit with a context that ended worked")
+	}
+}
+
+// TestAFileLeftOutIsScannedAgainOnceHEADMoves holds that what makes a secret new is the version at HEAD, which a pull
+// can change without the file on the volume changing: a file that held a token that the repository now has is committed.
+func TestAFileLeftOutIsScannedAgainOnceHEADMoves(t *testing.T) {
+	token := fakeToken(20)
+	w := newWorld(t, "", base, scanning(t))
+	w.write(fileA, "extra line\ntoken: "+token+"\n")
+	if got := w.commit(); got.Outcome != NothingToCommit || len(got.Secrets) != 1 {
+		t.Fatalf("the commit = %+v, want the file left out", got)
+	}
+
+	// The branch gets a version of the file that has the token, as a pull would bring it: a commit that the file on the
+	// volume, which is untouched, differs from.
+	other := w.path("other.tmp")
+	if err := os.WriteFile(other, []byte("token: "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blob := w.git("hash-object", "-w", other)
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	w.git("update-index", "--cacheinfo", "100644,"+blob+","+fileA)
+	w.git("commit", "-q", "-m", "a version of the file that has the token")
+
+	got := w.commit()
+	if got.Outcome != Committed || len(got.Secrets) != 0 {
+		t.Errorf("the commit after HEAD moved = %+v, want the file committed: the token is not new any more", got)
+	}
+}
+
+func TestTheTimeOfAScanIsRoundedUp(t *testing.T) {
+	for bytes, want := range map[int64]time.Duration{
+		0: 0, 1: time.Second, slowestScan: time.Second, slowestScan + 1: 2 * time.Second, MaxScanned: 40 * time.Second,
+	} {
+		if got := scanTimeFor(bytes); got != want {
+			t.Errorf("scanTimeFor(%d) = %s, want %s", bytes, got, want)
+		}
 	}
 }

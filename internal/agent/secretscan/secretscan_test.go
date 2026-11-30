@@ -331,7 +331,10 @@ func TestEveryMatchHoldsAKeyword(t *testing.T) {
 }
 
 func TestKeywordIndex(t *testing.T) {
-	k := newKeywordIndex([]string{"he", "she", "his", "hers", "ghp_", "s."})
+	k, err := newKeywordIndex([]string{"he", "she", "his", "hers", "ghp_", "s."})
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string][]bool{
 		"":           {false, false, false, false, false, false},
 		"USHERS":     {true, true, false, true, false, false},
@@ -370,5 +373,43 @@ func TestShannonEntropy(t *testing.T) {
 	}
 	if got := entropy(bytes.Repeat([]byte("0123456789abcdef"), 4)); got != 4 {
 		t.Errorf("entropy of 16 symbols = %v, want 4", got)
+	}
+}
+
+// A line longer than the reach of a region has no newline to begin or end the region at, and the region is cut inside the
+// line. What a match sees before and after it, for \b and the like, has to be what it sees in the whole window all the same.
+func TestRegionsInALongLineFindWhatTheWholeWindowFinds(t *testing.T) {
+	long := map[string]string{}
+	for path, content := range buildCorpus() {
+		for _, fill := range []string{"a", "=", " "} {
+			long[fill+" "+path] = strings.Repeat(fill, 6<<10) + strings.TrimRight(content, "\n") + strings.Repeat(fill, 6<<10)
+		}
+	}
+	regions, whole := newScanner(t, Options{}), newScanner(t, Options{})
+	whole.noRegions = true
+	for _, s := range []*Scanner{regions, whole} {
+		s.window, s.overlap = 96<<10, 16<<10
+	}
+	for name, text := range long {
+		got, want := findingsOf(regions, corpus{name: text}), findingsOf(whole, corpus{name: text})
+		if missed, extra := difference(want, got), difference(got, want); len(missed)+len(extra) > 0 {
+			t.Errorf("%s: around the keywords %d findings are missed (%v) and %d more (%v)", name, len(missed),
+				missed[:min(3, len(missed))], len(extra), extra[:min(3, len(extra))])
+		}
+	}
+}
+
+// The states of the index are numbers of 16 bits: more keywords than they can number are refused, and do not wrap around
+// into an index that silently skips rules.
+func TestAKeywordIndexTooLargeForItsStatesIsRefused(t *testing.T) {
+	var keywords []string
+	for i := range 5000 {
+		keywords = append(keywords, random(uint64(i), 16, "abcdefghijklmnopqrstuvwxyz"))
+	}
+	if _, err := newKeywordIndex(keywords); err == nil {
+		t.Error("an index of 5000 keywords of 16 letters, which has about 80000 states, was made")
+	}
+	if _, err := newKeywordIndex(keywords[:1000]); err != nil {
+		t.Errorf("an index of 1000 keywords was refused: %v", err)
 	}
 }

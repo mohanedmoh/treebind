@@ -16,6 +16,11 @@ limitations under the License.
 
 package secretscan
 
+import (
+	"fmt"
+	"math"
+)
+
 // keywordIndex finds which of a set of keywords a text holds, ignoring the case of ASCII letters, in one pass over the
 // text: an automaton that has a state for every start of a keyword, and a move for every byte from every state (the
 // construction of Aho and Corasick), so that the text is read once whatever the number of keywords.
@@ -28,8 +33,9 @@ type keywordIndex struct {
 }
 
 // newKeywordIndex builds the index of the keywords, which are in lower case. The number of a keyword is its place in the
-// list.
-func newKeywordIndex(keywords []string) *keywordIndex {
+// list. It is an error when the keywords need more states than a number of 16 bits names: the moves would wrap around, and
+// rules would not be found, without a word.
+func newKeywordIndex(keywords []string) (*keywordIndex, error) {
 	k := &keywordIndex{next: make([][256]uint16, 1), ends: make([][]int, 1), count: len(keywords)}
 	// The trie of the keywords. A move that is still 0 is one that the trie does not have.
 	for number, keyword := range keywords {
@@ -37,6 +43,9 @@ func newKeywordIndex(keywords []string) *keywordIndex {
 		for i := 0; i < len(keyword); i++ {
 			c := keyword[i]
 			if k.next[state][c] == 0 {
+				if len(k.next) > math.MaxUint16 {
+					return nil, fmt.Errorf("the keywords need more than %d states", math.MaxUint16)
+				}
 				k.next = append(k.next, [256]uint16{})
 				k.ends = append(k.ends, nil)
 				k.next[state][c] = uint16(len(k.next) - 1)
@@ -74,7 +83,7 @@ func newKeywordIndex(keywords []string) *keywordIndex {
 			k.next[state][c] = k.next[state][c+'a'-'A']
 		}
 	}
-	return k
+	return k, nil
 }
 
 // find puts in h where the keywords end in the text, as many as it keeps of each.

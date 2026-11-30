@@ -161,7 +161,11 @@ func New(o Options) (*Scanner, error) {
 		}
 		s.rules = append(s.rules, compiled)
 	}
-	s.keywords = newKeywordIndex(keywords)
+	index, err := newKeywordIndex(keywords)
+	if err != nil {
+		return nil, fmt.Errorf("secretscan: the keywords of the rule file: %w", err)
+	}
+	s.keywords = index
 	for _, keyword := range keywords {
 		s.lengths = append(s.lengths, len(keyword))
 	}
