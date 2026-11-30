@@ -43,7 +43,33 @@ type Fixture struct {
 	// Bare is the repository on disk, and Claim the claim to make the checkout on.
 	Bare, Claim string
 
-	git, root, home, scratch, ssh, sshLog string
+	git, root, home, scratch, ssh, sshLog, refusal string
+}
+
+// OfferedFingerprint is the fingerprint of the key that RefuseHostKey says the repository's host offered.
+const OfferedFingerprint = "SHA256:QV1Ff/hUIJzvGFyuSoNQMxOqRqCTjiY4WMxNPm9AXHI"
+
+// RefuseHostKey makes the stand-in for ssh end every connection as OpenSSH ends one whose host key it does not accept:
+// for a key that is not the one that known_hosts lists for the host, or, without mismatch, for a host that it lists no
+// key for. AcceptHostKey undoes it.
+func (f *Fixture) RefuseHostKey(mismatch bool) {
+	f.T.Helper()
+	words := "No ED25519 host key is known for localhost and you have requested strict checking.\r\n"
+	if mismatch {
+		words = "The fingerprint for the ED25519 key sent by the remote host is\n" + OfferedFingerprint + ".\r\n" +
+			"Host key for localhost has changed and you have requested strict checking.\r\n"
+	}
+	if err := os.WriteFile(f.refusal, []byte(words+"Host key verification failed.\r\n"), 0o644); err != nil {
+		f.T.Fatal(err)
+	}
+}
+
+// AcceptHostKey makes the stand-in for ssh serve the repository again.
+func (f *Fixture) AcceptHostKey() {
+	f.T.Helper()
+	if err := os.Remove(f.refusal); err != nil {
+		f.T.Fatal(err)
+	}
 }
 
 // Binary returns the git that the tests run, or skips the test.
@@ -94,8 +120,12 @@ func New(t *testing.T) *Fixture {
 	// of ssh it is.
 	f.ssh = filepath.Join(f.root, "fake", "ssh")
 	f.sshLog = filepath.Join(f.root, "ssh.log")
-	script := fmt.Sprintf("#!/bin/sh\ncmd=\nfor a in \"$@\"; do cmd=$a; done\necho \"$cmd\" >> '%s'\nPATH='%s':\"$PATH\"\nexec sh -c \"$cmd\"\n",
-		f.sshLog, execPath)
+	f.refusal = filepath.Join(f.root, "refusal")
+	// The words of a refusal are written with what a shell has built in, because the tests run in the image of the
+	// agent too.
+	script := fmt.Sprintf("#!/bin/sh\ncmd=\nfor a in \"$@\"; do cmd=$a; done\necho \"$cmd\" >> '%[1]s'\n"+
+		"if [ -f '%[3]s' ]; then\n  while IFS= read -r line; do printf '%%s\\n' \"$line\" >&2; done < '%[3]s'\n  exit 255\nfi\n"+
+		"PATH='%[2]s':\"$PATH\"\nexec sh -c \"$cmd\"\n", f.sshLog, execPath, f.refusal)
 	if err := os.WriteFile(f.ssh, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

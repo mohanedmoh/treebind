@@ -95,13 +95,19 @@ const (
 	// ReasonBranchGone means the repository has no such branch any more.
 	ReasonBranchGone = "BranchGone"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot be
-	// reached, its host key is not trusted, or the repository does not exist. A host that refused
-	// the credentials is ReasonAuthenticationFailed. A fetch that the volume
+	// reached, its host key is not trusted, as for one that known_hosts marks as revoked, or the
+	// repository does not exist. A host that refused the credentials is
+	// ReasonAuthenticationFailed, and a host key that known_hosts does not list is
+	// ReasonHostKeyMismatch or ReasonHostKeyUnknown. A fetch that the volume
 	// could not take is ReasonInsufficientSpace, or ReasonPullFailed when it is read-only.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host refused the token or the key, or asked for a credential that the
 	// agent does not have for it. It is the reason of the checkout for the same cause (docs/adr/0049).
 	ReasonAuthenticationFailed = checkout.ReasonAuthenticationFailed
+	// ReasonHostKeyMismatch and ReasonHostKeyUnknown mean that ssh did not accept the key of the Git host, as for
+	// the checkout (docs/adr/0056).
+	ReasonHostKeyMismatch = checkout.ReasonHostKeyMismatch
+	ReasonHostKeyUnknown  = checkout.ReasonHostKeyUnknown
 	// ReasonReservedPath means the update brings a file named like the state directory into a
 	// work tree that holds it. It is the reason of the checkout for the same cause.
 	ReasonReservedPath = checkout.ReasonReservedPath
@@ -812,8 +818,12 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 	if (reason == ReasonPullFailed || reason == ReasonFetchFailed || reason == ReasonRefused) && diskspace.Exhausted(e.Err) {
 		e.Reason = ReasonInsufficientSpace
 	}
-	if reason == ReasonFetchFailed && git.AuthenticationFailed(e.Err) {
-		e.Reason, e.Message = ReasonAuthenticationFailed, e.Message+checkout.AuthenticationHint
+	if reason == ReasonFetchFailed {
+		if why, hint, refused := checkout.RefusedHostKey(e.Err); refused {
+			e.Reason, e.Message = why, e.Message+hint
+		} else if git.AuthenticationFailed(e.Err) {
+			e.Reason, e.Message = ReasonAuthenticationFailed, e.Message+checkout.AuthenticationHint
+		}
 	}
 	return e
 }

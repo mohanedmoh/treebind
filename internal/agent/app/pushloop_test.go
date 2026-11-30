@@ -794,6 +794,8 @@ func TestSaysThePushIsNotTriedWhileAVolumeCheckFails(t *testing.T) {
 func TestAPushThatTheHostDidNotLetInWaitsLongerAsOneThatGotNoAnswer(t *testing.T) {
 	for reason, want := range map[string]bool{
 		push.ReasonPushFailed: true, push.ReasonAuthenticationFailed: true,
+		// A host whose key ssh does not accept is asked again with the same wait (docs/adr/0056).
+		push.ReasonHostKeyMismatch: true, push.ReasonHostKeyUnknown: true,
 		// A push that a full volume or a quota refused is asked again no sooner than a write that the volume refused is (docs/adr/0051).
 		push.ReasonInsufficientSpace: true,
 		push.ReasonPushRejected:      false, push.ReasonNonFastForward: false,

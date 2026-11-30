@@ -661,8 +661,10 @@ const (
 	// and a checkout or an update would write it there.
 	ReasonReservedPath = "ReservedPath"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot
-	// be reached, its host key is not trusted, or the repository does not exist. A host
-	// that refused the credentials is ReasonAuthenticationFailed.
+	// be reached, its host key is not trusted for another cause than the two below, as
+	// for one that known_hosts marks as revoked, or the repository does not exist. A host
+	// that refused the credentials is ReasonAuthenticationFailed, and a host key that
+	// known_hosts does not list is ReasonHostKeyMismatch or ReasonHostKeyUnknown.
 	ReasonFetchFailed = "FetchFailed"
 	// ReasonAuthenticationFailed means the Git host did not let the sync agent in: it
 	// refused the token or the SSH key, as for one that is wrong, expired or revoked, or a
@@ -671,6 +673,17 @@ const (
 	// rate limit or an allow list. It is the reason of the checkout, the pull and the push, and it
 	// clears at the first try that the host lets in, as after the Secret is rotated.
 	ReasonAuthenticationFailed = "AuthenticationFailed"
+	// ReasonHostKeyMismatch means ssh did not accept the key that the Git host offered:
+	// known_hosts lists keys for the host and it is none of them, as after the host
+	// changed its key, or when something else answers in its place. Nothing was sent to
+	// the host. A person compares the key with what the host publishes and changes the
+	// ConfigMap of spec.repository.auth.knownHostsConfigMapRef. It is the reason of the
+	// checkout, the pull and the push.
+	ReasonHostKeyMismatch = "HostKeyMismatch"
+	// ReasonHostKeyUnknown means known_hosts lists no key at all for the Git host, under
+	// the name that ssh looks up: the host of the repository url in lower case, and
+	// [host]:port for a port other than 22.
+	ReasonHostKeyUnknown = "HostKeyUnknown"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
 	// ReasonPathNotFound means the branch has no directory at spec.repository.path, or has

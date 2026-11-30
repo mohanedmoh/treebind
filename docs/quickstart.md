@@ -385,7 +385,8 @@ kubectl -n demo create configmap git-known-hosts --from-file=known_hosts=known_h
   on first use: on a network that someone else controls, it can be their key. Compare the fingerprint that
   `ssh-keygen -lf known_hosts` prints with the one that your host publishes (GitHub and GitLab publish theirs in their
   documentation) before you create the ConfigMap. For a host on another port, `ssh-keyscan -p <port>` writes the entry as
-  `[host]:port`, which is how ssh looks it up.
+  `[host]:port`, which is how ssh looks it up. When the host changes its key, the Treebind stops with `HostKeyMismatch`:
+  [host keys](host-keys.md) says how to rotate it.
 - **The manifest.** In the Treebind of step 4, set `url` to the ssh address of the repository with its scheme, such as
   `ssh://git@github.com/<owner>/<repository>.git` (the short form `git@github.com:<owner>/<repository>.git` is refused), and
   `branch` to a branch that it has. The Secret and the ConfigMap keep the names and the keys of step 4, which the Treebind
