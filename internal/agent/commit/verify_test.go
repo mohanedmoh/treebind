@@ -493,7 +493,7 @@ func TestAFileThatTheAgentCannotReadIsLeftOutAndTheRestIsCommitted(t *testing.T)
 	}
 	// The file is unreadable when the scan finds it, as one that another user wrote for itself alone, or its directory is
 	// closed to the agent after that.
-	for name, lock := range map[string]string{"the file": "dir/locked.txt", "its directory": "dir"} {
+	for name, lock := range map[string]string{"the file": "dir/locked.txt", "its directory": dirName} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t, "", base)
 			w.write("dir/locked.txt", "not for the agent\n")
@@ -504,11 +504,11 @@ func TestAFileThatTheAgentCannotReadIsLeftOutAndTheRestIsCommitted(t *testing.T)
 				}
 			}
 			t.Cleanup(func() { _ = os.Chmod(w.path(lock), 0o755) })
-			if lock != "dir" {
+			if lock != dirName {
 				closeIt()
 			}
 			listed := w.changes()
-			if lock == "dir" {
+			if lock == dirName {
 				closeIt()
 			}
 

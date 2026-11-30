@@ -40,7 +40,7 @@ func TestACommitTakesAsManyFilesAsItsBudgetAndTheNextTakesTheRestWithTheRemovals
 		w.write(fmt.Sprintf("n%d.txt", i), "x\n")
 	}
 	remove(w, fileA)
-	var commits [][]string
+	commits := make([][]string, 0, 3)
 
 	for rest := 6; rest > 0; {
 		got := w.commit()
@@ -62,7 +62,7 @@ func TestACommitTakesAsManyBytesAsItsBudgetAndOneFileThatIsLargerAlone(t *testin
 	w.write("1.txt", "123456\n")
 	w.write("2.txt", "123456\n")
 	w.write("3.txt", strings.Repeat("larger than the budget", 10))
-	var commits [][]string
+	commits := make([][]string, 0, 3)
 
 	for range 3 {
 		w.commit()

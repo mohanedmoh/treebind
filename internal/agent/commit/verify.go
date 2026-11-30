@@ -110,9 +110,9 @@ func (t *taken) full(c *Committer, size int64) bool {
 }
 
 // forces reports whether a file that is taken forces the removal of the path: they cannot be in one tree.
-func (t *taken) forces(path string) bool {
-	_, under := above(path, t.paths)
-	return under || t.dirs[path]
+func (t *taken) forces(name string) bool {
+	_, under := above(name, t.paths)
+	return under || t.dirs[name]
 }
 
 func (t *taken) take(change scan.Change) {
