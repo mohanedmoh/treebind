@@ -111,6 +111,7 @@ Whether changed files are left out of the commits for a reason that your spec do
 
 | Status | Reason | Means | What to check |
 | :-- | :-- | :-- | :-- |
+| `True` | `SecretFound` | A changed file holds what looks like a secret that its version in the repository does not hold, so the agent does not commit it | The `Commit` check and the log name the file and the rule. [Take the secret out, or exclude the file](local-changes.md#it-leaves-out-a-file-that-holds-a-new-secret) |
 | `True` | `FileUnreadable` | The agent may not read a changed file | The `Commit` check and the log name it. Give the user of the sync pod the right to read it |
 | `True` | `FileBlocked` | A file took the name of a directory in which the repository holds a file that is not synced | The `Commit` check names both. [A commit changes only what is synced](local-changes.md) |
 | `True` | `DatabaseInUse` | A SQLite database with changes has been in use for five minutes or more | [SQLite databases](local-changes.md#sqlite-databases) |

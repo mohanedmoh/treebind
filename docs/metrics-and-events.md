@@ -42,7 +42,7 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 | `Conflict` to `True`: a conflict that was not resolved | `Warning` | The reason of the update that could not be made: `Blocked`, `TooManyDeletions`, `TooManyCommits`, `Refused`, `InsufficientSpace` or `PullFailed` |
 | `Conflict` to `False` with `ConflictResolved`: the policy resolved a conflict | `Normal` | `ConflictResolved` |
 | `Conflict` from `True` or `ConflictResolved` to `NoConflict` | `Normal` | `NoConflict` |
-| `FilesLeftOut` to `True`, or to another reason while `True` | `Warning` | `FileUnreadable`, `FileBlocked`, `DatabaseInUse` or `OtherReason` |
+| `FilesLeftOut` to `True`, or to another reason while `True` | `Warning` | `SecretFound`, `FileUnreadable`, `FileBlocked`, `DatabaseInUse` or `OtherReason` |
 | `FilesLeftOut` from `True` to `False` | `Normal` | `NoFilesLeftOut` |
 
 - **The reason is the reason of the condition**, so a filter or an alert on events uses the words of the conditions. The

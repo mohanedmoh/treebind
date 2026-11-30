@@ -390,8 +390,12 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 		return corev1.PodTemplateSpec{}, err
 	}
 	env = append(env, paths...)
-	// Who commits, and with what message, when spec.commit says (docs/adr/0031).
-	env = append(env, commitEnv(treebind.Spec.Commit)...)
+	// Who commits, with what message, and what is scanned for secrets, when spec.commit says (docs/adr/0031, 0055).
+	commit, err := commitEnv(treebind.Spec.Commit)
+	if err != nil {
+		return corev1.PodTemplateSpec{}, err
+	}
+	env = append(env, commit...)
 	if auth := treebind.Spec.Repository.Auth; auth != nil {
 		if ref := auth.SSHKeySecretRef; ref != nil {
 			env = append(env, corev1.EnvVar{Name: agentconfig.EnvSSHKeyFile, Value: path.Join(sshMountPath, ref.Key)})
@@ -488,18 +492,25 @@ func pathsEnv(paths *treebindv1alpha1.PathsSpec) ([]corev1.EnvVar, error) {
 		if len(list.patterns) == 0 {
 			continue
 		}
-		encoded, err := json.Marshal(list.patterns)
+		value, err := patternsValue(list.patterns)
 		if err != nil {
 			return nil, fmt.Errorf("encode %s: %w", list.name, err)
 		}
-		// The kubelet expands $(NAME) and $$ in the value of a variable, and a pattern may hold a '$'.
-		// JSON may write it as \u0024, which the kubelet leaves as it is and the agent reads as '$'.
-		// No byte of a JSON escape or of a UTF-8 sequence is a '$', so each one is a character of a
-		// pattern, and six bytes are still the most that one takes.
-		value := strings.ReplaceAll(string(encoded), "$", `\u0024`)
 		env = append(env, corev1.EnvVar{Name: list.name, Value: value})
 	}
 	return env, nil
+}
+
+// patternsValue is a list of patterns as the value of a variable: a JSON array of strings. The kubelet expands $(NAME) and
+// $$ in the value of a variable, and a pattern may hold a '$'. JSON may write it as \u0024, which the kubelet leaves as it
+// is and the agent reads as '$'. No byte of a JSON escape or of a UTF-8 sequence is a '$', so each one is a character of a
+// pattern, and six bytes are still the most that one takes.
+func patternsValue(patterns []string) (string, error) {
+	encoded, err := json.Marshal(patterns)
+	if err != nil {
+		return "", err
+	}
+	return strings.ReplaceAll(string(encoded), "$", `\u0024`), nil
 }
 
 // escapeForTheKubelet returns a setting of the spec as it is written in the value of a plain environment variable. The
@@ -515,9 +526,9 @@ func escapeForTheKubelet(value string) string {
 // is empty is left out, so that a pod template that has none does not change, and its pod is not replaced, when
 // the operator learns to pass them on, and the agent has a default for each. A name or a message template may
 // hold a '$', which is written for the kubelet.
-func commitEnv(commit *treebindv1alpha1.CommitSpec) []corev1.EnvVar {
+func commitEnv(commit *treebindv1alpha1.CommitSpec) ([]corev1.EnvVar, error) {
 	if commit == nil {
-		return nil
+		return nil, nil
 	}
 	var env []corev1.EnvVar
 	for _, setting := range []struct{ name, value string }{
@@ -536,7 +547,20 @@ func commitEnv(commit *treebindv1alpha1.CommitSpec) []corev1.EnvVar {
 	if limit := commit.MaxPerHour; limit != nil && int(*limit) != agentconfig.DefaultCommitMaxPerHour {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitMaxPerHour, Value: strconv.FormatInt(int64(*limit), 10)})
 	}
-	return env
+	// The scan for secrets is on by default, and its variables are left out for the default (docs/adr/0055).
+	if scan := commit.SecretScan; scan != nil {
+		if scan.Mode == treebindv1alpha1.SecretScanDisabled {
+			env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitSecretScan, Value: agentconfig.SecretScanDisabled})
+		}
+		if len(scan.Exclude) > 0 {
+			value, err := patternsValue(scan.Exclude)
+			if err != nil {
+				return nil, fmt.Errorf("encode %s: %w", agentconfig.EnvCommitSecretScanExclude, err)
+			}
+			env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitSecretScanExclude, Value: value})
+		}
+	}
+	return env, nil
 }
 
 // templateHash returns the SHA-256 of the JSON encoding of the pod template.

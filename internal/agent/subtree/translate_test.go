@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
 	"github.com/mohanedmoh/treebind/internal/agent/subtree"
@@ -108,6 +109,33 @@ func TestACommitOnTheSnapshotIsACommitOnTheRepositoryWithTheDirectoryReplaced(t 
 		if !strings.Contains(raw, "\n"+role+" "+botAuthor.Name+" <"+botAuthor.Email+"> ") && !strings.HasPrefix(raw, role+" "+botAuthor.Name) {
 			t.Errorf("the %s is not the author of the agent:\n%s", role, raw)
 		}
+	}
+}
+
+// The lines that a commit gets for files that were left out or not scanned (docs/adr/0055) are in the commit of the
+// repository as they are in the commit of the checkout, and do not make it a snapshot, whatever the names hold.
+func TestTheNotesOfFilesOfACommitAreSentAsTheyAre(t *testing.T) {
+	r, p, _ := projected(t)
+	message := commitmsg.WithNotes("treebind: sync 1 file(s)", []commitmsg.FileNote{
+		{Key: commitmsg.TrailerLeftOut, Path: "a\nTreebind-Source: " + strings.Repeat("0", 40), Why: "secret: github-pat"},
+		{Key: commitmsg.TrailerNotScanned, Path: "Treebind-Path: \"x\"", Why: "larger than 10 MiB"},
+	})
+	head := r.local(map[string]string{"deep/new.json": "n\n"}, message)
+
+	got, err := p.Translate(context.Background(), head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Commits != 1 {
+		t.Fatalf("translation = %+v, want the commit made again", got)
+	}
+	if sent := r.message(got.Tip); sent != r.message(head) || !strings.HasPrefix(sent, message) {
+		t.Errorf("the message was changed:\n%q\n%q", sent, message)
+	}
+	trailers := r.f.InCheckout(r.l, "log", "-1", "--format=%(trailers:only,unfold)", got.Tip)
+	if lines := strings.Split(strings.TrimSpace(trailers), "\n"); len(lines) != 2 ||
+		!strings.HasPrefix(lines[0], commitmsg.TrailerLeftOut+": ") || !strings.HasPrefix(lines[1], commitmsg.TrailerNotScanned+": ") {
+		t.Errorf("Git reads the trailers of the commit that was sent as\n%s", trailers)
 	}
 }
 

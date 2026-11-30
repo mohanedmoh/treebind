@@ -17,8 +17,11 @@ limitations under the License.
 package commitmsg
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // What the tests repeat.
@@ -309,5 +312,113 @@ func TestTheDefaultAuthorIsOneThatGitKeepsAsItIsWritten(t *testing.T) {
 	}
 	if DefaultAuthorName != "treebind-bot" || DefaultAuthorEmail != "treebind-bot@treebind.invalid" {
 		t.Errorf("the default author is %q <%s>, want treebind-bot <treebind-bot@treebind.invalid>, which docs and ADR 0031 name", DefaultAuthorName, DefaultAuthorEmail)
+	}
+}
+
+// The reasons of the notes of the tests.
+const (
+	whyPAT   = "secret: github-pat"
+	whyLarge = "larger than 10 MiB"
+)
+
+func TestWithNotes(t *testing.T) {
+	notes := []FileNote{
+		{Key: TrailerLeftOut, Path: "config/app.yaml", Why: whyPAT},
+		{Key: TrailerNotScanned, Path: "exports/dump.json", Why: whyLarge},
+	}
+	want := "treebind: sync 3 file(s)\n\n" +
+		`Treebind-Left-Out: "config/app.yaml" (secret: github-pat)` + "\n" +
+		`Treebind-Not-Scanned: "exports/dump.json" (larger than 10 MiB)`
+	if got := WithNotes("treebind: sync 3 file(s)", notes); got != want {
+		t.Errorf("WithNotes =\n%s\nwant\n%s", got, want)
+	}
+	if got := WithNotes("subject\n\nbody", nil); got != "subject\n\nbody" {
+		t.Errorf("WithNotes without notes = %q, want the message", got)
+	}
+}
+
+// TestANameAddsNoLine holds that whatever a name holds, each note is one line, and the lines are what the notes say.
+func TestANameAddsNoLine(t *testing.T) {
+	names := []string{
+		"a\nTreebind-Left-Out: \"x\" (secret: none)",
+		"quote\"d",
+		"back\\slash",
+		"cr\rlf",
+		"tab\there",
+		"\u202eevil",
+		"bad\xffutf8",
+		"nul\x00",
+		"日本/ファイル",
+	}
+	notes := make([]FileNote, 0, len(names))
+	for _, name := range names {
+		notes = append(notes, FileNote{Key: TrailerLeftOut, Path: name, Why: whyPAT})
+	}
+	message := WithNotes("subject", notes)
+	lines := strings.Split(message, "\n")
+	if len(lines) != 2+len(names) {
+		t.Fatalf("%d lines, want %d:\n%s", len(lines), 2+len(names), message)
+	}
+	for i, name := range names {
+		value, ok := strings.CutPrefix(lines[2+i], TrailerLeftOut+": ")
+		if !ok {
+			t.Fatalf("line %q is not a note", lines[2+i])
+		}
+		cut := strings.LastIndex(value, " (")
+		quoted, why := value[:max(0, cut)], value[cut+1:]
+		if got, err := strconv.Unquote(quoted); err != nil || got != name || why != "("+whyPAT+")" {
+			t.Errorf("line %q gives the name %q (%v), want %q", lines[2+i], got, err, name)
+		}
+		if strings.ContainsFunc(lines[2+i], func(r rune) bool { return unicode.IsControl(r) || r == '\u202e' }) {
+			t.Errorf("line %q holds a control character", lines[2+i])
+		}
+	}
+}
+
+// TestNotesAreBounded holds that a message has at most MaxFileNotes lines of files, a line that counts the others of each
+// key, and never more than MaxMessageBytes, whatever the names and the template.
+func TestNotesAreBounded(t *testing.T) {
+	notes := make([]FileNote, 0, 35)
+	for i := range 30 {
+		notes = append(notes, FileNote{Key: TrailerLeftOut, Path: fmt.Sprintf("dir/file-%02d", i), Why: whyPAT})
+	}
+	for i := range 5 {
+		notes = append(notes, FileNote{Key: TrailerNotScanned, Path: fmt.Sprintf("big-%d", i), Why: whyLarge})
+	}
+	message := WithNotes("subject", notes)
+	lines := strings.Split(message, "\n")[2:]
+	if len(lines) != MaxFileNotes+2 {
+		t.Fatalf("%d lines of notes, want %d of files and 2 that count:\n%s", len(lines), MaxFileNotes, message)
+	}
+	if lines[MaxFileNotes] != TrailerLeftOut+": 10 more files" || lines[MaxFileNotes+1] != TrailerNotScanned+": 5 more files" {
+		t.Errorf("the lines that count are %q", lines[MaxFileNotes:])
+	}
+
+	long := strings.Repeat("\x01", 4000)
+	notes = make([]FileNote, 0, 30)
+	for range 30 {
+		notes = append(notes, FileNote{Key: TrailerLeftOut, Path: long, Why: "secret: private-key"})
+	}
+	for _, template := range []string{"subject", strings.Repeat("x", MaxMessageBytes-200), strings.Repeat("x", MaxMessageBytes)} {
+		message := WithNotes(template, notes)
+		if len(message) > MaxMessageBytes {
+			t.Errorf("a template of %d bytes makes a message of %d bytes, more than %d", len(template), len(message), MaxMessageBytes)
+		}
+		if !strings.HasPrefix(message, template) {
+			t.Errorf("the message of a template of %d bytes does not begin with it", len(template))
+		}
+		added := strings.TrimPrefix(message, template)
+		if added == "" {
+			continue
+		}
+		block, ok := strings.CutPrefix(added, "\n\n")
+		if !ok {
+			t.Errorf("a template of %d bytes: the notes do not follow a blank line", len(template))
+		}
+		for line := range strings.SplitSeq(block, "\n") {
+			if !strings.HasPrefix(line, TrailerLeftOut+": ") {
+				t.Errorf("a template of %d bytes: the line %.40q... is not a note", len(template), line)
+			}
+		}
 	}
 }

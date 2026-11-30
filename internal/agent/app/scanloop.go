@@ -35,6 +35,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/push"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/mohanedmoh/treebind/internal/agent/secretscan"
 	"github.com/mohanedmoh/treebind/internal/agent/settle"
 	"github.com/mohanedmoh/treebind/internal/agent/syncloop"
 	"github.com/mohanedmoh/treebind/internal/agent/watch"
@@ -185,11 +186,16 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 	s.out = newLeftOut(func(path string) bool { return filter.Reason(path) == paths.Synced })
 	if a.commitsFollow() {
 		p.commit = notTried(CheckCommit, commitNotSettled)
-		committer, err := a.NewCommitter(commit.Options{
-			Layout: l, Git: done.options.Git, Fence: a.fence,
-			AuthorName: a.Config.CommitAuthorName, AuthorEmail: a.Config.CommitAuthorEmail,
-			MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate, Filter: filter, Now: a.Now,
-		})
+		secrets, err := a.secretScanner()
+		var committer Committer
+		if err == nil {
+			committer, err = a.NewCommitter(commit.Options{
+				Layout: l, Git: done.options.Git, Fence: a.fence,
+				AuthorName: a.Config.CommitAuthorName, AuthorEmail: a.Config.CommitAuthorEmail,
+				MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate, Filter: filter, Now: a.Now,
+				Secrets: secrets, SecretScanExclude: a.Config.SecretScanExclude,
+			})
+		}
 		if err != nil {
 			// A wrong author or template is a failed check, and the scans and the pulls go on: the files wait for a
 			// pod that has the settings put right.
@@ -471,7 +477,7 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 		s.p.leftOut = s.out.report(s.scannedAt)
 	}
 	s.reportCommit(checked)
-	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable) > 0 {
+	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Secrets) > 0 {
 		s.last = &lastCommit{result: result, cleared: cleared}
 	}
 	// A file that is to settle again is seen again at the next scan, and its quiet period begins there. The files that a
@@ -503,11 +509,12 @@ func (s *scans) refreshCommit(found scan.Result) {
 		})
 	})
 	unreadable := slices.DeleteFunc(slices.Clone(s.last.result.Unreadable), func(p string) bool { return !waiting[p] })
-	checked := commitResultNoting(s.last.result, nil, s.last.cleared, unsettled, forDatabase, unreadable)
+	secrets := slices.DeleteFunc(slices.Clone(s.last.result.Secrets), func(secret commit.Secret) bool { return !waiting[secret.Path] })
+	checked := commitResultNoting(s.last.result, nil, s.last.cleared, noted{unsettled, forDatabase, unreadable, secrets})
 	if s.p.commit != nil && *s.p.commit != checked {
 		s.putCommit(checked)
 	}
-	if len(unsettled)+len(forDatabase)+len(unreadable) == 0 {
+	if len(unsettled)+len(forDatabase)+len(unreadable)+len(secrets) == 0 {
 		s.last = nil
 	}
 }
@@ -528,12 +535,20 @@ func (s *scans) putCommit(result preflight.Result) {
 // commitResult turns what a commit did, or why it could not, into the result of the check, with the lock files
 // that were removed before it.
 func commitResult(result commit.Result, err error, cleared []string) preflight.Result {
-	return commitResultNoting(result, err, cleared, result.Unsettled, result.LeftForDatabase, result.Unreadable)
+	return commitResultNoting(result, err, cleared, noted{result.Unsettled, result.LeftForDatabase, result.Unreadable, result.Secrets})
 }
 
-// commitResultNoting is commitResult that names the files that are given as waiting and as left out for a database, which
-// are the files of the result, and fewer when some of them are not waiting or left out any more.
-func commitResultNoting(result commit.Result, err error, cleared, unsettled, forDatabase, unreadable []string) preflight.Result {
+// noted are the files of a commit that the Commit check names for as long as they are changes: those that wait to settle
+// again, are left out for a database, may not be read, or hold what looks like a secret.
+type noted struct {
+	unsettled, forDatabase, unreadable []string
+	secrets                            []commit.Secret
+}
+
+// commitResultNoting is commitResult that names the files that are given as noted, which are the files of the result, and
+// fewer when some of them are not waiting or left out any more.
+func commitResultNoting(result commit.Result, err error, cleared []string, n noted) preflight.Result {
+	unsettled, forDatabase, unreadable := n.unsettled, n.forDatabase, n.unreadable
 	checked := preflight.Result{Check: CheckCommit, Outcome: preflight.Passed}
 	switch {
 	case err != nil:
@@ -552,9 +567,15 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 			checked.Message = fmt.Sprintf("committed %s as %s", plural(result.Files, "file", "files"), shortOf(result.Commit))
 		default:
 			checked.Message = "the files that had settled came to nothing to commit: they were changed back, or are gone"
-			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Left)+result.Rest > 0 {
+			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Left)+len(result.Secrets)+result.Rest > 0 {
 				checked.Message = "nothing was committed"
 			}
+		}
+		if note := secretNote(n.secrets); note != "" {
+			checked.Message += "; " + note
+		}
+		if note := notScannedNote(result.NotScanned); note != "" {
+			checked.Message += "; " + note
 		}
 		if note := unsettledNote(unsettled); note != "" {
 			checked.Message += "; " + note
@@ -591,6 +612,35 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 		checked.Message += "; " + note
 	}
 	return checked
+}
+
+// secretNote says which of the files that had settled hold what looks like a secret and are left out, with the rules that
+// found it, or nothing when none does. It never says what was found (docs/adr/0055).
+func secretNote(secrets []commit.Secret) string {
+	if len(secrets) == 0 {
+		return ""
+	}
+	files := make([]string, len(secrets))
+	for i, secret := range secrets {
+		files[i] = fmt.Sprintf("%s (%s)", secret.Path, strings.Join(secret.Rules, ", "))
+	}
+	verb := "hold what looks like a secret and are not committed"
+	if len(secrets) == 1 {
+		verb = "holds what looks like a secret and is not committed"
+	}
+	return fmt.Sprintf("%s that had settled %s: %s", plural(len(secrets), "file", "files"), verb, firstOf(files))
+}
+
+// notScannedNote says which files of the commit were committed without a scan for secrets, for their size.
+func notScannedNote(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	verb := "are committed without a scan for secrets, because they are"
+	if len(files) == 1 {
+		verb = "is committed without a scan for secrets, because it is"
+	}
+	return fmt.Sprintf("%s %s larger than %s: %s", plural(len(files), "file", "files"), verb, commit.SizeText(commit.MaxScanned), firstOf(files))
 }
 
 // unsettledNote says which of the files that had settled were not committed because they had changed since, or
@@ -743,4 +793,12 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// secretScanner is what scans the commits for secrets, as the spec says: nil when it is disabled.
+func (a *agent) secretScanner() (*secretscan.Scanner, error) {
+	if a.Config.SecretScan == config.SecretScanDisabled {
+		return nil, nil
+	}
+	return secretscan.New(secretscan.Options{})
 }

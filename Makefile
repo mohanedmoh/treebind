@@ -132,6 +132,14 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 lint-config: golangci-lint ## Verify golangci-lint linter configuration
 	"$(GOLANGCI_LINT)" config verify
 
+.PHONY: secret-rules
+secret-rules: ## Copy the rule file of the gitleaks release that hack/secretrules/go.mod names into third_party/gitleaks, and generate the rules of the agent's secret scan from it.
+	hack/secretrules/rules.sh
+
+.PHONY: secret-golden
+secret-golden: ## Scan the corpus of the test of the secret scan with gitleaks itself, and write the findings that the test compares the agent's matcher with.
+	hack/secretrules/golden.sh
+
 .PHONY: vulncheck
 vulncheck: govulncheck ## Fail when the code calls a known vulnerability, in a module or in the Go standard library
 	"$(GOVULNCHECK)" ./...

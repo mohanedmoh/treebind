@@ -167,57 +167,128 @@ func holdsContent(s scan.Seen) bool {
 // next commit takes of them. A removal waits until every file has a place, but one that a file of the commit forces.
 // Each file is read in a time that grows with its size, which is promised to what watches the agent as a command of
 // Git is, and the reading stops with ctx.
-func (c *Committer) look(ctx context.Context, changes []scan.Change) (held map[string]content, settled []scan.Change,
-	unsettled, unreadable, rest []string, err error) {
+func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, error) {
 	root, err := os.OpenRoot(c.o.Layout.WorkTree)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return looked{}, err
 	}
 	defer func() { _ = root.Close() }()
-	held = make(map[string]content, len(changes))
+	l := looked{held: make(map[string]content, len(changes))}
 	observer := scan.NewObserver(c.o.Layout.WorkTree)
 	got := taken{paths: map[string]bool{}, dirs: map[string]bool{}}
 	filesWait := false
+	secrets := map[string]leftSecret{}
+	// What makes a secret new is the version at HEAD, which a pull or a resolution can change while the file on the volume
+	// stays as it is, so what was left out is looked at again once HEAD is another commit. HEAD is asked for only when a file
+	// was left out or is now: a commit of files that hold no secret runs no command of Git before the writer lock is checked.
+	var head string
+	headKnown := false
+	headNow := func() (string, error) {
+		var err error
+		if !headKnown {
+			head, err = c.head(ctx)
+			headKnown = err == nil
+		}
+		return head, err
+	}
+	if len(c.leftForSecrets) > 0 {
+		now, err := headNow()
+		if err != nil {
+			return looked{}, err
+		}
+		if now != c.leftHead {
+			clear(c.leftForSecrets)
+		}
+	}
 	for _, change := range c.inOrder(changes) {
 		switch {
 		case holdsContent(change.Seen):
 			if got.full(c, change.Seen.Size) {
 				filesWait = true
-				rest = append(rest, change.Path)
+				l.rest = append(l.rest, change.Path)
 				continue
 			}
 		case (filesWait || got.full(c, 0)) && !got.forces(change.Path):
-			rest = append(rest, change.Path)
+			l.rest = append(l.rest, change.Path)
 			continue
 		}
-		now, err := c.readWithin(ctx, root, observer, change)
+		// A file that was left out for a secret and that the scan sees as it was holds it still.
+		if was, ok := c.leftForSecrets[change.Path]; ok && was.seen == change.Seen && holdsContent(change.Seen) {
+			secrets[change.Path] = was
+			continue
+		}
+		scanning, tooLarge := c.scanOf(change)
+		var sink io.Writer
+		if scanning != nil {
+			sink = scanning
+		}
+		now, err := c.readWithin(ctx, root, observer, change, sink)
 		switch {
 		case errors.Is(err, errChanged):
-			unsettled = append(unsettled, change.Path)
+			l.unsettled = append(l.unsettled, change.Path)
 		case errors.Is(err, errUnreadable):
-			unreadable = append(unreadable, change.Path)
+			l.unreadable = append(l.unreadable, change.Path)
 		case err != nil:
-			return nil, nil, nil, nil, nil, err
+			return looked{}, err
 		default:
-			held[change.Path] = now
-			settled = append(settled, change)
+			// What a removal is scanned for is nothing: a rule that finds a file by its name does not find its removal.
+			if scanning != nil && now.blob != "" {
+				if fresh := c.fresh(ctx, change.Path, scanning.Close()); !fresh.Empty() {
+					secrets[change.Path] = leftSecret{seen: change.Seen, rules: fresh.Rules()}
+					continue
+				}
+			}
+			if tooLarge && now.blob != "" {
+				l.notScanned = append(l.notScanned, change.Path)
+			}
+			l.held[change.Path] = now
+			l.settled = append(l.settled, change)
 			got.take(change)
 		}
 	}
-	c.later = make(map[string]bool, len(rest))
-	for _, p := range rest {
+	c.later = make(map[string]bool, len(l.rest))
+	for _, p := range l.rest {
 		c.later[p] = true
 	}
-	return held, settled, unsettled, unreadable, rest, nil
+	if len(secrets) > 0 {
+		now, err := headNow()
+		if err != nil {
+			return looked{}, err
+		}
+		c.leftHead = now
+	}
+	c.leftForSecrets = secrets
+	for _, p := range slices.Sorted(maps.Keys(secrets)) {
+		l.secrets = append(l.secrets, Secret{Path: p, Rules: secrets[p].rules})
+	}
+	slices.Sort(l.notScanned)
+	return l, nil
+}
+
+// looked is what look found of the changes.
+type looked struct {
+	// held is what the settled changes hold, by their paths.
+	held    map[string]content
+	settled []scan.Change
+	// unsettled, unreadable and rest are the paths of the changes that are not committed: they changed, may not be read, or
+	// have no place in this commit.
+	unsettled, unreadable, rest []string
+	// secrets are left out for what they hold, and notScanned are among the settled ones and were not scanned for their size.
+	secrets    []Secret
+	notScanned []string
 }
 
 // readWithin is read in the time that a file of the size is given.
-func (c *Committer) readWithin(ctx context.Context, root *os.Root, observer *scan.Observer, change scan.Change) (content, error) {
+func (c *Committer) readWithin(ctx context.Context, root *os.Root, observer *scan.Observer, change scan.Change,
+	sink io.Writer) (content, error) {
 	var size int64
 	if holdsContent(change.Seen) {
 		size = change.Seen.Size
 	}
 	bound := c.timeFor(size)
+	if sink != nil {
+		bound += scanTimeFor(size)
+	}
 	bounded, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
 	if running := c.o.Git.Running; running != nil && holdsContent(change.Seen) {
@@ -228,7 +299,7 @@ func (c *Committer) readWithin(ctx context.Context, root *os.Root, observer *sca
 	var now content
 	err := bounded.Err()
 	if err == nil {
-		now, err = c.read(bounded, root, observer, change)
+		now, err = c.read(bounded, root, observer, change, sink)
 	}
 	switch {
 	case err == nil || errors.Is(err, errChanged):
@@ -349,8 +420,8 @@ func (c *Committer) forget(ctx context.Context, names []string) error {
 }
 
 // read returns what the file of a change holds, and errChanged when it is not what the scan saw: it is looked at before
-// and after it is read.
-func (c *Committer) read(ctx context.Context, root *os.Root, observer *scan.Observer, change scan.Change) (content, error) {
+// and after it is read. What is read is written to sink too, when it is not nil.
+func (c *Committer) read(ctx context.Context, root *os.Root, observer *scan.Observer, change scan.Change, sink io.Writer) (content, error) {
 	before, err := observer.Observe(change.Path)
 	if err != nil {
 		return content{}, err
@@ -369,7 +440,7 @@ func (c *Committer) read(ctx context.Context, root *os.Root, observer *scan.Obse
 	if before != change.Seen {
 		return content{}, errChanged
 	}
-	got, err := blobOf(ctx, root, filepath.FromSlash(change.Path), change.Seen)
+	got, err := blobOf(ctx, root, filepath.FromSlash(change.Path), change.Seen, sink)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return content{}, errChanged
 	}
@@ -389,8 +460,8 @@ func (c *Committer) read(ctx context.Context, root *os.Root, observer *scan.Obse
 }
 
 // blobOf is the blob that Git makes of a file or a link. The file is read as a stream, so that a large one is not held
-// in memory.
-func blobOf(ctx context.Context, root *os.Root, name string, seen scan.Seen) (content, error) {
+// in memory, and what is read is written to sink too when it is not nil: what is scanned is what the blob is of.
+func blobOf(ctx context.Context, root *os.Root, name string, seen scan.Seen, sink io.Writer) (content, error) {
 	if seen.Mode&fs.ModeSymlink != 0 {
 		target, err := root.Readlink(name)
 		if errors.Is(err, syscall.EINVAL) { // not a link any more
@@ -399,7 +470,7 @@ func blobOf(ctx context.Context, root *os.Root, name string, seen scan.Seen) (co
 		if err != nil {
 			return content{}, err
 		}
-		blob, err := blobName(ctx, strings.NewReader(target), int64(len(target)))
+		blob, err := blobName(ctx, strings.NewReader(target), int64(len(target)), sink)
 		return content{blob: blob, kind: linkType}, err
 	}
 	// Without O_NONBLOCK, the open of a pipe that took the place of the file would wait for a writer.
@@ -415,17 +486,21 @@ func blobOf(ctx context.Context, root *os.Root, name string, seen scan.Seen) (co
 	if !info.Mode().IsRegular() {
 		return content{}, errChanged
 	}
-	blob, err := blobName(ctx, f, seen.Size)
+	blob, err := blobName(ctx, f, seen.Size, sink)
 	return content{blob: blob, kind: fileType}, err
 }
 
 // blobName is the name that Git gives the blob of size bytes that r holds. The agent's repositories use SHA-1, which
 // here names content and protects nothing.
-func blobName(ctx context.Context, r io.Reader, size int64) (string, error) {
+func blobName(ctx context.Context, r io.Reader, size int64, sink io.Writer) (string, error) {
 	h := sha1.New()
 	_, _ = fmt.Fprintf(h, "blob %d\x00", size)
+	var to io.Writer = h
+	if sink != nil {
+		to = io.MultiWriter(h, sink)
+	}
 	// One byte more than there should be is enough to tell a file that grew, and one that grows for ever.
-	n, err := io.Copy(h, io.LimitReader(stoppable{ctx, r}, size+1))
+	n, err := io.Copy(to, io.LimitReader(stoppable{ctx, r}, size+1))
 	if err != nil {
 		return "", err
 	}

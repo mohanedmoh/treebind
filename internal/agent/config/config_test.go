@@ -83,7 +83,7 @@ func TestFromEnvReadsTheSettingsAndFillsTheDefaults(t *testing.T) {
 	want := Config{
 		Namespace: "apps", Name: "dashboards", MountPath: DefaultMountPath, RepoURL: repoURL,
 		SyncInterval: DefaultSyncInterval, SettleTime: DefaultSettleTime, SyncDirection: DirectionBidirectional, PodName: podName,
-		ConflictPolicy: DefaultConflictPolicy, CommitMaxPerHour: DefaultCommitMaxPerHour,
+		ConflictPolicy: DefaultConflictPolicy, CommitMaxPerHour: DefaultCommitMaxPerHour, SecretScan: DefaultSecretScan,
 		StatusAddr:     DefaultStatusAddr,
 		StatusIssuer:   issuer,
 		StatusAudience: audience,

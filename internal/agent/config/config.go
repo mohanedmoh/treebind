@@ -92,6 +92,10 @@ const (
 	// (docs/adr/0035). It is not set for the default of the CRD, so that a pod template that never had it does not change, and
 	// the agent has the default of the CRD for it.
 	EnvCommitMaxPerHour = "TREEBIND_COMMIT_MAX_PER_HOUR"
+	// EnvCommitSecretScan is spec.commit.secretScan.mode, and EnvCommitSecretScanExclude its exclude, as a JSON array of
+	// strings (docs/adr/0055). Each is not set for the default, so that a pod template that never had it does not change.
+	EnvCommitSecretScan        = "TREEBIND_COMMIT_SECRET_SCAN"
+	EnvCommitSecretScanExclude = "TREEBIND_COMMIT_SECRET_SCAN_EXCLUDE"
 	// EnvTemplateHash is the hash of the pod template that the agent runs in, which the operator computes over the
 	// template without this variable, so that it is a function of the rest of it. The agent only reports it, so that the
 	// operator can tell which template a report is of. A pod from before the operator set it does not have it.
@@ -129,6 +133,15 @@ const (
 	DefaultCommitMaxPerHour = breaker.DefaultLimit
 	MinCommitMaxPerHour     = breaker.MinLimit
 	MaxCommitMaxPerHour     = breaker.MaxLimit
+)
+
+// The modes of the scan for secrets, as the CRD names them (docs/adr/0055). leaveOut is the default of the CRD and of the
+// agent.
+const (
+	SecretScanLeaveOut = "leaveOut"
+	SecretScanDisabled = "disabled"
+	// DefaultSecretScan is the mode of a Treebind that does not say, which a test holds to the default of the CRD.
+	DefaultSecretScan = SecretScanLeaveOut
 )
 
 // The directions of a sync, as the CRD names them.
@@ -192,6 +205,11 @@ type Config struct {
 	// CommitMaxPerHour is the most commits that the agent makes in an hour, of the commit step and of the resolutions together
 	// (docs/adr/0035). It is the default when the Treebind does not say.
 	CommitMaxPerHour int
+	// SecretScan says whether the agent leaves out of its commits a file that holds what looks like a secret: leaveOut, the
+	// default, or disabled. SecretScanExclude are the patterns of the files that are not scanned, and empty when the spec has
+	// none (docs/adr/0055).
+	SecretScan        string
+	SecretScanExclude []string
 	// TemplateHash is the hash of the pod template that the agent runs in, as the operator computed it, or empty for a pod
 	// that was started without one.
 	TemplateHash string
@@ -218,6 +236,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	commitMaxPerHour, commitMaxPerHourErr := CheckCommitMaxPerHour(get(EnvCommitMaxPerHour))
 	include, includeErr := readPatterns(EnvPathsInclude, get(EnvPathsInclude))
 	exclude, excludeErr := readPatterns(EnvPathsExclude, get(EnvPathsExclude))
+	notScanned, notScannedErr := readPatterns(EnvCommitSecretScanExclude, get(EnvCommitSecretScanExclude))
 	config := Config{
 		Namespace: get(EnvNamespace),
 		Name:      get(EnvName),
@@ -246,6 +265,8 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		CommitAuthorEmail:     getenv(EnvCommitAuthorEmail),
 		CommitMessageTemplate: getenv(EnvCommitMessageTemplate),
 		CommitMaxPerHour:      commitMaxPerHour,
+		SecretScan:            orDefault(get(EnvCommitSecretScan), DefaultSecretScan),
+		SecretScanExclude:     notScanned,
 		TemplateHash:          get(EnvTemplateHash),
 		StatusAddr:            orDefault(get(EnvStatusAddr), DefaultStatusAddr),
 		StatusIssuer:          get(EnvStatusIssuer),
@@ -266,7 +287,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	if commitMaxPerHourErr != nil {
 		err = errors.Join(fmt.Errorf("%s %w", EnvCommitMaxPerHour, commitMaxPerHourErr), err)
 	}
-	return config, errors.Join(err, includeErr, excludeErr)
+	return config, errors.Join(err, includeErr, excludeErr, notScannedErr)
 }
 
 func orDefault(value, fallback string) string {
@@ -299,6 +320,9 @@ func (c Config) validate() error {
 	}
 	if err := CheckConflictPolicy(c.ConflictPolicy); err != nil {
 		problems = append(problems, fmt.Errorf("%s %w", EnvSyncConflictPolicy, err))
+	}
+	if err := CheckSecretScan(c.SecretScan); err != nil {
+		problems = append(problems, fmt.Errorf("%s %w", EnvCommitSecretScan, err))
 	}
 
 	if !cleanAbsolute(c.MountPath) {
@@ -505,6 +529,16 @@ func CheckConflictPolicy(policy string) error {
 		return fmt.Errorf("must be %s or %s", ConflictFollowRemote, ConflictFollowLocal)
 	}
 	return nil
+}
+
+// CheckSecretScan returns the reason when a value cannot be spec.commit.secretScan.mode, and nil when it can. The values
+// are the ones of the CRD, and a test holds the two together.
+func CheckSecretScan(mode string) error {
+	switch mode {
+	case SecretScanLeaveOut, SecretScanDisabled:
+		return nil
+	}
+	return fmt.Errorf("must be %s or %s", SecretScanLeaveOut, SecretScanDisabled)
 }
 
 // checkRepository returns the problems with the settings of the repository that are not

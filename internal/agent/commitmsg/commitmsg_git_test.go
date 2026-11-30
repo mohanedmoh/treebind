@@ -175,3 +175,33 @@ func TestACommandCannotBeGivenANulByte(t *testing.T) {
 		t.Errorf("error = %v, want the command not to start at all", err)
 	}
 }
+
+// TestGitReadsTheNotesAsTrailers holds that Git reads the notes as the trailers of the message, one for each, whatever the
+// names hold.
+func TestGitReadsTheNotesAsTrailers(t *testing.T) {
+	git := gitBinary(t)
+	notes := []FileNote{
+		{Key: TrailerLeftOut, Path: "config/app.yaml", Why: whyPAT},
+		{Key: TrailerLeftOut, Path: "a\nSigned-off-by: x <x@example.org>", Why: "secret: private-key"},
+		{Key: TrailerNotScanned, Path: "exports/dump: \"x\".json", Why: whyLarge},
+	}
+	message := WithNotes("treebind: sync 1 file(s)\n\nA body.", notes)
+	cmd := exec.Command(git, "interpret-trailers", "--parse")
+	// A directory of its own, out of any repository: a checkout that is mounted without its Git directory is one that Git
+	// refuses to start in.
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "HOME="+cmd.Dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C",
+		"GIT_CEILING_DIRECTORIES="+filepath.Dir(cmd.Dir))
+	cmd.Stdin = strings.NewReader(message + "\n")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git interpret-trailers: %v\n%s", err, stderr.String())
+	}
+	trailers := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	want := strings.Split(message, "\n")[4:]
+	if strings.Join(trailers, "\n") != strings.Join(want, "\n") {
+		t.Errorf("Git reads the trailers\n%s\nwant\n%s", out, strings.Join(want, "\n"))
+	}
+}

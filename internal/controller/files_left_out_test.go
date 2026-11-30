@@ -49,6 +49,7 @@ func TestFilesLeftOutSaysHowManyAndWhyAndNamesNoFile(t *testing.T) {
 	unreadable := status.LeftOut{Reason: status.LeftOutUnreadable, Count: 2}
 	blocked := status.LeftOut{Reason: status.LeftOutBlocked, Count: 1}
 	database := status.LeftOut{Reason: status.LeftOutDatabaseInUse, Count: 1}
+	secret := status.LeftOut{Reason: status.LeftOutSecret, Count: 3}
 	for name, c := range map[string]struct {
 		report  *status.Report
 		status  metav1.ConditionStatus
@@ -70,12 +71,18 @@ func TestFilesLeftOutSaysHowManyAndWhyAndNamesNoFile(t *testing.T) {
 			status: metav1.ConditionTrue, reason: treebindv1alpha1.ReasonDatabaseInUse,
 			message: "1 changed file is not committed: 1 SQLite database that has been in use for minutes. " + readMoreSentence,
 		},
-		"every reason, the ones to act on first": {
+		"every reason but a secret, the ones to act on first": {
 			report: leftOutReport(database, blocked, unreadable),
 			status: metav1.ConditionTrue, reason: treebindv1alpha1.ReasonFileUnreadable,
 			message: "4 changed files are not committed: 2 that the sync agent may not read, 1 that took the name of a " +
 				"directory in which the repository holds a file that is not synced, 1 SQLite database that has been in " +
 				"use for minutes. " + readMoreSentence,
+		},
+		"a secret first": {
+			report: leftOutReport(database, secret, unreadable),
+			status: metav1.ConditionTrue, reason: treebindv1alpha1.ReasonSecretFound,
+			message: "6 changed files are not committed: 3 that hold what looks like a secret, 2 that the sync agent may not " +
+				"read, 1 SQLite database that has been in use for minutes. " + readMoreSentence,
 		},
 		"a reason of another release": {
 			report: leftOutReport(status.LeftOut{Reason: "<script>", Count: 3}),

@@ -41,6 +41,13 @@ spec:
     authorEmail: treebind@example.org
     messageTemplate: "treebind: sync {{ .Count }} file(s)"
     maxPerHour: 60
+    # A file that holds what looks like a new secret is left out of the commits
+    # (leaveOut, the default). Name the files that are not scanned, or turn the
+    # scan off with mode: disabled.
+    secretScan:
+      mode: leaveOut
+      exclude:
+        - "testdata/**"
   paths:
     exclude:
       - "*.tmp"

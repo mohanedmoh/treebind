@@ -55,6 +55,49 @@ out and named in the check, the condition [`FilesLeftOut`](agent-status.md#files
 committed. See
 [ADR 0052](adr/0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md).
 
+## It leaves out a file that holds a new secret
+
+Before it commits a file, the agent scans it for what looks like a secret, with the rules of
+[gitleaks](https://github.com/gitleaks/gitleaks) for tokens of a known form, such as those of GitHub, AWS, Slack or Stripe,
+and for private keys. It scans what it reads for the commit, so what it commits is what it scanned. A file in which it finds a
+secret that the version of the file in the repository does not hold is left out, and the other files are committed and pushed:
+the secret is never in a commit. When that file is the only change, no commit is made. See
+[ADR 0055](adr/0055-the-agent-leaves-out-of-its-commits-a-file-that-holds-a-new-secret-by-the-rules-of-gitleaks.md).
+
+- **What tells you.** The `Commit` check and the log of the sync pod name the file and the rule, the condition
+  [`FilesLeftOut`](agent-status.md#filesleftout) is `True` with the reason `SecretFound`, and every commit made while the
+  file is left out ends with a line for it. None of them shows what was found:
+
+  ```
+  treebind: sync 3 file(s)
+
+  Treebind-Left-Out: "config/app.yaml" (secret: github-pat)
+  ```
+
+- **What to do.** Take the secret out of the file, for example into a Kubernetes Secret that the application reads, and the
+  next scan commits the file. If it is not a secret, such as a key of a test, name the file in `exclude`. A comment in the
+  file, such as `gitleaks:allow`, is not honoured: only the Treebind decides, never the repository.
+- **A secret that the repository already holds** does not stop the file: only a new one does. A file whose repository version
+  has a token keeps syncing while its other lines change.
+- **A file larger than 10 MiB** is committed without a scan, and the commit ends with a line for it:
+  `Treebind-Not-Scanned: "exports/dump.json" (larger than 10 MiB)`.
+- **What is not caught.** A password or a key that has no known form, such as `db_password = "..."`: the rule of gitleaks
+  for those, `generic-api-key`, finds too much that is not a secret and is off. A secret that is encoded, such as a token in
+  base64, or cut over lines. A file of an `exclude` pattern or larger than 10 MiB. Commits that were made before the scan was
+  turned on and wait for a push.
+
+```yaml
+spec:
+  commit:
+    secretScan:
+      mode: leaveOut      # the default; disabled commits every file without a scan
+      exclude:
+        - "testdata/**"   # patterns as those of spec.paths
+```
+
+A file that is left out keeps an edit that is not committed, so a pull that changes it is refused until it is committed or put
+back, as for any [local edit](pull.md).
+
 ## Write your files in one step
 
 The agent cannot know that your application is done with a file. It only sees that the file has not changed for the
@@ -148,6 +191,10 @@ spec:
 - **The most commits in an hour** is `spec.commit.maxPerHour`, from 1 to 10000, and 60 when the spec says none. It counts the
   commits of the commit step and of the resolutions of [conflicts](conflicts.md) together, and is what ends a loop that the
   agent cannot tell from your application's own writes ([echo loops](echo-loops.md)).
+- **Lines at the end.** A commit made while a file is left out for a secret, or that holds a file that was not scanned,
+  ends with a line for each after the message of the template, such as `Treebind-Left-Out: "config/app.yaml" (secret:
+  github-pat)`: see [the secret scan](#it-leaves-out-a-file-that-holds-a-new-secret). There are at most 20 such lines, the
+  others are counted in a line, and the message stays within its 64 KiB.
 - **A `$` in a name or a template** is what you wrote. The operator takes care of the way the kubelet rewrites
   `$(NAME)` and `$$` in an environment variable.
 - **A name or a template that is wrong** and that the API server could not tell, such as a template that names a
@@ -173,6 +220,8 @@ It is after `Changes`, and it says what came of the last commit, until the next 
 | `Passed` | | `the files that had settled came to nothing to commit`: they were changed back, or are gone. Nothing was committed, and nothing is wrong |
 | `Passed` | | `nothing was committed; 1 file that had settled changed before it could be committed and waits to settle again: app.log`. Nothing is wrong. If it says so again and again for a file, your application writes it again and again: [rename it into place](#write-your-files-in-one-step), set a longer `settleTime`, or exclude it |
 | `Passed` | | `1 file that had settled was left out because of a SQLite database that is in use: app.db`. The file did not change: a database came into use after the scan. See [SQLite databases](#sqlite-databases) |
+| `Passed` | | `1 file that had settled holds what looks like a secret and is not committed: config/app.yaml (github-pat)`. Take the secret out of the file, or name the file in `spec.commit.secretScan.exclude` when it is not one. See [the secret scan](#it-leaves-out-a-file-that-holds-a-new-secret) |
+| `Passed` | | `committed 1 file as 1a2b3c4d5e6f; 1 file is committed without a scan for secrets, because it is larger than 10 MiB: exports/dump.json`. Nothing is wrong, and the commit says so too |
 | `Passed` | | `1 file that had settled cannot be read by the agent and is not committed: secret.dat`. Give the user of the sync pod read access to it, or leave it out with `spec.paths.exclude` ([pod security](pod-security.md)) |
 | `Passed` | | `not committed while the repository holds a file under the same name that the Treebind does not sync: dir (dir/private.txt)`. A file has taken the name of a directory in which the repository still holds a file that you left out, and its commit would remove that file, which the push refuses. Give your file another name, or sync the other file, for example by taking its pattern out of `spec.paths.exclude`. Removing it from the repository alone does not help: the pull is then refused, because the volume has removed it too |
 | `Passed` | | `committed 10000 files as 1a2b3c4d5e6f; 52000 more files that had settled are for the next commits`. Nothing is wrong. See [how much one commit takes](#how-much-one-commit-takes) |
@@ -235,6 +284,5 @@ The message of a scan that worked also says when the events cannot do all of the
 
 ## What it does not do yet
 
-It does not push to another branch or open a pull request, and it
-does not scan for secrets in the files it commits, apart from the names above. A scan interval that follows what the volume can do, and a way to set
+It does not push to another branch or open a pull request. A scan interval that follows what the volume can do, and a way to set
 it, come with the volume probe.

@@ -306,6 +306,59 @@ spec:
                     x-kubernetes-validations:
                     - message: messageTemplate must not contain a NUL
                       rule: '!self.matches(r''\x00'')'
+                  secretScan:
+                    description: |-
+                      secretScan controls the scan for secrets of what the agent commits, which is on unless it says otherwise. The agent
+                      scans every file that it is to commit, up to 10 MiB, with the rules of gitleaks for tokens of a known form and
+                      private keys; the rule generic-api-key, which finds a value that looks random beside a name such as password, is
+                      off. A file in which the scan finds what the version of the file in the repository does not hold is left out of the
+                      commits, and the other files are committed and pushed. The FilesLeftOut condition counts such a file with the reason
+                      SecretFound, and the log of the sync pod, its report and the message of every commit made meanwhile name the file
+                      and the rule, never what was found. A larger file is committed without a scan, and the message of its commit says
+                      so. The settings come from the Treebind only, never from the repository or a comment in a file (docs/adr/0055).
+                    properties:
+                      exclude:
+                        description: |-
+                          exclude lists the patterns of the files that are committed without a scan, such as test fixtures that hold keys
+                          that are not secret. The patterns are those of spec.paths.
+                        items:
+                          maxLength: 512
+                          minLength: 1
+                          type: string
+                          x-kubernetes-validations:
+                          - message: patterns must be relative and must not contain
+                              '..'
+                            rule: '!self.startsWith(''/'') && !(''..'' in self.split(''/''))'
+                          - message: 'patterns must not start with ''!'': there is
+                              no negation; write ''\!'' for a name that starts with
+                              ''!'''
+                            rule: '!self.startsWith(''!'')'
+                          - message: patterns must not contain a NUL
+                            rule: '!self.matches(r''\x00'')'
+                          - message: patterns must not have an empty or '.' segment
+                            rule: '!self.matches(r''(^|/)\.?/|(^|/)\.$'')'
+                          - message: patterns must close each '[' within its segment,
+                              must have no '[' or '/' in a class and no '\' at the
+                              end or before a '/', and may have '**' only as a whole
+                              segment
+                            rule: self.matches(r'^(?:(?:\*\*|\*?(?:(?:\\[^/]|\[(?:[!^](?:\]|\\[^/]|[^\\\[\]/])|\]|\\[^/]|[^\\\[\]/!^])(?:\\[^/]|[^\\\[\]/])*\]|[^\\\[*/])\*?)*)(?:/|$))+$')
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: the patterns of a list must have at most 16384
+                            characters in all
+                          rule: self.map(p, size(p)).sum() <= 16384
+                      mode:
+                        default: leaveOut
+                        description: |-
+                          mode is leaveOut, the default, to leave a file with a new finding out of the commits, or disabled, to commit every
+                          file without a scan.
+                        enum:
+                        - leaveOut
+                        - disabled
+                        type: string
+                    type: object
                 type: object
                 x-kubernetes-validations:
                 - message: authorName and authorEmail must be set together

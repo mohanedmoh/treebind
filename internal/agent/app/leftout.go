@@ -34,15 +34,15 @@ type leftOut struct {
 	// databases is, for each database that the last scan found in use, the time of the first of the scans without a break
 	// that found it so.
 	databases map[string]time.Time
-	// unreadable and blocked are the files that a commit could not take, for as long as they are changes.
-	unreadable, blocked map[string]bool
+	// secrets, unreadable and blocked are the files that a commit could not take, for as long as they are changes.
+	secrets, unreadable, blocked map[string]bool
 	// synced says whether the Treebind syncs a path. A scan names a database in use when it lists a file beside it, also
 	// one that spec.paths leaves out, and what is left out by the spec is not counted.
 	synced func(path string) bool
 }
 
 func newLeftOut(synced func(path string) bool) *leftOut {
-	return &leftOut{unreadable: map[string]bool{}, blocked: map[string]bool{}, synced: synced}
+	return &leftOut{secrets: map[string]bool{}, unreadable: map[string]bool{}, blocked: map[string]bool{}, synced: synced}
 }
 
 // scanned takes what a scan found at now.
@@ -65,6 +65,7 @@ func (l *leftOut) scanned(found scan.Result, now time.Time) {
 		changes[change.Path] = true
 	}
 	gone := func(path string, _ bool) bool { return !changes[path] }
+	maps.DeleteFunc(l.secrets, gone)
 	maps.DeleteFunc(l.unreadable, gone)
 	maps.DeleteFunc(l.blocked, gone)
 }
@@ -82,10 +83,14 @@ func (l *leftOut) committed(given []scan.Change, result commit.Result) {
 		}
 		for _, change := range given {
 			if !undecided[change.Path] {
+				delete(l.secrets, change.Path)
 				delete(l.unreadable, change.Path)
 				delete(l.blocked, change.Path)
 			}
 		}
+	}
+	for _, secret := range result.Secrets {
+		l.secrets[secret.Path] = true
 	}
 	for _, path := range result.Unreadable {
 		l.unreadable[path] = true
@@ -106,6 +111,7 @@ func (l *leftOut) report(now time.Time) []status.LeftOut {
 	}
 	entries := []status.LeftOut{}
 	for _, entry := range []status.LeftOut{
+		{Reason: status.LeftOutSecret, Count: len(l.secrets)},
 		{Reason: status.LeftOutUnreadable, Count: len(l.unreadable)},
 		{Reason: status.LeftOutBlocked, Count: len(l.blocked)},
 		{Reason: status.LeftOutDatabaseInUse, Count: databases},
