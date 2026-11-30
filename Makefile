@@ -111,6 +111,11 @@ test-quickstart: setup-test-e2e ko ## Run the commands of docs/quickstart.md and
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KO=$(KO) KUBECTL=$(KUBECTL) RELEASED=$(RELEASED) hack/test-quickstart.sh
 	$(MAKE) cleanup-test-e2e
 
+.PHONY: test-upgrade
+test-upgrade: setup-test-e2e ko ## Install the newest release on a Kind cluster (FROM_VERSION=x.y.z for another), upgrade it to the checkout and check that a Treebind keeps syncing and nothing is lost. Expected an isolated environment using Kind.
+	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KO=$(KO) KUBECTL=$(KUBECTL) FROM_VERSION=$(FROM_VERSION) hack/test-upgrade.sh
+	$(MAKE) cleanup-test-e2e
+
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
