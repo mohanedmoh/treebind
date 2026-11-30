@@ -551,7 +551,7 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 		if result.Warning != "" {
 			checked.Message += "; " + result.Warning
 		}
-		if note := leftNote(result.Left); note != "" {
+		if note := leftNote(notBlocked(result.Left, result.Blocked)); note != "" {
 			checked.Message += "; " + note
 		}
 		if note := blockedNote(result.Blocked); note != "" {
@@ -625,6 +625,16 @@ func blockedNote(blocked []commit.Blocked) string {
 		files[i] = fmt.Sprintf("%s (%s)", b.Path, b.By)
 	}
 	return "not committed while the repository holds a file under the same name that the Treebind does not sync: " + firstOf(files)
+}
+
+// notBlocked are the files of left that blockedNote does not account for: neither a blocked file, nor one below its name,
+// which no retry commits while the block lasts.
+func notBlocked(left []string, blocked []commit.Blocked) []string {
+	return slices.DeleteFunc(slices.Clone(left), func(p string) bool {
+		return slices.ContainsFunc(blocked, func(b commit.Blocked) bool {
+			return p == b.Path || strings.HasPrefix(p, b.Path+"/")
+		})
+	})
 }
 
 // leftNote says which of the files that had settled could not be staged without paths that were not given, or nothing

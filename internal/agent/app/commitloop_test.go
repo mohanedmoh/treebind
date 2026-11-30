@@ -798,7 +798,7 @@ func TestNamesTheFilesThatTheAgentCannotReadWhileTheyAreChanges(t *testing.T) {
 func TestTheCommitterHasTheFilterOfTheTreebindAndTheReportSaysWhatBlocksAFile(t *testing.T) {
 	w := newWorld()
 	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
-		return commit.Result{Outcome: commit.NothingToCommit, Left: []string{"dir"},
+		return commit.Result{Outcome: commit.NothingToCommit, Left: []string{"dir", "dir/c.txt", "other.txt"},
 			Blocked: []commit.Blocked{{Path: "dir", By: "dir/private.txt"}}}, nil
 	}
 	r := start(t, w.with(func(o *Options) { o.Config.PathsExclude = []string{"private.txt"} }))
@@ -810,8 +810,9 @@ func TestTheCommitterHasTheFilterOfTheTreebindAndTheReportSaysWhatBlocksAFile(t 
 		t.Errorf("the committer has the filter %v, want the one of spec.paths", options.Filter)
 	}
 	got, _ := commitCheck(t, r)
+	// No retry is promised for the blocked file, nor for what was below its name: nothing comes of one while it is blocked.
 	want := "nothing was committed; 1 file that had settled was not committed with the others and is tried again at the next " +
-		"scan: dir; not committed while the repository holds a file under the same name that the Treebind does not sync: " +
+		"scan: other.txt; not committed while the repository holds a file under the same name that the Treebind does not sync: " +
 		"dir (dir/private.txt)"
 	if got.Message != want {
 		t.Errorf("message = %q, want %q", got.Message, want)
