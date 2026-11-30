@@ -545,3 +545,28 @@ func TestAReadThatFailsIsJudgedByWhatIsThereNow(t *testing.T) {
 		t.Errorf("a path that leads out of the volume now is %v, want changed", got)
 	}
 }
+
+func TestAFileThatTookTheNameOfADirectoryAndIsWrittenAgainDoesNotFailTheCommit(t *testing.T) {
+	// Taking the file out of the index takes the removal of the directory's file out with it.
+	w := newWorld(t, "", base)
+	w.removeAll(dirName)
+	w.write(dirName, "a file now\n")
+	w.write(fileNew, "new\n")
+
+	got := w.commitSeen(w.changes(), func() { w.write(dirName, "and written again\n") })
+
+	if got.Outcome != Committed || got.Files != 1 {
+		t.Errorf("result = %+v, want the other file committed", got)
+	}
+	w.wantUnsettled(got, dirName)
+	if !slices.Equal(got.Left, []string{dirFile}) {
+		t.Errorf("left = %q, want the removal that could not be committed without the file", got.Left)
+	}
+	w.wantCommitted("A " + fileNew)
+	w.wantNothingStaged()
+	// Both are committed once the file is done.
+	if next := w.commit(); next.Outcome != Committed || next.Files != 2 {
+		t.Errorf("the next commit = %+v, want the file and the removal", next)
+	}
+	w.wantCommitted("A "+dirName, "D "+dirFile)
+}

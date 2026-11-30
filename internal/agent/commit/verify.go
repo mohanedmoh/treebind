@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -326,17 +327,20 @@ func databaseRule(root *os.Root, p string, held content) (paths.Reason, error) {
 // check holds what is staged against what was judged settled, and takes out of the index what is not that: a file that
 // was written while it was staged, a database that came into use, and anything that the list did not name, which the
 // literal path of a file that is a directory now takes in. It returns how many files are left to commit, the settled
-// ones that were taken out because they changed, and the ones taken out because of a database. What Git lists is read
-// as it comes, and not held.
+// ones that were taken out because they changed, the ones taken out because of a database, and lost, the ones that were
+// as they should be and went with them: taking a file out of the index takes out what could only be there beside it, as
+// the removal of the files of a directory of its name. What Git lists is read as it comes, and not held.
 func (c *Committer) check(ctx context.Context, against string, held map[string]content) (
-	files int, unsettled, forDatabase []string, err error) {
+	files int, unsettled, forDatabase, lost []string, err error) {
 	root, err := os.OpenRoot(c.o.Layout.WorkTree)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, nil, nil, nil, err
 	}
 	defer func() { _ = root.Close() }()
 	var stray []string
 	strayed := map[string]bool{}
+	// staying are the given paths that are staged as they should be.
+	staying := map[string]bool{}
 	// Each entry is ":<old mode> <new mode> <old blob> <new blob> <status>", a NUL, the path and a NUL.
 	var entry []string
 	err = c.git.Each(ctx, func(record string) error {
@@ -365,6 +369,7 @@ func (c *Committer) check(ctx context.Context, against string, held map[string]c
 				return fmt.Errorf("%s: %w", record, err)
 			}
 			if use == paths.Synced {
+				staying[record] = true
 				return nil
 			}
 			forDatabase = append(forDatabase, record)
@@ -374,22 +379,20 @@ func (c *Committer) check(ctx context.Context, against string, held map[string]c
 		return nil
 	}, "diff-index", "--cached", "--raw", "-z", "--no-renames", against)
 	if err != nil || len(stray) == 0 {
-		return files, nil, nil, err
+		return files, nil, nil, nil, err
 	}
 	if err := c.withList(ctx, stray, "reset", "--quiet"); err != nil {
-		return 0, nil, nil, err
+		return 0, nil, nil, nil, err
 	}
-	// A path that was taken out can have taken others with it, as a file does the files of a directory of its name, so
-	// what is left is counted again.
-	kept := files - len(stray)
+	// A path that was taken out can have taken others with it, so what is left is listed again, and what was staying and
+	// is not there now is lost to this commit.
 	files = 0
-	err = c.git.Each(ctx, func(string) error { files++; return nil },
-		"diff-index", "--cached", "--name-only", "-z", "--no-renames", against)
-	if err == nil && files != kept {
-		err = fmt.Errorf("the index holds %d files and not the %d that are to be committed, after the paths that were not "+
-			"given were taken out of it", files, kept)
-	}
-	return files, unsettled, forDatabase, err
+	err = c.git.Each(ctx, func(p string) error {
+		files++
+		delete(staying, p)
+		return nil
+	}, "diff-index", "--cached", "--name-only", "-z", "--no-renames", against)
+	return files, unsettled, forDatabase, slices.Sorted(maps.Keys(staying)), err
 }
 
 // forced reports whether the removal of a path is forced by a file that is committed: a tree cannot hold the file dir and

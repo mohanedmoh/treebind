@@ -127,7 +127,8 @@ type Result struct {
 	// Gone is how many of the changes that were given were left out because the file was gone by then.
 	Gone int
 	// Left are the paths of the changes that were given and are not in the commit, because Git could not stage them
-	// without paths that were not given. It is not an error, and the files are still changes at the next scan.
+	// without paths that were not given, or only beside a given path that is not committed. It is not an error, and the
+	// files are still changes at the next scan.
 	Left []string
 	// Unsettled are the paths of the changes that were given and are not committed, because the file is not what it was
 	// judged settled with any more: it was written, removed or made again, or it is a database that came into use. They
@@ -350,10 +351,11 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 		return Result{}, err
 	}
 	// What is staged now is what was given, and each of it is held against what the file held when it settled.
-	files, unsettled, forDatabase, err := c.check(ctx, against, held)
+	files, unsettled, forDatabase, lost, err := c.check(ctx, against, held)
 	if err != nil {
 		return Result{}, err
 	}
+	taken = append(taken, lost...)
 	unsettled = append(dropped, unsettled...)
 	if files == 0 {
 		return Result{Outcome: NothingToCommit, Left: taken, Unsettled: unsettled, LeftForDatabase: forDatabase}, nil
