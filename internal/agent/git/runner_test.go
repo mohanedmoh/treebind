@@ -17,6 +17,7 @@ limitations under the License.
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1068,6 +1069,40 @@ func TestEachGivesTheRecordsAsTheyComeWhateverTheyAddUpTo(t *testing.T) {
 		t.Errorf("Each(log) = %v, want it refused as Run refuses it", err)
 	}
 }
+
+func TestStreamWritesTheOutputAsItComesWhateverItAddsUpTo(t *testing.T) {
+	r, work := eachRunner(t)
+	content := bytes.Repeat([]byte("0123456789abcdef"), 1000)
+	if err := os.WriteFile(filepath.Join(work, "big"), content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.Run(context.Background(), "hash-object", "-w", "--", "big")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := strings.TrimSpace(string(out.Stdout))
+	var got bytes.Buffer
+
+	err = r.Stream(context.Background(), 0, &got, "cat-file", "blob", blob)
+
+	if err != nil || !bytes.Equal(got.Bytes(), content) {
+		t.Errorf("Stream wrote %d bytes and %v, want the %d of the blob, though they are more than the limit on output", got.Len(), err, len(content))
+	}
+	stop := errors.New("enough")
+	if err := r.Stream(context.Background(), 0, failingWriter{stop}, "cat-file", "blob", blob); !errors.Is(err, stop) {
+		t.Errorf("Stream into a writer that fails = %v, want its error", err)
+	}
+	if err := r.Stream(context.Background(), 0, &got, "log"); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("Stream(log) = %v, want it refused as Run refuses it", err)
+	}
+	if err := r.Stream(context.Background(), 0, &got, "cat-file", "blob", strings.Repeat("0", 40)); err == nil {
+		t.Errorf("Stream of a blob that is not there worked")
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
 // eachRunner is a Runner on a new repository, with a limit on output that a list of names is far above.
 func eachRunner(t *testing.T) (*Runner, string) {

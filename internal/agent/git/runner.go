@@ -31,6 +31,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -396,6 +397,23 @@ func (r *Runner) Each(ctx context.Context, each func(record string) error, args 
 	return out.err
 }
 
+// Stream runs a git subcommand and writes its standard output to out as it comes, with a timeout of its own, in place of
+// the Runner's, as RunTimeout has. The output is not held, so it has no limit as a whole: the caller bounds what it reads,
+// as by the size of a blob that it looked up. An error of out stops the command, and is returned.
+func (r *Runner) Stream(ctx context.Context, timeout time.Duration, out io.Writer, args ...string) error {
+	if err := vet(args); err != nil {
+		return err
+	}
+	buffer := &boundedBuffer{to: out}
+	if _, err := r.runInto(ctx, timeout, args, buffer); err != nil {
+		if buffer.err != nil {
+			return buffer.err
+		}
+		return err
+	}
+	return buffer.err
+}
+
 // vet refuses what the agent may not run.
 func vet(args []string) error {
 	if len(args) == 0 || !allowed[args[0]] {
@@ -758,10 +776,19 @@ type boundedBuffer struct {
 	each func(string) error
 	err  error
 	stop func()
+	// to, when it is set, is given all that is written, and there is no max. err is what it returned, after which it is given
+	// no more and stop is called.
+	to io.Writer
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	if b.over || b.err != nil {
+		return len(p), nil
+	}
+	if b.to != nil {
+		if _, b.err = b.to.Write(p); b.err != nil {
+			b.stop()
+		}
 		return len(p), nil
 	}
 	if b.each != nil {
