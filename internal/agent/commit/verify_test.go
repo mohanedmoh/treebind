@@ -20,11 +20,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -482,5 +484,64 @@ func TestARepositoryThatTookTheNameOfAFileAfterTheScanIsNotCommitted(t *testing.
 
 	if got.Outcome != NothingToCommit || w.head() != before {
 		t.Errorf("result = %+v, want nothing committed", got)
+	}
+}
+
+func TestAFileThatTheAgentCannotReadIsLeftOutAndTheRestIsCommitted(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode says")
+	}
+	// The file is unreadable when the scan finds it, as one that another user wrote for itself alone, or its directory is
+	// closed to the agent after that.
+	for name, lock := range map[string]string{"the file": "dir/locked.txt", "its directory": "dir"} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "", base)
+			w.write("dir/locked.txt", "not for the agent\n")
+			w.write(fileNew, "new\n")
+			closeIt := func() {
+				if err := os.Chmod(w.path(lock), 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { _ = os.Chmod(w.path(lock), 0o755) })
+			if lock != "dir" {
+				closeIt()
+			}
+			listed := w.changes()
+			if lock == "dir" {
+				closeIt()
+			}
+
+			got := w.commitSeen(listed, nil)
+
+			if got.Outcome != Committed || got.Files != 1 || len(got.Unsettled) != 0 {
+				t.Errorf("result = %+v, want the other file committed", got)
+			}
+			if !slices.Equal(got.Unreadable, []string{"dir/locked.txt"}) {
+				t.Errorf("unreadable = %q, want dir/locked.txt", got.Unreadable)
+			}
+			w.wantCommitted("A " + fileNew)
+			w.wantNothingStaged()
+		})
+	}
+}
+
+func TestAReadThatFailsIsJudgedByWhatIsThereNow(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write(dirFile, "changed\n")
+	change := w.changes()[0]
+	escapes := &fs.PathError{Op: "openat", Path: dirFile, Err: errors.New("path escapes from parent")}
+
+	if got := w.committer.unread(change, syscall.EIO); !errors.Is(got, syscall.EIO) {
+		t.Errorf("a volume that fails is %v, want the failure", got)
+	}
+	if got := w.committer.unread(change, &fs.PathError{Op: "openat", Path: dirFile, Err: syscall.EACCES}); !errors.Is(got, errUnreadable) {
+		t.Errorf("a file that may not be read is %v, want unreadable", got)
+	}
+	// The directory became a link that leads out of the volume while the file was read.
+	w.removeAll(dirName)
+	link(w, outside(t, "c.txt"), dirName)
+	if got := w.committer.unread(change, escapes); !errors.Is(got, errChanged) {
+		t.Errorf("a path that leads out of the volume now is %v, want changed", got)
 	}
 }

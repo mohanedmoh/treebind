@@ -107,8 +107,9 @@ const (
 	// Committed means a commit was made.
 	Committed Outcome = "Committed"
 	// NothingToCommit means the changes that were given came to nothing: they were all gone, were changed back, could
-	// not be staged without paths that were not given (Result.Left), or are not what they were judged settled with
-	// (Result.Unsettled), so that the index equals HEAD. It is not a failure, and nothing was committed.
+	// not be staged without paths that were not given (Result.Left), may not be read (Result.Unreadable), or are not what
+	// they were judged settled with (Result.Unsettled), so that the index equals HEAD. It is not a failure, and nothing
+	// was committed.
 	NothingToCommit Outcome = "NothingToCommit"
 	// Deferred means nothing was looked at and nothing was committed, because an update of the checkout was cut off and
 	// a pull has not put it right yet (pull.UpdateCutOff). It is not a failure: the changes are given again by the scans
@@ -132,6 +133,9 @@ type Result struct {
 	// judged settled with any more: it was written, removed or made again, or it is a database that came into use. They
 	// are to settle again.
 	Unsettled []string
+	// Unreadable are the paths of the changes that were given and are not committed, because the agent may not read them.
+	// The others are committed, and these are tried again at every scan.
+	Unreadable []string
 	// LeftForDatabase are the paths of the changes that were given and are not committed because of a SQLite database:
 	// one that came into use since the scan, or a file beside one. Their files need not have changed.
 	LeftForDatabase []string
@@ -263,12 +267,12 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	}
 	// What the files hold is read before the lock is checked, so that the check is still immediately before the first
 	// write however long the reading takes.
-	held, settled, unsettled, err := c.look(ctx, given)
+	held, settled, unsettled, unreadable, err := c.look(ctx, given)
 	if err != nil {
 		return Result{}, c.fail(err, "nothing was committed, because a file that had settled cannot be read: %v", err)
 	}
 	if len(settled) == 0 {
-		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled}, nil
+		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled, Unreadable: unreadable}, nil
 	}
 	if c.o.Fence != nil {
 		if err := c.o.Fence(ctx); err != nil {
@@ -284,6 +288,7 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	}
 	c.refused = nil
 	result.Gone = gone
+	result.Unreadable = unreadable
 	result.Unsettled = append(result.Unsettled, unsettled...)
 	slices.Sort(result.Unsettled)
 	return result, nil

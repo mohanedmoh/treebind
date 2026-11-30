@@ -55,8 +55,24 @@ const (
 	removeBatch = 100
 )
 
+// errUnreadable is a file that the agent may not read.
+var errUnreadable = errors.New("the agent may not read the file")
+
 // errChanged is a file that is not what the scan saw while it is read.
 var errChanged = errors.New("the file changed while it was read")
+
+// unread says what a failure to read the file of a change comes to. The file is looked at again, from the top: when it is
+// not what the scan saw, a directory on the way having become a link among it, it changed and settles again. A file that
+// the agent may not read is unreadable, and is left out alone. Anything else is the failure that it was.
+func (c *Committer) unread(change scan.Change, err error) error {
+	if now, lookErr := scan.Observe(c.o.Layout.WorkTree, change.Path); lookErr == nil && now != change.Seen {
+		return errChanged
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return errUnreadable
+	}
+	return err
+}
 
 // content is what a path held when it was judged settled. It is empty for a path that held no file and no link: one
 // that was removed, or that is a directory now, of which only the removal can be committed.
@@ -83,7 +99,7 @@ func holdsContent(s scan.Seen) bool {
 // settled. Any other was written, removed or made since it was judged settled, and is unsettled. The reading takes no
 // longer than readTimeout, which is promised to what watches the agent as a command of Git is, and stops with ctx.
 func (c *Committer) look(ctx context.Context, changes []scan.Change) (held map[string]content, settled []scan.Change,
-	unsettled []string, err error) {
+	unsettled, unreadable []string, err error) {
 	bounded, cancel := context.WithTimeout(ctx, c.readTimeout)
 	defer cancel()
 	if running := c.o.Git.Running; running != nil {
@@ -93,7 +109,7 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (held map[s
 	}
 	root, err := os.OpenRoot(c.o.Layout.WorkTree)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	defer func() { _ = root.Close() }()
 	held = make(map[string]content, len(changes))
@@ -101,23 +117,27 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (held map[s
 	for _, change := range changes {
 		var now content
 		if err = bounded.Err(); err == nil {
-			now, err = c.read(bounded, root, observer, change)
+			if now, err = c.read(bounded, root, observer, change); err != nil && !errors.Is(err, errChanged) && bounded.Err() == nil {
+				err = c.unread(change, err)
+			}
 		}
 		switch {
 		case errors.Is(err, errChanged):
 			unsettled = append(unsettled, change.Path)
+		case errors.Is(err, errUnreadable):
+			unreadable = append(unreadable, change.Path)
 		case ctx.Err() != nil:
-			return nil, nil, nil, ctx.Err()
+			return nil, nil, nil, nil, ctx.Err()
 		case bounded.Err() != nil:
-			return nil, nil, nil, fmt.Errorf("the files that had settled cannot be read within %s", c.readTimeout)
+			return nil, nil, nil, nil, fmt.Errorf("the files that had settled cannot be read within %s", c.readTimeout)
 		case err != nil:
-			return nil, nil, nil, fmt.Errorf("%s: %w", change.Path, err)
+			return nil, nil, nil, nil, fmt.Errorf("%s: %w", change.Path, err)
 		default:
 			held[change.Path] = now
 			settled = append(settled, change)
 		}
 	}
-	return held, settled, unsettled, nil
+	return held, settled, unsettled, unreadable, nil
 }
 
 // add stages the settled files, and returns the paths of those that it staged, as literal pathspecs, and the ones that it dropped. A removal behind a directory that is a link now is taken out of the index by name,

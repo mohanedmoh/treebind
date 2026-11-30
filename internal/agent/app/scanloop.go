@@ -453,7 +453,7 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 		checked.Message = tidied(ctx, s.layout.GitDir, s.a.fence, checked.Message)
 	}
 	s.reportCommit(checked)
-	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase) > 0 {
+	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable) > 0 {
 		s.last = &lastCommit{result: result, cleared: cleared}
 	}
 	// A file that is to settle again is seen again at the next scan, and its quiet period begins there.
@@ -483,11 +483,12 @@ func (s *scans) refreshCommit(found scan.Result) {
 			return p == d.Path || strings.HasPrefix(p, d.Path+"-")
 		})
 	})
-	checked := commitResultNoting(s.last.result, nil, s.last.cleared, unsettled, forDatabase)
+	unreadable := slices.DeleteFunc(slices.Clone(s.last.result.Unreadable), func(p string) bool { return !waiting[p] })
+	checked := commitResultNoting(s.last.result, nil, s.last.cleared, unsettled, forDatabase, unreadable)
 	if s.p.commit != nil && *s.p.commit != checked {
 		s.putCommit(checked)
 	}
-	if len(unsettled)+len(forDatabase) == 0 {
+	if len(unsettled)+len(forDatabase)+len(unreadable) == 0 {
 		s.last = nil
 	}
 }
@@ -508,12 +509,12 @@ func (s *scans) putCommit(result preflight.Result) {
 // commitResult turns what a commit did, or why it could not, into the result of the check, with the lock files
 // that were removed before it.
 func commitResult(result commit.Result, err error, cleared []string) preflight.Result {
-	return commitResultNoting(result, err, cleared, result.Unsettled, result.LeftForDatabase)
+	return commitResultNoting(result, err, cleared, result.Unsettled, result.LeftForDatabase, result.Unreadable)
 }
 
 // commitResultNoting is commitResult that names the files that are given as waiting and as left out for a database, which
 // are the files of the result, and fewer when some of them are not waiting or left out any more.
-func commitResultNoting(result commit.Result, err error, cleared, unsettled, forDatabase []string) preflight.Result {
+func commitResultNoting(result commit.Result, err error, cleared, unsettled, forDatabase, unreadable []string) preflight.Result {
 	checked := preflight.Result{Check: CheckCommit, Outcome: preflight.Passed}
 	switch {
 	case err != nil:
@@ -532,7 +533,7 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 			checked.Message = fmt.Sprintf("committed %s as %s", plural(result.Files, "file", "files"), shortOf(result.Commit))
 		default:
 			checked.Message = "the files that had settled came to nothing to commit: they were changed back, or are gone"
-			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Left) > 0 {
+			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Left) > 0 {
 				checked.Message = "nothing was committed"
 			}
 		}
@@ -540,6 +541,9 @@ func commitResultNoting(result commit.Result, err error, cleared, unsettled, for
 			checked.Message += "; " + note
 		}
 		if note := databaseNote(forDatabase); note != "" {
+			checked.Message += "; " + note
+		}
+		if note := unreadableNote(unreadable); note != "" {
 			checked.Message += "; " + note
 		}
 		if result.Warning != "" {
@@ -586,6 +590,18 @@ func databaseNote(files []string) string {
 	}
 	return fmt.Sprintf("%d files that had settled were left out because of a SQLite database that is in use: %s",
 		len(files), firstOf(files))
+}
+
+// unreadableNote says which of the files that had settled the agent may not read, or nothing when it may read all.
+func unreadableNote(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	verb := "cannot be read by the agent and are not committed"
+	if len(files) == 1 {
+		verb = "cannot be read by the agent and is not committed"
+	}
+	return fmt.Sprintf("%s that had settled %s: %s", plural(len(files), "file", "files"), verb, firstOf(files))
 }
 
 // leftNote says which of the files that had settled could not be staged without paths that were not given, or nothing

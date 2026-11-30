@@ -774,3 +774,23 @@ func TestOnlyTheScanRightAfterAFileWasLeftToSettleAgainIsSooner(t *testing.T) {
 		})
 	}
 }
+
+func TestNamesTheFilesThatTheAgentCannotReadWhileTheyAreChanges(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1, Unreadable: []string{fileOne}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	done := "committed 1 file as " + shortOf(testCommit)
+	want := done + "; 1 file that had settled cannot be read by the agent and is not committed: " + fileOne
+	if got, _ := commitCheck(t, r); got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+	w.next(t, found())
+	if got, _ := commitCheck(t, r); got.Message != done {
+		t.Errorf("message = %q once the file is no change, want %q", got.Message, done)
+	}
+}
