@@ -128,7 +128,7 @@ func (p Prober) Probe(ctx context.Context, address string) Result {
 	lookup, cancel := context.WithTimeout(ctx, step)
 	addresses, err := resolver.LookupIPAddr(lookup, host)
 	cancel()
-	if ctx.Err() != nil {
+	if stopped(ctx) {
 		return Result{Message: "the probe was stopped"}
 	}
 	if err != nil || len(addresses) == 0 {
@@ -151,7 +151,7 @@ func (p Prober) Probe(ctx context.Context, address string) Result {
 			return Result{Reason: ReasonReachable, Message: fmt.Sprintf(
 				"a TCP connection to port %s of %s (%s) was opened", port, host, ip.String())}
 		}
-		if ctx.Err() != nil {
+		if stopped(ctx) {
 			return Result{Message: "the probe was stopped"}
 		}
 		failures = append(failures, err)
@@ -159,6 +159,16 @@ func (p Prober) Probe(ctx context.Context, address string) Result {
 	reason := worst(failures)
 	return Result{Reason: reason, Message: fmt.Sprintf("a TCP connection to port %s of %s (%s) could not be opened within %s: %s",
 		port, host, addressList(addresses), step, errors.Join(failures...))}
+}
+
+// stopped says whether the caller's context has ended. A context that ends at a deadline can have ended a connection at
+// that deadline a moment before it says so itself, so a deadline that has passed is an end too.
+func stopped(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && !time.Now().Before(deadline)
 }
 
 // dial opens a connection to the address within its share of what is left of the step: the rest divided by the
