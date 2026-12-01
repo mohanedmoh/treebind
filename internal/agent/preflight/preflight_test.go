@@ -18,7 +18,9 @@ package preflight
 
 import (
 	"context"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +103,8 @@ func TestVolume(t *testing.T) {
 		}
 		t.Cleanup(func() { takeBackState = kept })
 		dir := tempDir(t)
+		// A check that is given up on goes on in the background, and has to be done before the directory is removed.
+		t.Cleanup(func() { waitUntilQuiet(t, dir) })
 
 		results := volume(parent, dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
 
@@ -238,5 +242,24 @@ func TestAnyFailed(t *testing.T) {
 				t.Errorf("AnyFailed = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+// waitUntilQuiet returns once nothing under dir has been made or removed for a short while, which is when the check that
+// was given up on has ended.
+func waitUntilQuiet(t *testing.T, dir string) {
+	t.Helper()
+	count := func() int {
+		n := 0
+		_ = filepath.WalkDir(dir, func(string, fs.DirEntry, error) error { n++; return nil })
+		return n
+	}
+	last, still := count(), 0
+	for deadline := time.Now().Add(10 * time.Second); still < 5 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if now := count(); now != last {
+			last, still = now, 0
+		} else {
+			still++
+		}
 	}
 }
