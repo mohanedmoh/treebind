@@ -49,7 +49,7 @@ From a checkout, which has no published images, build them into your cluster and
 | `crd.keep` | `true` | Keep the CRD when the release is uninstalled. |
 | `metrics.secure`, `metrics.port` | `true`, `8443` | The metrics endpoint. |
 | `prometheus.enabled` | `false` | Install a ServiceMonitor. |
-| `networkPolicy.enabled` | `false` | Restrict ingress to the operator. |
+| `networkPolicy.enabled` | `false` | Restrict ingress to the operator. The policies for the sync pods and for the operator's reach to them are examples in [network-policies.md](https://github.com/mohanedmoh/treebind/blob/main/docs/network-policies.md), not chart values. |
 
 The other values, with their comments, are in `values.yaml`.
 
