@@ -100,8 +100,9 @@ call that failed is no longer known to hold.
 **It is not one of the checks**, as the approach on #77 said it would be. An operator of an earlier release makes `Synced`
 `False` from every check that failed, and takes a reason that it does not know for `SyncFailed`, which waits for a person: a
 host that cannot be reached would have made `Ready` `False` while it wrote `SyncFailed` in place of `FetchFailed`. That
-happens wherever the operator and the agent are of different releases with the same pod template, as with `AGENT_IMAGE`
-pinned in the chart or `:latest` in `config/manager`. A field of its own is ignored by such an operator (ADR 0011), and a
+happens wherever the operator and the agent are of different releases with the same pod template: an agent image that is
+pinned apart from the operator, as `agent.image` of the chart or `AGENT_IMAGE`, and kept while the operator is rolled
+back. A field of its own is ignored by such an operator (ADR 0011), and a
 check is no step of the sync. A test of the operator holds the reason with its own `failedStep`.
 
 ### The condition
