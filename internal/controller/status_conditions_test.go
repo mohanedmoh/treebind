@@ -278,7 +278,8 @@ const messageOOMKilled = messageNoPodReady +
 	": the sync container was killed for using more than its memory limit of 128Mi (OOMKilled)"
 
 // podReader holds one pod, or none, in place of the API server, and keeps how often it was read and the name that it
-// was last asked for.
+// was last asked for. Every claim that it is asked for is there and asks for ReadWriteOnce, which the reads of the pod
+// do not count.
 type podReader struct {
 	pod   *corev1.Pod
 	reads int
@@ -286,6 +287,11 @@ type podReader struct {
 }
 
 func (r *podReader) Get(_ context.Context, key client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+	if claim, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+		claim.Name, claim.Namespace = key.Name, key.Namespace
+		claim.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
+		return nil
+	}
 	r.reads++
 	r.asked = key
 	if r.pod == nil {

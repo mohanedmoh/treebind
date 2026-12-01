@@ -63,11 +63,12 @@ type TreebindReconciler struct {
 	// ready, to say whether the scheduler cannot place it, its node is not ready or its container was killed for
 	// memory; and, for a Treebind whose sync pod has the affinity of appSelector, at every pass, ready or not, with a
 	// list of the pods that the affinity selects, to see whether it has to follow the application (follow.go). It gets
-	// the claim only of a Treebind with an appSelector, for its access modes. SetupWithManager requires it, and a
-	// reconciler without one, as a test makes, reads none of them.
+	// the claim of every Treebind at every pass, for its access modes (volume_ready.go). SetupWithManager requires it,
+	// and a reconciler without one, as a test makes, reads none of them.
 	APIReader client.Reader
 	// Recorder records an event on the Treebind when the operator deletes its sync pod so that it follows the application
-	// to another node (follow.go). A reconciler without one records none.
+	// to another node (follow.go), and when VolumeReady turns False or back to True (volume_ready.go). A reconciler
+	// without one records none.
 	Recorder events.EventRecorder
 
 	// now is time.Now unless a test replaces it.
@@ -95,7 +96,7 @@ func (r *TreebindReconciler) clock() time.Time {
 // blockOwnerDeletion. It gets the sync pod by its name, to say why the pod is not ready. For a Treebind whose sync pod
 // has the affinity of appSelector it gets the sync pod, lists the pods that the affinity selects in the namespace, and
 // deletes the sync pod when the application has moved to another node (follow.go); it watches no pod. It gets the claim
-// of a Treebind with an appSelector by its name, for its access modes (placement.go).
+// of every Treebind by its name, for its access modes (volume_ready.go).
 // The ConfigMap of the keys is in statuskeys.go. rbac_exact_test.go holds each list.
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds,verbs=get;list;watch
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds/status,verbs=update
@@ -119,6 +120,11 @@ const awaitingReportMessage = "No report from the sync agent has been received y
 // condition or the observed generation changed, so the status update it makes does
 // not trigger a reconcile that writes again.
 //
+// It writes VolumeReady from the claim, which it reads at every pass, and from Synced. A Treebind whose claim it refuses,
+// one that is not there, asks only for ReadOnlyMany or asks for ReadWriteOncePod, gets no sync objects, and Ready is
+// False with VolumeNotReady; the sync objects that are there are kept, so that an upgrade does not stop a sync that runs
+// (docs/adr/0057).
+//
 // A Treebind whose repository address has the scheme http gets no sync objects, because the agent refuses it at
 // start: Ready is False with the reason UnsupportedRepositoryScheme, and no error is returned, since only a change of
 // the spec puts it right.
@@ -128,7 +134,7 @@ const awaitingReportMessage = "No report from the sync agent has been received y
 // that the request is retried. An error that a retry makes go away is the
 // exception, because reporting it would only make Ready flap.
 //
-// A claim that cannot be read for now, of a Treebind with an appSelector whose StatefulSet is there, is not a failure
+// A claim that cannot be read for now, of a Treebind whose StatefulSet is there, is not a failure
 // of that kind: the StatefulSet keeps its affinity, Ready is computed as always and the error is returned after the
 // status is written (ensureStatefulSet).
 //
@@ -163,6 +169,8 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, nil
 	}
 
+	// The conditions as they were, for the event of a change of VolumeReady. Setting a condition changes the slice in place.
+	before := slices.Clone(treebind.Status.Conditions)
 	fields := unimplementedFields(&treebind.Spec)
 	changed := meta.SetStatusCondition(&treebind.Status.Conditions, specSupportedCondition(fields, treebind.Generation))
 
@@ -179,13 +187,13 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	plainHTTP := usesPlainHTTP(treebind.Spec.Repository.URL)
 	// The sync pod keeps runAsNonRoot, so the kubelet would refuse a pod for root (agent_overrides.go).
 	rootUser := runsAsRoot(treebind.Spec.Agent)
-	var statefulSet *appsv1.StatefulSet
-	var claimErr, ensureErr error
-	if !plainHTTP && !rootUser {
-		statefulSet, claimErr, ensureErr = r.ensureSyncObjects(ctx, treebind)
-		if ensureErr != nil && resolvesOnRetry(ctx, ensureErr) {
-			return ctrl.Result{}, ensureErr
-		}
+	// The claim is read for every Treebind: the operator makes no sync objects for one that it refuses, but keeps the
+	// ones that are there (volume_ready.go).
+	claim := r.readClaim(ctx, treebind)
+	objects := r.applySyncObjects(ctx, treebind, claim, plainHTTP || rootUser)
+	statefulSet, claimErr, ensureErr := objects.statefulSet, objects.claimErr, objects.ensureErr
+	if ensureErr != nil && resolvesOnRetry(ctx, ensureErr) {
+		return ctrl.Result{}, ensureErr
 	}
 	// A sync pod that the affinity put beside the application stays where it is when the application moves, and holds a
 	// volume that one node mounts on its node (follow.go).
@@ -195,20 +203,17 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 
 	changed = addAwaitingReportConditions(treebind) || changed
+	synced := meta.FindStatusCondition(treebind.Status.Conditions, treebindv1alpha1.ConditionSynced)
+	volume := volumeReadyCondition(claim, objects.kept, synced, treebind.Generation)
+	changed = meta.SetStatusCondition(&treebind.Status.Conditions, volume) || changed
 	var ready metav1.Condition
 	switch {
 	case plainHTTP:
 		ready = unsupportedRepositorySchemeCondition(treebind.Generation)
 	case rootUser:
 		ready = unsupportedAgentUserCondition(treebind.Generation)
-	case ensureErr != nil:
-		ready = reconcileFailedCondition(ensureErr, treebind.Generation)
 	default:
-		synced := meta.FindStatusCondition(treebind.Status.Conditions, treebindv1alpha1.ConditionSynced)
-		ready = readyCondition(statefulSet, synced, treebind.Spec.Sync.Direction, treebind.Generation)
-		if ready.Reason == treebindv1alpha1.ReasonSyncPodNotReady {
-			ready = r.whySyncPodNotReady(ctx, statefulSet, ready)
-		}
+		ready = r.readyOfSyncObjects(ctx, treebind, objects, synced, volume)
 	}
 	changed = meta.SetStatusCondition(&treebind.Status.Conditions, ready) || changed
 
@@ -224,9 +229,11 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				fmt.Errorf("update status of Treebind %s: %w", req.NamespacedName, err))
 		}
 		log.Info("Reported status", "supported", len(fields) == 0, "unimplementedFields", fields,
-			"ready", ready.Status, "reason", ready.Reason)
+			"ready", ready.Status, "reason", ready.Reason, "volumeReady", volume.Status, "volumeReason", volume.Reason)
+		r.recordVolumeEvents(treebind, before)
 	}
-	r.Metrics.recordConditions(treebind, treebindv1alpha1.ConditionReady, treebindv1alpha1.ConditionSpecSupported)
+	r.Metrics.recordConditions(treebind, treebindv1alpha1.ConditionReady, treebindv1alpha1.ConditionSpecSupported,
+		treebindv1alpha1.ConditionVolumeReady)
 
 	if ensureErr != nil {
 		return ctrl.Result{}, ensureErr
@@ -260,18 +267,71 @@ const syncPodRecheck = 30 * time.Second
 var syncPodNotReadyReasons = []string{
 	treebindv1alpha1.ReasonSyncPodNotReady, treebindv1alpha1.ReasonSyncPodUnschedulable,
 	treebindv1alpha1.ReasonSyncPodNodeNotReady, treebindv1alpha1.ReasonSyncPodOOMKilled,
+	treebindv1alpha1.ReasonVolumeNotReady,
+}
+
+// syncObjects is what a pass did with the sync objects of a Treebind: the StatefulSet as the API server last reported it,
+// and the errors of ensureSyncObjects, or of the look for the StatefulSet of a refused claim. kept says that the operator
+// refuses the claim and keeps the sync objects that are there, and refused that it refuses the claim and made none.
+type syncObjects struct {
+	statefulSet         *appsv1.StatefulSet
+	claimErr, ensureErr error
+	kept, refused       bool
+}
+
+// applySyncObjects creates or updates the sync objects of the Treebind, unless skip says that it has none, or the claim is
+// one that the operator refuses and no StatefulSet is there to keep (volume_ready.go).
+func (r *TreebindReconciler) applySyncObjects(
+	ctx context.Context, treebind *treebindv1alpha1.Treebind, claim claimVerdict, skip bool,
+) syncObjects {
+	var objects syncObjects
+	if skip {
+		return objects
+	}
+	if reason, _ := claim.refusal(); reason != "" {
+		objects.kept, objects.ensureErr = r.keepsSyncObjects(ctx, treebind)
+		objects.refused = !objects.kept && objects.ensureErr == nil
+		if !objects.kept {
+			return objects
+		}
+	}
+	objects.statefulSet, objects.claimErr, objects.ensureErr = r.ensureSyncObjects(ctx, treebind, claim)
+	return objects
+}
+
+// readyOfSyncObjects is the Ready condition of a Treebind that has sync objects, from what the pass did with them, Synced
+// and VolumeReady. A sync pod that is not ready while VolumeReady is False is VolumeNotReady, which says why better than
+// the pod does: the agent refused the volume, or the claim is one that the sync pod cannot use.
+func (r *TreebindReconciler) readyOfSyncObjects(
+	ctx context.Context, treebind *treebindv1alpha1.Treebind, objects syncObjects, synced *metav1.Condition,
+	volume metav1.Condition,
+) metav1.Condition {
+	switch {
+	case objects.ensureErr != nil:
+		return reconcileFailedCondition(objects.ensureErr, treebind.Generation)
+	case objects.refused:
+		return refusedReadyCondition(volume, treebind.Generation)
+	}
+	ready := readyCondition(objects.statefulSet, synced, treebind.Spec.Sync.Direction, treebind.Generation)
+	switch {
+	case ready.Reason != treebindv1alpha1.ReasonSyncPodNotReady:
+		return ready
+	case volume.Status == metav1.ConditionFalse:
+		return volumeNotReadyCondition(ready, volume)
+	}
+	return r.whySyncPodNotReady(ctx, objects.statefulSet, ready)
 }
 
 // ensureSyncObjects creates or updates the Service and then the StatefulSet. It
 // returns the StatefulSet as the API server last reported it, or the error of the
 // step that failed. claimErr is the one of ensureStatefulSet.
 func (r *TreebindReconciler) ensureSyncObjects(
-	ctx context.Context, treebind *treebindv1alpha1.Treebind,
+	ctx context.Context, treebind *treebindv1alpha1.Treebind, claim claimVerdict,
 ) (statefulSet *appsv1.StatefulSet, claimErr, err error) {
 	if err := r.ensureService(ctx, treebind); err != nil {
 		return nil, nil, err
 	}
-	return r.ensureStatefulSet(ctx, treebind)
+	return r.ensureStatefulSet(ctx, treebind, claim)
 }
 
 // unimplementedFields returns the dotted JSON paths of the spec fields that are
