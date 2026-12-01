@@ -97,7 +97,7 @@ type Options struct {
 	// Verifier decides which callers may read the report.
 	Verifier status.Verifier
 	// Preflight runs the volume checks on the mount path, for the sub path of the
-	// Treebind. It defaults to preflight.Volume.
+	// Treebind. It defaults to preflight.Volume, with the name of the sync pod.
 	Preflight func(ctx context.Context, path, subPath string) []preflight.Result
 	// AcquireLock takes the writer lock of the volume, and waits for it while another agent holds
 	// it. It is called once the volume checks pass and before anything is written, and the lock
@@ -331,7 +331,14 @@ func (a *agent) logLost(err error) {
 
 func (a *agent) fillDefaults() {
 	if a.Preflight == nil {
-		a.Preflight = preflight.Volume
+		// The probe of the volume works in a directory named after the pod, as the lock names its holder.
+		pod := a.Config.PodName
+		if pod == "" {
+			pod = a.Config.Name
+		}
+		a.Preflight = func(ctx context.Context, path, subPath string) []preflight.Result {
+			return preflight.Volume(ctx, path, subPath, pod)
+		}
 	}
 	if a.Logger == nil {
 		a.Logger = slog.Default()

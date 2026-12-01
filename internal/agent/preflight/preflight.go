@@ -15,10 +15,12 @@ limitations under the License.
 */
 
 // Package preflight checks, once at start, that the volume the agent writes to
-// can hold a checkout: that it is a mounted volume, that the agent's own user can
-// write to it, that the directories where the agent keeps its Git directory are
-// its own and private (docs/adr/0016), and that the Git directory holds nothing the
-// agent did not put there (docs/adr/0019).
+// can hold a checkout: that it is a mounted volume and not an object store that it
+// knows by its mount, that the agent's own user can write to it, that the
+// directories where the agent keeps its Git directory are its own and private
+// (docs/adr/0016), that the Git directory holds nothing the agent did not put there
+// (docs/adr/0019), and that the volume creates a file exclusively and replaces one by
+// a rename, as far as a probe can tell (docs/adr/0057).
 //
 // A check never refuses a setup that works. One that cannot tell, because the
 // mount table is unreadable or a check it depends on failed, is skipped, and that
@@ -62,6 +64,7 @@ const (
 	CheckMount    = "Mount"
 	CheckWritable = "Writable"
 	CheckGitDir   = "GitDir"
+	CheckPOSIX    = "POSIX"
 )
 
 // The reasons of a result that did not pass. Each distinct cause has its own, and
@@ -73,6 +76,10 @@ const (
 	// ReasonNotMounted means the path is on the container's own filesystem, not on
 	// a mounted volume.
 	ReasonNotMounted = "NotMounted"
+	// ReasonObjectStoreVolume means the volume is an object store mounted through
+	// FUSE, which does not rename a file atomically, by the type or the source that
+	// the mount table gives it (docs/adr/0057).
+	ReasonObjectStoreVolume = "ObjectStoreVolume"
 	// ReasonNotWritable means the agent's user lacks the permission to create a
 	// file in the directory.
 	ReasonNotWritable = "NotWritable"
@@ -90,6 +97,12 @@ const (
 	// agent did not put there, such as a config key or a hook (docs/adr/0019), or that the
 	// agent cannot look at it to tell. Git is not run against it.
 	ReasonGitDirUnsafe = "GitDirUnsafe"
+	// ReasonNoExclusiveCreate means a second exclusive create of the same name did not
+	// fail, or the volume does not create a file exclusively at all (docs/adr/0057).
+	ReasonNoExclusiveCreate = "NoExclusiveCreate"
+	// ReasonNoAtomicRename means a rename over a file did not replace it, or the volume
+	// does not rename a file over another at all (docs/adr/0057).
+	ReasonNoAtomicRename = "NoAtomicRename"
 	// ReasonTimedOut means the volume did not answer in time.
 	ReasonTimedOut = "TimedOut"
 	// ReasonNotChecked means the check was skipped. The message says why.
@@ -123,42 +136,50 @@ func AnyFailed(results []Result) bool {
 
 // Volume runs the checks on the directory where the agent writes, in order, and
 // returns one result for each. subPath is the directory of the claim that is synced,
-// or empty for the whole claim. A check is skipped when one before it failed, because
-// a directory that is not usable cannot be tested, and the result says which failure
-// caused it. The checks share Timeout, whatever the context allows, but for the take-back
-// of a state directory that a walk for an fsGroup opened, which comes before the GitDir
-// check, is waited for and has a Timeout of its own after it (docs/adr/0045).
-func Volume(ctx context.Context, path, subPath string) []Result {
-	return volume(ctx, path, subPath, procMountInfo)
+// or empty for the whole claim, and pod is the name of the sync pod, which names the
+// directory of the probe of the POSIX check. A check is skipped when one before it
+// failed, because a directory that is not usable cannot be tested, and the result says
+// which failure caused it. The checks share Timeout, whatever the context allows, but
+// for the take-back of a state directory that a walk for an fsGroup opened, which comes
+// before the GitDir check, is waited for and has a Timeout of its own after it
+// (docs/adr/0045).
+func Volume(ctx context.Context, path, subPath, pod string) []Result {
+	return volume(ctx, path, subPath, pod, procMountInfo)
 }
 
 // checkTimeout is Timeout, and shorter in tests.
 var checkTimeout = Timeout
 
 // volume is Volume with the mount table passed in, so that a test can give it one.
-func volume(parent context.Context, path, subPath, mountInfo string) []Result {
+func volume(parent context.Context, path, subPath, pod, mountInfo string) []Result {
 	ctx, cancel := context.WithTimeout(parent, checkTimeout)
 	defer cancel()
 
 	mount := run(ctx, CheckMount, func() Result { return checkMount(path, mountInfo) })
 	if mount.Outcome == Failed {
-		return []Result{mount, notTried(CheckWritable, mount), notTried(CheckGitDir, mount)}
+		return []Result{mount, notTried(CheckWritable, mount), notTried(CheckGitDir, mount), notTried(CheckPOSIX, mount)}
 	}
 	writable := run(ctx, CheckWritable, func() Result { return checkWritable(path) })
 	if writable.Outcome == Failed {
-		return []Result{mount, writable, notTried(CheckGitDir, writable)}
+		return []Result{mount, writable, notTried(CheckGitDir, writable), notTried(CheckPOSIX, writable)}
 	}
 	// The take-back runs here and not in a check that is given up on at the timeout: one that went on after it would
 	// change the state directory while the agent goes on, or while the next take-back runs. It is waited for, and stops at
 	// the next file when the agent is told to stop.
 	taken, refused := takeBack(parent, path, subPath)
 	if refused != nil {
-		return []Result{mount, writable, *refused}
+		return []Result{mount, writable, *refused, notTried(CheckPOSIX, *refused)}
 	}
 	ctx, cancel = context.WithTimeout(parent, checkTimeout)
 	defer cancel()
 	gitDir := run(ctx, CheckGitDir, func() Result { return checkGitDirAfter(path, subPath, taken) })
-	return []Result{mount, writable, gitDir}
+	if gitDir.Outcome == Failed {
+		return []Result{mount, writable, gitDir, notTried(CheckPOSIX, gitDir)}
+	}
+	// The probe works in the state directory, which the GitDir check has just found to be the agent's own, and before
+	// the writer lock, which counts on what it probes, and the checkout.
+	posix := run(ctx, CheckPOSIX, func() Result { return checkPOSIX(path, subPath, pod) })
+	return []Result{mount, writable, gitDir, posix}
 }
 
 // notTried is the result of a check that was not run because the one it depends on

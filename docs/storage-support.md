@@ -44,6 +44,50 @@ row of the matrix.
   the PersistentVolume
   ([#303](https://github.com/mohanedmoh/treebind/issues/303)).
 
+## Storage that is refused
+
+Git and the writer lock of the volume count on two things that every local file system and NFS do: a file that is
+created exclusively is created once, and a rename over a file replaces it in one step, so that no one ever sees it halfway.
+A volume that lacks either can lose commits or let two agents write at once. The sync agent checks for them before it writes
+anything of a checkout, and refuses a volume that fails; the operator says why in `Synced`, with the reason of the check
+([ADR 0057](adr/0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md)).
+
+| Reason | Found by | What it means |
+| :-- | :-- | :-- |
+| `ObjectStoreVolume` | The mount check, from `/proc/self/mountinfo` | The volume is an object store mounted through FUSE, which renames a file by a copy and a delete. Nothing is written to it |
+| `NoExclusiveCreate` | The probe of the `POSIX` check | A second exclusive create of the same name did not fail, or the volume does not create a file exclusively at all |
+| `NoAtomicRename` | The probe of the `POSIX` check | A rename over a file did not replace it, or the volume does not rename a file over another at all |
+
+**The object stores that the mount check knows**, by what their programs give the mount:
+
+| Program | The mount table shows |
+| :-- | :-- |
+| s3fs | the type `fuse.s3fs` |
+| gcsfuse, when it mounts the bucket itself | the type `fuse.gcsfuse` |
+| goofys | the type `fuse.goofys` |
+| geesefs | the type `fuse.geesefs` |
+| blobfuse2, as the Azure Blob CSI driver uses it too | the type `fuse` and the source `blobfuse2` |
+| Mountpoint for Amazon S3, and its CSI driver | the type `fuse` and the source `mountpoint-s3` |
+
+**The probe** works in a directory of its own in the state directory `.treebind`, named after the sync pod, which the
+application never sees and which is never synced: it creates a file exclusively and then again, and renames a file over
+another. It removes the directory when it ends, whatever the outcome, and the next start of the pod removes what a run that
+was killed left. It never touches a file of the application.
+
+**What is not detected.** A probe cannot prove that a rename is atomic: an object store that renames by a copy still
+replaces the file in the end, and passes the probe. So the mount check is what refuses the object stores above, and an object
+store that it does not know by its mount is not refused:
+
+- **The Cloud Storage FUSE CSI driver of GKE** mounts gcsfuse with the type `fuse` and the name of the bucket as the source, so
+  nothing in the mount says gcsfuse.
+- A FUSE program that is given another subtype or another `fsname` than its own, as with `-o subtype=` or `-o fsname=`.
+- Other FUSE programs of an object store, such as rclone, and blobfuse before version 2.
+- A network file system that is mounted with options that weaken what it promises, or that loses a rename when its server
+  restarts.
+
+The checks run once at each start of the sync pod, before the lock and the checkout, and again while one fails. A volume that
+changes under a running agent is not checked again until the pod restarts.
+
 ## Report a result
 
 Once the suite exists (`make conformance STORAGE_CLASS=<name>`), run it against

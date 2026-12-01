@@ -85,6 +85,7 @@ var stepPhrases = map[string]string{
 	preflight.CheckMount:    "The check of the volume's mount failed",
 	preflight.CheckWritable: "The check that the volume can be written failed",
 	preflight.CheckGitDir:   "The check of the Git directory failed",
+	preflight.CheckPOSIX:    "The probe of what the volume does with a file failed",
 	checkLock:               "The writer lock of the volume could not be taken",
 	checkCheckout:           "The checkout of the repository could not be made",
 	checkPull:               "The last pull failed",
@@ -106,7 +107,14 @@ var failedStepReasons = map[string]string{
 	// Mount, Writable and GitDir.
 	treebindv1alpha1.ReasonMountPathInvalid: "the path where the volume is mounted does not exist, cannot be read or " +
 		"is not a directory",
-	treebindv1alpha1.ReasonNotMounted:     "the path is on the container's own filesystem and not on a mounted volume",
+	treebindv1alpha1.ReasonNotMounted: "the path is on the container's own filesystem and not on a mounted volume",
+	treebindv1alpha1.ReasonObjectStoreVolume: "the volume is an object store mounted through FUSE, which does not rename " +
+		"a file atomically, so the agent writes nothing to it: use a claim of block storage or of a network file system",
+	// POSIX.
+	treebindv1alpha1.ReasonNoExclusiveCreate: "a second exclusive create of a name on the volume did not fail, and the " +
+		"writer lock and Git need it to: use a claim of block storage or of a network file system that does",
+	treebindv1alpha1.ReasonNoAtomicRename: "a rename over a file on the volume did not replace it, and Git needs a " +
+		"rename that replaces a file atomically: use a claim of block storage or of a network file system that does",
 	treebindv1alpha1.ReasonNotWritable:    "the user of the sync agent cannot create a file in the directory",
 	treebindv1alpha1.ReasonReadOnlyVolume: "the volume refuses writes",
 	treebindv1alpha1.ReasonWriteFailed:    "writing to the volume failed, as for an error of its storage",

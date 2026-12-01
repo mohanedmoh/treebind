@@ -678,6 +678,20 @@ const (
 	// ReasonNotMounted means the path is on the container's own filesystem and not on a
 	// mounted volume.
 	ReasonNotMounted = "NotMounted"
+	// ReasonObjectStoreVolume means the volume is an object store mounted through FUSE,
+	// such as s3fs, gcsfuse, blobfuse2 or Mountpoint for Amazon S3, which the agent knows
+	// by its mount. It does not rename a file atomically, so the agent writes nothing to
+	// it.
+	ReasonObjectStoreVolume = "ObjectStoreVolume"
+	// ReasonNoExclusiveCreate means the probe of the volume found that a second exclusive
+	// create of a name did not fail, or that the volume does not create a file
+	// exclusively at all. The writer lock and Git need it, so the agent writes nothing more
+	// to the volume.
+	ReasonNoExclusiveCreate = "NoExclusiveCreate"
+	// ReasonNoAtomicRename means the probe of the volume found that a rename over a file
+	// did not replace it, or that the volume does not rename a file over another at all.
+	// Git needs a rename that is atomic, so the agent writes nothing more to the volume.
+	ReasonNoAtomicRename = "NoAtomicRename"
 	// ReasonNotWritable means the user of the sync agent cannot create a file in the
 	// directory.
 	ReasonNotWritable = "NotWritable"

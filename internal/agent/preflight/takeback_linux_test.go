@@ -163,7 +163,7 @@ func TestVolumeWaitsForTheTakeBack(t *testing.T) {
 		takeBackState = func(ctx context.Context, where layout.Layout) (*layout.TakenBack, error) { return where.TakeBack(ctx) }
 	})
 
-	results := volume(context.Background(), dir, "", mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+	results := volume(context.Background(), dir, "", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
 
 	if !ended {
 		t.Fatal("volume() returned before the take-back ended")
