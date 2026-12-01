@@ -135,6 +135,16 @@ func (f *fakeProbe) asked() []string {
 	return append([]string(nil), f.addresses...)
 }
 
+// awaitSignal waits for a signal on the channel, and fails the test when none comes in 10 seconds.
+func awaitSignal(t *testing.T, signals <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-signals:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
 // timedOut is what the probe of a test finds when the connection gets no answer.
 var timedOut = reach.Result{Reason: reach.ReasonConnectionTimedOut,
 	Message: "a TCP connection to port 22 of example.com (192.0.2.7) could not be opened within 5s: i/o timeout"}
@@ -358,7 +368,7 @@ func TestTheFailureOfAPullAndWhatTheProbeFoundArePublishedTogether(t *testing.T)
 	p.try(t, upToDate(testCommit), nil)
 
 	p.tries <- hostTry{calls: []error{unexplained}, answer: failedPull(pull.ReasonFetchFailed, fetchFailedMessage)}
-	<-probe.begun
+	awaitSignal(t, probe.begun, "the probe to begin")
 
 	// While the probe runs, the report says what it said before the pull: the host answered and the pull passed.
 	report := r.report(t)
@@ -385,7 +395,7 @@ func TestIsAliveWhileTheProbeRunsForAsLongAsAProbeMayTakeAndNotLonger(t *testing
 	})
 	p.awaitBegun(t)
 	p.tries <- hostTry{calls: []error{unexplained}, answer: failedPull(pull.ReasonFetchFailed, fetchFailedMessage)}
-	<-probe.begun
+	awaitSignal(t, probe.begun, "the probe to begin")
 
 	wantAliveUntil(t, r, clock, reach.Timeout, "a probe that does not return")
 
@@ -410,8 +420,8 @@ func TestTheTryOfACheckoutIsLookedAtAsAPullIs(t *testing.T) {
 		})(o)
 		o.Probe = probe.probe
 	})
-	<-tries
-	<-tries
+	awaitSignal(t, tries, "the first try of the checkout")
+	awaitSignal(t, tries, "the second try of the checkout")
 
 	report := r.report(t)
 	wantReachability(t, report.Reachability, outcomeFailed, reach.ReasonConnectionTimedOut, "192.0.2.7")
