@@ -246,6 +246,11 @@ jobs:
           source hack/retry.sh
           retry 3 hack/verify-agent-base.sh
 
+      # The scripts behind the daily check for a newer base image (agent-base.yml), run against stand-ins for docker, cosign
+      # and gh.
+      - name: Test the check for a newer base image of the agent
+        run: hack/test-agent-base-update.sh
+
       - name: Build both images for linux/amd64 and linux/arm64 without pushing
         env:
           KO_DOCKER_REPO: ci.invalid/treebind

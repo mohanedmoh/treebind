@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Verifies that Chainguard signed the base image of the agent, as .ko.yaml pins it.
 #
-# Usage: hack/verify-agent-base.sh
+# Usage: hack/verify-agent-base.sh [cgr.dev/chainguard/git@sha256:<digest>]
+#
+# Without an argument it checks the pin of .ko.yaml. With one it checks that image, which is
+# how hack/agent-base-update.sh checks a digest before proposing it.
 #
 # The pin is a digest, so it names one exact image. The signature adds where that
 # image came from: Chainguard's release workflow, which signs keylessly with the
@@ -16,9 +19,9 @@ issuer="https://token.actions.githubusercontent.com"
 identity="https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main"
 config="${KO_CONFIG:-$(dirname "$0")/../.ko.yaml}"
 
-base="$(awk '$1 == "github.com/mohanedmoh/treebind/cmd/agent:" { print $2 }' "$config")"
+base="${1:-$(awk '$1 == "github.com/mohanedmoh/treebind/cmd/agent:" { print $2 }' "$config")}"
 if ! [[ "$base" =~ ^cgr\.dev/chainguard/git@sha256:[0-9a-f]{64}$ ]]; then
-  echo "$config does not pin the agent's base image to a cgr.dev/chainguard/git digest: '$base'" >&2
+  echo "The agent's base image (the argument, or the pin in $config) is not a cgr.dev/chainguard/git digest: '$base'" >&2
   exit 1
 fi
 
