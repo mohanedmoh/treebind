@@ -8,6 +8,8 @@
   which makes the sync pod follow the application: the operator deletes it when no selected pod is left on its node and
   one has been on another node for 30 seconds, at most once in 2 minutes. The consequence below that the sync pod does
   not follow the application no longer holds
+- Extended by: [0057](0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md), which makes no sync pod for a claim that asks for
+  `ReadWriteOncePod`, asks only for `ReadOnlyMany`, or is not there, and keeps one that was made before
 
 ## Context
 

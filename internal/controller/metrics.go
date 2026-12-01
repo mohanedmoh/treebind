@@ -92,8 +92,8 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 		}, outcome),
 		outcomeChanges: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: metricOutcomeChanges,
-			Help: "Changes of the Synced, Conflict and FilesLeftOut conditions of a Treebind that the operator wrote, by the status " +
-				"and the reason that they changed to. Each is also an event on the Treebind.",
+			Help: "Changes of the Synced, Conflict, FilesLeftOut and VolumeReady conditions of a Treebind that the operator " +
+				"wrote, by the status and the reason that they changed to. Each is also an event on the Treebind.",
 		}, outcome),
 		interval: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: metricInterval,

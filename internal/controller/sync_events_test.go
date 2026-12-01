@@ -221,7 +221,7 @@ func TestTheTypeOfAnEventIsWarningForWhatAPersonShouldLookAt(t *testing.T) {
 // another release, and both directions.
 func TestEveryEventNamesItsConditionCarriesNoTextOfTheAgentAndFitsTheAPI(t *testing.T) {
 	steps := []string{
-		preflight.CheckMount, preflight.CheckWritable, preflight.CheckGitDir, app.CheckLock, app.CheckCheckout,
+		preflight.CheckMount, preflight.CheckWritable, preflight.CheckGitDir, preflight.CheckPOSIX, app.CheckLock, app.CheckCheckout,
 		app.CheckPull, app.CheckChanges, app.CheckCommit, app.CheckPush, app.CheckConflict, unknownCheckName,
 	}
 	reasons := make([]string, 0, 1+len(failedStepReasons))

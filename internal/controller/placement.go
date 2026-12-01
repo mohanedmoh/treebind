@@ -17,7 +17,6 @@ limitations under the License.
 package controller
 
 import (
-	"context"
 	"fmt"
 	"slices"
 
@@ -25,38 +24,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 )
 
 // Where the sync pod runs (FR-25, docs/adr/0046). It is the scheduler that chooses the node: the operator never sets
 // nodeName, which would go past the scheduler and its checks of the volume, the taints and the room on the node.
-
-// claimAccessModes returns the access modes that the claim of a Treebind with an appSelector asks for, and none for a
-// claim that is not there. A Treebind without an appSelector needs no answer, and its claim is not read.
-//
-// The claim is read from the API server and not from the cache, so that the operator needs only get on claims and no
-// watch of every claim (docs/rbac.md). The access modes of a claim cannot be changed, so a pass later than the change
-// only matters for a claim that was made after its Treebind, or deleted and made again: the sync pod is not ready then,
-// and such a pass is asked for again after about syncPodRecheck. Every pass of a Treebind with an appSelector reads the
-// claim, so it is also read about every followRecheck while its sync pod has the affinity, ready or not (follow.go).
-func (r *TreebindReconciler) claimAccessModes(
-	ctx context.Context, treebind *treebindv1alpha1.Treebind,
-) ([]corev1.PersistentVolumeAccessMode, error) {
-	if treebind.Spec.Placement.AppSelector == nil || r.APIReader == nil {
-		return nil, nil
-	}
-	key := client.ObjectKey{Namespace: treebind.Namespace, Name: treebind.Spec.Target.ClaimName}
-	claim := &corev1.PersistentVolumeClaim{}
-	if err := r.APIReader.Get(ctx, key, claim); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get PersistentVolumeClaim %s: %w", key, err)
-	}
-	return claim.Spec.AccessModes, nil
-}
 
 // checkAppSelector refuses a selector that Kubernetes does not take, such as one with an unknown operator. The CRD does
 // not, and the API server only sees the selector in the affinity, which not every claim gets (appAffinity). So that the

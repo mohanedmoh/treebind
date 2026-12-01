@@ -29,6 +29,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/jsonpath"
@@ -120,8 +121,8 @@ func listOf(items ...*treebindv1alpha1.Treebind) map[string]any {
 }
 
 // refusedPush is a Treebind whose last push the host refused, with the conditions that the code makes for it, in the order
-// that the page shows them: the reconcile writes SpecSupported and Ready, and the poller Synced, Conflict, FilesLeftOut and
-// AgentUnreachable.
+// that the page shows them: the reconcile writes SpecSupported, Ready and VolumeReady, and the poller Synced, Conflict,
+// FilesLeftOut and AgentUnreachable.
 func refusedPush(t *testing.T) *treebindv1alpha1.Treebind {
 	t.Helper()
 	treebind := syncTreebind(bidirectional, treebindv1alpha1.TreebindStatus{})
@@ -138,7 +139,8 @@ func refusedPush(t *testing.T) *treebindv1alpha1.Treebind {
 
 	ready := readyCondition(&appsv1.StatefulSet{Status: appsv1.StatefulSetStatus{ReadyReplicas: 1}}, synced.synced,
 		bidirectional, syncGeneration)
-	for _, condition := range []metav1.Condition{specSupportedCondition(nil, syncGeneration), ready} {
+	volume := volumeReadyCondition(claimWith(corev1.ReadWriteOnce), false, synced.synced, syncGeneration)
+	for _, condition := range []metav1.Condition{specSupportedCondition(nil, syncGeneration), ready, volume} {
 		condition.LastTransitionTime = changed
 		meta.SetStatusCondition(&treebind.Status.Conditions, condition)
 	}

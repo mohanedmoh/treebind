@@ -4,6 +4,8 @@
 - Date: 2026-11-12
 - Issue: #31
 - Extended by: [0051](0051-the-agent-asks-for-room-on-the-volume-before-it-writes-and-keeps-the-lock-on-a-full-one.md), which gives a full volume the reason `InsufficientSpace` in place of `WriteFailed`
+- Extended by: [0057](0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md), which makes these reasons those of `VolumeReady`, adds
+  `ObjectStoreVolume` to the mount check and a `POSIX` check with `NoExclusiveCreate` and `NoAtomicRename`
 
 ## Context
 

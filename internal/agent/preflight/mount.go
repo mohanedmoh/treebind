@@ -30,11 +30,49 @@ import (
 const procMountInfo = "/proc/self/mountinfo"
 
 // mountEntry is the part of a mount table line that the check uses. It leaves
-// out the source of the mount, which can name a storage server.
+// out the source of the mount, which can name a storage server, and keeps only
+// whether it names a known object store.
 type mountEntry struct {
 	point    string
 	fsType   string
 	readOnly bool
+	// objectStore names the program that mounts an object store through FUSE, and
+	// is empty for any other mount.
+	objectStore string
+}
+
+// storageDocsURL is where a user finds what storage Treebind refuses, and why.
+const storageDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/storage-support.md"
+
+// The FUSE programs that mount an object store, which renames a file by a copy and a delete and not atomically, as the
+// mount table shows them (docs/adr/0057 cites the source of each). A FUSE mount has the type fuse, or fuse.<subtype> when
+// the program gives a subtype, and its source is the fsname that the program gives, or one that it was given. Some of these
+// programs give a subtype, and the others a fixed fsname and no subtype. A program that gives neither, or that is given
+// other names, such as gcsfuse as the Cloud Storage FUSE CSI driver of GKE mounts it, is not known by its mount: the probe
+// of the POSIX check is what is left for it.
+var (
+	objectStoreTypes = map[string]string{
+		"fuse.s3fs":    "s3fs",
+		"fuse.gcsfuse": "gcsfuse",
+		"fuse.goofys":  "goofys",
+		"fuse.geesefs": "geesefs",
+	}
+	objectStoreSources = map[string]string{
+		"blobfuse2":     "blobfuse2",
+		"mountpoint-s3": "Mountpoint for Amazon S3",
+	}
+)
+
+// objectStoreOf names the program of a mount with this type and source when it is one of an object store, and is empty
+// otherwise. The source counts only for a FUSE mount, whose source the program names.
+func objectStoreOf(fsType, source string) string {
+	if name, ok := objectStoreTypes[fsType]; ok {
+		return name
+	}
+	if fsType == "fuse" || strings.HasPrefix(fsType, "fuse.") {
+		return objectStoreSources[source]
+	}
+	return ""
 }
 
 // checkMount checks that the path is a directory on a mounted volume, by the
@@ -88,6 +126,18 @@ func checkMount(path, mountInfo string) Result {
 		}
 	}
 
+	if entry.objectStore != "" {
+		return Result{
+			Check:   CheckMount,
+			Outcome: Failed,
+			Reason:  ReasonObjectStoreVolume,
+			Message: fmt.Sprintf("%s is on a volume that %s mounts, which is an object store mounted through FUSE. It "+
+				"renames a file by a copy and a delete, which another process can see halfway, and Git and the writer lock "+
+				"need a rename that is atomic, so nothing is written to it. Use a claim of block storage or of a network "+
+				"file system; see %s", path, entry.objectStore, storageDocsURL),
+		}
+	}
+
 	mode := "read-write"
 	if entry.readOnly {
 		mode = "read-only"
@@ -137,10 +187,15 @@ func parseMountInfoLine(line string) (mountEntry, bool) {
 	if len(fields) > separator+3 {
 		readOnly = readOnly || hasOption(fields[separator+3], "ro")
 	}
+	var source string
+	if len(fields) > separator+2 {
+		source = unescapeMountPath(fields[separator+2])
+	}
 	return mountEntry{
-		point:    unescapeMountPath(fields[4]),
-		fsType:   fields[separator+1],
-		readOnly: readOnly,
+		point:       unescapeMountPath(fields[4]),
+		fsType:      fields[separator+1],
+		readOnly:    readOnly,
+		objectStore: objectStoreOf(fields[separator+1], source),
 	}, true
 }
 

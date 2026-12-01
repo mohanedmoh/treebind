@@ -282,3 +282,67 @@ func TestCheckMount(t *testing.T) {
 		wantResult(t, checkMount(tempDir(t), table), CheckMount, Skipped, ReasonNotChecked)
 	})
 }
+
+// fuseMountLine builds one line of the mount table for a FUSE mount, with the source that the FUSE program gave it.
+func fuseMountLine(point, fsType, source string) string {
+	return fmt.Sprintf("52 36 0:51 / %s rw,nosuid,nodev,relatime shared:9 - %s %s rw,user_id=0,group_id=0,allow_other",
+		mountPathEscaper.Replace(point), fsType, source)
+}
+
+func TestCheckMountObjectStore(t *testing.T) {
+	const fuse, bucket, s3fs = "fuse", "my-bucket", "s3fs"
+	refused := []struct {
+		name, fsType, source, says string
+	}{
+		{s3fs, "fuse.s3fs", s3fs, s3fs},
+		{"gcsfuse started by itself", "fuse.gcsfuse", bucket, "gcsfuse"},
+		{"goofys", "fuse.goofys", bucket, "goofys"},
+		{"geesefs", "fuse.geesefs", bucket, "geesefs"},
+		{"blobfuse2, which names itself in the source", fuse, "blobfuse2", "blobfuse2"},
+		{"Mountpoint for Amazon S3, which names itself in the source", fuse, "mountpoint-s3", "Mountpoint for Amazon S3"},
+	}
+	for _, test := range refused {
+		t.Run("refuses "+test.name, func(t *testing.T) {
+			dir := tempDir(t)
+
+			result := checkMount(dir, mountTable(t, rootMountLine, fuseMountLine(dir, test.fsType, test.source)))
+
+			wantResult(t, result, CheckMount, Failed, ReasonObjectStoreVolume)
+			for _, want := range []string{dir, test.says, "object store", "renames a file", "storage-support.md"} {
+				if !strings.Contains(result.Message, want) {
+					t.Errorf("the message %q does not contain %q", result.Message, want)
+				}
+			}
+			if test.source != test.says && strings.Contains(result.Message, test.source) {
+				t.Errorf("the message names the source of the mount, which can name a bucket or a server: %s", result.Message)
+			}
+		})
+	}
+
+	passed := []struct {
+		name, fsType, source string
+	}{
+		{"a FUSE mount whose program is not known", fuse, bucket},
+		{"a FUSE mount of another program", "fuse.sshfs", "user@host:/srv"},
+		{"a source that only begins like a known one", fuse, "mountpoint-s3-other"},
+		{"a known name as the source of a file system that is not FUSE", "nfs4", "mountpoint-s3"},
+		{"a known FUSE type of another case", "fuse.S3FS", s3fs},
+	}
+	for _, test := range passed {
+		t.Run("passes "+test.name, func(t *testing.T) {
+			dir := tempDir(t)
+
+			result := checkMount(dir, mountTable(t, rootMountLine, fuseMountLine(dir, test.fsType, test.source)))
+
+			wantResult(t, result, CheckMount, Passed, "")
+		})
+	}
+
+	t.Run("looks at the mount that holds the path, and not at one below it", func(t *testing.T) {
+		dir := tempDir(t)
+		table := mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4),
+			fuseMountLine(filepath.Join(dir, "cache"), "fuse.s3fs", s3fs))
+
+		wantResult(t, checkMount(dir, table), CheckMount, Passed, "")
+	})
+}

@@ -606,16 +606,17 @@ func (r *TreebindReconciler) ensureService(ctx context.Context, treebind *treebi
 // and sets the fields a StatefulSet cannot change only on creation, so a
 // reconcile with nothing to do writes nothing.
 //
-// While the claim cannot be read, no StatefulSet is created, since nothing says
-// where its pod may run, and that is err. One that is there keeps the affinity it
+// claim is what the read of the claim found. While the claim cannot be read, no
+// StatefulSet is created, since nothing says where its pod may run or whether the
+// claim is one to refuse, and that is err. One that is there keeps the affinity it
 // has and is otherwise brought up to date as always, so that one failed read does
 // not hold back the replica or a change of the template. The failure is then
 // claimErr when it may pass by itself, and err when only a person cures it.
 func (r *TreebindReconciler) ensureStatefulSet(
-	ctx context.Context, treebind *treebindv1alpha1.Treebind,
+	ctx context.Context, treebind *treebindv1alpha1.Treebind, claim claimVerdict,
 ) (ensured *appsv1.StatefulSet, claimErr, err error) {
-	claimModes, readErr := r.claimAccessModes(ctx, treebind)
-	desired, err := desiredStatefulSet(treebind, r.agentSettings(), claimModes...)
+	readErr := claim.err
+	desired, err := desiredStatefulSet(treebind, r.agentSettings(), claim.modes...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("build StatefulSet for Treebind %s/%s: %w", treebind.Namespace, treebind.Name, err)
 	}

@@ -12,6 +12,8 @@
 - Extended by: [0046](0046-the-sync-pod-runs-beside-the-application-on-a-claim-that-one-node-mounts.md), which leaves the
   pod affinity out of the hash that the agent is given
 - Extends: [0004](0004-treebind-status-conditions.md), [0011](0011-the-agent-status-endpoint.md), [0015](0015-the-operator-reads-the-agents-status.md), [0030](0030-the-agent-is-ready-after-its-first-pull-and-stays-ready-while-it-runs.md), [0033](0033-the-agent-pushes-the-commits-as-a-fast-forward-and-is-ready-after-its-first-push.md), [0034](0034-the-agent-resolves-a-conflict-by-the-policy-of-the-treebind-one-file-at-a-time-in-the-update-of-a-pull.md)
+- Extended by: [0057](0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md), which adds the reasons `ObjectStoreVolume`,
+  `NoExclusiveCreate` and `NoAtomicRename`, and a condition `VolumeReady` made from the reasons of the checks of the volume
 
 ## Context
 
