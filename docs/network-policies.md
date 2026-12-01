@@ -294,8 +294,9 @@ A mesh reads what it should do for a pod from the annotations of the pod, and th
 below go into `spec.agent.annotations` of the Treebind ([RBAC](rbac.md) says what that field allows). A mutating webhook that injects a
 proxy acts on the sync pod as on any pod.
 
-None of what follows was run for this page. The annotations are the ones that each project documents, with the page of each named,
-and what a setting does is what that page says it does.
+The Istio settings were tried on a kind cluster, with Istio 1.30.8 in sidecar mode, as [the end of this page](#how-these-were-checked)
+says. The Linkerd ones were not run: they are the annotations that Linkerd documents, with the page of each named, and what a setting does
+is what that page says it does.
 
 What can go wrong is in two places. The operator calls port 8080 in plain HTTP, from a pod that may not be in the mesh, and the sync
 pod calls the Git host over ssh or https, which a mesh may only let out for hosts that it knows. With a network policy as well, the
@@ -311,7 +312,7 @@ The annotations are in [Istio's reference](https://istio.io/latest/docs/referenc
 spec:
   agent:
     annotations:
-      # The operator's call and the kubelet's probes reach the agent without the sidecar
+      # The operator's call reaches the agent without the sidecar
       traffic.sidecar.istio.io/excludeInboundPorts: "8080"
       # The traffic to the Git host does not go through the sidecar either
       traffic.sidecar.istio.io/excludeOutboundPorts: "22,443"
@@ -321,14 +322,33 @@ spec:
   sidecar takes only mutual TLS on port 8080, which refuses the operator's plain call when the operator is not in the mesh: a
   `PeerAuthentication` in `STRICT` mode means "TLS with client cert must be presented"
   ([PeerAuthentication](https://istio.io/latest/docs/reference/config/security/peer_authentication/)). The polls then fail, and the
-  condition is the one of a blocked call. Port 8080 gets no mesh policy then, such as an `AuthorizationPolicy`: the agent still checks
-  the token, and the NetworkPolicy above keeps other pods away. The other ways are a `PeerAuthentication` for the sync pods with
-  `portLevelMtls` for port 8080 in the mode `PERMISSIVE`, which Istio says applies "only when a workload selector is specified" and names
-  the port of the workload, or the operator in the mesh as well.
+  condition is the one of a blocked call: `ConnectionFailed`. Port 8080 gets no mesh policy then, such as an `AuthorizationPolicy`: the
+  agent still checks the token, and the NetworkPolicy above keeps other pods away. The other ways are to put the operator in the mesh as
+  well, or to leave the port in the mesh and let a plain call in on it, with a `PeerAuthentication` for the sync pods. Istio says that
+  `portLevelMtls` applies "only when a workload selector is specified" and names the port of the workload:
+
+  ```yaml
+  apiVersion: security.istio.io/v1
+  kind: PeerAuthentication
+  metadata:
+    name: sync-agent-status
+    namespace: apps
+  spec:
+    selector:
+      matchLabels:
+        app.kubernetes.io/component: sync-agent
+    mtls:
+      mode: STRICT
+    portLevelMtls:
+      8080:
+        mode: PERMISSIVE
+  ```
+
 - `excludeOutboundPorts` is "a comma separated list of outbound ports to be excluded from redirection to Envoy". It is for a mesh with
   `outboundTrafficPolicy` `REGISTRY_ONLY`, in which the proxy "blocks any host without an HTTP service or service entry defined within
-  the mesh", so the pull cannot reach the Git host. The way that Istio recommends is a `ServiceEntry` for the host, and the default,
-  `ALLOW_ANY`, lets a call to an unknown host pass ([Istio, egress](https://istio.io/latest/docs/tasks/traffic-management/egress/egress-control/)).
+  the mesh", so the pull cannot reach the Git host: the ssh of Git says `kex_exchange_identification: read: Connection reset by peer`. The
+  way that Istio recommends is a `ServiceEntry` for the host, and the default, `ALLOW_ANY`, lets a call to an unknown host pass
+  ([Istio, egress](https://istio.io/latest/docs/tasks/traffic-management/egress/egress-control/)).
 
 ### Linkerd
 
@@ -373,19 +393,26 @@ for egress, which a pod that was denied by a policy and could not connect showed
 
 - With a default-deny policy for egress in the namespace and no rule, the Treebind said `FetchFailed` with `Could not resolve hostname`;
   with the DNS rule only, `Connection timed out`; with `sync-agent-egress` it synced, with the Git host given by an `ipBlock` of the pod's
-  address and by the pod selectors of the last rule above.
+  address and by the pod selectors of the rule for a Git server in the cluster.
 - With a default-deny policy for ingress and no rule, `AgentUnreachable` turned `True` with `ConnectionFailed` as shown above; with
   `sync-agent-allow-operator` it was `False` with `ReportReceived` again.
 - With a default-deny policy for egress in the namespace of the operator and no rule, the polls failed, and the operator kept reading and
   writing the Treebinds through the API server; with `operator-egress` the polls worked.
-- Against GitHub, from the same cluster, the first rule with the `git` ranges of `api.github.com/meta` let `https://github.com/...` sync, and
+- With Istio 1.30.8 installed from its Helm charts (`base` and `istiod`, with `outboundTrafficPolicy` `REGISTRY_ONLY`), in a namespace with
+  sidecar injection: a Treebind of the in-cluster Git server synced, and the operator, which is not in the mesh, read its report with no
+  setting and no `PeerAuthentication`. With a `PeerAuthentication` of `STRICT` for the namespace, `AgentUnreachable` was `True` with
+  `ConnectionFailed` after 3 minutes. With `traffic.sidecar.istio.io/excludeInboundPorts: "8080"` in `spec.agent.annotations` it was `False`
+  again within 90 seconds, and so it was with the annotation taken off and a `PeerAuthentication` with `selector` and
+  `portLevelMtls: {8080: {mode: PERMISSIVE}}` next to the `STRICT` one. A Treebind of `ssh://git@github.com/...` failed with the reset
+  of the connection quoted above, and with `traffic.sidecar.istio.io/excludeOutboundPorts: "22,443"` it reached GitHub, where the key was refused.
+- Against GitHub, from the same cluster, the rule for the Git host, with the `git` ranges of `api.github.com/meta` as its addresses, let `https://github.com/...` sync, and
   let ssh reach `github.com` on port 22 and `ssh.github.com` on port 443, where the key was refused: before it, both ssh addresses said
   `Connection timed out`. The rule for any public address, with its three private ranges in `except`, let those two through and not
   port 80, and without the `except` it also let a pod of the cluster on port 443 through.
 
 Not tried: the rule for the API server (the kind cluster has one node, the API server is on the node of the operator, and traffic to the
-node is always allowed, so the operator kept its access without the rule), the Cilium manifest, any mesh, NodeLocal DNSCache, and a
-cluster of IPv6.
+node is always allowed, so the operator kept its access without the rule), the Cilium manifest, Linkerd, Istio with the default
+`ALLOW_ANY`, with its ambient mode or with its CNI plugin, NodeLocal DNSCache, and a cluster of IPv6.
 
 ## Try it before relying on it
 
