@@ -220,7 +220,8 @@ func (r *TreebindReconciler) keepsSyncObjects(ctx context.Context, treebind *tre
 
 // volumeEventsOf returns the event of the change of VolumeReady from the conditions before a pass to the ones after it,
 // or none: a Warning when it turns False or to another reason while False, and a Normal event when it turns True, as Synced
-// does after every start of the sync pod (docs/adr/0038). That it is Unknown is no news: every start makes it so.
+// does after every start of the sync pod (docs/adr/0038). That it is Unknown is no news: every start makes it so, and that
+// it is True where it was not there is no news either.
 func volumeEventsOf(before, after []metav1.Condition) []syncEvent {
 	now := meta.FindStatusCondition(after, treebindv1alpha1.ConditionVolumeReady)
 	if now == nil || now.Status == metav1.ConditionUnknown {
@@ -228,6 +229,11 @@ func volumeEventsOf(before, after []metav1.Condition) []syncEvent {
 	}
 	was := meta.FindStatusCondition(before, treebindv1alpha1.ConditionVolumeReady)
 	if was != nil && was.Status == now.Status && was.Reason == now.Reason {
+		return nil
+	}
+	// No condition before is a Treebind that this operator has not looked at yet, as after the upgrade of the operator:
+	// that its volume is fine is no news. That it is not is.
+	if was == nil && now.Status == metav1.ConditionTrue {
 		return nil
 	}
 	return []syncEvent{{

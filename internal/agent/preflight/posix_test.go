@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 )
@@ -98,6 +99,11 @@ func TestCheckPOSIX(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(left, name), []byte("left"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+		}
+
+		numbered := filepath.Join(claim, ".treebind", probeDirPrefix+probePod+"_7")
+		if err := os.Mkdir(numbered, 0o700); err != nil {
+			t.Fatal(err)
 		}
 
 		wantResult(t, checkPOSIX(claim, "grafana", probePod), CheckPOSIX, Passed, "")
@@ -186,6 +192,52 @@ func TestCheckPOSIX(t *testing.T) {
 		})
 
 		wantResult(t, checkPOSIX(claim, "grafana", probePod), CheckPOSIX, Failed, ReasonNoExclusiveCreate)
+		wantNoProbeLeft(t, claim)
+	})
+
+	t.Run("refuses a volume that does not create a file exclusively at the first create either", func(t *testing.T) {
+		claim := preparedClaim(t)
+		replaceProbe(t, &createExclusive, func(_ *os.Root, name string) (*os.File, error) {
+			return nil, &os.PathError{Op: opOpen, Path: name, Err: syscall.EOPNOTSUPP}
+		})
+
+		wantResult(t, checkPOSIX(claim, "grafana", probePod), CheckPOSIX, Failed, ReasonNoExclusiveCreate)
+		wantNoProbeLeft(t, claim)
+	})
+
+	t.Run("a probe that was given up on does not disturb the next one", func(t *testing.T) {
+		claim := preparedClaim(t)
+		firstIn, releaseFirst := make(chan struct{}), make(chan struct{})
+		secondIn, releaseSecond := make(chan struct{}), make(chan struct{})
+		var creates, renames atomic.Int32
+		replaceProbe(t, &createExclusive, func(dir *os.Root, name string) (*os.File, error) {
+			if creates.Add(1) == 1 {
+				// The first probe hangs on a slow volume, and is given up on.
+				close(firstIn)
+				<-releaseFirst
+			}
+			return dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		})
+		replaceProbe(t, &renameIn, func(dir *os.Root, from, to string) error {
+			if renames.Add(1) == 1 {
+				close(secondIn)
+				<-releaseSecond
+			}
+			return dir.Rename(from, to)
+		})
+
+		first := make(chan Result, 1)
+		go func() { first <- checkPOSIX(claim, "grafana", probePod) }()
+		<-firstIn
+		second := make(chan Result, 1)
+		go func() { second <- checkPOSIX(claim, "grafana", probePod) }()
+		<-secondIn
+		// The first probe wakes while the second is at work, and ends.
+		close(releaseFirst)
+		<-first
+		close(releaseSecond)
+
+		wantResult(t, <-second, CheckPOSIX, Passed, "")
 		wantNoProbeLeft(t, claim)
 	})
 

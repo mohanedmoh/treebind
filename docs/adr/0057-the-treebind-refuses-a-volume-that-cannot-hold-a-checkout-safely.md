@@ -100,7 +100,7 @@ A source counts only for a mount of the type `fuse` or `fuse.*`, and only as the
 source names one of these and never the source itself, which can name a bucket or a server (ADR 0009).
 
 **A new check, `POSIX`, probes the volume** after the `GitDir` check and before the writer lock, which counts on what it
-probes, and before the checkout. In a directory of its own, `.treebind/probe-<name of the sync pod>`, it creates a file
+probes, and before the checkout. In a directory of its own, `.treebind/probe-<name of the sync pod>_<number of the run>`, it creates a file
 exclusively and then again, which has to fail with `EEXIST`, and renames a file over another, which has to replace it and
 leave no file under the old name. A second create that succeeds, or an error that says that the volume does not do the
 operation (`EOPNOTSUPP`, `ENOSYS`, and `EEXIST` for the rename), is `NoExclusiveCreate` or `NoAtomicRename`; any other error is
@@ -109,7 +109,8 @@ the reason that the writable check gives for it, such as `InsufficientSpace`.
 - **It never touches a file of the application**: the state directory is the agent's and private, the `GitDir` check has just
   found it so, and it is never synced. The probe opens it through an `os.Root` of the claim.
 - **It leaves nothing behind.** It removes its directory when it ends, whatever the outcome, and removes what an earlier run of
-  the same pod left first: a pod of a StatefulSet has one name, and two pods of one name do not run at once, so what it finds
+  the same pod left first. A run on a slow volume can be given up on and go on in the background, so each run has a number in
+  the name of its directory, and a late run ends by removing its own and not the one of the run that follows it. The rest: a pod of a StatefulSet has one name, and two pods of one name do not run at once, so what it finds
   under its name is its own and was left by a kill. A link where its directory goes is removed, and not what it points at.
 - **A probe cannot prove that a rename is atomic.** An object store that renames by a copy still replaces the file in the end,
   and passes. That is why the mount check above is what refuses the object stores that it knows.

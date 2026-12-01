@@ -264,7 +264,9 @@ func TestVolumeEventsOf(t *testing.T) {
 		{"back to True from False", notWritable, checked, corev1.EventTypeNormal, treebindv1alpha1.ReasonVolumeChecked},
 		{"to True from Unknown, as after every start, as Synced does", pending, checked, corev1.EventTypeNormal,
 			treebindv1alpha1.ReasonVolumeChecked},
-		{"to True from nothing", nil, checked, corev1.EventTypeNormal, treebindv1alpha1.ReasonVolumeChecked},
+		// The first pass of an operator that is upgraded finds no VolumeReady on a Treebind that has been in sync for a day,
+		// and says that it is True: that is the upgrade and not a change, and a cluster of a hundred would have a hundred.
+		{"to True from nothing, as after an upgrade of the operator", nil, checked, "", ""},
 		{"to Unknown from False", notWritable, pending, "", ""},
 		{"to Unknown", checked, pending, "", ""},
 		{"no change", notWritable, notWritable, "", ""},

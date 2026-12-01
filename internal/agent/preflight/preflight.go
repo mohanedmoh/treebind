@@ -173,11 +173,14 @@ func volume(parent context.Context, path, subPath, pod, mountInfo string) []Resu
 	ctx, cancel = context.WithTimeout(parent, checkTimeout)
 	defer cancel()
 	gitDir := run(ctx, CheckGitDir, func() Result { return checkGitDirAfter(path, subPath, taken) })
-	if gitDir.Outcome == Failed {
+	if gitDir.Outcome != Passed {
 		return []Result{mount, writable, gitDir, notTried(CheckPOSIX, gitDir)}
 	}
 	// The probe works in the state directory, which the GitDir check has just found to be the agent's own, and before
-	// the writer lock, which counts on what it probes, and the checkout.
+	// the writer lock, which counts on what it probes, and the checkout. It has a time of its own, as the GitDir check has
+	// after the take-back: a slow volume that answers is not a volume that does not.
+	ctx, cancel = context.WithTimeout(parent, checkTimeout)
+	defer cancel()
 	posix := run(ctx, CheckPOSIX, func() Result { return checkPOSIX(path, subPath, pod) })
 	return []Result{mount, writable, gitDir, posix}
 }

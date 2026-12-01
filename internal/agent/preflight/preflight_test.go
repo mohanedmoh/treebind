@@ -22,6 +22,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/layout"
 )
 
 func TestVolume(t *testing.T) {
@@ -86,6 +88,26 @@ func TestVolume(t *testing.T) {
 			if !strings.Contains(skipped.Message, "the mount check failed ("+ReasonNotMounted+")") {
 				t.Errorf("the skipped %s check does not name the failure that caused it: %s", skipped.Check, skipped.Message)
 			}
+		}
+	})
+
+	t.Run("a Git directory check that was interrupted leaves the probe untried: its directory is not known to be the agent's own", func(t *testing.T) {
+		parent, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		kept := takeBackState
+		takeBackState = func(ctx context.Context, where layout.Layout) (*layout.TakenBack, error) {
+			cancel()
+			return kept(context.Background(), where)
+		}
+		t.Cleanup(func() { takeBackState = kept })
+		dir := tempDir(t)
+
+		results := volume(parent, dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+
+		wantResult(t, results[2], CheckGitDir, Skipped, ReasonNotChecked)
+		wantResult(t, results[3], CheckPOSIX, Skipped, ReasonNotChecked)
+		if !strings.Contains(results[3].Message, "not tried, because the gitdir check") {
+			t.Errorf("the probe is not said to wait for the Git directory check: %s", results[3].Message)
 		}
 	})
 

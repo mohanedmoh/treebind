@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/mohanedmoh/treebind/internal/agent/config"
@@ -58,6 +59,33 @@ func probeDirName(pod string) string {
 	return probeDirPrefix + pod
 }
 
+// probeRuns numbers the runs of the probe in this process, so that a run has a directory of its own. A run that is given up
+// on when the volume is slow goes on in the background, and a fixed name would be the directory of the run that follows it.
+var probeRuns atomic.Uint64
+
+// removeProbeLeftovers removes the directories that earlier runs of the probe of the pod left in the state directory: the
+// one of a run that was killed, and the ones that runs which were given up on have not got to. Those of other pods stay.
+func removeProbeLeftovers(state *os.Root, base string) error {
+	dir, err := state.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	// A pod name has no underscore, so what follows the name of a pod and an underscore is the number of a run.
+	for _, name := range names {
+		if name == base || strings.HasPrefix(name, base+"_") {
+			if err := state.RemoveAll(name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // checkPOSIX probes that the volume does what Git and the writer lock count on (docs/adr/0057): a second exclusive create
 // of a name fails, and a rename over a file replaces it. A probe cannot prove that a rename is atomic, which is why the
 // mount check refuses the object stores that it knows by their mount. It removes the directory of an earlier probe of
@@ -80,10 +108,11 @@ func checkPOSIX(path, subPath, pod string) Result {
 	}
 	defer func() { _ = state.Close() }()
 
-	name := probeDirName(pod)
-	if err := state.RemoveAll(name); err != nil {
+	base := probeDirName(pod)
+	if err := removeProbeLeftovers(state, base); err != nil {
 		return writeFailure(CheckPOSIX, where.StateDir, "remove what an earlier probe left in", err)
 	}
+	name := fmt.Sprintf("%s_%d", base, probeRuns.Add(1))
 	if err := state.Mkdir(name, 0o700); err != nil {
 		return writeFailure(CheckPOSIX, where.StateDir, "make a directory in", err)
 	}
@@ -103,7 +132,11 @@ func checkPOSIX(path, subPath, pod string) Result {
 // probeIn tries the operations in the empty directory probe, which is dir.
 func probeIn(probe *os.Root, dir string) Result {
 	file, err := createExclusive(probe, probeExclusive)
-	if err != nil {
+	switch {
+	case err == nil:
+	case doesNotDo(err):
+		return posixRefusal(ReasonNoExclusiveCreate, fmt.Sprintf("%s does not create a file exclusively: %v", dir, err))
+	default:
 		return writeFailure(CheckPOSIX, dir, "create a file in", err)
 	}
 	if err := file.Close(); err != nil {
