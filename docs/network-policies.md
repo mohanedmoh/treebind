@@ -183,7 +183,7 @@ cluster of [the end of this page](#how-these-were-checked), with a Treebind of t
 | :-- | :-- | :-- |
 | Nothing | `False` with `HostNotResolved`, 49 seconds after the policy was applied: a pull, ssh's 20 seconds of DNS, 5 for the probe, and a poll | `ssh: Could not resolve hostname git-remote-ssh.treebind-dev.svc.cluster.local: Temporary failure in name resolution` |
 | DNS, and not the Git host | `False` with `ConnectionTimedOut`, 80 seconds after: the wait of a pull that failed, ssh's connection timeout of 30 seconds, 5 for the probe, and a poll | `ssh: connect to host git-remote-ssh.treebind-dev.svc.cluster.local port 22: Connection timed out` |
-| DNS and the Git host, with a port in `spec.repository.url` that nothing listens on | `False` with `ConnectionRefused`, at the first try | `ssh: connect to host 10.244.0.16 port 2223: Connection refused` |
+| DNS and the Git host, with a port in `spec.repository.url` that nothing listens on | `False` with `ConnectionRefused`, at the first try. The policy lists only the port that the Git server listens on, and kindnet let the connection to the other port reach the pod, which refused it; a network plugin that drops it says `ConnectionTimedOut` | `ssh: connect to host 10.244.0.16 port 2223: Connection refused` |
 | DNS and the Git host | `True` with `Reachable`, at the first call that got an answer, 59 seconds after the rule was added | |
 
 The message of the condition names neither the host nor its address, because everyone who can read the Treebind reads it: the log of the sync
