@@ -44,6 +44,80 @@ row of the matrix.
   the PersistentVolume
   ([#303](https://github.com/mohanedmoh/treebind/issues/303)).
 
+## Storage that is refused
+
+The `VolumeReady` condition of a Treebind says whether its volume can hold a checkout safely, and why not
+([ADR 0057](adr/0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md)):
+
+```sh
+kubectl get treebind <name> -o jsonpath='{range .status.conditions[?(@.type=="VolumeReady")]}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
+```
+
+Two kinds of storage are refused.
+
+**A claim that the sync pod cannot use.** The operator reads the claim of every Treebind and makes no sync pod for one that
+is not there (`ClaimNotFound`), that asks only for `ReadOnlyMany` (`ReadOnlyClaim`), or that asks for `ReadWriteOncePod`
+(`ReadWriteOncePodClaim`); `Ready` is `False` with `VolumeNotReady`. A sync pod that was made before the claim was refused,
+as by an earlier release, is kept and kept up to date, so that an upgrade does not stop a sync that runs: `VolumeReady` says
+that it is kept, and an event warns.
+
+**A volume that cannot hold a checkout.** Git and the writer lock of the volume count on two things that every local file
+system and NFS do: a file that is created exclusively is created once, and a rename over a file replaces it in one step, so
+that no one ever sees it halfway. A volume that lacks either can lose commits or let two agents write at once. The sync agent
+checks for them before it writes anything of a checkout, and refuses a volume that fails; `VolumeReady` and `Synced` are
+`False` with the reason of the check, and `Ready` is `False` with `VolumeNotReady`. This holds for a sync pod of an earlier
+release too, once the upgrade has replaced it, because such a volume is not safe to go on with.
+
+| Reason | Found by | What it means |
+| :-- | :-- | :-- |
+| `ObjectStoreVolume` | The mount check, from `/proc/self/mountinfo` | The volume is an object store mounted through FUSE, which renames a file by a copy and a delete. Nothing is written to it |
+| `NoExclusiveCreate` | The probe of the `POSIX` check | A second exclusive create of the same name did not fail, or the volume does not create a file exclusively at all |
+| `NoAtomicRename` | The probe of the `POSIX` check | A rename over a file did not replace it, or the volume does not rename a file over another at all |
+
+**The object stores that the mount check knows**, by what their programs give the mount:
+
+| Program | The mount table shows |
+| :-- | :-- |
+| s3fs | the type `fuse.s3fs` |
+| gcsfuse, when it mounts the bucket itself | the type `fuse.gcsfuse` |
+| goofys | the type `fuse.goofys` |
+| geesefs | the type `fuse.geesefs` |
+| blobfuse2, as the Azure Blob CSI driver uses it too | the type `fuse` and the source `blobfuse2` |
+| Mountpoint for Amazon S3, and its CSI driver | the type `fuse` and the source `mountpoint-s3` |
+
+**The probe** works in a directory of its own in the state directory `.treebind`, named after the sync pod, which the
+application never sees and which is never synced: it creates a file exclusively and then again, and renames a file over
+another. It removes the directory when it ends, whatever the outcome, and the next start of the pod removes what a run that
+was killed left. It never touches a file of the application.
+
+**What is not detected.** A probe cannot prove that a rename is atomic: an object store that renames by a copy still
+replaces the file in the end, and passes the probe. So the mount check is what refuses the object stores above, and an object
+store that it does not know by its mount is not refused:
+
+- **The Cloud Storage FUSE CSI driver of GKE** mounts gcsfuse with the type `fuse` and the name of the bucket as the source, so
+  nothing in the mount says gcsfuse.
+- A FUSE program that is given another subtype or another `fsname` than its own, as with `-o subtype=` or `-o fsname=`.
+- Other FUSE programs of an object store, such as rclone, and blobfuse before version 2.
+- A network file system that is mounted with options that weaken what it promises, or that loses a rename when its server
+  restarts.
+
+The checks run once at each start of the sync pod, before the lock and the checkout, and again while one fails. A volume that
+changes under a running agent is not checked again until the pod restarts.
+
+### When the storage is refused
+
+`spec.target.claimName` cannot be changed, so a Treebind is moved to other storage by a new Treebind:
+
+1. Make a claim of storage that can hold a checkout: a `ReadWriteOnce` claim of block storage, or a `ReadWriteMany` claim of
+   a network file system such as NFS, CephFS, EFS, Azure Files or Filestore.
+2. Point the application at it, and copy over the files of the application that are not in the repository, if there are any.
+   The agent never wrote to a volume that it refused, so there is nothing of Treebind's own to copy.
+3. Delete the old Treebind and make one for the new claim. Its first checkout fills an empty directory, and one that holds
+   files has to agree with the branch ([the checkout](checkout.md)).
+
+For `ClaimNotFound`, make the claim, or correct the name in a new Treebind: the operator makes the sync pod within about
+30 seconds of the claim being there.
+
 ## Report a result
 
 Once the suite exists (`make conformance STORAGE_CLASS=<name>`), run it against
@@ -82,16 +156,17 @@ it is put right. `appSelector` is newer than 0.0.1-alpha.5. The operator reads t
 | :-- | :-- |
 | `ReadWriteMany`, with or without others | Runs anywhere |
 | `ReadWriteOnce`, with or without `ReadOnlyMany` | Runs on the node of a selected pod |
-| `ReadWriteOncePod` | Gets the same affinity, but only one pod can use such a claim: [see below](#readwriteoncepod) |
-| `ReadOnlyMany` alone | Runs anywhere. The agent has to write to the volume, which such a claim does not promise |
-| The claim is not there yet | Waits as for `ReadWriteOnce`, until the operator has read the claim, which it asks again about every 30 seconds while the sync pod is not ready |
+| `ReadWriteOncePod` | None is made: only one pod can use such a claim, and `VolumeReady` is `False` with `ReadWriteOncePodClaim` ([see below](#readwriteoncepod)) |
+| `ReadOnlyMany` alone | None is made: the agent has to write to the volume, which such a claim does not promise, and `VolumeReady` is `False` with `ReadOnlyClaim` |
+| The claim is not there yet | None is made, and `VolumeReady` is `False` with `ClaimNotFound`, until the operator has read the claim, which it asks again about every 30 seconds |
 
-A read of the claim that fails for another reason does not move a sync pod that there is: it keeps its affinity, the
-operator tries again, and the rest of the sync objects is kept up to date meanwhile. `Ready` says `ReconcileFailed`
-only when no sync pod was made yet, or when the operator may not read the claim.
+The last three hold with or without `appSelector`
+([storage that is refused](#storage-that-is-refused)). A read of the claim that fails for another reason does not move a sync
+pod that there is: it keeps its affinity, the operator tries again, and the rest of the sync objects is kept up to date
+meanwhile. `Ready` says `ReconcileFailed` only when no sync pod was made yet, or when the operator may not read the claim.
 
-Without `appSelector` the operator does not read the claim, and the scheduler puts the sync pod anywhere, as before.
-That is right for a `ReadWriteMany` claim. For a `ReadWriteOnce` claim on a cluster of several nodes the sync pod can
+Without `appSelector` the operator reads the claim only to refuse one that the sync pod cannot use, and the scheduler puts
+the sync pod anywhere, as before. That is right for a `ReadWriteMany` claim. For a `ReadWriteOnce` claim on a cluster of several nodes the sync pod can
 land away from the application, and one of the two cannot mount the claim.
 
 ### Choosing the selector
@@ -165,9 +240,13 @@ What it does not do:
 ### ReadWriteOncePod
 
 Only one pod of the cluster can use a `ReadWriteOncePod` claim, so the sync pod and the application cannot both use it,
-wherever they run, and Treebind cannot sync such a claim while the application uses it. Use a `ReadWriteOnce` claim.
-With `appSelector`, and a selector that names the pod that uses the claim, the sync pod is not scheduled before that pod,
-so it does not take the claim first and leave the application `Pending`: it stays `Pending` itself. Without
-`appSelector`, whichever pod is scheduled first has the claim, and the other is `Pending`. While a sync pod has the claim,
-the scheduler gives the application's pod no node, and the operator does not delete the sync pod for a pod without one:
-the new sync pod could take the claim again, and could never run beside the application.
+wherever they run, and Treebind cannot sync such a claim while the application uses it. The operator makes no sync pod for
+it, and `VolumeReady` is `False` with `ReadWriteOncePodClaim`, until a sync pod can run in the pod of the application
+(`spec.placement.mode: sidecar`, which is not implemented yet). Use a `ReadWriteOnce` claim.
+
+A sync pod that was made before, as by a release that did not refuse such a claim, is kept. For it: with `appSelector`, and
+a selector that names the pod that uses the claim, the sync pod is not scheduled before that pod, so it does not take the
+claim first and leave the application `Pending`: it stays `Pending` itself. Without `appSelector`, whichever pod is scheduled
+first has the claim, and the other is `Pending`. While a sync pod has the claim, the scheduler gives the application's pod no
+node, and the operator does not delete the sync pod for a pod without one: the new sync pod could take the claim again, and
+could never run beside the application.

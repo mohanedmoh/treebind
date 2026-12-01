@@ -37,6 +37,7 @@ differ):
 ```
 SpecSupported	True	Supported	Every field set in the spec is implemented
 Ready	False	NotSynced	1 of 1 sync pods ready, but Synced is False: PushRejected
+VolumeReady	True	VolumeChecked	The claim lets the sync pod write to it, the sync agent's checks of the volume passed, and no step of the sync has failed for a cause of the volume since it started
 Synced	False	PushRejected	The last push failed: the repository refused the push, as for a protected branch, a hook or a rule. The volume and the repository last agreed at commit 0123456789ab. The log of the sync pod says more
 Conflict	False	NoConflict	The sync agent knows of no conflict between the volume and the repository that waits to be resolved, and has resolved none since it started
 FilesLeftOut	False	NoFilesLeftOut	No changed file is left out of the commits for a reason that the spec does not give
@@ -99,12 +100,13 @@ its section here is for the page that the last column names.
 | `TooManyCommits` | `Pull`, `Commit` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
 | `Refused` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved), and [the lock](#another-agent-holds-the-lock) |
 | `PullFailed` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
-| `InsufficientSpace` | `Writable`, `GitDir`, `Checkout`, `Pull`, `Commit`, `Push` | `False` | [Room on the claim](git-directory.md#room-on-the-claim): make the claim larger or free room on it, and the agent goes on by itself |
+| `InsufficientSpace` | `Writable`, `GitDir`, `POSIX`, `Checkout`, `Pull`, `Commit`, `Push` | `False` | [Room on the claim](git-directory.md#room-on-the-claim): make the claim larger or free room on it, and the agent goes on by itself |
 | `Diverged` | `Pull`, a Treebind that only pulls | `False` | [A branch that was rewritten](#a-branch-that-was-rewritten-under-a-treebind-that-only-pulls) |
 | `LockFailed` | `Lock` | `False` | [Another agent holds the lock](#another-agent-holds-the-lock) |
 | `CommitFailed`, `ScanFailed` | `Commit`, `Changes` | `False` | [My change has not reached the repository](#my-change-has-not-reached-the-repository) |
 | `GitDirUnsafe` | `GitDir`, `Checkout`, `Pull`, `Changes`, `Commit`, `Push` | `False` | [The Git directory](git-directory.md) |
-| `MountPathInvalid`, `NotMounted`, `NotWritable`, `ReadOnlyVolume`, `WriteFailed`, `TimedOut` | `Mount`, `Writable`, `GitDir` | `False` | [Pod security and file ownership](pod-security.md), and [the checks of the volume](#a-sync-that-is-stuck-and-says-nothing-alarming) |
+| `MountPathInvalid`, `NotMounted`, `NotWritable`, `ReadOnlyVolume`, `WriteFailed`, `TimedOut` | `Mount`, `Writable`, `GitDir`, `POSIX` | `False` | [Pod security and file ownership](pod-security.md), and [the checks of the volume](#a-sync-that-is-stuck-and-says-nothing-alarming) |
+| `ObjectStoreVolume`, `NoExclusiveCreate`, `NoAtomicRename` | `Mount`, `POSIX` | `False` | [Storage that is refused](storage-support.md#storage-that-is-refused): the claim has to be of storage that can hold a checkout |
 | `DirectoryNotEmpty`, `BranchNotFound`, `ReservedPath`, `CheckoutFailed` | `Checkout` | `False` | [The checkout](checkout.md) |
 | `RepositoryMismatch` | `Checkout`, and `Pull` after a start that had [no room](git-directory.md#room-on-the-claim) to fetch | `False` | [The checkout](checkout.md) |
 | `PathNotFound`, `PathMismatch` | `Checkout`, `Pull` | `False` | [The directory of the repository](repository-path.md) |

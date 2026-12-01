@@ -18,32 +18,53 @@ package preflight
 
 import (
 	"context"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/layout"
 )
 
 func TestVolume(t *testing.T) {
-	t.Run("all three checks run on a mounted, writable volume", func(t *testing.T) {
+	t.Run("all four checks run on a mounted, writable volume", func(t *testing.T) {
 		dir := tempDir(t)
 
-		results := volume(context.Background(), dir, "grafana", mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+		results := volume(context.Background(), dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
 
-		if len(results) != 3 {
-			t.Fatalf("got %d results, want 3: %+v", len(results), results)
+		if len(results) != 4 {
+			t.Fatalf("got %d results, want 4: %+v", len(results), results)
 		}
 		wantResult(t, results[0], CheckMount, Passed, "")
 		wantResult(t, results[1], CheckWritable, Passed, "")
 		wantResult(t, results[2], CheckGitDir, Passed, "")
+		wantResult(t, results[3], CheckPOSIX, Passed, "")
+		wantNoProbeLeft(t, dir)
+	})
+
+	t.Run("an object store refuses the volume before anything is written to it", func(t *testing.T) {
+		dir := tempDir(t)
+
+		results := volume(context.Background(), dir, "grafana", probePod,
+			mountTable(t, rootMountLine, fuseMountLine(dir, "fuse.s3fs", "s3fs")))
+
+		wantResult(t, results[0], CheckMount, Failed, ReasonObjectStoreVolume)
+		for _, skipped := range results[1:] {
+			wantResult(t, skipped, skipped.Check, Skipped, ReasonNotChecked)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Errorf("the volume holds %v (%v) after the checks refused it", entries, err)
+		}
 	})
 
 	t.Run("the sub path reaches the Git directory check", func(t *testing.T) {
 		withDir, wholeDir := tempDir(t), tempDir(t)
 		table := mountTable(t, rootMountLine, mountLine(withDir, "rw", fsExt4), mountLine(wholeDir, "rw", fsExt4))
 
-		withSubPath := volume(context.Background(), withDir, "grafana", table)
-		wholeClaim := volume(context.Background(), wholeDir, "", table)
+		withSubPath := volume(context.Background(), withDir, "grafana", probePod, table)
+		wholeClaim := volume(context.Background(), wholeDir, "", probePod, table)
 
 		wantResult(t, withSubPath[2], CheckGitDir, Passed, "")
 		wantResult(t, wholeClaim[2], CheckGitDir, Passed, "")
@@ -55,15 +76,16 @@ func TestVolume(t *testing.T) {
 		}
 	})
 
-	t.Run("a failed mount check skips the two after it and says which failure", func(t *testing.T) {
-		results := volume(context.Background(), tempDir(t), "grafana", mountTable(t, rootMountLine))
+	t.Run("a failed mount check skips the three after it and says which failure", func(t *testing.T) {
+		results := volume(context.Background(), tempDir(t), "grafana", probePod, mountTable(t, rootMountLine))
 
-		if len(results) != 3 {
-			t.Fatalf("got %d results, want 3: %+v", len(results), results)
+		if len(results) != 4 {
+			t.Fatalf("got %d results, want 4: %+v", len(results), results)
 		}
 		wantResult(t, results[0], CheckMount, Failed, ReasonNotMounted)
 		wantResult(t, results[1], CheckWritable, Skipped, ReasonNotChecked)
 		wantResult(t, results[2], CheckGitDir, Skipped, ReasonNotChecked)
+		wantResult(t, results[3], CheckPOSIX, Skipped, ReasonNotChecked)
 		for _, skipped := range results[1:] {
 			if !strings.Contains(skipped.Message, "the mount check failed ("+ReasonNotMounted+")") {
 				t.Errorf("the skipped %s check does not name the failure that caused it: %s", skipped.Check, skipped.Message)
@@ -71,12 +93,35 @@ func TestVolume(t *testing.T) {
 		}
 	})
 
+	t.Run("a Git directory check that was interrupted leaves the probe untried: its directory is not known to be the agent's own", func(t *testing.T) {
+		parent, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		kept := takeBackState
+		takeBackState = func(ctx context.Context, where layout.Layout) (*layout.TakenBack, error) {
+			cancel()
+			return kept(context.Background(), where)
+		}
+		t.Cleanup(func() { takeBackState = kept })
+		dir := tempDir(t)
+		// A check that is given up on goes on in the background, and has to be done before the directory is removed.
+		t.Cleanup(func() { waitUntilQuiet(t, dir) })
+
+		results := volume(parent, dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+
+		wantResult(t, results[2], CheckGitDir, Skipped, ReasonNotChecked)
+		wantResult(t, results[3], CheckPOSIX, Skipped, ReasonNotChecked)
+		if !strings.Contains(results[3].Message, "not tried, because the gitdir check") {
+			t.Errorf("the probe is not said to wait for the Git directory check: %s", results[3].Message)
+		}
+	})
+
 	t.Run("a mount check that cannot tell still lets the others run", func(t *testing.T) {
-		results := volume(context.Background(), tempDir(t), "grafana", noMountTable(t))
+		results := volume(context.Background(), tempDir(t), "grafana", probePod, noMountTable(t))
 
 		wantResult(t, results[0], CheckMount, Skipped, ReasonNotChecked)
 		wantResult(t, results[1], CheckWritable, Passed, "")
 		wantResult(t, results[2], CheckGitDir, Passed, "")
+		wantResult(t, results[3], CheckPOSIX, Passed, "")
 	})
 
 	t.Run("a mounted volume that cannot be written to fails the writable check and skips the Git directory", func(t *testing.T) {
@@ -88,27 +133,33 @@ func TestVolume(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		results := volume(context.Background(), dir, "grafana", mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+		results := volume(context.Background(), dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
 
 		wantResult(t, results[0], CheckMount, Passed, "")
 		wantResult(t, results[1], CheckWritable, Failed, ReasonNotWritable)
 		wantResult(t, results[2], CheckGitDir, Skipped, ReasonNotChecked)
+		wantResult(t, results[3], CheckPOSIX, Skipped, ReasonNotChecked)
 		if !strings.Contains(results[2].Message, "the writable check failed ("+ReasonNotWritable+")") {
 			t.Errorf("the skipped check does not name the failure that caused it: %s", results[2].Message)
 		}
 	})
 
-	t.Run("a link where the state directory should be fails only the Git directory check", func(t *testing.T) {
+	t.Run("a link where the state directory should be fails the Git directory check and skips the probe", func(t *testing.T) {
 		dir := tempDir(t)
-		if err := os.Symlink(t.TempDir(), dir+"/.treebind"); err != nil {
+		elsewhere := t.TempDir()
+		if err := os.Symlink(elsewhere, dir+"/.treebind"); err != nil {
 			t.Fatal(err)
 		}
 
-		results := volume(context.Background(), dir, "grafana", mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+		results := volume(context.Background(), dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
 
 		wantResult(t, results[0], CheckMount, Passed, "")
 		wantResult(t, results[1], CheckWritable, Passed, "")
 		wantResult(t, results[2], CheckGitDir, Failed, ReasonGitDirUnsafe)
+		wantResult(t, results[3], CheckPOSIX, Skipped, ReasonNotChecked)
+		if entries, err := os.ReadDir(elsewhere); err != nil || len(entries) != 0 {
+			t.Errorf("the directory that the link points at holds %v (%v)", entries, err)
+		}
 	})
 }
 
@@ -191,5 +242,24 @@ func TestAnyFailed(t *testing.T) {
 				t.Errorf("AnyFailed = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+// waitUntilQuiet returns once nothing under dir has been made or removed for a short while, which is when the check that
+// was given up on has ended.
+func waitUntilQuiet(t *testing.T, dir string) {
+	t.Helper()
+	count := func() int {
+		n := 0
+		_ = filepath.WalkDir(dir, func(string, fs.DirEntry, error) error { n++; return nil })
+		return n
+	}
+	last, still := count(), 0
+	for deadline := time.Now().Add(10 * time.Second); still < 5 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if now := count(); now != last {
+			last, still = now, 0
+		} else {
+			still++
+		}
 	}
 }

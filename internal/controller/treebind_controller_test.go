@@ -172,22 +172,23 @@ var _ = Describe("Treebind Controller", func() {
 			}}))).To(Succeed())
 		})
 
-		It("records Ready and SpecSupported in the metrics, and nothing of them once the Treebind is gone", func() {
+		It("records Ready, SpecSupported and VolumeReady in the metrics, and nothing of them once the Treebind is gone", func() {
 			series := func(conditionType, value, reason string) string {
 				return "condition=" + conditionType + ",name=" + resourceName + ",namespace=" + resourceNamespace +
 					",reason=" + reason + ",status=" + value
 			}
 			reconcileOnce()
 			Expect(gatheredSeries(registry, metricCondition)).To(Equal(map[string]float64{
-				series(treebindv1alpha1.ConditionReady, "False", treebindv1alpha1.ReasonSyncPodNotReady):  1,
-				series(treebindv1alpha1.ConditionSpecSupported, "True", treebindv1alpha1.ReasonSupported): 1,
+				series(treebindv1alpha1.ConditionReady, "False", treebindv1alpha1.ReasonSyncPodNotReady):             1,
+				series(treebindv1alpha1.ConditionSpecSupported, "True", treebindv1alpha1.ReasonSupported):            1,
+				series(treebindv1alpha1.ConditionVolumeReady, "Unknown", treebindv1alpha1.ReasonAwaitingAgentReport): 1,
 			}), "the reconcile records the conditions that it owns, and only those")
 
 			makeSyncPodReady()
 			reconcileOnce()
 			Expect(gatheredSeries(registry, metricCondition)).To(HaveKey(
 				series(treebindv1alpha1.ConditionReady, "True", treebindv1alpha1.ReasonSyncPodReady)))
-			Expect(gatheredSeries(registry, metricCondition)).To(HaveLen(2))
+			Expect(gatheredSeries(registry, metricCondition)).To(HaveLen(3))
 
 			Expect(k8sClient.Delete(ctx, get())).To(Succeed())
 			reconcileOnce()
@@ -886,7 +887,6 @@ var _ = Describe("Treebind Controller", func() {
 					Reason: reasonConflictParked,
 				},
 			)
-			reported := get()
 			syncedBefore := findCondition(treebindv1alpha1.ConditionSynced)
 			conflictBefore := findCondition(treebindv1alpha1.ConditionConflict)
 
@@ -894,6 +894,10 @@ var _ = Describe("Treebind Controller", func() {
 
 			Expect(findCondition(treebindv1alpha1.ConditionSynced)).To(Equal(syncedBefore))
 			Expect(findCondition(treebindv1alpha1.ConditionConflict)).To(Equal(conflictBefore))
+			// VolumeReady follows Synced, as Ready does, and a pass that finds nothing new writes nothing.
+			Expect(findCondition(treebindv1alpha1.ConditionVolumeReady).Reason).To(Equal(treebindv1alpha1.ReasonVolumeChecked))
+			reported := get()
+			reconcileOnce()
 			Expect(get().ResourceVersion).To(Equal(reported.ResourceVersion))
 
 			By("changing the spec, which moves the generation the reconciler writes to its own conditions")

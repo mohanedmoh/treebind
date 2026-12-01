@@ -20,6 +20,8 @@
   for a Git host that refused the token or the key, which makes `Ready` `False` with `NotSynced`
 - Extended by: [0056](0056-the-agent-says-that-ssh-refused-a-host-key-and-whether-the-key-changed-or-the-host-is-unknown.md), which gives `Synced` the reasons `HostKeyMismatch` and
   `HostKeyUnknown` for a host key that ssh refused, which make `Ready` `False` with `NotSynced`
+- Extended by: [0057](0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md), which adds `VolumeReady`, written by the reconcile loop
+  from the claim and `Synced`, and gives `Ready` the reason `VolumeNotReady`
 
 ## Context
 

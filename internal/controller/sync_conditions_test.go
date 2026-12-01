@@ -113,7 +113,7 @@ func failedCheck(name, reason string) status.Check {
 // and none when it is empty.
 func syncReport(direction treebindv1alpha1.SyncDirection, agreed string, given ...status.Check) *status.Report {
 	names := []string{
-		preflight.CheckMount, preflight.CheckWritable, preflight.CheckGitDir, app.CheckLock, app.CheckCheckout, app.CheckPull,
+		preflight.CheckMount, preflight.CheckWritable, preflight.CheckGitDir, preflight.CheckPOSIX, app.CheckLock, app.CheckCheckout, app.CheckPull,
 	}
 	if direction == bidirectional {
 		names = append(names, app.CheckChanges, app.CheckCommit, app.CheckPush, app.CheckConflict)
@@ -812,7 +812,7 @@ func TestTheStepsAreNamedAsTheAgentNamesThem(t *testing.T) {
 		}
 	}
 	for _, check := range []string{
-		preflight.CheckMount, preflight.CheckWritable, preflight.CheckGitDir, app.CheckLock, app.CheckCheckout,
+		preflight.CheckMount, preflight.CheckWritable, preflight.CheckGitDir, preflight.CheckPOSIX, app.CheckLock, app.CheckCheckout,
 		app.CheckPull, app.CheckChanges, app.CheckCommit, app.CheckPush, app.CheckConflict,
 	} {
 		if phrase := stepPhrase(check); phrase == unknownStepPhrase || phrase == "" {

@@ -530,7 +530,7 @@ type TreebindStatus struct {
 	// condition has a unique type. The status of each condition is one of True,
 	// False, or Unknown.
 	//
-	// SpecSupported and Ready are set by the reconciler. Synced, Conflict and
+	// SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict and
 	// FilesLeftOut are set by the status poller from the sync agent's reports, and
 	// are Unknown until the first report arrives. AgentUnreachable is set by the status poller
 	// and says whether the operator can read the agent's report. It does not
@@ -586,6 +586,38 @@ const (
 	// runAsNonRoot, so the kubelet would refuse to start it as root. The operator creates
 	// no sync pod for it and leaves one that exists as it is.
 	ReasonUnsupportedAgentUser = "UnsupportedAgentUser"
+	// ReasonVolumeNotReady means VolumeReady is False and no sync pod is ready: the
+	// operator makes none for a claim that it refuses, or the sync agent refused the
+	// volume. The message names the reason of VolumeReady.
+	ReasonVolumeNotReady = "VolumeNotReady"
+
+	// ConditionVolumeReady is the type of the condition that says whether the volume can
+	// hold a checkout safely (docs/adr/0057). The reconciler writes it from the claim and
+	// from Synced. It is True when the claim lets the sync pod write and the sync agent has
+	// gone past its checks of the volume, False when the operator refuses the claim or a
+	// step of the sync failed for a cause of the volume, with the reason of that step, and
+	// Unknown while the operator cannot tell, with a reason that Synced has for the same.
+	// While it is False, Ready is False with VolumeNotReady unless a sync pod is ready.
+	ConditionVolumeReady = "VolumeReady"
+
+	// ReasonVolumeChecked means the claim lets the sync pod write to it and the sync agent
+	// has gone past its checks of the volume. VolumeReady is True.
+	ReasonVolumeChecked = "VolumeChecked"
+	// ReasonClaimNotFound means the claim of spec.target.claimName is not there. The
+	// operator makes no sync pod until it is. VolumeReady is False.
+	ReasonClaimNotFound = "ClaimNotFound"
+	// ReasonReadOnlyClaim means the claim asks only for the access mode ReadOnlyMany, and
+	// the sync agent has to write to the volume. The operator makes no sync pod for it.
+	// VolumeReady is False.
+	ReasonReadOnlyClaim = "ReadOnlyClaim"
+	// ReasonReadWriteOncePodClaim means the claim asks for the access mode
+	// ReadWriteOncePod, which lets only one pod use it, so the sync pod and the
+	// application cannot both. The operator makes no sync pod for it until a sync pod can
+	// run in the application's pod. VolumeReady is False.
+	ReasonReadWriteOncePodClaim = "ReadWriteOncePodClaim"
+	// ReasonClaimUnreadable means the operator could not read the claim to look at its
+	// access modes, and tries again. VolumeReady is Unknown.
+	ReasonClaimUnreadable = "ClaimUnreadable"
 
 	// ConditionSynced is the type of the condition that says whether the volume
 	// matches the repository at status.lastSyncedCommit. It is True when no step
@@ -656,7 +688,8 @@ const (
 	// ReasonSyncFailed means a step of the sync failed with a reason that this release
 	// of the operator does not define, as an agent of another release can report, so
 	// that the operator writes no reason it did not define. The condition is False, and
-	// the log of the sync pod says which step and why.
+	// the log of the sync pod says which step and why. VolumeReady is Unknown with it,
+	// since the operator cannot tell whether the volume was the cause.
 	ReasonSyncFailed = "SyncFailed"
 	// ReasonNoConflict means the last pull found no conflict, or the Treebind only
 	// pulls, which has none to resolve. The Conflict condition is False.
@@ -678,6 +711,20 @@ const (
 	// ReasonNotMounted means the path is on the container's own filesystem and not on a
 	// mounted volume.
 	ReasonNotMounted = "NotMounted"
+	// ReasonObjectStoreVolume means the volume is an object store mounted through FUSE,
+	// such as s3fs, gcsfuse, blobfuse2 or Mountpoint for Amazon S3, which the agent knows
+	// by its mount. It does not rename a file atomically, so the agent writes nothing to
+	// it.
+	ReasonObjectStoreVolume = "ObjectStoreVolume"
+	// ReasonNoExclusiveCreate means the probe of the volume found that a second exclusive
+	// create of a name did not fail, or that the volume does not create a file
+	// exclusively at all. The writer lock and Git need it, so the agent writes nothing more
+	// to the volume.
+	ReasonNoExclusiveCreate = "NoExclusiveCreate"
+	// ReasonNoAtomicRename means the probe of the volume found that a rename over a file
+	// did not replace it, or that the volume does not rename a file over another at all.
+	// Git needs a rename that is atomic, so the agent writes nothing more to the volume.
+	ReasonNoAtomicRename = "NoAtomicRename"
 	// ReasonNotWritable means the user of the sync agent cannot create a file in the
 	// directory.
 	ReasonNotWritable = "NotWritable"

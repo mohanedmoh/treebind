@@ -484,7 +484,7 @@ var _ = Describe("The sync pod following the application", func() {
 	})
 
 	It("leaves the sync pod when no pod of the application has a node, or only a finished one", func() {
-		createClaim(corev1.ReadWriteOncePod)
+		createClaim(corev1.ReadWriteOnce)
 		createTreebind(appSelector())
 		reconcileOnce()
 		runSyncPod(nodeOfSync, true)

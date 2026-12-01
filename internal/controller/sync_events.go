@@ -108,6 +108,7 @@ func eventTypeOf(condition metav1.Condition) string {
 	case condition.Type == treebindv1alpha1.ConditionSynced && condition.Status == metav1.ConditionFalse,
 		condition.Type == treebindv1alpha1.ConditionConflict && condition.Status == metav1.ConditionTrue,
 		condition.Type == treebindv1alpha1.ConditionFilesLeftOut && condition.Status == metav1.ConditionTrue,
+		condition.Type == treebindv1alpha1.ConditionVolumeReady && condition.Status == metav1.ConditionFalse,
 		condition.Type == treebindv1alpha1.ConditionSynced && condition.Reason == treebindv1alpha1.ReasonAgentUnreachable:
 		return corev1.EventTypeWarning
 	}
