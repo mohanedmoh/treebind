@@ -205,6 +205,10 @@ func TestACallThatGotAnAnswerMakesTheGitHostReachableWithoutAProbe(t *testing.T)
 	hostKey := &git.Error{Subcommand: lsRemote, ExitCode: 128, HostKey: &git.HostKey{Host: "example.com"}}
 	p.try(t, failedPull(pull.ReasonHostKeyUnknown, "no key"), hostKey)
 	wantReachability(t, reachability(t, r), outcomePassed, reach.ReasonReachable, answeredMessage)
+	// A call that failed after the repository answered it, as a push does that the rules of the repository refused.
+	afterAnswer := &git.Error{Subcommand: lsRemote, ExitCode: 1, Replied: true, Stderr: "remote: refused"}
+	p.try(t, failedPull(pull.ReasonFetchFailed, "refused"), afterAnswer)
+	wantReachability(t, reachability(t, r), outcomePassed, reach.ReasonReachable, answeredMessage)
 
 	if asked := probe.asked(); len(asked) != 0 {
 		t.Errorf("the host was probed %d times, want never: every call got an answer", len(asked))

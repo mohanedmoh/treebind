@@ -688,6 +688,7 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	// repository over ssh can be.
 	if e, ok := errors.AsType[*Error](failure); ok && e.ExitCode != 0 {
 		e.HostKey = refusedHostKey(sshHostName(args), result.Stderr)
+		e.Replied = asksRepository[sub] && len(result.Stdout) > 0
 	}
 	if r.asked != nil && asksRepository[sub] {
 		r.asked(failure)

@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -168,6 +170,52 @@ func TestACommandThatIsStoppedOrCannotStartSaysNothingOfTheHost(t *testing.T) {
 	}
 }
 
+// A push that the repository refused is its answer, in the status of the refs that Git writes to the standard output, and
+// a push that reached no repository writes none.
+func TestAPushThatTheRepositoryRefusedIsAnAnswerAndOneThatReachedNoneIsNot(t *testing.T) {
+	r := newRepo(t, outsideWork)
+	fake, _ := r.fakeSSH()
+	url, remote := r.remote()
+	runner := r.runner(func(o *Options) { o.SSH.Program = fake })
+	r.write("new.txt", "new\n")
+	r.plain("add", "new.txt")
+	r.plain("commit", "-q", "-m", "new")
+	push := func(to string) error {
+		_, err := r.run(runner, cmdPush, flagPorcelain, "--", to, "HEAD:refs/heads/main")
+		return err
+	}
+
+	// The repository's own rule refuses every push.
+	r.scriptAt(filepath.Join(remote, "hooks", "pre-receive"), "echo 'the branch is protected' >&2\nexit 1")
+	if err := push(url); err == nil || AnswerOf(err) != HostAnswered {
+		t.Errorf("a push that a hook of the repository refused: %v, AnswerOf = %v, want HostAnswered", err, AnswerOf(err))
+	}
+
+	// The repository has moved, and the push is not a fast-forward.
+	if err := os.Remove(filepath.Join(remote, "hooks", "pre-receive")); err != nil {
+		t.Fatal(err)
+	}
+	r.plain("reset", "-q", "--hard", "HEAD~1")
+	r.write("other.txt", "other\n")
+	r.plain("add", "other.txt")
+	r.plain("commit", "-q", "-m", "other")
+	if err := push(url); err != nil {
+		t.Fatalf("a push of the other commit did not work: %v", err)
+	}
+	r.plain("reset", "-q", "--hard", "HEAD~1")
+	r.write("third.txt", "third\n")
+	r.plain("add", "third.txt")
+	r.plain("commit", "-q", "-m", "third")
+	if err := push(url); err == nil || AnswerOf(err) != HostAnswered {
+		t.Errorf("a push that is not a fast-forward: %v, AnswerOf = %v, want HostAnswered", err, AnswerOf(err))
+	}
+
+	// No repository answers at that path.
+	if err := push("ssh://localhost" + filepath.Join(r.root, "nothing.git")); err == nil || AnswerOf(err) != HostUnexplained {
+		t.Errorf("a push that reached no repository: %v, AnswerOf = %v, want HostUnexplained", err, AnswerOf(err))
+	}
+}
+
 func TestAnswerOfErrorsThatAreNotOfACommand(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -180,6 +228,7 @@ func TestAnswerOfErrorsThatAreNotOfACommand(t *testing.T) {
 		{&Error{Subcommand: cmdFetch, ExitCode: 128, Errno: syscall.EROFS}, HostSaidNothing},
 		{&Error{Subcommand: cmdFetch, Cause: ErrNotAllowed}, HostSaidNothing},
 		{&Error{Subcommand: cmdFetch, ExitCode: 1}, HostUnexplained},
+		{&Error{Subcommand: cmdPush, ExitCode: 1, Replied: true}, HostAnswered},
 	} {
 		if got := AnswerOf(tc.err); got != tc.want {
 			t.Errorf("AnswerOf(%v) = %v, want %v", tc.err, got, tc.want)
