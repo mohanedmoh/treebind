@@ -203,6 +203,8 @@ func (l *pulls) once(ctx context.Context) bool {
 		return l.report(ctx, pull.Result{}, failure, clearedNote(cleared))
 	}
 	result, err := l.puller.Pull(ctx)
+	// What the calls of the pull said of the Git host goes into the report with the result of the pull.
+	l.a.lookAtHost(ctx, l.p)
 	var tidied string
 	if err != nil && (git.VolumeRefused(err) || noRoomFor(err)) && ctx.Err() == nil {
 		// What the command that the volume refused had written keeps the volume full, and so does what a Git

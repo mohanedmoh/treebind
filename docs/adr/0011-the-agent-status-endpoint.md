@@ -6,6 +6,7 @@
 - Extended by: [0037](0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md), which
   adds `templateHash` and `lastSynced` to the report, and puts the hash of the pod template in it where this record
   plans the generation of the spec
+- Extended by: [0058](0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md), which adds `reachability` to the report
 
 ## Context
 

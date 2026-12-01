@@ -335,6 +335,18 @@ func TestTheAgentPushesWithTheFunctionOfTheMain(t *testing.T) {
 	}
 }
 
+func TestTheAgentProbesTheGitHostWithTheProbeOfThePackage(t *testing.T) {
+	options := agentOptions(config.Config{RepoURL: repoURL}, nil, nil)
+	if options.Probe == nil {
+		t.Fatal("the agent has no probe, and says nothing of a Git host that a call could not reach (docs/adr/0058)")
+	}
+	// An address that the probe cannot read is answered at once, with no reason and the words of the package.
+	got := options.Probe(context.Background(), "%zz")
+	if got.Reason != "" || !strings.Contains(got.Message, "cannot be read") {
+		t.Errorf("the probe said %+v, want the package's answer to an address that it cannot read", got)
+	}
+}
+
 func TestThePusherOfThePackageRefusesWhatCannotWorkAndIsOneThatWorksOtherwise(t *testing.T) {
 	where, err := layout.New(t.TempDir(), "")
 	if err != nil {

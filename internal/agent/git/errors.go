@@ -66,6 +66,10 @@ type Error struct {
 	Auth bool
 	// HostKey is set when ssh ended the connection of a command because of the host key (see HostKeyRefused).
 	HostKey *HostKey
+	// Replied is set when a command that asks the repository failed after it wrote to its standard output, which Git
+	// does only once the repository has answered: the refs that ls-remote lists, the status of the refs of a push that
+	// the repository refused (see AnswerOf).
+	Replied bool
 	// Stderr is the last lines of the standard error, on one line, with the
 	// credentials of any URL removed.
 	Stderr string

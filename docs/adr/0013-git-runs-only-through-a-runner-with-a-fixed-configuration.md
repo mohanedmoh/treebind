@@ -19,6 +19,7 @@
 - Extended by: [0049](0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md), which adds a `Token`: `-c credential.helper=<agent>
   git-credential` after the empty one, two variables that name the token's file and origin, and `http.followRedirects=initial`
   among the fixed settings
+- Extended by: [0058](0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md), which adds the hook `Asked`, told of the end of each call to the repository
 
 ## Context
 

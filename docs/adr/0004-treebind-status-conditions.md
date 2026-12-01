@@ -22,6 +22,7 @@
   `HostKeyUnknown` for a host key that ssh refused, which make `Ready` `False` with `NotSynced`
 - Extended by: [0057](0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md), which adds `VolumeReady`, written by the reconcile loop
   from the claim and `Synced`, and gives `Ready` the reason `VolumeNotReady`
+- Extended by: [0058](0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md), which adds `GitHostReachable`, written by the status poller
 
 ## Context
 

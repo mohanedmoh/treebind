@@ -160,6 +160,12 @@ func TestEveryReasonOfTheAgentIsNamedByTheAPIWithTheSameSpelling(t *testing.T) {
 	for _, reason := range agentReasonsOfNoFailure {
 		known[reason] = true
 	}
+	// The reasons of the probe of the Git host are the ones of GitHostReachable, which a test of its own holds to the
+	// spelling of the API.
+	known[treebindv1alpha1.ReasonReachable] = true
+	for reason := range unreachableSentences {
+		known[reason] = true
+	}
 	for reason, constants := range agent {
 		if !known[reason] {
 			t.Errorf("the agent gives the reason %q (%s) and the API has no constant for it: add one to api/v1alpha1 and to "+

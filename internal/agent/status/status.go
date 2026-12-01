@@ -81,7 +81,17 @@ type Report struct {
 	// for each reason that has any. It is absent until a scan has looked, and for a Treebind that only pulls, and empty,
 	// not absent, when a scan has looked and nothing is left out. It names no file: the log and the Commit check do.
 	LeftOut []LeftOut `json:"leftOut,omitzero"`
+	// Reachability says whether the Git host answered, as a check named CheckReachability: passed with
+	// ReasonReachable when the last call to the host that said anything of it got an answer, or failed and a probe then
+	// opened a connection to the host, and failed with the cause that the probe found when it could not. It is absent
+	// until a call to the host since the agent started has said anything of it, and after a probe that could not tell
+	// (docs/adr/0058). It is a field of its own and not one of Checks, because it is no step of the sync: an operator of
+	// an earlier release makes Synced False from every check that failed.
+	Reachability *Check `json:"reachability,omitempty"`
 }
+
+// CheckReachability is the name of the check of the report's Reachability.
+const CheckReachability = "Reachability"
 
 // The reasons of a LeftOut. They are API in the sense of docs/adr/0004: the operator matches on them.
 const (

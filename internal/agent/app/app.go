@@ -55,6 +55,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/push"
+	"github.com/mohanedmoh/treebind/internal/agent/reach"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
 	"github.com/mohanedmoh/treebind/internal/agent/syncloop"
@@ -158,6 +159,10 @@ type Options struct {
 	// Free says what the volume has free, which the wait after a checkout that fetched for nothing, for want of room, asks to end
 	// early once there is room. diskspace.Of when nil.
 	Free diskspace.Probe
+	// Probe probes the Git host of the repository's address after a call to it failed for a cause that Git does not
+	// explain, and says whether it can be reached and why not (docs/adr/0058). It defaults to none, so that no probe is
+	// made and such a failure leaves the report saying nothing of the host: the agent starts with reach.Probe.
+	Probe func(ctx context.Context, address string) reach.Result
 	// HeartbeatClock is the time that the beats of the loop are measured on, and is time.Now when nil. A test
 	// moves it by hand, to see the agent late without waiting for it to be.
 	HeartbeatClock func() time.Time
@@ -191,6 +196,10 @@ type agent struct {
 	// writer lock is given up after that and not before: a lock that is given up while Git is still
 	// being stopped lets the next agent write beside it (NFR-1).
 	idle chan struct{}
+	// calls is what the calls to the Git host said since the loop last looked (lookAtHost), and loggedReach the outcome
+	// and the reason that the log last said of the host. Only the loop uses loggedReach.
+	calls       hostCalls
+	loggedReach string
 	// tidying is set while a removal of old temporary object files runs, which a volume that does not
 	// answer holds for as long as it does not, so that no second one begins beside it (clearOldTempObjects).
 	tidying atomic.Bool
@@ -204,8 +213,9 @@ type checked struct {
 	// were first seen to, which is published with the checks so that a report never pairs a check with an agreement of
 	// another moment.
 	synced status.LastSynced
-	// leftOut is of the same moment as the checks.
-	leftOut []status.LeftOut
+	// leftOut and reachability are of the same moment as the checks.
+	leftOut      []status.LeftOut
+	reachability *status.Check
 }
 
 // Run serves the status endpoint and checks the volume until ctx is done, and then
@@ -369,7 +379,7 @@ func (a *agent) report() status.Report {
 	report.TemplateHash = a.Config.TemplateHash
 	if latest := a.checks.Load(); latest != nil {
 		report.CheckedAt, report.Checks, report.LastSynced = latest.at, latest.checks, latest.synced
-		report.LeftOut = latest.leftOut
+		report.LeftOut, report.Reachability = latest.leftOut, latest.reachability
 	}
 	return report
 }
@@ -400,6 +410,9 @@ type progress struct {
 	// leftOut is the report's LeftOut, which the scans make. It is nil until one has looked, and is never changed in
 	// place: a report that was published holds it.
 	leftOut []status.LeftOut
+	// reachability is the report's Reachability, which lookAtHost makes after a try that asked the Git host, and is nil
+	// while nothing is known of the host. It is replaced and never changed in place.
+	reachability *preflight.Result
 }
 
 // prepare checks the volume, and once it is in order takes the writer lock, which is held
@@ -548,7 +561,11 @@ func (a *agent) publish(p *progress) {
 			results = append(results, *step)
 		}
 	}
-	a.checks.Store(&checked{at: a.Now().UTC(), checks: status.ChecksFrom(results), synced: p.synced, leftOut: p.leftOut})
+	published := &checked{at: a.Now().UTC(), checks: status.ChecksFrom(results), synced: p.synced, leftOut: p.leftOut}
+	if p.reachability != nil {
+		published.reachability = &status.ChecksFrom([]preflight.Result{*p.reachability})[0]
+	}
+	a.checks.Store(published)
 }
 
 // checkedOut is what the checkout was asked for and what it made, which the pulls that follow need.
@@ -582,6 +599,8 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 		if ctx.Err() != nil {
 			return checkedOut{}, false
 		}
+		// What the calls of the try said of the Git host goes into the report with the result of the try.
+		a.lookAtHost(ctx, p)
 		if result.Outcome != preflight.Passed {
 			a.beat(wait)
 		}
@@ -702,6 +721,8 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 			},
 			Token:   token,
 			Running: a.running,
+			// Every Runner tells the agent how its calls to the repository ended (docs/adr/0058).
+			Asked: a.calls.asked,
 		},
 	}, nil
 }
