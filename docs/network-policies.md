@@ -9,16 +9,16 @@ Git host and the namespaces of your cluster put in. The chart installs none of t
 
 | From | To | Port | When it is blocked |
 | :-- | :-- | :-- | :-- |
-| The sync pod | The cluster's DNS | 53, UDP and TCP | `Synced` is `False` with `FetchFailed`, and the log of the sync pod says `Could not resolve hostname` |
-| The sync pod | The Git host | 22 for ssh, 443 for https and for ssh over 443 | `Synced` is `False` with `FetchFailed`, and the log of the sync pod says `Connection timed out` |
+| The sync pod | The cluster's DNS | 53, UDP and TCP | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `HostNotResolved` |
+| The sync pod | The Git host | 22 for ssh, 443 for https and for ssh over 443 | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `ConnectionTimedOut` |
 | The operator | The sync pod | 8080, TCP | `AgentUnreachable` is `Unknown` with `PollFailing`, and `True` with `ConnectionFailed` after 3 minutes of failed polls |
 
 A blocked connection of the sync pod stops the sync, and the operator still reads the agent's report, which says what failed. A
 Treebind that has synced before stays `Ready` while `Synced` is `False` with `FetchFailed`, and one that has never passed its first pull is
 `Ready` `False` with `SyncPodNotReady` ([the status](agent-status.md#ready)). A blocked connection of the operator stops only the reading:
-the sync goes on, and `Ready` does not change, but after the 3 minutes `Synced`, `Conflict` and `FilesLeftOut` are `Unknown` with the reason
+the sync goes on, and `Ready` does not change, but after the 3 minutes `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` are `Unknown` with the reason
 `AgentUnreachable`, because the operator no longer knows ([the condition](agent-status.md#what-the-condition-says)). So a blocked Git
-host is seen in `Synced`, and a blocked operator in `AgentUnreachable`.
+host is seen in `Synced` and `GitHostReachable`, and a blocked operator in `AgentUnreachable`.
 
 Two more connections need no rule of yours. The kubelet's probes of the sync pod (`/readyz` and `/healthz` on port 8080) come from the
 node, and the Kubernetes documentation says that traffic to and from the node that a Pod runs on is always allowed. The sync pod
@@ -173,19 +173,29 @@ in place of the second rule of `sync-agent-egress`:
 
 ### What the sync pod says when it is blocked
 
-In both cases `Synced` is `False` with `FetchFailed`, and its message says that the repository could not be asked and that the log of the
-sync pod says more. The words of Git are in that log (`kubectl -n <namespace> logs <name>-sync-0`), and in the `Checkout` or `Pull` check of
-[the report](agent-status.md#see-what-the-operator-sees). Without DNS, the pull fails without a wait for a connection:
+In each case `Synced` is `False` with `FetchFailed`, and its message says that the repository could not be asked. After the call to the Git
+host failed, the agent probes the host once: it looks up the name and opens a connection to the port, with 5 seconds for each. The cause
+that it finds is the reason of `GitHostReachable`, which `kubectl describe treebind <name>` shows next to `Synced`
+([the condition](agent-status.md#githostreachable)). `Ready` does not change: a Treebind that has synced before stays `Ready`. On the kind
+cluster of [the end of this page](#how-these-were-checked), with a Treebind of the Git server of `hack/dev-ssh.sh` over ssh:
+
+| What the policy lets through | `GitHostReachable` | The log of the sync pod |
+| :-- | :-- | :-- |
+| Nothing | `False` with `HostNotResolved`, 49 seconds after the policy was applied: a pull, ssh's 20 seconds of DNS, 5 for the probe, and a poll | `ssh: Could not resolve hostname git-remote-ssh.treebind-dev.svc.cluster.local: Temporary failure in name resolution` |
+| DNS, and not the Git host | `False` with `ConnectionTimedOut`, 80 seconds after: the wait of a pull that failed, ssh's connection timeout of 30 seconds, 5 for the probe, and a poll | `ssh: connect to host git-remote-ssh.treebind-dev.svc.cluster.local port 22: Connection timed out` |
+| DNS and the Git host, with a port in `spec.repository.url` that nothing listens on | `False` with `ConnectionRefused`, at the first try | `ssh: connect to host 10.244.0.16 port 2223: Connection refused` |
+| DNS and the Git host | `True` with `Reachable`, at the first call that got an answer, 59 seconds after the rule was added | |
+
+The message of the condition names neither the host nor its address, because everyone who can read the Treebind reads it: the log of the sync
+pod (`kubectl -n <namespace> logs <name>-sync-0`) has the words of Git, and a line that says what the probe found, with the address it tried:
 
 ```
-ssh: Could not resolve hostname git-remote-ssh.treebind-dev.svc.cluster.local: Temporary failure in name resolution
+msg=reachability check=Reachability outcome=Failed reason=ConnectionTimedOut message="the last call to the Git host failed, and a TCP connection to port 22 of git-remote-ssh.treebind-dev.svc.cluster.local (10.96.84.125) could not be opened within 5s: dial tcp 10.96.84.125:22: i/o timeout"
 ```
 
-With DNS and without the Git host, it fails after ssh's connection timeout of 30 seconds:
-
-```
-ssh: connect to host git-remote-ssh.treebind-dev.svc.cluster.local port 22: Connection timed out
-```
+Over https a policy that drops the packets holds the call until its deadline, 2 minutes for the first question of a pull, because Git
+waits longer than that for a connection; the probe follows it. A port that a Service does not have goes nowhere in the cluster, and on the
+kind cluster here the probe said `ConnectionTimedOut` for it while ssh, after 21 seconds, said `Connection refused`, from outside the cluster.
 
 The agent tries again by itself, and waits longer after each failure, up to ten
 minutes ([pulling](pull.md)). To not wait for it, delete the sync pod after the policy is changed: `kubectl -n <namespace> delete pod <name>-sync-0`.
@@ -422,6 +432,11 @@ for egress, which a pod that was denied by a policy and could not connect showed
 - With a default-deny policy for egress in the namespace and no rule, the Treebind said `FetchFailed` with `Could not resolve hostname`;
   with the DNS rule only, `Connection timed out`; with `sync-agent-egress` it synced, with the Git host given by an `ipBlock` of the pod's
   address and by the pod selectors of the rule for a Git server in the cluster.
+- With `sync-agent-egress` on a Treebind of that Git server and its rules taken away one at a time, `GitHostReachable` said
+  `HostNotResolved` without the DNS rule, `ConnectionTimedOut` with the DNS rule only, and `True` with `Reachable` again with the rule for
+  the Git server; `spec.repository.url` with the address of the Git server's pod and a port that nothing listens on said
+  `ConnectionRefused`. In the same pod, outside the agent, the probe and Git agreed for a name that does not exist (`HostNotResolved`
+  at once), a closed port (`ConnectionRefused`) and an IPv6 address in the IPv4 cluster (`NetworkUnreachable`).
 - With a default-deny policy for ingress and no rule, `AgentUnreachable` turned `True` with `ConnectionFailed` as shown above; with
   `sync-agent-allow-operator` it was `False` with `ReportReceived` again.
 - With a default-deny policy for egress in the namespace of the operator and no rule, the polls failed, and the operator kept reading and

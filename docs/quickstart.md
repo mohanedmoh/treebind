@@ -271,7 +271,7 @@ leaves out of a commit whatever you write.
 ## 7. Read the outcome in kubectl describe
 
 The operator asks the agent for its report every 30 seconds and writes what it says in the status of the Treebind: the
-conditions `Synced`, `Conflict` and `FilesLeftOut`, and the commit at which the volume and the repository last agreed. So the status can be up
+conditions `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable`, and the commit at which the volume and the repository last agreed. So the status can be up
 to a minute behind the branch. These commands wait until the status names the commit at the tip of the branch, and then show it:
 
 <!-- tested: read-the-status -->
@@ -306,8 +306,8 @@ Status:
 
 `Synced` `True` with `InSync` says that no step of the sync failed and that the volume and the repository agree at
 `Last Synced Commit`, the commit that the agent pushed. `Conflict` `False` says that nothing waits for a person. `kubectl get
-treebind -n demo` shows `Ready`, `Synced` and `Conflict` in its columns, and changes of `Synced`, `Conflict` and
-`FilesLeftOut` are also events of the Treebind, which `kubectl -n demo events --for treebind/quickstart` lists ([metrics and events](metrics-and-events.md)).
+treebind -n demo` shows `Ready`, `Synced` and `Conflict` in its columns, and changes of `Synced`, `Conflict`, `FilesLeftOut`
+and `GitHostReachable` are also events of the Treebind, which `kubectl -n demo events --for treebind/quickstart` lists ([metrics and events](metrics-and-events.md)).
 [Reading the sync agent's status](agent-status.md#what-synced-and-conflict-say) says what every reason means, and
 [recovering when the sync stops](recovering-from-a-conflict-or-a-rejected-push.md) what to do when a condition is not what it
 is here.

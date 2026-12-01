@@ -11,7 +11,7 @@ service account. The decisions behind this are in
 Whether the operator can read the report is the condition `AgentUnreachable`. It is
 about the operator's view of the agent, not about the sync, so it never changes
 `Ready`: the sync can work while the operator cannot read it. What the report says of
-the sync is in the conditions `Synced`, `Conflict` and `FilesLeftOut` and in `status.lastSyncedCommit`
+the sync is in the conditions `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` and in `status.lastSyncedCommit`
 and `status.lastSyncTime`, which [a section of their own](#what-synced-and-conflict-say)
 describes.
 
@@ -42,11 +42,12 @@ seconds.
 
 ## What `Synced` and `Conflict` say
 
-From the same report the operator writes three more conditions and two fields of the status, in the same write as
+From the same report the operator writes four more conditions and two fields of the status, in the same write as
 `AgentUnreachable` and only when something changed. `kubectl describe treebind <name>` shows them, and `kubectl get treebind`
 shows `Ready`, `Synced` and `Conflict`. The decisions behind them are in
 [ADR 0037](adr/0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md).
-Changes of `Synced`, `Conflict` and [`FilesLeftOut`](#filesleftout) are also events on the Treebind, and every condition is a metric:
+Changes of `Synced`, `Conflict`, [`FilesLeftOut`](#filesleftout) and [`GitHostReachable`](#githostreachable) are also events on the
+Treebind, and every condition is a metric:
 [metrics and events](metrics-and-events.md). [The quickstart](quickstart.md#7-read-the-outcome-in-kubectl-describe) shows them on
 a Treebind that syncs, and [an example](examples/dashboards-edited-in-the-application.md) after a conflict that the policy resolved.
 
@@ -125,6 +126,34 @@ file, because everyone who can read the Treebind reads it: the log of the sync p
 default secret names leave out, and files that wait for their quiet period, are not counted. The agent keeps what it
 knows in memory, so after a restart a database counts again after five minutes.
 
+### GitHostReachable
+
+Whether the Git host of `spec.repository.url` answers the sync agent. After a call to the host that failed for a cause that
+the words of Git do not tell apart, the agent probes the host once: it looks up the name and opens a TCP connection to the port
+of the address (22 for `ssh://`, 443 for `https://`, or the port that the address names), with 5 seconds for each, sends nothing
+and closes it. It does not change `Synced` or `Ready`: `Synced` keeps the reason of the step, such as `FetchFailed`, and this
+condition says why the step could not reach the host
+([ADR 0058](adr/0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md)).
+
+| Status | Reason | Means | What to check |
+| :-- | :-- | :-- | :-- |
+| `True` | `Reachable` | The last call to the host got an answer: it worked, the host refused the credential, or ssh did not accept the key that the host offered. Or the call failed and the probe then opened a connection, so the call failed for another cause, such as a repository that is not there | `Synced` says whether the sync works, and the check of the step says why it did not |
+| `False` | `HostNotResolved` | The name of the host did not resolve: DNS said that there is no such name, or gave no answer within 5 seconds, which is what a network policy that drops the queries does | The host in `spec.repository.url`, and that the sync pod may reach the cluster's DNS ([network policies](network-policies.md#dns)) |
+| `False` | `ConnectionRefused` | A connection to the port was refused: nothing listens on it at the address that the name resolved to | The port in `spec.repository.url`, and whether the host is up |
+| `False` | `NetworkUnreachable` | The sync pod has no route to the address, as for an IPv6 address in a cluster of IPv4 | The address of the host and the network of the cluster |
+| `False` | `ConnectionTimedOut` | A connection to the port got no answer within 5 seconds: a network policy, a firewall or a host that is down drops it | That the sync pod may reach the host on the port ([network policies](network-policies.md#the-git-host)) |
+| `False` | `OtherReason` | The agent is of another release than the operator and found a cause that the operator does not know | The log of the sync pod |
+| `Unknown` | `SyncPending` | No call to the host has ended since the agent started, or the probe could not tell, or the agent is of a release that does not say | Wait for the first call, which comes with the checkout or the first pull |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+
+The message names neither the host nor its address, because everyone who can read the Treebind reads it: the `reachability`
+of [the report](#what-the-report-holds) and the log of the sync pod do. The probe runs only after a try that failed, so no
+more often than the agent asks the host, and never while a call runs: a call that hangs is ended by its own deadline first
+(2 minutes for `ls-remote`, which asks first), and the probe comes after it. Any later call that gets an answer makes it
+`True` again. The probe goes straight to the host, as Git does: the agent uses no proxy. A certificate that the agent does
+not trust is not a cause of the probe: the connection opens, the condition is `True`, and the check of the step says why the
+call failed. The agent keeps what it knows in memory, so after a restart it says `SyncPending` until the first call.
+
 ### VolumeReady
 
 Whether the volume can hold a checkout safely. The operator writes it in the same pass as `Ready`, from the claim, which it
@@ -182,7 +211,7 @@ leaves in place until the next poll. `Conflict` is not an input: a conflict that
 Every sync pod is replaced once when the operator is upgraded to the release that writes these conditions. The pod template
 gains the variable `TREEBIND_TEMPLATE_HASH`, the hash of the rest of the template, which the agent reports so that the operator
 can tell a report of the current spec from one of the spec before. While a pod is replaced `Ready` says `SyncPodNotReady`, and
-`Synced`, `Conflict` and `FilesLeftOut` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
+`Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
 and with `SyncPending` once it reads the new one. After that no pod is replaced for a change that the agent does not see, such as
 writing out `mountPath: /work`, which is the default.
 
@@ -357,7 +386,10 @@ The report lists the agent's checks, in the order the agent runs them, each with
 (`Passed`, `Failed` or `Skipped`), a reason when it did not pass, and a message. `Writable`, `GitDir`, `Checkout`, `Pull`,
 `Commit`, `Push` and `Conflict` can each fail with `InsufficientSpace`, for a volume with too little
 [room](git-directory.md#room-on-the-claim). Beside the checks, `leftOut` counts the changed files that are left out of the
-commits, by reason ([`FilesLeftOut`](#filesleftout)):
+commits, by reason ([`FilesLeftOut`](#filesleftout)), and `reachability` is a check named `Reachability` that says whether the
+Git host answered, with what the probe found and the host and the address it tried ([`GitHostReachable`](#githostreachable)). It
+is a field of its own and not one of the checks, because it is no step of the sync: an operator of an earlier release would
+take it for a step that failed:
 
 | Check | What it is | More |
 | :-- | :-- | :-- |
@@ -374,5 +406,5 @@ commits, by reason ([`FilesLeftOut`](#filesleftout)):
 
 A check that cannot be tried because one before it failed, or that waits, is `Skipped`, with the reason
 `NotChecked` and the check that failed in the message. The operator shows what the checks say of the
-sync as the conditions `Synced`, `Conflict` and `FilesLeftOut` ([above](#what-synced-and-conflict-say)). The checks themselves,
+sync as the conditions `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` ([above](#what-synced-and-conflict-say)). The checks themselves,
 with their messages, which name files and quote the Git host, are in the report and in the agent's log.
