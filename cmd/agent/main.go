@@ -47,6 +47,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/passwd"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/push"
+	"github.com/mohanedmoh/treebind/internal/agent/reach"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
 	"github.com/mohanedmoh/treebind/internal/agent/umask"
@@ -180,7 +181,7 @@ func agentOptions(settings config.Config, verifier status.Verifier, logger *slog
 	return app.Options{
 		Config: settings, Verifier: verifier, Logger: logger, AcquireLock: acquireLock, Checkout: openCheckout,
 		NewPuller: newPuller, NewScanner: newScanner, NewWatcher: newWatcher, NewCommitter: newCommitter,
-		NewPusher: newPusher, NewMaintainer: newMaintainer,
+		NewPusher: newPusher, NewMaintainer: newMaintainer, Probe: reach.Probe,
 	}
 }
 

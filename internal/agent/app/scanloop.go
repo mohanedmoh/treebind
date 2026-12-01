@@ -341,6 +341,8 @@ func (s *scans) pushStep(ctx context.Context, now time.Time, committed bool) {
 	if ctx.Err() != nil {
 		return
 	}
+	// What the calls of the push said of the Git host goes into the report with the result of the push.
+	s.a.lookAtHost(ctx, s.p)
 	checked, reason := pushResult(result, err)
 	s.a.agreedByPush(s.p, result, err)
 	s.reportPush(checked)

@@ -147,6 +147,32 @@ func TestReportFormatWithTheTemplateHash(t *testing.T) {
 	}
 }
 
+func TestReportFormatWithWhatTheAgentKnowsOfTheGitHost(t *testing.T) {
+	const want = `{"version":1,"treebind":{"namespace":"apps","name":"dashboards"},` +
+		`"startedAt":"2026-11-12T09:00:00Z","time":"2026-11-12T09:30:00Z","checks":[],` +
+		`"reachability":{"name":"Reachability","outcome":"Failed","reason":"ConnectionRefused","message":"refused"}}`
+	reachability := &Check{Name: CheckReachability, Outcome: string(preflight.Failed), Reason: "ConnectionRefused", Message: "refused"}
+	handler := NewHandler(func() Report {
+		return Report{Treebind: sampleReport().Treebind, StartedAt: started, Reachability: reachability}
+	}, onlyGoodToken)
+	handler.now = func() time.Time { return reported }
+
+	w := request(handler, http.MethodGet, Path, "Bearer "+goodToken)
+
+	// A field of its own, after the others, and not one of the checks, which an operator of an earlier release reads
+	// as steps of the sync.
+	if got := w.Body.String(); got != want {
+		t.Errorf("the report changed:\n got %s\nwant %s", got, want)
+	}
+	var report Report
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil {
+		t.Fatalf("the body is not a report: %v", err)
+	}
+	if report.Reachability == nil || *report.Reachability != *reachability || len(report.Checks) != 0 {
+		t.Errorf("read back: reachability %+v and checks %+v, want %+v and no checks", report.Reachability, report.Checks, reachability)
+	}
+}
+
 func TestReportFormatOnceTheCheckoutAndTheBranchAgreed(t *testing.T) {
 	const commit = "0123456789abcdef0123456789abcdef01234567"
 	const want = `{"version":1,"treebind":{"namespace":"apps","name":"dashboards"},` +
