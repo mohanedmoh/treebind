@@ -36,6 +36,7 @@ import (
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	"github.com/mohanedmoh/treebind/internal/agent/app"
+	"github.com/mohanedmoh/treebind/internal/agent/preflight"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
 
@@ -128,8 +129,10 @@ func refusedPush(t *testing.T) *treebindv1alpha1.Treebind {
 	treebind := syncTreebind(bidirectional, treebindv1alpha1.TreebindStatus{})
 	treebind.Spec.Sync.Interval = &metav1.Duration{Duration: 30 * time.Second}
 	report := syncReport(bidirectional, commitOne, failedCheck(app.CheckPush, reasonPushRejected))
-	// Nothing is left out, which an agent that has scanned says.
+	// Nothing is left out, which an agent that has scanned says, and the host answered the push that it refused.
 	report.LeftOut = []status.LeftOut{}
+	report.Reachability = &status.Check{Name: status.CheckReachability, Outcome: string(preflight.Passed),
+		Reason: treebindv1alpha1.ReasonReachable, Message: agentText}
 	synced := syncStatusOf(treebind, report, metav1.ConditionFalse, 0, hashOfSpec)
 	if synced.synced == nil || synced.synced.Reason != reasonPushRejected {
 		t.Fatalf("Synced = %+v, want it False with PushRejected", synced.synced)

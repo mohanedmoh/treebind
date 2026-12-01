@@ -530,9 +530,9 @@ type TreebindStatus struct {
 	// condition has a unique type. The status of each condition is one of True,
 	// False, or Unknown.
 	//
-	// SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict and
-	// FilesLeftOut are set by the status poller from the sync agent's reports, and
-	// are Unknown until the first report arrives. AgentUnreachable is set by the status poller
+	// SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict,
+	// FilesLeftOut and GitHostReachable are set by the status poller from the sync agent's
+	// reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller
 	// and says whether the operator can read the agent's report. It does not
 	// change Ready.
 	// +listType=map
@@ -661,11 +661,40 @@ const (
 	ReasonDatabaseInUse = "DatabaseInUse"
 	// ReasonOtherReason means that the agent, of another release than the operator,
 	// leaves files out for a reason that the operator does not know. The condition
-	// is True.
+	// is True. For GitHostReachable it means that the agent found that the Git host
+	// cannot be reached, for a cause that the operator does not know, and the
+	// condition is False.
 	ReasonOtherReason = "OtherReason"
 	// ReasonNoFilesLeftOut means that no changed file is left out, which is also so
 	// for a Treebind that only pulls and commits none. The condition is False.
 	ReasonNoFilesLeftOut = "NoFilesLeftOut"
+
+	// ConditionGitHostReachable is the type of the condition that says whether the Git
+	// host of spec.repository.url answers the sync agent. It is True when the last call
+	// to the host got an answer, or failed and a probe then opened a connection to the
+	// host, False with the cause that the probe found when it could not, and Unknown
+	// while the operator cannot tell. Its message names neither the host nor an address:
+	// the log of the sync pod does. It changes neither Synced nor Ready.
+	ConditionGitHostReachable = "GitHostReachable"
+
+	// ReasonReachable means that the Git host answered the last call to it, or that a
+	// probe opened a connection to its port after a call that failed, which then failed
+	// for another cause. The condition is True.
+	ReasonReachable = "Reachable"
+	// ReasonHostNotResolved means that the name of the Git host did not resolve: DNS said
+	// that there is no such name, or gave no answer in time. The condition is False.
+	ReasonHostNotResolved = "HostNotResolved"
+	// ReasonConnectionRefused means that a connection to the port of the Git host was
+	// refused: nothing listens on it at the address that the name resolved to. The
+	// condition is False.
+	ReasonConnectionRefused = "ConnectionRefused"
+	// ReasonNetworkUnreachable means that the sync pod has no route to the address of the
+	// Git host. The condition is False.
+	ReasonNetworkUnreachable = "NetworkUnreachable"
+	// ReasonConnectionTimedOut means that a connection to the port of the Git host got no
+	// answer in time, as when a network policy or a firewall drops it. The condition is
+	// False.
+	ReasonConnectionTimedOut = "ConnectionTimedOut"
 
 	// ReasonAwaitingAgentReport means the sync agent has not reported yet, so the
 	// condition is Unknown.

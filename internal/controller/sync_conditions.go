@@ -200,8 +200,8 @@ func WaitsForRepository(reason string, direction treebindv1alpha1.SyncDirection)
 // status.lastSyncedCommit and status.lastSyncTime record. A condition that is nil is left as the status has it, and an
 // empty lastSyncedCommit leaves both fields as they are: they are never cleared.
 type syncStatus struct {
-	synced, conflict, filesLeftOut *metav1.Condition
-	lastSyncedCommit               string
+	synced, conflict, filesLeftOut, gitHostReachable *metav1.Condition
+	lastSyncedCommit                                 string
 	// lastSyncTime is in whole seconds, as the API server keeps it.
 	lastSyncTime *metav1.Time
 }
@@ -258,7 +258,8 @@ func syncStatusOf(
 	synced := syncedConditionOf(report, direction, agreedCommit, generation)
 	conflict := conflictConditionOf(report, direction, synced, generation)
 	leftOut := filesLeftOutConditionOf(report, direction, generation)
-	result.synced, result.conflict, result.filesLeftOut = &synced, &conflict, &leftOut
+	reachable := gitHostReachableConditionOf(report, generation)
+	result.synced, result.conflict, result.filesLeftOut, result.gitHostReachable = &synced, &conflict, &leftOut, &reachable
 	return result
 }
 
@@ -267,7 +268,7 @@ func syncStatusOf(
 // lastTransitionTime only when its status changes, and the two fields are written only for another commit.
 func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 	changed := false
-	for _, condition := range []*metav1.Condition{s.synced, s.conflict, s.filesLeftOut} {
+	for _, condition := range []*metav1.Condition{s.synced, s.conflict, s.filesLeftOut, s.gitHostReachable} {
 		if condition != nil {
 			changed = meta.SetStatusCondition(&st.Conditions, *condition) || changed
 		}
@@ -290,7 +291,9 @@ func unknownSyncStatus(reason, message string, generation int64) syncStatus {
 	conflict.Type = treebindv1alpha1.ConditionConflict
 	leftOut := synced
 	leftOut.Type = treebindv1alpha1.ConditionFilesLeftOut
-	return syncStatus{synced: &synced, conflict: &conflict, filesLeftOut: &leftOut}
+	reachable := synced
+	reachable.Type = treebindv1alpha1.ConditionGitHostReachable
+	return syncStatus{synced: &synced, conflict: &conflict, filesLeftOut: &leftOut, gitHostReachable: &reachable}
 }
 
 // wholeSeconds is the time as the status keeps it. metav1.Time is written in whole seconds, so a time with a fraction

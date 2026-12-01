@@ -160,12 +160,14 @@ func knownValues() map[string][]string {
 		treebindv1alpha1.ReasonUnexpectedResponse, treebindv1alpha1.ReasonReportUnreadable,
 		treebindv1alpha1.ReasonVolumeNotReady, treebindv1alpha1.ReasonVolumeChecked, treebindv1alpha1.ReasonClaimNotFound,
 		treebindv1alpha1.ReasonReadOnlyClaim, treebindv1alpha1.ReasonReadWriteOncePodClaim,
-		treebindv1alpha1.ReasonClaimUnreadable)
+		treebindv1alpha1.ReasonClaimUnreadable, treebindv1alpha1.ReasonOtherReason, treebindv1alpha1.ReasonReachable)
+	reasons = append(reasons, slices.Collect(maps.Keys(unreachableSentences))...)
 	return map[string][]string{
 		labelCondition: {
 			treebindv1alpha1.ConditionReady, treebindv1alpha1.ConditionSpecSupported, treebindv1alpha1.ConditionSynced,
 			treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionAgentUnreachable,
 			treebindv1alpha1.ConditionFilesLeftOut, treebindv1alpha1.ConditionVolumeReady,
+			treebindv1alpha1.ConditionGitHostReachable,
 		},
 		labelStatus: {string(yes), string(no), string(unknown)},
 		labelReason: reasons,
