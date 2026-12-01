@@ -251,6 +251,32 @@ func TestACallThatFailedUnexplainedIsFollowedByOneProbeAndALaterAnswerClearsWhat
 	}
 }
 
+func TestTheLogSaysACauseOnceWhenOnlyTheAddressesThatTheProbeTriedChange(t *testing.T) {
+	p, probe := newAskingPuller(), &fakeProbe{result: timedOut}
+	r := start(t, withAskingPuller(p, probe))
+	p.awaitBegun(t)
+	p.try(t, failedPull(pull.ReasonFetchFailed, fetchFailedMessage), unexplained)
+
+	// A name with addresses that take turns gives another message at the next probe, and the same cause.
+	probe.mu.Lock()
+	probe.result.Message = "a TCP connection to port 22 of example.com (192.0.2.8) could not be opened within 5s: i/o timeout"
+	probe.mu.Unlock()
+	p.try(t, failedPull(pull.ReasonFetchFailed, fetchFailedMessage), unexplained)
+
+	if n := r.logs.count("check=Reachability outcome=Failed"); n != 1 {
+		t.Errorf("the cause was logged %d times, want once while it stays:\n%s", n, r.logs.String())
+	}
+	// The report has the message of the last probe.
+	wantReachability(t, reachability(t, r), outcomeFailed, reach.ReasonConnectionTimedOut, "192.0.2.8")
+
+	// Another cause is a line of its own, and so is the same cause again after the host answered.
+	p.try(t, upToDate(testCommit), nil)
+	p.try(t, failedPull(pull.ReasonFetchFailed, fetchFailedMessage), unexplained)
+	if n := r.logs.count("check=Reachability outcome=Failed"); n != 2 {
+		t.Errorf("the cause was logged %d times, want twice: once more after the host answered in between", n)
+	}
+}
+
 func TestAPullThatAskedTheHostNothingLeavesWhatTheReportSaysOfIt(t *testing.T) {
 	p, probe := newAskingPuller(), &fakeProbe{result: timedOut}
 	r := start(t, withAskingPuller(p, probe))

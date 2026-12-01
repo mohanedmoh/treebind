@@ -196,10 +196,10 @@ type agent struct {
 	// writer lock is given up after that and not before: a lock that is given up while Git is still
 	// being stopped lets the next agent write beside it (NFR-1).
 	idle chan struct{}
-	// calls is what the calls to the Git host said since the loop last looked (lookAtHost), and loggedReach what the
-	// log last said of the host. Only the loop uses loggedReach.
+	// calls is what the calls to the Git host said since the loop last looked (lookAtHost), and loggedReach the outcome
+	// and the reason that the log last said of the host. Only the loop uses loggedReach.
 	calls       hostCalls
-	loggedReach []string
+	loggedReach string
 	// tidying is set while a removal of old temporary object files runs, which a volume that does not
 	// answer holds for as long as it does not, so that no second one begins beside it (clearOldTempObjects).
 	tidying atomic.Bool

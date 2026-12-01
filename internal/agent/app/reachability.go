@@ -18,6 +18,7 @@ package app
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 
 	"github.com/mohanedmoh/treebind/internal/agent/git"
@@ -115,14 +116,25 @@ func (a *agent) lookAtHost(ctx context.Context, p *progress) {
 	}
 }
 
-// putReachability puts the result in the progress, and in the log when what it says changed. nil is a check that the
-// report does not have.
+// putReachability puts the result in the progress, and in the log when its outcome or its reason changed: the message of
+// a probe names the addresses that it tried, which a name whose addresses take turns changes at every probe. nil is a
+// check that the report does not have.
 func (a *agent) putReachability(p *progress, result *preflight.Result) {
 	p.reachability = result
-	if result != nil {
-		a.loggedReach = a.logChanges("reachability", []preflight.Result{*result}, a.loggedReach)
-	} else {
+	if result == nil {
 		// A result that comes back after it was not known is a new line of the log.
-		a.loggedReach = nil
+		a.loggedReach = ""
+		return
 	}
+	said := string(result.Outcome) + "|" + result.Reason
+	if said == a.loggedReach {
+		return
+	}
+	a.loggedReach = said
+	level := slog.LevelInfo
+	if result.Outcome != preflight.Passed {
+		level = slog.LevelWarn
+	}
+	a.Logger.Log(context.Background(), level, "reachability",
+		"check", result.Check, "outcome", string(result.Outcome), "reason", result.Reason, "message", result.Message)
 }
