@@ -216,6 +216,18 @@ func TestAPushThatTheRepositoryRefusedIsAnAnswerAndOneThatReachedNoneIsNot(t *te
 	}
 }
 
+func TestACommandThatDoesNotAskTheRepositoryHasNoReplyWhateverItWrote(t *testing.T) {
+	r := fakeGit(t, tempDir(t), "echo 'what a local command writes'\nexit 1")
+	_, err := r.Run(context.Background(), cmdStatus)
+	if e, ok := errors.AsType[*Error](err); !ok || e.ExitCode != 1 || e.Replied {
+		t.Errorf("a local command that failed after it wrote: %+v, want an Error with no reply", err)
+	}
+	_, err = r.Run(context.Background(), cmdLsRemote, "--", exampleURL)
+	if e, ok := errors.AsType[*Error](err); !ok || !e.Replied {
+		t.Errorf("ls-remote that failed after it wrote: %+v, want an Error with a reply", err)
+	}
+}
+
 func TestAnswerOfErrorsThatAreNotOfACommand(t *testing.T) {
 	for _, tc := range []struct {
 		err  error

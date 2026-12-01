@@ -29,8 +29,12 @@ import (
 	"time"
 )
 
-// step is the limit of each step in the tests that wait for one.
-const step = 300 * time.Millisecond
+// step is the limit of each step in the tests that wait for one, and timedStep the one of the tests that measure how long
+// a step takes, which is long enough that its half is more than the noise of a test.
+const (
+	step      = 300 * time.Millisecond
+	timedStep = time.Second
+)
 
 // exampleHost is a name that a test does not look up.
 const exampleHost = "git.example.org"
@@ -55,7 +59,11 @@ func TestTargetIsTheHostAndThePortOfTheAddress(t *testing.T) {
 			t.Errorf("Target(%q) = %q, %q, %v; want %q, %q", tc.address, host, port, err, tc.host, tc.port)
 		}
 	}
-	for _, address := range []string{"", "git@" + exampleHost + ":repo.git", "file:///srv/repo.git", "ssh://git@/srv/repo.git", "%zz"} {
+	for _, address := range []string{
+		"", "git@" + exampleHost + ":repo.git", "file:///srv/repo.git", "ssh://git@/srv/repo.git", "%zz",
+		// A scheme that names no port.
+		"git://" + exampleHost + "/repo.git", "ftp://" + exampleHost + "/repo.git",
+	} {
 		if host, port, err := Target(address); err == nil {
 			t.Errorf("Target(%q) = %q, %q, want an error: it names no host and port", address, host, port)
 		}
@@ -169,13 +177,39 @@ func TestAClosedPortIsConnectionRefused(t *testing.T) {
 func TestAConnectionWhoseFirstPacketIsDroppedTimesOutAtTheEndOfItsStep(t *testing.T) {
 	port := fullQueue(t)
 	began := time.Now()
-	got := Prober{StepTimeout: step}.Probe(context.Background(), "https://127.0.0.1:"+port+"/owner/repo.git")
+	got := Prober{StepTimeout: timedStep}.Probe(context.Background(), "https://127.0.0.1:"+port+"/owner/repo.git")
 	took := time.Since(began)
 	if got.Reason != ReasonConnectionTimedOut {
 		t.Errorf("Probe = %+v, want ConnectionTimedOut", got)
 	}
-	if took < step || took > step+time.Second {
-		t.Errorf("the probe took %v, want the step of %v", took, step)
+	if took < timedStep || took > timedStep+timedStep/2 {
+		t.Errorf("the probe took %v, want the step of %v", took, timedStep)
+	}
+}
+
+func TestTheZeroProberHasTheLimitsOfThePackage(t *testing.T) {
+	port := listening(t, "tcp", "127.0.0.1:0")
+	if got := (Prober{}).Probe(context.Background(), "ssh://git@127.0.0.1:"+port+"/srv/repo.git"); got.Reason != ReasonReachable {
+		t.Errorf("Probe = %+v, want Reachable: a step of no time would open nothing", got)
+	}
+}
+
+func TestEachAddressGetsItsShareOfTheTimeThatIsLeft(t *testing.T) {
+	for _, tc := range []struct {
+		remaining time.Duration
+		left      int
+		want      time.Duration
+	}{
+		{5 * time.Second, 1, 5 * time.Second},
+		{5 * time.Second, 2, 2500 * time.Millisecond},
+		// At least minPerAddress, as Go's dialer gives each.
+		{5 * time.Second, 3, minPerAddress},
+		{time.Second, 2, minPerAddress},
+		{time.Second, 1, time.Second},
+	} {
+		if got := shareOf(tc.remaining, tc.left); got != tc.want {
+			t.Errorf("shareOf(%v, %d) = %v, want %v", tc.remaining, tc.left, got, tc.want)
+		}
 	}
 }
 
@@ -245,13 +279,13 @@ func TestANameThatDoesNotExistIsHostNotResolvedAtOnce(t *testing.T) {
 func TestADNSThatDoesNotAnswerIsHostNotResolvedAtTheEndOfItsStep(t *testing.T) {
 	dns := fakeDNS(t, nil)
 	began := time.Now()
-	got := Prober{StepTimeout: step, Resolver: dns}.Probe(context.Background(), "https://git.example.invalid/owner/repo.git")
+	got := Prober{StepTimeout: timedStep, Resolver: dns}.Probe(context.Background(), "https://git.example.invalid/owner/repo.git")
 	took := time.Since(began)
 	if got.Reason != ReasonHostNotResolved {
 		t.Errorf("Probe = %+v, want HostNotResolved: no answer and no such name are one reason", got)
 	}
-	if took < step || took > step+time.Second {
-		t.Errorf("the probe took %v, want the step of %v", took, step)
+	if took < timedStep || took > timedStep+timedStep/2 {
+		t.Errorf("the probe took %v, want the step of %v", took, timedStep)
 	}
 }
 

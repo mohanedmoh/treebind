@@ -93,7 +93,8 @@ func Target(address string) (host, port string, err error) {
 	}
 	host, port = u.Hostname(), u.Port()
 	if port == "" {
-		switch strings.ToLower(u.Scheme) {
+		// url.Parse gives the scheme in small letters.
+		switch u.Scheme {
 		case "ssh":
 			port = "22"
 		case "https":
@@ -174,15 +175,22 @@ func stopped(ctx context.Context) bool {
 // dial opens a connection to the address within its share of what is left of the step: the rest divided by the
 // addresses that are left to try, and at least minPerAddress, as Go's dialer shares it.
 func dial(ctx context.Context, address string, left int) (net.Conn, error) {
-	if deadline, ok := ctx.Deadline(); ok && left > 1 {
-		share := time.Until(deadline) / time.Duration(left)
-		share = max(share, minPerAddress)
+	if deadline, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, share)
+		ctx, cancel = context.WithTimeout(ctx, shareOf(time.Until(deadline), left))
 		defer cancel()
 	}
 	var dialer net.Dialer
 	return dialer.DialContext(ctx, "tcp", address)
+}
+
+// shareOf is the time that a connection to the first of left addresses gets out of the time that is left: all of it for
+// the last, and for one of several its part, and at least minPerAddress.
+func shareOf(remaining time.Duration, left int) time.Duration {
+	if left <= 1 {
+		return remaining
+	}
+	return max(remaining/time.Duration(left), minPerAddress)
 }
 
 // The causes of a failed connection, from the one that says most of the host to the one that says least: a refusal
@@ -210,11 +218,9 @@ func worst(failures []error) string {
 	return ""
 }
 
-// timedOut says whether a connection got no answer in time: the time of its step, or the system's own timeout.
+// timedOut says whether a connection got no answer in time: the time of its step, or the system's own timeout. Go says
+// both through net.Error, which context.DeadlineExceeded and syscall.ETIMEDOUT are too.
 func timedOut(err error) bool {
-	if errors.Is(err, syscall.ETIMEDOUT) || errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
 	timeout, ok := errors.AsType[net.Error](err)
 	return ok && timeout.Timeout()
 }
