@@ -30,7 +30,7 @@ kubectl get treebind <name> -o jsonpath='{.status.conditions[?(@.type=="AgentUnr
 | `Unknown` | `AgentNotRunning` | The name of the sync pod does not resolve | The pod does not exist yet, or has no address: `Ready` and `kubectl describe pod` say why (`SyncPodUnschedulable` for a pod that the scheduler cannot place, as after a drain of the node of a claim of local-path; an unbound claim). It is never `True`, but after 3 minutes `Synced` is `Unknown` if a report was read before |
 | `Unknown` | `TokenUnavailable` | The operator could not get a token for the agent | The operator's log. The operator needs permission to create a token of its own service account, which the Role `token-role` in its namespace gives it. With `--status-subject` naming another account, that Role has to name the account too |
 | `Unknown` | `KeysUnavailable` | The operator could not put the cluster's public keys where the agent reads them, so the agent refuses its token | The operator's log, and whether a ConfigMap called `<name>-sync-keys` that the operator did not create is in the way |
-| `True` | `ConnectionFailed` | The polls failed for 3 minutes: the connection was refused or nothing answered | A network policy or a service mesh must let the operator reach port 8080 of the sync pod. When `Ready` says `SyncPodNodeNotReady`, the node of the sync pod is not ready, and the message says so instead: `Ready` names the node and what to do |
+| `True` | `ConnectionFailed` | The polls failed for 3 minutes: the connection was refused or nothing answered | A network policy or a service mesh must let the operator reach port 8080 of the sync pod ([examples](network-policies.md#the-operator-reaching-the-agent)). When `Ready` says `SyncPodNodeNotReady`, the node of the sync pod is not ready, and the message says so instead: `Ready` names the node and what to do |
 | `True` | `TokenRefused` | The agent answers 401 | The ConfigMap `<name>-sync-keys` may not have reached the pod yet, or may hold other keys |
 | `True` | `UnexpectedResponse` | The agent answers with a status that is not a report | The log of the sync pod |
 | `True` | `ReportUnreadable` | The answer is too large, is not JSON, has another version or is another Treebind's | The log of the sync pod, and whether the operator and the agent image are of the same release |
@@ -194,8 +194,10 @@ helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <versio
 The operator calls the sync pod on port 8080. In a namespace with a default-deny
 network policy, or in a service mesh that does not let the call through, that call
 fails, and the condition says `ConnectionFailed` after 3 minutes. The sync itself is
-not affected, and the logs and metrics of the sync pod keep working. Examples of
-policies that allow the operator are tracked in #117.
+not affected, and the logs and metrics of the sync pod keep working.
+[Network policies and service meshes](network-policies.md) has policies that let the
+operator in, and the ones that the sync pod needs to reach its Git host, and what to
+set for Istio and Linkerd.
 
 ## See what the operator sees
 
