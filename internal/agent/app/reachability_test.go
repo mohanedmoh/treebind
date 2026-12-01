@@ -277,6 +277,26 @@ func TestTheLogSaysACauseOnceWhenOnlyTheAddressesThatTheProbeTriedChange(t *test
 	}
 }
 
+func TestTheLogSaysACauseAgainWhenItComesBackAfterAProbeThatCouldNotTell(t *testing.T) {
+	p, probe := newAskingPuller(), &fakeProbe{result: timedOut}
+	r := start(t, withAskingPuller(p, probe))
+	p.awaitBegun(t)
+	p.try(t, failedPull(pull.ReasonFetchFailed, fetchFailedMessage), unexplained)
+
+	probe.mu.Lock()
+	probe.result = reach.Result{Message: "connect: too many open files"}
+	probe.mu.Unlock()
+	p.try(t, failedPull(pull.ReasonFetchFailed, fetchFailedMessage), unexplained)
+	probe.mu.Lock()
+	probe.result = timedOut
+	probe.mu.Unlock()
+	p.try(t, failedPull(pull.ReasonFetchFailed, fetchFailedMessage), unexplained)
+
+	if n := r.logs.count("check=Reachability outcome=Failed"); n != 2 {
+		t.Errorf("the cause was logged %d times, want twice: it was not known in between:\n%s", n, r.logs.String())
+	}
+}
+
 func TestAPullThatAskedTheHostNothingLeavesWhatTheReportSaysOfIt(t *testing.T) {
 	p, probe := newAskingPuller(), &fakeProbe{result: timedOut}
 	r := start(t, withAskingPuller(p, probe))
