@@ -1,6 +1,6 @@
 # 0057. The Treebind refuses a volume that cannot hold a checkout safely, and says why in VolumeReady
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-01
 - Issue: #100, #103
 - Extends: [0004](0004-treebind-status-conditions.md), with a condition of its own,
