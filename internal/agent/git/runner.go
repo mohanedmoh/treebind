@@ -125,6 +125,12 @@ type Options struct {
 	// commands of the agent running one at a time (docs/adr/0024), as they do.
 	Running func(timeout time.Duration) (done func())
 
+	// Asked, when it is set, is called after each command that asks the repository, ls-remote, fetch or push, has
+	// run, with the error that the command returns, nil when it succeeded. It is how the agent learns whether the Git
+	// host answered (AnswerOf, docs/adr/0058). It is not called for a command that was not run: one that is not
+	// allowed, or one that the look at the Git directory refused. It is called in the goroutine of the command.
+	Asked func(err error)
+
 	// Identity is who the commits that the Runner makes are by, as author and as committer. The environment
 	// of a Runner is built from nothing, so Git has no other place to take a name from, and one that is
 	// not given here is the one of the repository config, if it has any. Both parts are given, or neither.
@@ -177,6 +183,7 @@ type Runner struct {
 	maxOutput int64
 	identity  Identity
 	running   func(timeout time.Duration) func()
+	asked     func(err error)
 
 	// settings and env are computed once, because they never change.
 	settings []string
@@ -286,6 +293,7 @@ func New(o Options) (*Runner, error) {
 		maxOutput: o.MaxOutput,
 		identity:  o.Identity,
 		running:   o.Running,
+		asked:     o.Asked,
 	}
 	if r.git == "" {
 		git, err := exec.LookPath("git")
@@ -345,8 +353,8 @@ func checkDir(name, path string) error {
 // packs objects and never refs.
 var allowed = map[string]bool{
 	"add": true, "cat-file": true, "checkout": true, "checkout-index": true, "commit": true,
-	"commit-tree": true, "diff-index": true, "diff-tree": true, "fetch": true, "for-each-ref": true,
-	"hash-object": true, "init": true, "ls-files": true, "ls-remote": true, "ls-tree": true,
+	"commit-tree": true, "diff-index": true, "diff-tree": true, subcommandFetch: true, "for-each-ref": true,
+	"hash-object": true, "init": true, "ls-files": true, subcommandLsRemote: true, "ls-tree": true,
 	"merge": true, "merge-base": true, subcommandPush: true, "read-tree": true, "reset": true,
 	subcommandRepack: true, "rev-list": true, "rev-parse": true, "show-ref": true, "status": true, "symbolic-ref": true,
 	"update-index": true, "update-ref": true, "version": true, "write-tree": true,
@@ -495,15 +503,15 @@ var refusedOptions = map[string]struct {
 	shorts string
 	long   []string
 }{
-	"commit":       {short: true, long: []string{optGPGSign, "trailer"}},
-	"commit-tree":  {short: true, long: []string{optGPGSign}},
-	"merge":        {short: true, long: []string{optGPGSign, "verify-signatures"}},
-	subcommandPush: {shorts: pushShort, long: pushLong},
-	"fetch":        {long: []string{"upload-pack", optExec}},
-	"ls-remote":    {long: []string{"upload-pack", optExec}},
-	"diff-index":   {long: []string{"ext-diff", optTextconv, "output"}},
-	"diff-tree":    {long: []string{"ext-diff", optTextconv, "output"}},
-	"cat-file":     {long: []string{optTextconv, "filters"}},
+	"commit":           {short: true, long: []string{optGPGSign, "trailer"}},
+	"commit-tree":      {short: true, long: []string{optGPGSign}},
+	"merge":            {short: true, long: []string{optGPGSign, "verify-signatures"}},
+	subcommandPush:     {shorts: pushShort, long: pushLong},
+	subcommandFetch:    {long: []string{"upload-pack", optExec}},
+	subcommandLsRemote: {long: []string{"upload-pack", optExec}},
+	"diff-index":       {long: []string{"ext-diff", optTextconv, "output"}},
+	"diff-tree":        {long: []string{"ext-diff", optTextconv, "output"}},
+	"cat-file":         {long: []string{optTextconv, "filters"}},
 }
 
 // shortWithValue are the short options of those commands that take a value, which
@@ -680,6 +688,9 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	// repository over ssh can be.
 	if e, ok := errors.AsType[*Error](failure); ok && e.ExitCode != 0 {
 		e.HostKey = refusedHostKey(sshHostName(args), result.Stderr)
+	}
+	if r.asked != nil && asksRepository[sub] {
+		r.asked(failure)
 	}
 	return result, failure
 }
