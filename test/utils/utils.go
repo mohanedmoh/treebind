@@ -26,6 +26,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2" // nolint:revive,staticcheck
 )
@@ -84,16 +85,37 @@ func UninstallCertManager() {
 	}
 }
 
+// retry runs fn up to attempts times, waiting with sleep before each new try, twice as long as before the last, and
+// returns the last error when none worked. It is for what fails now and then for a reason outside the code, such as a
+// download.
+func retry(attempts int, wait time.Duration, sleep func(time.Duration), fn func() error) error {
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if err = fn(); err == nil {
+			return nil
+		}
+		if attempt < attempts {
+			_, _ = fmt.Fprintf(GinkgoWriter, "attempt %d of %d failed, trying again in %s: %v\n", attempt, attempts, wait, err)
+			sleep(wait)
+			wait *= 2
+		}
+	}
+	return err
+}
+
 // InstallCertManager installs the cert manager bundle.
 func InstallCertManager() error {
 	url := fmt.Sprintf(certmanagerURLTmpl, certmanagerVersion)
-	cmd := exec.Command("kubectl", "apply", "-f", url)
-	if _, err := Run(cmd); err != nil {
+	// The manifest is downloaded from the release, which fails now and then; an apply can be repeated.
+	if err := retry(3, 15*time.Second, time.Sleep, func() error {
+		_, err := Run(exec.Command("kubectl", "apply", "-f", url))
+		return err
+	}); err != nil {
 		return err
 	}
 	// Wait for cert-manager-webhook to be ready, which can take time if cert-manager
 	// was re-installed after uninstalling on a cluster.
-	cmd = exec.Command("kubectl", "wait", "deployment.apps/cert-manager-webhook",
+	cmd := exec.Command("kubectl", "wait", "deployment.apps/cert-manager-webhook",
 		"--for", "condition=Available",
 		"--namespace", "cert-manager",
 		"--timeout", "5m",
