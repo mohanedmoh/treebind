@@ -230,8 +230,10 @@ spec:
     - {port: 8080, protocol: TCP}
 ```
 
-`treebind-system` is the namespace of the operator, and `control-plane: controller-manager` is a label that the chart and the
-kustomize deployment both put on its pods. The next poll after the policy is applied reads the report, and `AgentUnreachable` goes back to
+`treebind-system` is the namespace that the chart installs the operator into by default. **If you installed the release into another
+namespace, put that one here and in `operator-egress` below**; `kubectl get pods -A -l control-plane=controller-manager` shows it. A
+policy that names the wrong namespace matches no pod, and the operator stays unable to reach the agent without a word of why.
+`control-plane: controller-manager` is a label that the chart and the kustomize deployment both put on the operator's pods. The next poll after the policy is applied reads the report, and `AgentUnreachable` goes back to
 `False` with `ReportReceived`, and `Synced` to what the agent says: that took about half a minute on the kind cluster, and a failed poll is
 tried again after a minute at most.
 
@@ -302,7 +304,8 @@ What can go wrong is in two places. The operator calls port 8080 in plain HTTP, 
 pod calls the Git host over ssh or https, which a mesh may only let out for hosts that it knows. With a network policy as well, the
 egress rules of the sync pod have to let its proxy reach the mesh's control plane: Istio's page of ports names port 15012 of istiod
 for its xDS and CA service over TLS
-([Istio, ports](https://istio.io/latest/docs/ops/deployment/application-requirements/)).
+([Istio, ports](https://istio.io/latest/docs/ops/deployment/application-requirements/)). A policy that lets it, beside
+`sync-agent-egress`, is below with the Istio settings; it was not run.
 
 ### Istio
 
@@ -316,6 +319,31 @@ spec:
       traffic.sidecar.istio.io/excludeInboundPorts: "8080"
       # The traffic to the Git host does not go through the sidecar either
       traffic.sidecar.istio.io/excludeOutboundPorts: "22,443"
+```
+
+With a NetworkPolicy that denies egress, the sidecar of the sync pod needs a way to istiod as well. This one allows port 15012 of
+every pod of the namespace that istiod runs in, `istio-system` unless you installed it elsewhere, which is the port that Istio's page names.
+It was not run with a policy on the sync pods:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sync-agent-egress-istiod
+  namespace: apps           # the namespace of the Treebinds
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: treebind
+      app.kubernetes.io/component: sync-agent
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: istio-system
+    ports:
+    - {port: 15012, protocol: TCP}
 ```
 
 - `excludeInboundPorts` is "a comma separated list of inbound ports to be excluded from redirection to Envoy". It is for a sync pod whose

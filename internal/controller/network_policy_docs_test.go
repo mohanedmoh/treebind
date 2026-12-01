@@ -107,10 +107,22 @@ func operatorPodsAreLabelled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(data), operatorPodLabel+": "+operatorPodValue) {
-			t.Errorf("%s does not label the operator's pods %s: %s", file, operatorPodLabel, operatorPodValue)
+		// The policies select pods, so the label has to be on the pod template: the part of the file from its template to its
+		// containers, and not the labels of the Deployment or its selector.
+		text := string(data)
+		_, afterTemplate, found := strings.Cut(text, "\n  template:")
+		podTemplate, _, _ := strings.Cut(afterTemplate, "containers:")
+		if !found || !strings.Contains(podTemplate, operatorPodLabel+": "+operatorPodValue) {
+			t.Errorf("%s does not label the pods of the operator's template %s: %s", file, operatorPodLabel, operatorPodValue)
 		}
 	}
+}
+
+// selectsClusterDNS says whether a rule goes to the pods that answer DNS, by the label that CoreDNS keeps, in kube-system.
+func selectsClusterDNS(to []networkingv1.NetworkPolicyPeer) bool {
+	return len(to) == 1 && to[0].PodSelector != nil && to[0].NamespaceSelector != nil &&
+		to[0].PodSelector.MatchLabels["k8s-app"] == "kube-dns" &&
+		to[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] == "kube-system"
 }
 
 // syncAgentEgressIsDNSAndTheGitHost checks the policy for the sync pod's egress: DNS first, then the Git host.
@@ -138,6 +150,9 @@ func syncAgentEgressIsDNSAndTheGitHost(t *testing.T, egress networkingv1.Network
 		if strings.Join(got, " ") != strings.Join(want, " ") {
 			t.Errorf("%s: ports %v, want %v", egress.Name, got, want)
 		}
+	}
+	if !selectsClusterDNS(egress.Spec.Egress[0].To) {
+		t.Errorf("%s: the first rule is %+v, want the pods with k8s-app=kube-dns in kube-system", egress.Name, egress.Spec.Egress[0].To)
 	}
 	wantPorts(egress.Spec.Egress[0], "UDP/53", "TCP/53")
 	wantPorts(egress.Spec.Egress[1], "TCP/22", "TCP/443")
@@ -181,12 +196,20 @@ func operatorEgressReachesTheSyncPods(t *testing.T, operator networkingv1.Networ
 				continue
 			}
 			found = true
-			if !selectsSyncPods(t, operator.Name, *to.PodSelector) || len(rule.Ports) != 1 || rule.Ports[0].Port.IntValue() != statusPort {
+			if !selectsSyncPods(t, operator.Name, *to.PodSelector) || len(rule.Ports) != 1 || rule.Ports[0].Port == nil ||
+				rule.Ports[0].Port.IntValue() != statusPort {
 				t.Errorf("%s: the rule for the sync pods is %+v, want the status port %d", operator.Name, rule, statusPort)
 			}
 		}
 	}
 	if !found {
 		t.Errorf("%s has no rule for the sync pods", operator.Name)
+	}
+	dns := false
+	for _, rule := range operator.Spec.Egress {
+		dns = dns || selectsClusterDNS(rule.To)
+	}
+	if !dns {
+		t.Errorf("%s has no rule for cluster DNS", operator.Name)
 	}
 }
