@@ -37,6 +37,7 @@ differ):
 ```
 SpecSupported	True	Supported	Every field set in the spec is implemented
 Ready	False	NotSynced	1 of 1 sync pods ready, but Synced is False: PushRejected
+VolumeReady	True	VolumeChecked	The claim lets the sync pod write to it, the sync agent's checks of the volume passed, and no step of the sync has failed for a cause of the volume since it started
 Synced	False	PushRejected	The last push failed: the repository refused the push, as for a protected branch, a hook or a rule. The volume and the repository last agreed at commit 0123456789ab. The log of the sync pod says more
 Conflict	False	NoConflict	The sync agent knows of no conflict between the volume and the repository that waits to be resolved, and has resolved none since it started
 FilesLeftOut	False	NoFilesLeftOut	No changed file is left out of the commits for a reason that the spec does not give

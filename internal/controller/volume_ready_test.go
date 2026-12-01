@@ -262,8 +262,10 @@ func TestVolumeEventsOf(t *testing.T) {
 		{"to another reason while False", volume(metav1.ConditionFalse, treebindv1alpha1.ReasonReadOnlyVolume),
 			notWritable, corev1.EventTypeWarning, treebindv1alpha1.ReasonNotWritable},
 		{"back to True from False", notWritable, checked, corev1.EventTypeNormal, treebindv1alpha1.ReasonVolumeChecked},
-		{"to True from Unknown, as every start does", pending, checked, "", ""},
-		{"to True from nothing", nil, checked, "", ""},
+		{"to True from Unknown, as after every start, as Synced does", pending, checked, corev1.EventTypeNormal,
+			treebindv1alpha1.ReasonVolumeChecked},
+		{"to True from nothing", nil, checked, corev1.EventTypeNormal, treebindv1alpha1.ReasonVolumeChecked},
+		{"to Unknown from False", notWritable, pending, "", ""},
 		{"to Unknown", checked, pending, "", ""},
 		{"no change", notWritable, notWritable, "", ""},
 	}

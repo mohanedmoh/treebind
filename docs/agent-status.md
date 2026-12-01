@@ -125,7 +125,37 @@ file, because everyone who can read the Treebind reads it: the log of the sync p
 default secret names leave out, and files that wait for their quiet period, are not counted. The agent keeps what it
 knows in memory, so after a restart a database counts again after five minutes.
 
+### VolumeReady
+
+Whether the volume can hold a checkout safely. The operator writes it in the same pass as `Ready`, from the claim, which it
+reads at every pass, and from `Synced`, whose reason is the one of the check of the volume that failed
+([ADR 0057](adr/0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md),
+[storage that is refused](storage-support.md#storage-that-is-refused)).
+
+| Status | Reason | Means | What to check |
+| :-- | :-- | :-- | :-- |
+| `True` | `VolumeChecked` | The claim lets the sync pod write to it, and the agent has gone past its checks of the volume to a later step | Nothing |
+| `False` | `ClaimNotFound` | The claim of `spec.target.claimName` is not there. No sync pod is made until it is, and the operator looks again about every 30 seconds | The name of the claim, and its namespace, which has to be the Treebind's |
+| `False` | `ReadOnlyClaim` | The claim asks only for `ReadOnlyMany`, and the agent writes to the volume. No sync pod is made | Use a claim that asks for `ReadWriteOnce` or `ReadWriteMany` ([access modes](storage-support.md#access-modes-and-where-the-sync-pod-runs)) |
+| `False` | `ReadWriteOncePodClaim` | The claim asks for `ReadWriteOncePod`, which lets only one pod use it, so the sync pod and the application cannot both. No sync pod is made until a sync pod can run in the application's pod (`spec.placement.mode: sidecar`, not implemented yet) | Use a claim that asks for `ReadWriteOnce` ([ReadWriteOncePod](storage-support.md#readwriteoncepod)) |
+| `False` | `MountPathInvalid`, `NotMounted`, `ObjectStoreVolume`, `NotWritable`, `ReadOnlyVolume`, `WriteFailed`, `InsufficientSpace`, `GitDirUnsafe`, `NoExclusiveCreate`, `NoAtomicRename`, `TimedOut` | A step of the sync failed for a cause of the volume: the reason of `Synced`, which is the one of the check that failed. `InsufficientSpace` and `GitDirUnsafe` can come from a later step too | The check of the same name in the report, and the page that [the table of reasons](recovering-from-a-conflict-or-a-rejected-push.md#which-section-deals-with-a-reason) names |
+| `Unknown` | `ClaimUnreadable` | The operator could not read the claim, and tries again | The log of the operator, and `Ready`, which says `ReconcileFailed` when no sync pod could be made for it or when the operator may not read claims |
+| `Unknown` | `SyncPending` | The agent has not got past its checks of the volume since it started, or it has and no later step has passed or failed yet | Wait, as for `Synced` |
+| `Unknown` | `SyncFailed` | A step failed with a reason that this release of the operator does not define, so it cannot tell whether the volume is the cause | The log of the sync pod |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced`. `AwaitingAgentReport` is also what a `Synced` of an earlier generation gives | See `Synced` |
+
+The claim comes first: a claim that is refused makes `VolumeReady` `False` whatever `Synced` says. A Treebind whose sync
+objects were made before its claim was refused, as one that synced before the upgrade to the release that refuses such a
+claim, keeps them: they are kept up to date, the message of `VolumeReady` says that they are kept, and an event warns. Delete
+the StatefulSet `<name>-sync` to stop that sync pod: the operator makes no new one while the claim is refused.
+
 ### Ready
+
+While `VolumeReady` is `False` and no sync pod is ready, `Ready` is `False` with `VolumeNotReady`, and the message names the
+reason of `VolumeReady`: `No sync pod is made while VolumeReady is False: ReadOnlyClaim` for a claim that is refused, and
+`0 of 1 sync pods ready, and VolumeReady is False: NotWritable` for a volume that the agent refused. It says why better than
+`SyncPodNotReady`, `SyncPodUnschedulable` or `SyncPodOOMKilled` would. A sync pod that is ready, as one that was kept for a
+claim that is refused now, keeps `Ready` as the rest of this section says.
 
 When the sync pod is ready, `Ready` is `False` with the reason `NotSynced` only when `Synced` is `False` for the current spec
 and its reason is one that a person puts right. The message names the reason of `Synced`. For the reasons that the sync puts
@@ -173,6 +203,17 @@ The operators before this release accepted `spec.agent` and ignored it. From thi
   old pod runs on.
 - A priority class that does not exist is refused only when the new pod is made: the old pod is gone, no new one is made, and
   the events of the StatefulSet say `FailedCreate`.
+
+From the release that writes `VolumeReady` on, the operator refuses a claim that is not there, asks only for `ReadOnlyMany` or
+asks for `ReadWriteOncePod`, and the agent refuses an object store and a volume that fails its probe
+([storage that is refused](storage-support.md#storage-that-is-refused)):
+
+- A Treebind whose sync pod the operator made before keeps it, whatever the claim, and it is kept up to date:
+  `VolumeReady` is `False` with the reason, and an event warns. `Ready` follows the sync pod as before.
+- The new agent of the upgrade checks the volume when it starts. On an object store that it knows, or a volume that fails its
+  probe, it writes nothing and the sync stops: `VolumeReady` and `Synced` are `False` with the reason, and `Ready` is `False`
+  with `VolumeNotReady`. Such a volume could lose commits or let two agents write at once, so this is not kept running. The
+  files on the volume are left as they are.
 
 Read `spec.agent` of your Treebinds before the upgrade: `kubectl get treebinds -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}: {.spec.agent}{"\n"}{end}'`.
 
@@ -264,7 +305,9 @@ says `the loop of the agent did not beat within what it promised`, with how late
 | There is no new sync pod, and `Ready` is `False` with `UnsupportedAgentUser` | `spec.agent.runAsUser` is `0`, and the sync pod does not run as root. The operator creates or changes no sync object, and a sync pod that the Treebind had is left as it was and runs on: `Synced` and `Conflict` turn `Unknown` with `AgentOutdated`, since its reports are of the template before | Set another user, or leave `runAsUser` out ([the overrides of the sync pod](pod-security.md#the-overrides-of-specagent)) |
 | `Ready` is `False` with `ReconcileFailed`, and the message holds `spec.template` | The API server refused the StatefulSet for what `spec.agent` gives the pod, such as a label value that a label cannot have, or a quantity that it does not take. The message gives its words | The field that the message names, under `spec.agent` |
 | `Ready` is `False` with `ReconcileFailed`, and the message holds `spec.placement.appSelector` | The selector is one that Kubernetes does not take, such as one with an unknown operator, `In` with no value or a label value with a space. No sync pod is made or changed | The selector, as the message says ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)) |
-| `Ready` is `False` with `ReconcileFailed`, and the message holds `PersistentVolumeClaim` | The operator could not read the claim of a Treebind with `spec.placement.appSelector`: it may not (`forbidden`), or no sync pod was made yet and the read failed. A sync pod that there is keeps its affinity | The `get` on `persistentvolumeclaims` in the role of the operator ([permissions](rbac.md#what-it-may-do)), and what else the message says |
+| `Ready` is `False` with `ReconcileFailed`, and the message holds `PersistentVolumeClaim` | The operator could not read the claim of the Treebind: it may not (`forbidden`), or no sync pod was made yet and the read failed. A sync pod that there is keeps its affinity. `VolumeReady` is `Unknown` with `ClaimUnreadable` | The `get` on `persistentvolumeclaims` in the role of the operator ([permissions](rbac.md#what-it-may-do)), and what else the message says |
+| There is no sync pod, and `Ready` is `False` with `VolumeNotReady` | The operator refuses the claim: it is not there, asks only for `ReadOnlyMany` or asks for `ReadWriteOncePod`. `VolumeReady` says which | [VolumeReady](#volumeready) |
+| The pod is `0/1`, and `Ready` is `False` with `VolumeNotReady` | The agent refused the volume, and checks it again with a wait that grows, or the claim was refused after the sync pod was made | `VolumeReady` and the check of the volume that failed in the report ([storage that is refused](storage-support.md#storage-that-is-refused)) |
 | The pod is not there, `Ready` is `False` with `SyncPodNotReady`, and `kubectl describe statefulset <name>-sync` shows `FailedCreate` | The StatefulSet was taken, but its pod was refused when it was made: a priority class that does not exist, a quota, or the pod security admission of the namespace | What the event says. A priority class has to exist before the pod is made |
 | The pod is `1/1`, and `Ready` is `False` with `NotSynced` | A step of the sync failed for a reason that a person puts right | `Synced`: its reason and message, then the check of the same name in the report ([`Synced` and `Ready`](#ready)) |
 | The container restarts, and `kubectl describe pod` shows `Liveness probe failed: HTTP probe failed with statuscode: 503` | The loop was stuck: a step took longer than it promised, most often a call on a volume that does not answer | The log of the container before the restart (`kubectl logs --previous`), for the line about the loop and how late it was, and the volume |
