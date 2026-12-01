@@ -173,7 +173,7 @@ in place of the second rule of `sync-agent-egress`:
 
 ### What the sync pod says when it is blocked
 
-In each case `Synced` is `False` with `FetchFailed`, and its message says that the repository could not be asked. After the call to the Git
+In each case that is blocked `Synced` is `False` with `FetchFailed`, and its message says that the repository could not be asked. After the call to the Git
 host failed, the agent probes the host once: it looks up the name and opens a connection to the port, with 5 seconds for each. The cause
 that it finds is the reason of `GitHostReachable`, which `kubectl describe treebind <name>` shows next to `Synced`
 ([the condition](agent-status.md#githostreachable)). `Ready` does not change: a Treebind that has synced before stays `Ready`. On the kind

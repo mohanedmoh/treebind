@@ -42,8 +42,10 @@ The Runner tells the agent how each command that asks the repository ended, `ls-
 calls to the host that the checkout, the pulls and the pushes make (`git.Options.Asked`). What the end says of the host:
 
 - **It answered**: the command succeeded; the host refused the credential (`AuthenticationFailed`, ADR 0049); ssh did not
-  accept the key that the host offered (`HostKeyMismatch`, `HostKeyUnknown`, ADR 0056); the command wrote more than its limit.
-  A connection was made for each of them.
+  accept the key that the host offered (`HostKeyMismatch`, `HostKeyUnknown`, ADR 0056); the command wrote more than its limit;
+  or it failed after it wrote to its standard output, which Git does only once the repository has answered: the refs of
+  `ls-remote`, and the status of the refs of a push that a protected branch, a hook or a rule refused, or that was not a
+  fast-forward. A connection was made for each of them.
 - **It says nothing of the host**: the command was stopped because its caller gave up, could not start, was not allowed, the
   look at the Git directory refused it, or the volume refused a write (`diskspace.Exhausted`, `git.VolumeRefused`). The
   volume's failures are the volume's, and a fetch that the volume refused had an answer from a `ls-remote` before it.
@@ -70,7 +72,16 @@ seconds, as Go's dialer shares them. The causes come from the errors of Go:
 | any address opens | `Reachable` |
 
 When all the addresses fail, the reason is the one that says most of the host: a refusal, then a timeout, then a missing
-route. An error that is none of these, as a process that has no file descriptor left, is a probe that could not tell.
+route. An error of the connection that is none of these is a probe that could not tell: a process that has no file
+descriptor left, and `EPERM`, `EACCES` and `EADDRNOTAVAIL`, which a rule of the node or the pod, a security module or a
+missing source address give, and which the probe cannot tell from one another. Every error of the lookup is
+`HostNotResolved`: Go wraps them all in a `DNSError` and lets only its own timeouts through, so a fault of the pod's own that
+strikes the lookup, as no file descriptor left, reads as one of DNS; it fails Git as well.
+
+The time of the connection is shared as Go's dialer shares it, so of a name with many addresses whose first ones drop the
+packets, the later ones may not be tried: with 5 seconds and at least 2 for each, a fourth address is not reached when the
+first three drop, and the probe says `ConnectionTimedOut` although the fourth would open. ssh, with its 30 seconds for each
+address, can reach it.
 
 **When it runs.** In the loop, after the try and before its result is published, so that the report never shows the failure
 of a try beside what the host was before it. Never beside a call: a call that hangs is ended by its own deadline first, and
