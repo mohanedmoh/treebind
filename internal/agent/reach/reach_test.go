@@ -215,7 +215,13 @@ func TestAddressesThatAllFailSayTheCauseThatSaysMostOfTheHost(t *testing.T) {
 		{[]error{fmt.Errorf("dial: %w", context.DeadlineExceeded)}, ReasonConnectionTimedOut},
 		{[]error{noHost}, ReasonNetworkUnreachable},
 		{[]error{unreachable}, ReasonNetworkUnreachable},
+		// Faults of the pod's own, a rule of the node or the pod, a security module, a missing source address: the probe
+		// cannot tell them apart, and says no reason (docs/adr/0058).
 		{[]error{failed(syscall.EMFILE)}, ""},
+		{[]error{failed(syscall.EPERM)}, ""},
+		{[]error{failed(syscall.EACCES)}, ""},
+		{[]error{failed(syscall.EADDRNOTAVAIL)}, ""},
+		{[]error{failed(syscall.EPERM), timeout}, ReasonConnectionTimedOut},
 		{[]error{errors.New("something else")}, ""},
 	} {
 		if got := worst(tc.failures); got != tc.want {
