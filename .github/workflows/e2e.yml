@@ -68,7 +68,7 @@ jobs:
       - name: Install kind
         run: |
           set -euo pipefail
-          curl -fsSLo kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          curl --retry 3 --retry-all-errors -fsSLo kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
           echo "${KIND_SHA256_AMD64}  kind" | sha256sum -c -
           sudo install -m 0755 kind /usr/local/bin/kind
           kind version

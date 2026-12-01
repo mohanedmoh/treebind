@@ -31,7 +31,7 @@ install_helm() {
   HELM="$dir/helm-$version/helm"
   if [ ! -x "$HELM" ]; then
     tmp="$(mktemp -d)"
-    curl -fsSLo "$tmp/helm.tar.gz" "https://get.helm.sh/helm-${version}-linux-amd64.tar.gz"
+    curl --retry 3 --retry-all-errors -fsSLo "$tmp/helm.tar.gz" "https://get.helm.sh/helm-${version}-linux-amd64.tar.gz"
     echo "$sha  $tmp/helm.tar.gz" | sha256sum -c -
     tar -xzf "$tmp/helm.tar.gz" -C "$tmp" linux-amd64/helm
     mkdir -p "$(dirname "$HELM")"
