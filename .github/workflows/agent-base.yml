@@ -1,0 +1,54 @@
+name: Agent base image
+
+# Looks every day whether Chainguard's Git image has a newer Git or OpenSSH than the digest that .ko.yaml pins for the agent
+# (NFR-14), and keeps one issue about it: opened when it has, rewritten while the newest image changes, closed when the pin
+# has caught up. The reasons for what counts as newer are in ADR 0059, the steps to take it in docs/releasing.md. Like the
+# nightly run, a scheduled run starts without the owner's approval and writes nothing but that issue. Scheduled runs
+# happen on the default branch only; "Run workflow" in the Actions tab runs it on demand.
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-base
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check the base image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      # The same cosign as ci.yml and release.yml, pinned by version and by the SHA-256 of the download.
+      COSIGN_VERSION: v3.1.4
+      COSIGN_SHA256: 424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install cosign
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl --retry 3 --retry-all-errors -fsSLo cosign "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  cosign" | sha256sum -c -
+          chmod +x cosign
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - name: Compare the pinned base image with the newest
+        run: hack/agent-base-update.sh > "$RUNNER_TEMP/report.md"
+
+      - name: Open, update or close the issue
+        run: hack/agent-base-issue.sh "$RUNNER_TEMP/report.md"
