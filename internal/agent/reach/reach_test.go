@@ -269,6 +269,23 @@ func TestAProbeThatIsStoppedSaysNoReason(t *testing.T) {
 	}
 }
 
+// lateContext is a context whose deadline has passed and that does not say yet that it ended, as one does for a moment
+// after its deadline, until its timer has run.
+type lateContext struct{ context.Context }
+
+func (lateContext) Deadline() (time.Time, bool) { return time.Now().Add(-time.Millisecond), true }
+
+func TestAProbeWhoseCallerReachedItsDeadlineSaysNoReasonBeforeTheContextSaysItEnded(t *testing.T) {
+	ctx := lateContext{context.Background()}
+	if got := (Prober{StepTimeout: step, Resolver: fakeDNS(t, noSuchName)}).Probe(ctx, "https://git.example.invalid/x.git"); got.Reason != "" {
+		t.Errorf("Probe after the deadline of its caller = %+v, want no reason", got)
+	}
+	port := closedPort(t)
+	if got := (Prober{StepTimeout: step}).Probe(ctx, "https://127.0.0.1:"+port+"/x.git"); got.Reason != "" {
+		t.Errorf("Probe after the deadline of its caller = %+v, want no reason", got)
+	}
+}
+
 func TestAnAddressThatCannotBeReadSaysNoReason(t *testing.T) {
 	if got := Probe(context.Background(), "git@"+exampleHost+":repo.git"); got.Reason != "" || got.Message == "" {
 		t.Errorf("Probe = %+v, want no reason and a message that says why", got)
