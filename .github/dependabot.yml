@@ -5,13 +5,18 @@ updates:
   # out of the release notes (.github/release.yml). The go line of go.mod is not moved by this: the vulncheck job of CI
   # turns red when a Go release fixes something that the code calls.
   - package-ecosystem: gomod
-    directory: /
+    directories: [/, /hack/secretrules]
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
     labels: [dependencies, go]
     commit-message:
       prefix: build
+    # The module of hack/secretrules is a tool that generates the rules of the secret scan from the rule file of gitleaks, and
+    # its dependencies are the ones of gitleaks. The version of gitleaks goes with the rule file in third_party, by
+    # `make secret-rules`, and not by a pull request of its own.
+    ignore:
+      - dependency-name: github.com/zricethezav/gitleaks/v8
     groups:
       go-modules:
         patterns: ["*"]
