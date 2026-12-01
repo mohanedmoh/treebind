@@ -40,8 +40,8 @@ const (
 // release, is written as OtherReason. A test holds them to the reasons of the probe.
 var unreachableSentences = map[string]string{
 	treebindv1alpha1.ReasonHostNotResolved: "The name of the Git host did not resolve in the sync pod: DNS gave no " +
-		"answer in time, or said that there is no such name. A network policy that keeps the sync pod from the " +
-		"cluster's DNS, or a host in spec.repository.url that does not exist, does this",
+		"answer in time, answered with an error, or said that there is no such name. A network policy that keeps the " +
+		"sync pod from the cluster's DNS, or a host in spec.repository.url that does not exist, does this",
 	treebindv1alpha1.ReasonConnectionRefused: "A connection to the port of the Git host was refused: nothing listens " +
 		"on it at the address that its name resolved to. A port in spec.repository.url that is not the host's, or a " +
 		"host that is down, does this",

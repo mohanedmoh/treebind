@@ -682,7 +682,8 @@ const (
 	// for another cause. The condition is True.
 	ReasonReachable = "Reachable"
 	// ReasonHostNotResolved means that the name of the Git host did not resolve: DNS said
-	// that there is no such name, or gave no answer in time. The condition is False.
+	// that there is no such name, answered with an error, or gave no answer in time. The
+	// condition is False.
 	ReasonHostNotResolved = "HostNotResolved"
 	// ReasonConnectionRefused means that a connection to the port of the Git host was
 	// refused: nothing listens on it at the address that the name resolved to. The

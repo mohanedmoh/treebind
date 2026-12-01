@@ -50,8 +50,8 @@ const (
 const (
 	// ReasonReachable means that the host answered: a call to it got an answer, or the probe opened a connection.
 	ReasonReachable = "Reachable"
-	// ReasonHostNotResolved means that the name of the host did not resolve: no such name, or no answer from DNS in
-	// time, as when a network policy drops the queries.
+	// ReasonHostNotResolved means that the name of the host did not resolve: no such name, an answer from DNS with an
+	// error, or none in time, as when a network policy drops the queries.
 	ReasonHostNotResolved = "HostNotResolved"
 	// ReasonConnectionRefused means that the host, or something in its place, refused the connection: nothing listens
 	// on the port.
