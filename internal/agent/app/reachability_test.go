@@ -424,6 +424,25 @@ func TestTheTryOfAPushIsLookedAtAsAPullIs(t *testing.T) {
 	}
 }
 
+func TestALookAtTheHostAfterAStopChangesNothingAndProbesNothing(t *testing.T) {
+	probe := &fakeProbe{result: timedOut}
+	a := &agent{Options: Options{Probe: probe.probe}}
+	a.fillDefaults()
+	a.beats = heartbeat.New(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p := &progress{}
+
+	a.calls.asked(nil)
+	a.lookAtHost(ctx, p)
+	a.calls.asked(unexplained)
+	a.lookAtHost(ctx, p)
+
+	if p.reachability != nil || len(probe.asked()) != 0 {
+		t.Errorf("after a stop: reachability %+v and %d probes, want neither", p.reachability, len(probe.asked()))
+	}
+}
+
 func TestEveryRunnerOfTheAgentTellsItOfItsCalls(t *testing.T) {
 	a := &agent{}
 	withRepository(cloned)(&a.Options)
