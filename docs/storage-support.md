@@ -120,8 +120,8 @@ For `ClaimNotFound`, make the claim, or correct the name in a new Treebind: the 
 
 ## Report a result
 
-Once the suite exists (`make conformance STORAGE_CLASS=<name>`), run it against
-a cluster that uses your storage class and open a
+Run [the conformance suite](conformance.md) (`make conformance STORAGE_CLASS=<name>`)
+against a cluster that uses your storage class and open a
 [storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml).
 Please remove credentials and private hostnames from the output first.
 

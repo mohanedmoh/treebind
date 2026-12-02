@@ -26,6 +26,9 @@ go.work
 *.swo
 *~
 
+# The report that `make conformance` writes
+/conformance-report/
+
 # Kubeconfig might contain secrets
 *.kubeconfig
 

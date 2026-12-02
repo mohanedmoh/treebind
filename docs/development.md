@@ -102,7 +102,9 @@ needs to reach it: a deploy key in the Secret `dev-deploy-key`, the host key of 
 in the ConfigMap `dev-known-hosts`, both in the namespace `default` (`hack/dev-ssh.sh
 <namespace>` takes another), and it prints a claim and a Treebind to apply. The pod runs
 sshd as root and installs it with `apk` when it starts, so it needs the network and is for
-the dev cluster only. The repository is `/srv/sample.git`, empty until you put something in it:
+the dev cluster only. It runs in the namespace `treebind-dev`, and a run that must not take the remote
+away from the ones that use it, as [the conformance suite](conformance.md) does, gives it a namespace of its own with
+`REMOTE_NAMESPACE`. The repository is `/srv/sample.git`, empty until you put something in it:
 
 ```sh
 kubectl -n treebind-dev exec deploy/git-remote-ssh -- su git -c '
@@ -312,7 +314,7 @@ is `v1alpha1`), write what to do in the upgrade notes of the release and adapt t
 | `make dev` | kind cluster, images built and loaded, operator deployed, dev Git remote started | Available |
 | `make dev-down` | Deletes the kind cluster used by `make dev` | Available |
 | `make check-agent-image` | Builds the agent image with ko and checks that it runs Git and ssh on a read-only root filesystem, as its user and as a random user ID with the passwd file of `AGENT_ARBITRARY_USER_ID`, for which the agent clones over ssh from a throwaway server, and that it names a changed and an unknown host key. It needs network access, to pull `alpine` and install OpenSSH and Git in it | Available |
-| `make conformance STORAGE_CLASS=<name>` | Storage conformance suite against a storage class | Planned |
+| `make conformance STORAGE_CLASS=<name>` | Storage conformance suite (`test/conformance`) against a storage class in the cluster of the current kubeconfig, which has the operator installed. It writes `report.json` and `report.md` and exits 0 when the suite ran to the end, whatever the status ([the suite](conformance.md)) | Available |
 | `make docs-check` | Link and example check for the docs | Planned |
 
 Run `make lint test` before you push. Run `make generate manifests` after you

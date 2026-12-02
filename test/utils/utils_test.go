@@ -18,6 +18,7 @@ package utils
 
 import (
 	"errors"
+	"os/exec"
 	"slices"
 	"testing"
 	"time"
@@ -48,5 +49,14 @@ func TestRetryTriesAgainWithALongerWaitUntilItWorks(t *testing.T) {
 				t.Errorf("calls %d, waits %v, error %v; want %d, %v, an error: %t", calls, waits, err, c.calls, c.waits, c.fails)
 			}
 		})
+	}
+}
+
+func TestShellQuoteGivesTheShellTheStringWhateverItHolds(t *testing.T) {
+	for _, text := range []string{"plain", "two words", "it's", `a "quoted" word`, "$HOME and `date`", "line\nbreak", "a;b|c&d", "", "'"} {
+		got, err := exec.Command("sh", "-c", "printf %s "+ShellQuote(text)).Output()
+		if err != nil || string(got) != text {
+			t.Errorf("the shell read %q from ShellQuote(%q), %v", got, text, err)
+		}
 	}
 }

@@ -27,6 +27,8 @@ KUBECTL="${KUBECTL:-kubectl}"
 export KUBECTL
 # shellcheck source=hack/pinned-helm.sh
 source "$root/hack/pinned-helm.sh"
+# shellcheck source=hack/kind-images.sh
+source "$root/hack/kind-images.sh"
 
 RELEASE=treebind
 NAMESPACE=treebind-system
@@ -83,21 +85,6 @@ cleanup() {
   "$KUBECTL" delete namespace "$APP_NAMESPACE" "$REMOTE_NAMESPACE" "$NAMESPACE" --ignore-not-found --timeout=180s >/dev/null 2>&1
   rm -rf "${scratch:-}"
   exit "$status"
-}
-
-# The operator and the agent image, built from the checkout by ko as the release builds them, into
-# the nodes of the cluster, which needs no registry. ko prints kind.local/<name>:<tag>, and the chart
-# takes the repository and the tag apart. A node that has an image with a tag other than latest
-# never pulls it.
-build_images() {
-  local platform
-  platform="linux/$(go env GOARCH)"
-  OPERATOR_IMAGE="$(KO_DOCKER_REPO=kind.local KIND_CLUSTER_NAME="$CLUSTER" "$KO" build --base-import-paths --platform="$platform" ./cmd/operator | tail -n 1)"
-  AGENT_IMAGE="$(KO_DOCKER_REPO=kind.local KIND_CLUSTER_NAME="$CLUSTER" "$KO" build --base-import-paths --platform="$platform" ./cmd/agent | tail -n 1)"
-  [[ "$OPERATOR_IMAGE" == kind.local/* && "$AGENT_IMAGE" == kind.local/* ]] ||
-    fail "ko did not print the references of the images: '$OPERATOR_IMAGE' '$AGENT_IMAGE'"
-  echo "operator image: $OPERATOR_IMAGE"
-  echo "agent image:    $AGENT_IMAGE"
 }
 
 # The Treebind of the smoke test: a claim, the Treebind on the ssh remote that hack/dev-ssh.sh

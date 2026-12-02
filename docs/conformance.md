@@ -1,0 +1,183 @@
+# The storage conformance suite
+
+Treebind syncs files through a PersistentVolumeClaim, and how well it works depends on the storage behind the claim
+([storage support](storage-support.md)). The conformance suite runs the sync guarantees of Treebind against one storage class
+and one access mode in your cluster, and writes a report that says what held. `make conformance` runs it.
+
+## What it is and what it is not
+
+- **It is a measurement.** It makes a claim of your class, a Treebind that syncs it with a Git remote that it starts, and the pod of
+  an application, and it checks what a person who uses Treebind would see: the volume is accepted, a file that the application
+  writes becomes a commit, a commit becomes a file, the two sides settle a file that both changed, and deleting the Treebind
+  leaves the data.
+- **It does not say that a class is supported.** The status in its report is what the rules of
+  [the status values](storage-support.md#status-values) give for the checks that ran. A row of the matrix changes only when a
+  report is accepted into it, by a pull request that links the report issue. Running the suite changes nothing in the repository.
+- **It has two of its four groups in this release.** The checks of the volume and of the definition of done are here. The checks of
+  failure and the writer lock (the sync pod killed in the middle of a burst of writes, a rollout, a second agent on the claim) and
+  of several clients on `ReadWriteMany` (exclusive create and rename from two nodes) come after them
+  ([#108](https://github.com/mohanedmoh/treebind/issues/108)). Until they are there, a status of `Supported` is the status for
+  these checks, and a person who accepts a report reads it so. The report says it on its `Suite covers` line, and `report.json` in
+  `scope`, so that a report that is accepted says what it was measured against.
+- **It builds nothing and makes no cluster.** The operator has to be installed in the cluster of the current kubeconfig, and the
+  suite uses the agent image that the operator gives its sync pods.
+- **It needs no privilege.** No privileged pod, no access to a node, no kind. It runs on a managed cluster as it does on a
+  laptop.
+
+## What it needs
+
+| What | Why |
+| :-- | :-- |
+| A cluster, and a kubeconfig that reaches it | The suite uses the current context, and fails as "did not run to the end" when it does not reach a cluster |
+| The operator installed: the Deployment `treebind-controller-manager` available in `treebind-system`, and the CRD established | [The quickstart](quickstart.md) installs it. The suite takes the Treebind version from its image, and the agent image from its `AGENT_IMAGE` |
+| The storage class to test | `STORAGE_CLASS`. It has to exist, and a claim of it has to be able to bind |
+| `kubectl`, `ssh-keygen`, Go and `make`, in a checkout of this repository | The suite is Go code that shells out to `kubectl`, and the ssh remote makes its deploy key with `ssh-keygen` |
+| Network access from the cluster | The pod of the ssh remote installs OpenSSH and Git from the Alpine repositories when it starts, from the image `alpine:3.22`, and the pod of the application is `busybox:1.37.0` |
+| A user who may make and delete namespaces, and read nodes, storage classes, volumes and the CRD | The suite makes two namespaces and reads the cluster. A user who may not read the nodes, the classes or the CRD, or make a namespace, stops the run, and the report says which. One who may not read volumes gets a run that did not look at the volume when it was removed, and says so. On a cluster of your own that is cluster-admin |
+| Room in the cluster for a `1Gi` claim, three small pods and a namespace of their own | |
+
+The remote is the one of [local development](development.md): a pod that runs `sshd` as root, which `sshd` needs to log a
+user in. It lives in a namespace of its own, so a cluster with a policy that does not take such a pod in a namespace has to let
+this one namespace have it.
+
+## Running it
+
+<!-- tested: run-read-write-once -->
+```sh
+make conformance STORAGE_CLASS=standard
+```
+
+`ReadWriteOnce` is the default. A class that gives `ReadWriteMany` is run again with that mode, as a class can behave differently
+for each:
+
+<!-- tested: run-read-write-many -->
+```sh
+make conformance STORAGE_CLASS=my-nfs ACCESS_MODE=ReadWriteMany
+```
+
+The other two modes of the issue template, `ReadWriteOncePod` and `ReadOnlyMany`, are refused with a message that says why: the
+operator makes no sync pod for a claim of either.
+
+What a run reads from the environment:
+
+| Variable | Default | What it does |
+| :-- | :-- | :-- |
+| `STORAGE_CLASS` | None, required | The storage class to test |
+| `ACCESS_MODE` | `ReadWriteOnce` | `ReadWriteOnce` or `ReadWriteMany` |
+| `REPORT_DIR` | `conformance-report` | Where `report.json` and `report.md` go, relative to the directory of the repository |
+| `KEEP` | Not set | `1` leaves everything that the run made, for you to look at |
+| `TIMEOUT_SCALE` | `1` | Multiplies every wait: `2` for a class that is slow, `0.2` to see a class fail quickly |
+
+A run that is still going after 55 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=90` on the
+command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 41 minutes between them when
+each takes all its time.
+On a cluster of kind with the class `standard` (local-path) a run takes about a minute and a half. Each check has a timeout, which
+the report names when it is the cause of a failure: a wait that is over says what it waited for and what it saw last.
+
+**The exit status is for the run, not for the class.** `make conformance` exits 0 when the suite ran to the end, whatever the
+status of the report: a class that fails is a result and not an error of the tool. It exits with an error only when the suite did
+not run to the end: the kubeconfig does not reach a cluster, the operator is not installed or not available, the storage class is not
+in the cluster, a step of the setup failed, or the run was interrupted. The report is written in each of those cases too.
+
+## What it makes, and what it removes
+
+Each run makes two namespaces with a random suffix, `treebind-conformance-<id>` and `treebind-conformance-<id>-remote`, both
+with the label `treebind.example.org/conformance-run`. In them: a claim of the class and the mode (`1Gi`), the pod of an
+application that mounts it with a `subPath`, a Treebind that syncs the claim in both directions, its sync pod, and the ssh remote
+with a repository of one commit. The remote has a namespace of its own, so a run does not take the remote away from a
+development cluster that is using it ([local development](development.md)), or from another run.
+
+At the end, also after a check that failed or an interrupt (`Ctrl-C` once), it deletes both namespaces and waits for the
+provisioner to remove the volume. What it could not remove is in the report under "Left behind", with what to do.
+
+- A class with the reclaim policy `Retain` keeps the volume when the claim goes. The suite leaves that volume, and says its name: removing
+  it, and the storage behind it, is for you, because only you know where that storage is.
+- A run that is killed, or interrupted a second time, leaves its namespaces. They carry the label, so one command lists what is
+  left and one removes it:
+
+<!-- tested: find-what-a-run-left -->
+```sh
+kubectl get namespace -l treebind.example.org/conformance-run
+kubectl delete namespace -l treebind.example.org/conformance-run
+```
+
+`KEEP=1` leaves the namespaces on purpose, and the report says so.
+
+## The checks
+
+Each check has a stable name, a kind, and a result. A **required** check decides the status; an **informational** one is
+recorded and decides nothing. The checks run in this order, and a check that needs another does not run when that one did not
+pass.
+
+<!-- checks -->
+| Check | Kind | Needs | What it proves |
+| :-- | :-- | :-- | :-- |
+| `volume/claim-binds` | required | | A claim of the class and the access mode is bound to a volume, once a pod uses it when the class binds at the first use. |
+| `volume/pod-mounts-the-claim` | required | `volume/claim-binds` | The pod of an application that uses the claim starts, so that the volume is attached to its node and mounted. |
+| `volume/class-facts` | informational | `volume/pod-mounts-the-claim` | What the class is: its provisioner, its binding mode and reclaim policy, and the type of the file system as the pod mounts it. |
+| `volume/volume-ready` | required | `volume/pod-mounts-the-claim` | VolumeReady of a Treebind on the claim is True: the sync agent found a volume that creates a file exclusively, renames over a file in one step and lets it write. A refusal fails the check with the reason of the agent, and the rest of the run is skipped. |
+| `done/first-pull` | required | `volume/volume-ready` | A file of the repository becomes a file in the pod of the application. |
+| `done/application-write-is-a-commit` | required | `done/first-pull` | A file that the pod of the application writes becomes a commit on the remote, with the content that was written. |
+| `done/git-push-reaches-the-application` | required | `done/first-pull` | A commit that is pushed from Git becomes a file in the pod of the application. |
+| `done/same-file-changed-on-both-sides` | required | `done/first-pull` | A file that the application and the repository both changed between two syncs is settled by the default policy: the pod has the repository's version, and Conflict says ConflictResolved. |
+| `done/deleting-the-treebind-keeps-the-data` | required | `done/first-pull` | Deleting the Treebind removes its sync pod and leaves the claim, bound, with the files on it. |
+<!-- /checks -->
+
+The class `WaitForFirstConsumer` binds a claim when the first pod uses it, so the pod of the application is made with the claim, and
+`volume/claim-binds` does not wait for `Bound` before it has one.
+
+`done/same-file-changed-on-both-sides` takes the Service of the ssh remote away from its pod, which every cluster allows, so that
+the pod and the repository each have a commit that the other lacks, and puts it back. It never touches a node.
+
+The measures that a run records, which decide nothing: what the class is (`class.provisioner`, `class.binding-mode`,
+`class.reclaim-policy`), the type of the file system that the pod mounts (`volume.filesystem-type`), how long a file that the
+application wrote took to be a commit on the remote (`sync.write-to-commit`, which is the time of the settle and the scan that the
+suite sets short, and a look every second), and the mode and the owner of a file that the agent wrote, as the pod of the application
+sees it (`sync.file-mode-and-owner`).
+
+## Reading the report
+
+A run writes `report.json` and `report.md` in `REPORT_DIR`, and prints the same to the terminal. It writes them when it ended early
+as well, and then they say why.
+
+The **overall result** is one of the three that the issue template words:
+
+| Overall result | When |
+| :-- | :-- |
+| `All checks passed` | The run ended, and every check that applies to it passed |
+| `Some checks failed` | The run ended, and a check that applies to it did not pass: it failed, or it was skipped. The status says which |
+| `The suite did not run to the end` | The cluster was not as the suite needs it, a step of the setup failed, or the run was interrupted. The report says the cause in a line, and the status is `Not tested` |
+
+The **status** is for the matrix of [the storage support page](storage-support.md#status-values), and it follows the required
+checks only:
+
+| Status | When |
+| :-- | :-- |
+| `Supported` | Every required check passed |
+| `Partial` | Some required checks passed, and others failed or were skipped. It names them |
+| `Failed` | The sync agent refused the volume (`ObjectStoreVolume`, `NoExclusiveCreate`, `NoAtomicRename`, or another reason that the agent gives for a volume that cannot hold a checkout, as [storage that is refused](storage-support.md#storage-that-is-refused) says), or no required check passed and one failed |
+| `Not tested` | The suite did not run to the end, or no required check ran |
+
+A result of a check is `Pass`, `Fail` or `Skipped`, with the reason in words when it is not `Pass`.
+
+**A skipped check is not a pass.** A check is skipped when it did not run, and the reason says why:
+
+- `<check> failed`: a check that it needs failed, and the cause is told once, at the check that failed.
+- `the volume was refused`: the sync agent refused the volume, and the checks that need a volume that it accepts did not run.
+- `the check is for ReadWriteMany only`: the access mode of the run does not ask for it. Such a check is not required of the run, and
+  it does not change the status.
+- `the run ended before this check ran`: the run was interrupted or stopped by a problem of the setup.
+
+A required check that was skipped for another reason, and any required check when the run ended early, keeps the status from being
+`Supported`: it is `Partial`, or `Not tested`, and it says which check was left out.
+
+## Sending a report
+
+Open a [storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml) and paste
+`report.md`: its headings are the fields of the form, in the order of the form, and the last block is the output. Read it before
+you post it. The report hides the names of the nodes and of the remote and every address, but a message that the cluster gave can
+hold something that the suite does not know to hide. Add to "Anything else" what the report cannot know: the distribution and the
+cloud, mount options, node types, and the network.
+
+Do not change the statuses of the matrix yourself: a report that is accepted is entered by a maintainer, in a pull request that
+links the report.

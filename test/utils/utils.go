@@ -228,7 +228,10 @@ func GetProjectDir() (string, error) {
 	if err != nil {
 		return wd, fmt.Errorf("failed to get current working directory: %w", err)
 	}
-	wd = strings.ReplaceAll(wd, "/test/e2e", "")
+	// The tests are run from the directory of their package, which is the one of the suite that asks.
+	for _, suite := range []string{"/test/e2e", "/test/conformance"} {
+		wd = strings.ReplaceAll(wd, suite, "")
+	}
 	return wd, nil
 }
 

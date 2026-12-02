@@ -274,7 +274,7 @@ func (t syncTarget) appFiles() []string {
 
 // remoteFile is the content of a file of the branch of the repository of the remote.
 func (t syncTarget) remoteFile(name string) string {
-	output, err := remoteShell("git -C " + t.repository + " show " + shellQuote(t.branch+":"+name))
+	output, err := t.repo().Show(name)
 	Expect(err).NotTo(HaveOccurred(), "Failed to read a file of the repository")
 	return output
 }
