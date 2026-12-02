@@ -46,8 +46,9 @@ const (
 	Versions  = 100
 )
 
-// clientsDefinitions are the checks of group 4. They run after the Treebind is deleted, which none of them uses, so that its sync
-// cannot disturb them, nor they it. The first places the two clients and is needed by the others, so that a cluster that cannot
+// clientsDefinitions are the checks of group 4. None of them uses the Treebind, and they work in a directory of the claim that it
+// does not sync, so they do not need the checks before them to have passed beyond the volume being accepted; they run last, after
+// the check that deletes the Treebind. The first places the two clients and is needed by the others, so that a cluster that cannot
 // have them is told once, as needing two nodes, and the others are skipped with the same reason.
 func clientsDefinitions() []report.Definition {
 	many := []string{facts.ReadWriteMany}

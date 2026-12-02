@@ -157,10 +157,10 @@ mounts the claim, and the two measures decide nothing. Run them with `ACCESS_MOD
 nodes or more that a pod can be scheduled on.
 
 - **Two clients on two nodes.** The suite makes two pods of `busybox:1.37.0`, unprivileged, that mount the claim of the run, and
-  keeps them on two nodes with a required pod anti-affinity between them on `kubernetes.io/hostname`, which names no node. They run
-  after `done/deleting-the-treebind-keeps-the-data`, when the Treebind is gone, and they mount a directory of the claim of their own,
-  `clients`, beside the directory that the Treebind synced and its state directory `.treebind`, which the agent never looks at, so
-  nothing of the sync and nothing of theirs meet. They use the claim of the run and not one of their own: a second claim would be a
+  keeps them on two nodes with a required pod anti-affinity between them on `kubernetes.io/hostname`, which names no node. They
+  mount a directory of the claim of their own, `clients`, beside the directory that the Treebind syncs and its state directory
+  `.treebind`. The agent watches and scans only the directory that it syncs, so nothing of the sync and nothing of theirs meet; they
+  also run last, after `done/deleting-the-treebind-keeps-the-data`, which removes the sync pod when the checks before it ran. They use the claim of the run and not one of their own: a second claim would be a
   second volume of the class, made and removed for four checks, which some classes make slowly or charge for, and the volume that is
   tested would not be the one that the Treebind was given.
 - **`needs two nodes`.** Before it makes the pods, the suite counts the nodes that a pod can be scheduled on: Ready, not cordoned,
