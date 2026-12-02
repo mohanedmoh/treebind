@@ -211,6 +211,12 @@ func TestCommittedOnceNamesFiveProblemsAndCountsTheRest(t *testing.T) {
 	if len(problems) != 6 || problems[5] != "and 3 more" {
 		t.Errorf("CommittedOnce = %q, want five problems and the count of the rest", problems)
 	}
+	for i := 5; i < 8; i++ {
+		delete(want, fmt.Sprintf("burst/%d.txt", i))
+	}
+	if problems := CommittedOnce(idBase, nil, want, nil); len(problems) != 5 || strings.Contains(strings.Join(problems, "\n"), "more") {
+		t.Errorf("CommittedOnce with five problems = %q, want the five and no count", problems)
+	}
 }
 
 func TestForwardHoldsABranchThatOnlyMovedForward(t *testing.T) {

@@ -28,6 +28,9 @@ import (
 
 // What docs/conformance.md says of the checks of failure and the writer lock is held to the code that they share with this package.
 
+// failureGroup is the group of the names of the checks of failure and the writer lock.
+const failureGroup = "failure"
+
 func TestThePageGivesTheReasonOfACheckThatCannotGoOn(t *testing.T) {
 	page := read(t, "docs", "conformance.md")
 	if reason := "`" + facts.NotBackInSync("<check>") + "`"; !strings.Contains(page, reason) {
@@ -59,7 +62,7 @@ func TestTheChecksOfFailureAreRequiredOfEveryModeAndNeedTheApplicationWrite(t *t
 		t.Fatalf("group 3 has %d checks, want 3", len(defs))
 	}
 	for _, def := range defs {
-		if group, _, _ := strings.Cut(def.Name, "/"); group != "failure" {
+		if group, _, _ := strings.Cut(def.Name, "/"); group != failureGroup {
 			t.Errorf("%s is not in the group failure", def.Name)
 		}
 		if def.Kind != report.Required || len(def.Modes) != 0 {

@@ -17,6 +17,9 @@ limitations under the License.
 package facts
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -44,6 +47,42 @@ func TestSlotsScriptListsTheDirectoryItIsGiven(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("SlotsScript = %q, want it to hold %q", script, want)
 		}
+	}
+}
+
+func TestSlotsScriptListsTheSlotsOfADirectory(t *testing.T) {
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh to run the script with")
+	}
+	dir := t.TempDir()
+	run := func() string {
+		t.Helper()
+		output, err := exec.Command(shell, "-c", SlotsScript(dir)).CombinedOutput()
+		if err != nil {
+			t.Fatalf("the script failed: %v: %s", err, output)
+		}
+		return string(output)
+	}
+	// A directory with no slot lists none, and not the pattern.
+	if output := run(); output != "" {
+		t.Errorf("the script lists %q in a directory with no slot", output)
+	}
+	record := `{"version":1,"epoch":36,"holder":"` + holderOld + `","time":"2026-12-02T21:03:53Z","released":false}`
+	for name, content := range map[string]string{
+		"slot-00000000000000000036": record, "slot-00000000000000000039": "", "other": "not a slot",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slots, err := ParseSlots(run())
+	want := []Slot{{Number: 36, Holder: holderOld, Epoch: 36}, {Number: 39}}
+	if err != nil || !reflect.DeepEqual(slots, want) {
+		t.Errorf("the script lists %+v (%v), want %+v", slots, err, want)
+	}
+	if output, err := exec.Command(shell, "-c", SlotsScript(filepath.Join(dir, "none"))).CombinedOutput(); err == nil {
+		t.Errorf("the script lists %q in a directory that is not there, and does not fail", output)
 	}
 }
 
@@ -107,6 +146,10 @@ func TestHoldersFromLeavesOutTheSlotsOfTheTenuresBefore(t *testing.T) {
 	seen.Add([]Slot{{Number: 31, Holder: holderStandby, Epoch: 31}})
 	if got := seen.HoldersFrom(27); !reflect.DeepEqual(got, []string{holderNew, holderStandby}) {
 		t.Errorf("HoldersFrom(27) = %q, want the holder from 27 on and the one after it", got)
+	}
+	// A tenure that has made only its first slot, the one of its epoch, counts from it.
+	if got := seen.HoldersFrom(31); !reflect.DeepEqual(got, []string{holderStandby}) {
+		t.Errorf("HoldersFrom(31) = %q, want the holder whose first slot is 31", got)
 	}
 	if got := seen.HoldersFrom(32); len(got) != 0 {
 		t.Errorf("HoldersFrom(32) = %q, want none", got)
