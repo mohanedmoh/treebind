@@ -420,15 +420,18 @@ func exclusiveCreate(ctx context.Context) error {
 		if err != nil {
 			return fail("%s: %v", s.pod, err)
 		}
-		contents, err := kubectlUntilItAnswers(ctx, "the names of the race to be read in "+s.pod, "-n", run.namespace, "exec", s.pod,
-			"--", "sh", "-c", "cd "+raceDir+" && grep -H '' race-* 2>&1; exit 0")
+		clients = append(clients, facts.RaceClient{ID: s.pod, Creates: creates})
+	}
+	// Each client reads the names once both have ended, so that each reads what the other wrote, and none a file that the other has
+	// created and not written yet.
+	for i := range clients {
+		contents, err := kubectlUntilItAnswers(ctx, "the names of the race to be read in "+clients[i].ID, "-n", run.namespace, "exec",
+			clients[i].ID, "--", "sh", "-c", "cd "+raceDir+" && grep -H '' race-* 2>&1; exit 0")
 		if err != nil {
 			return err
 		}
-		clients = append(clients, facts.RaceClient{ID: s.pod, Creates: creates,
-			Read: facts.ParseContents(utils.GetNonEmptyLines(contents))})
+		clients[i].Read = facts.ParseContents(utils.GetNonEmptyLines(contents))
 	}
-	// Both clients read the names after both have ended, so that each reads what the other wrote.
 	if verdict := facts.ExclusiveRace(names, clients); verdict != "" {
 		return fail("%s", verdict)
 	}
