@@ -124,11 +124,6 @@ spec:
       claimName: ` + dodClaim + `
 `
 
-// seedScript puts the first commit in the repository of the remote, from a clone that the later pushes use as well.
-const seedScript = `git init -q --initial-branch=` + dodBranch + ` /tmp/seed && cd /tmp/seed &&
-git config user.name dev && git config user.email dev@example.com &&
-echo hello > ` + dodSeedFile + ` && git add -A && git commit -q -m first && git push -q ` + remoteRepository + ` ` + dodBranch
-
 // dod is what the definition of done syncs, and the helpers below are the ones of syncTarget for it.
 var dod = syncTarget{
 	namespace: dodNamespace, name: dodName, appPod: dodAppPod, appMount: dodAppMount,
@@ -147,7 +142,7 @@ func definitionOfDone() {
 		startRemoteFor(dodNamespace)
 
 		By("seeding the repository of the remote")
-		_, err := remoteShell(seedScript)
+		err := dod.repo().Seed(dodSeedFile, "hello")
 		Expect(err).NotTo(HaveOccurred(), "Failed to seed the repository")
 
 		// The pod of the application is in the manifest with the Treebind, as a user's would be, and may start before the pod of the
@@ -361,21 +356,17 @@ func bothDirections(prefix string) {
 	}, dodBound).Should(Succeed())
 }
 
+// remote is the ssh remote of hack/dev-ssh.sh, in the namespace that the script makes it in without a REMOTE_NAMESPACE.
+var remote = utils.Remote{Namespace: remoteNamespace, Deployment: remoteDeployment}
+
 // remoteShell runs a script as the user git in the pod of the ssh remote.
-func remoteShell(script string) (string, error) {
-	output, err := utils.Run(exec.Command("kubectl", "-n", remoteNamespace, "exec", "deploy/"+remoteDeployment, "--", "su", "git", "-c", script))
-	return strings.TrimSpace(output), err
-}
+func remoteShell(script string) (string, error) { return remote.Shell(script) }
 
 // remoteFiles lists the files of the branch of the repository of the remote.
 func remoteFiles(g Gomega) []string { return dod.remoteFiles(g) }
 
 // remoteFile is the content of a file of the branch of the repository of the remote.
-func remoteFile(name string) string {
-	output, err := remoteShell("git -C " + remoteRepository + " show " + dodBranch + ":" + name)
-	Expect(err).NotTo(HaveOccurred(), "Failed to read a file of the repository")
-	return output
-}
+func remoteFile(name string) string { return dod.remoteFile(name) }
 
 // remoteLastCommit is the author and the subject of the last commit of the branch, with a bar between them.
 func remoteLastCommit(g Gomega) string {
@@ -385,7 +376,7 @@ func remoteLastCommit(g Gomega) string {
 }
 
 // shellQuote makes a word of a shell of a string, whatever it holds: in single quotes, with each single quote closed, escaped and opened.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+func shellQuote(s string) string { return utils.ShellQuote(s) }
 
 // pushFromGit makes a commit with a file in the clone that the seeding made, after taking what the repository has, and pushes it.
 func pushFromGit(name, content string) { dod.pushFromGit(name, content) }

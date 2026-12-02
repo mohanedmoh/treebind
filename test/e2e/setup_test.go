@@ -20,6 +20,7 @@ limitations under the License.
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -95,40 +96,42 @@ type syncTarget struct {
 // syncPodName is the pod of the StatefulSet that the operator makes for the Treebind.
 func (t syncTarget) syncPodName() string { return t.name + "-sync-0" }
 
+// repo is the bare repository of the target on the remote, and the clone that pushes to it, as the helpers that every suite of
+// the repository shares reach them (test/utils).
+func (t syncTarget) repo() utils.Repository {
+	return utils.Repository{Remote: remote, Path: t.repository, Branch: t.branch, Clone: t.clone}
+}
+
 // remoteFiles lists the files of the branch of the repository of the remote.
 func (t syncTarget) remoteFiles(g Gomega) []string {
-	output, err := remoteShell("git -C " + t.repository + " ls-tree -r --name-only " + t.branch)
+	files, err := t.repo().Files()
 	g.Expect(err).NotTo(HaveOccurred(), "Failed to list the files of the repository")
-	return utils.GetNonEmptyLines(output)
+	return files
 }
 
 // remoteTip is the full id of the tip of the branch of the repository of the remote.
 func (t syncTarget) remoteTip(g Gomega) string {
-	output, err := remoteShell("git -C " + t.repository + " rev-parse --verify refs/heads/" + t.branch)
+	tip, err := t.repo().Tip()
 	g.Expect(err).NotTo(HaveOccurred(), "Failed to read the tip of the repository")
-	return output
+	return tip
 }
 
 // pushFromGit makes a commit with a file in the clone that the seeding made, after taking what the repository has, and pushes it.
 func (t syncTarget) pushFromGit(name, content string) {
-	_, err := remoteShell("cd " + t.clone + " && git pull -q " + t.repository + " " + t.branch + " && echo " + shellQuote(content) +
-		" > " + shellQuote(name) + " && git add -A && git commit -q -m " + shellQuote("from git: "+name) + " && git push -q " +
-		t.repository + " " + t.branch)
-	Expect(err).NotTo(HaveOccurred(), "Failed to push from Git")
+	Expect(t.repo().PushFromGit(name, content)).To(Succeed(), "Failed to push from Git")
 }
 
 // appWrite writes a file in the directory of the claim that the pod of the application mounts, as the application does.
 func (t syncTarget) appWrite(name, content string) {
-	_, err := utils.Run(exec.Command("kubectl", "-n", t.namespace, "exec", t.appPod, "--", "sh", "-c",
-		"echo "+shellQuote(content)+" > "+shellQuote(t.appMount+"/"+name)))
-	Expect(err).NotTo(HaveOccurred(), "Failed to write a file in the pod of the application")
+	Expect(utils.WriteInPod(context.Background(), t.namespace, t.appPod, t.appMount+"/"+name, content)).To(Succeed(),
+		"Failed to write a file in the pod of the application")
 }
 
 // appFile is the content of a file in the pod of the application, without the newline at the end.
 func (t syncTarget) appFile(g Gomega, name string) string {
-	output, err := utils.Run(exec.Command("kubectl", "-n", t.namespace, "exec", t.appPod, "--", "cat", t.appMount+"/"+name))
+	content, err := utils.ReadInPod(context.Background(), t.namespace, t.appPod, t.appMount+"/"+name)
 	g.Expect(err).NotTo(HaveOccurred(), "The file is not in the pod of the application yet")
-	return strings.TrimSpace(output)
+	return content
 }
 
 // treebindSyncState is what one read of the status of the Treebind says of the sync: the conditions that the operator writes from the
