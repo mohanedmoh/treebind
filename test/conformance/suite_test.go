@@ -120,12 +120,17 @@ var _ = Describe("storage conformance", Ordered, func() {
 	check(checks.SyncPodDeleted, syncPodDeletedInABurst)
 	check(checks.RolloutOneWriter, rolloutInABurst)
 	check(checks.SecondAgentWaits, secondAgentWaits)
+	check(checks.ClientsMountTheClaim, clientsMountTheClaim)
+	check(checks.ExclusiveCreate, exclusiveCreate)
+	check(checks.RenameIsWhole, renameIsWhole)
+	check(checks.ListingDelay, listingDelay)
+	check(checks.FileEvents, fileEvents)
 })
 
 // check registers the spec of a check. The spec asks the recorder whether the check may run; if it may not, the check is skipped and
-// says why. Otherwise it runs with its timeout, and ends as Pass, or as Fail with the reason when it returns a checkFailure. Any
-// other error is the suite's own, and the run did not run to the end: the check is recorded as skipped with that cause, and the spec
-// fails, which skips the checks after it.
+// says why. Otherwise it runs with its timeout, and ends as Pass, as Fail with the reason when it returns a checkFailure, or as Skipped
+// with the reason when it returns a report.Skip. Any other error is the suite's own, and the run did not run to the end: the check is
+// recorded as skipped with that cause, and the spec fails, which skips the checks after it.
 func check(name string, body func(context.Context) error) {
 	definition := findDefinition(name)
 	registered = append(registered, name)
@@ -146,14 +151,14 @@ func check(name string, body func(context.Context) error) {
 		ended.Duration = time.Since(started)
 
 		var failure *checkFailure
-		var skipped *cannotGoOn
+		skip, skipped := report.SkipReason(err)
 		switch {
 		case err == nil:
 			ended.Result = report.Pass
+		case skipped:
+			ended.Result, ended.Reason = report.Skipped, skip
 		case errors.As(err, &failure):
 			ended.Result, ended.Reason, ended.Refusal = report.Fail, failure.reason, failure.refusal
-		case errors.As(err, &skipped):
-			ended.Result, ended.Reason = report.Skipped, skipped.reason
 		case errors.Is(err, errInterrupted):
 			ended.Result, ended.Reason = report.Skipped, "the run was interrupted during this check"
 			recordCheck(ended)

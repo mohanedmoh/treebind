@@ -259,10 +259,10 @@ func lastLine(lines []string) string {
 	return lines[len(lines)-1]
 }
 
-// ParseContents reads what grep with an empty pattern and -H prints in the directory of the race, `<name>:<line>` for each line of each file,
-// as the content of each name. A file of several lines has them joined with a newline, and an empty file has no line. What grep says
-// of its own, such as a file that it cannot read, is not a file.
-func ParseContents(lines []string) map[string]string {
+// ParseRaceNames reads what grep with an empty pattern and -H prints in the directory of the race, `<name>:<line>` for each line of
+// each file, as the content of each name. A file of several lines has them joined with a newline, and an empty file has no line.
+// What grep says of its own, such as a file that it cannot read, is not a file.
+func ParseRaceNames(lines []string) map[string]string {
 	contents := map[string]string{}
 	for _, line := range lines {
 		name, content, found := strings.Cut(line, ":")

@@ -13,11 +13,10 @@ and one access mode in your cluster, and writes a report that says what held. `m
 - **It does not say that a class is supported.** The status in its report is what the rules of
   [the status values](storage-support.md#status-values) give for the checks that ran. A row of the matrix changes only when a
   report is accepted into it, by a pull request that links the report issue. Running the suite changes nothing in the repository.
-- **It has three of its four groups in this release.** The checks of the volume, of the definition of done, and of failure and the
-  writer lock (the sync pod deleted in the middle of a burst of writes, a rollout, a second agent on the claim) are here. The checks
-  of several clients on `ReadWriteMany` (exclusive create and rename from two nodes) come after them
-  ([#108](https://github.com/mohanedmoh/treebind/issues/108)). Until they are there, a status of `Supported` is the status for
-  these checks, and a person who accepts a report reads it so. The report says it on its `Suite covers` line, and `report.json` in
+- **It has its four groups.** The checks of the volume, of the definition of done, of failure and the writer lock (the sync pod
+  deleted in the middle of a burst of writes, a rollout, a second agent on the claim), and of several clients on `ReadWriteMany`
+  (exclusive create and rename from two nodes) are here
+  ([#108](https://github.com/mohanedmoh/treebind/issues/108)). The report says so on its `Suite covers` line, and `report.json` in
   `scope`, so that a report that is accepted says what it was measured against.
 - **It builds nothing and makes no cluster.** The operator has to be installed in the cluster of the current kubeconfig, and the
   suite uses the agent image that the operator gives its sync pods.
@@ -73,8 +72,8 @@ What a run reads from the environment:
 | `KEEP` | Not set | `1` leaves everything that the run made, for you to look at |
 | `TIMEOUT_SCALE` | `1` | Multiplies every wait: `2` for a class that is slow, `0.2` to see a class fail quickly |
 
-A run that is still going after 110 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=200` on the
-command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 92 minutes between them when
+A run that is still going after 130 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=260` on the
+command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 113 minutes between them when
 each takes all its time.
 On a cluster of kind with the class `standard` (local-path) a run takes about five and a half minutes, three of them for the checks
 of failure. On `ReadWriteMany` the checks of several clients add about a minute, half of it the wait for a file event that a network
@@ -133,6 +132,11 @@ pass.
 | `failure/sync-pod-deleted-in-a-burst` | required | `done/application-write-is-a-commit` | The sync pod deleted at once, forced with a grace period of 0, while the application writes a burst of files and the agent commits it, is replaced by one whose agent takes the writer lock again at a higher epoch, and every file of the burst is on the remote with what was written, added by one commit. |
 | `failure/rollout-in-a-burst-has-one-writer` | required | `done/application-write-is-a-commit` | A rollout of the StatefulSet of the Treebind while the application writes a burst of files has one writer at every look, a second apart: never two sync pods ready, never a slot of the writer lock that an agent made after another took the lock over, and never a tip of the branch that does not descend from the one before. Every file of the burst is on the remote once. |
 | `failure/second-agent-waits-for-the-lock` | required | `done/application-write-is-a-commit` | A second Treebind on the claim and the subPath of the first does not get the writer lock while the first holds it: for longer than the TTL of the lock it takes no slot and does no step, is not ready and says SyncPending, while the first commits what the application writes, once. When it is deleted, the first goes on with the lock that it had. |
+| `clients/two-nodes-mount-the-claim` | required | `volume/volume-ready` | Two pods on two different nodes, which a required anti-affinity keeps apart, mount the claim at once. A cluster with fewer than two nodes that a pod can be scheduled on skips it, and the group, as needing two nodes. |
+| `clients/exclusive-create-across-nodes` | required | `clients/two-nodes-mount-the-claim` | The two pods, started at one moment, create the same 500 names exclusively (open with O_CREAT and O_EXCL): each name is created by one of them, never by both or neither, and holds what that one wrote, as both read it. The writer lock counts on it. How many each created is the measure clients.race-split. A race in which one created fewer than 25 was not contested: the suite races up to 3 times, with fresh names, and then skips the check. |
+| `clients/rename-is-whole-across-nodes` | required | `clients/two-nodes-mount-the-claim` | While one pod renames 100 versions of 128 KiB, one after the other, over a file, the other reads it whole each time: one version and all of it, never a mix, an empty or a missing file, and the last version in the end. Git counts on it. |
+| `clients/listing-delay` | informational | `clients/two-nodes-mount-the-claim` | How long a new file that one pod makes takes to be in a listing of the directory on the other node, for three files: the measure clients.listing-delay. |
+| `clients/file-events` | informational | `clients/two-nodes-mount-the-claim` | Whether a watch of the directory (inotify) on one node has an event of a file that the other node makes: the measure clients.file-events. |
 <!-- /checks -->
 
 The class `WaitForFirstConsumer` binds a claim when the first pod uses it, so the pod of the application is made with the claim, and
@@ -159,10 +163,10 @@ mounts the claim, and the listing delay and the file events are measures, which 
 - **Two clients on two nodes.** The suite makes two pods of `busybox:1.37.0`, unprivileged, that mount the claim of the run, and
   keeps them on two nodes with a required pod anti-affinity between them on `kubernetes.io/hostname`, which names no node. They
   mount a directory of the claim of their own, `clients`, beside the directory that the Treebind syncs and its state directory
-  `.treebind`. The agent watches and scans only the directory that it syncs, so nothing of the sync and nothing of theirs meet; they
-  also run last, after `done/deleting-the-treebind-keeps-the-data`, which removes the sync pod when the checks before it ran. They use the claim of the run and not one of their own: a second claim would be a
-  second volume of the class, made and removed for four checks, which some classes make slowly or charge for, and the volume that is
-  tested would not be the one that the Treebind was given.
+  `.treebind`. The agent watches and scans only the directory that it syncs, so nothing of the sync and nothing of theirs meet,
+  also when the Treebind that the checks of failure made again is syncing while they run, as they run last. They use the claim of
+  the run and not one of their own: a second claim would be a second volume of the class, made and removed for four checks, which
+  some classes make slowly or charge for, and the volume that is tested would not be the one that the Treebind was given.
 - **`needs two nodes`.** Before it makes the pods, the suite counts the nodes that a pod can be scheduled on: Ready, not cordoned,
   and without a taint `NoSchedule` or `NoExecute`. With fewer than two, `clients/two-nodes-mount-the-claim` is skipped as
   `needs two nodes: the cluster has 1 node that a pod can be scheduled on`, and the checks of the group that need it say the same.

@@ -224,13 +224,13 @@ func TestParseCreatesReadsWhatAClientOfTheRaceSaid(t *testing.T) {
 	}
 }
 
-func TestParseContentsReadsTheLinesOfGrep(t *testing.T) {
-	got := ParseContents([]string{nameA + ":" + clientOne, nameB + ":" + clientTwo, nameB + ":more", "grep: race-*: No such file or directory"})
+func TestParseRaceNamesReadsTheLinesOfGrep(t *testing.T) {
+	got := ParseRaceNames([]string{nameA + ":" + clientOne, nameB + ":" + clientTwo, nameB + ":more", "grep: race-*: No such file or directory"})
 	want := map[string]string{nameA: clientOne, nameB: clientTwo + "\nmore"}
 	if len(got) != len(want) || got[nameA] != want[nameA] || got[nameB] != want[nameB] {
 		t.Errorf("contents %q, want %q", got, want)
 	}
-	if got := ParseContents([]string{"race-0001:with:colons"}); got[nameA] != "with:colons" {
+	if got := ParseRaceNames([]string{"race-0001:with:colons"}); got[nameA] != "with:colons" {
 		t.Errorf("a content with a colon is %q", got[nameA])
 	}
 }

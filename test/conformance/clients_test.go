@@ -41,8 +41,8 @@ import (
 // ReadWriteMany can be mounted. They use the claim of the run, and not one of their own: a second claim would be a second volume of
 // the class, made and removed for the group, and a class is tested on the volume that the Treebind was given. They mount a directory
 // of the claim of their own, `clients`, beside the directory that the Treebind syncs and its state directory `.treebind`: the agent
-// watches and scans only the directory that it syncs, so nothing of its sync and nothing of theirs meet. They run after the check
-// that deletes the Treebind, which removes the sync pod as well when the checks before it ran.
+// watches and scans only the directory that it syncs, so nothing of its sync and nothing of theirs meet. They run last, with the
+// Treebind that the checks of failure made again still syncing.
 const (
 	clientOne    = "conformance-client-1"
 	clientTwo    = "conformance-client-2"
@@ -481,7 +481,7 @@ func raceOnce(ctx context.Context, dir string, names []string) ([]facts.RaceClie
 		if err != nil {
 			return nil, err
 		}
-		clients[i].Read = facts.ParseContents(utils.GetNonEmptyLines(contents))
+		clients[i].Read = facts.ParseRaceNames(utils.GetNonEmptyLines(contents))
 	}
 	return clients, nil
 }
