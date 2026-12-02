@@ -20,12 +20,14 @@ import (
 	"context"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
+	"github.com/mohanedmoh/treebind/internal/agent/gittest"
 	"github.com/mohanedmoh/treebind/internal/agent/secretscan"
 )
 
@@ -186,6 +188,34 @@ func TestALinkToASecretIsLeftOut(t *testing.T) {
 	}
 	if got := w.commit(); got.Outcome != NothingToCommit || len(got.Secrets) != 1 || got.Secrets[0].Path != "link" {
 		t.Errorf("the commit = %+v, want the link left out", got)
+	}
+}
+
+// TestALinkToAFileOutsideTheClaimIsCommittedAsALinkAndItsTargetIsNotRead holds that a link that the application makes to a
+// file that the sync container has and the application does not, such as a mounted key, puts the path in the repository and
+// never the content: neither the commit nor the scan for secrets reads through a link.
+func TestALinkToAFileOutsideTheClaimIsCommittedAsALinkAndItsTargetIsNotRead(t *testing.T) {
+	w := newWorld(t, "", base, scanning(t))
+	token := fakeToken(10)
+	outside := filepath.Join(gittest.TempDir(t), "token")
+	if err := os.WriteFile(outside, []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, w.path("key")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := w.commit()
+
+	if got.Outcome != Committed || len(got.Secrets) != 0 {
+		t.Fatalf("the commit = %+v, want the link committed", got)
+	}
+	w.wantCommitted("A key")
+	if blob := w.git("cat-file", "-p", "HEAD:key"); blob != outside {
+		t.Errorf("the blob of the link is %q, want the path it points to, %q", blob, outside)
+	}
+	if objects := w.git("cat-file", "--batch-all-objects", "--batch"); strings.Contains(objects, token) {
+		t.Error("an object of the repository holds the content of the file that the link points to")
 	}
 }
 
