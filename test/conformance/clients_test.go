@@ -708,8 +708,9 @@ echo arrived
 		return err
 	}
 	if line == "ready" {
+		// The maker makes the directory as well: the one that the watcher made may not be in a lookup on its node yet.
 		if _, err := kubectlUntilItAnswers(ctx, "a file to be made in "+clientOne, "-n", run.namespace, "exec", clientOne, "--", "sh",
-			"-c", ": > "+eventsDir+"/other-node"); err != nil {
+			"-c", "mkdir -p "+eventsDir+" && : > "+eventsDir+"/other-node"); err != nil {
 			return err
 		}
 		if err := watcher.send("go"); err != nil {
