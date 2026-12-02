@@ -53,7 +53,7 @@ func TestSessionSaysLinesTakesLinesAndEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.stop()
-	if line, _, err := s.await(ctx, "ready", 10*time.Second, "ready"); err != nil || line != "ready" {
+	if line, _, err := s.await(ctx, readyLine, 10*time.Second, readyLine); err != nil || line != readyLine {
 		t.Fatalf("await = %q, %v", line, err)
 	}
 	if err := s.send("go"); err != nil {
@@ -63,7 +63,7 @@ func TestSessionSaysLinesTakesLinesAndEnds(t *testing.T) {
 		t.Fatalf("await = %q, %v", line, err)
 	}
 	lines, err := s.finish(ctx, "the end", 10*time.Second)
-	if err != nil || !slices.Equal(lines, []string{"ready", "got go", "done"}) {
+	if err != nil || !slices.Equal(lines, []string{readyLine, "got go", "done"}) {
 		t.Errorf("finish = %q, %v", lines, err)
 	}
 }
@@ -76,9 +76,8 @@ func TestSessionFailsTheCheckWhenTheScriptEndsBeforeItSaysTheLine(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer s.stop()
-	_, _, err = s.await(ctx, "the line", 10*time.Second, "ready")
-	var failure *checkFailure
-	if !errors.As(err, &failure) {
+	_, _, err = s.await(ctx, "the line", 10*time.Second, readyLine)
+	if _, ok := errors.AsType[*checkFailure](err); !ok {
 		t.Errorf("await = %v, want a failure of the check", err)
 	}
 }
@@ -93,7 +92,7 @@ func TestSessionTellsTheEndOfTheContextAndNotTheEndOfTheScriptThatItCaused(t *te
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.await(ctx, "ready", 10*time.Second, "ready"); err != nil {
+		if _, _, err := s.await(ctx, readyLine, 10*time.Second, readyLine); err != nil {
 			t.Fatal(err)
 		}
 		cancel()

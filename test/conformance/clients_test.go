@@ -40,8 +40,9 @@ import (
 // Group 4, several clients: two pods of the suite on two nodes, which mount the claim of the run at once, as only a claim of
 // ReadWriteMany can be mounted. They use the claim of the run, and not one of their own: a second claim would be a second volume of
 // the class, made and removed for the group, and a class is tested on the volume that the Treebind was given. They mount a directory
-// of the claim of their own, `clients`, beside the directory that the Treebind synced and its state directory `.treebind`, which the
-// agent never looks at, and they run after the Treebind is deleted, so that nothing of its sync and nothing of theirs meet.
+// of the claim of their own, `clients`, beside the directory that the Treebind syncs and its state directory `.treebind`: the agent
+// watches and scans only the directory that it syncs, so nothing of its sync and nothing of theirs meet. They run after the check
+// that deletes the Treebind, which removes the sync pod as well when the checks before it ran.
 const (
 	clientOne    = "conformance-client-1"
 	clientTwo    = "conformance-client-2"
@@ -179,6 +180,9 @@ func describeClients(clients []facts.Client) string {
 	}
 	return strings.Join(parts, "; ")
 }
+
+// readyLine is what a script of a client says when it is ready.
+const readyLine = "ready"
 
 // session is a script that runs in a pod of the run and talks with the suite while it runs, through kubectl exec -i: it says lines,
 // which the suite waits for and takes the time of, and reads the lines that the suite sends it. That is how the suite starts the two
@@ -408,7 +412,7 @@ func exclusiveCreate(ctx context.Context) error {
 		sessions = append(sessions, s)
 	}
 	for _, s := range sessions {
-		if _, _, err := s.await(ctx, "the client to be ready to race", time.Minute, "ready"); err != nil {
+		if _, _, err := s.await(ctx, "the client to be ready to race", time.Minute, readyLine); err != nil {
 			return err
 		}
 	}
@@ -486,7 +490,8 @@ echo done
 
 // readerScript reads the file in a loop with uniq -c, which counts its runs of equal lines. It waits for the first version to be
 // whole on its node and says `ready`, or `never-ready` with its last read. From then on it says `read` and what uniq said for each
-// read, until a read has the last version or its time is up, and then `end`.
+// read, until a read has the last version or its time is up, and then `end`. That loop reads as often as the node lets it, to read
+// while the renames happen: it ends at the last version, which comes seconds after the first on a volume that holds.
 func readerScript() string {
 	lines := versionLines()
 	last := fmt.Sprintf("v%04d ", checks.Versions)
@@ -495,6 +500,7 @@ first=$(yes ` + lines[0] + ` | head -n ` + strconv.Itoa(facts.VersionLines) + ` 
 end=$(( $(date +%s) + ` + seconds(firstVersionWithin) + ` ))
 until [ "$(uniq -c "$f" 2>&1)" = "$first" ]; do
   if [ "$(date +%s)" -ge "$end" ]; then echo never-ready; echo read; uniq -c "$f" 2>&1; echo end; exit 0; fi
+  sleep 0.05
 done
 echo ready
 end=$(( $(date +%s) + ` + seconds(lastVersionWithin) + ` ))
@@ -522,7 +528,7 @@ func renameIsWhole(ctx context.Context) error {
 		return err
 	}
 	defer writer.stop()
-	if _, _, err := writer.await(ctx, "the first version of the file to be written", time.Minute, "ready"); err != nil {
+	if _, _, err := writer.await(ctx, "the first version of the file to be written", time.Minute, readyLine); err != nil {
 		return err
 	}
 	reader, err := startSession(ctx, clientTwo, readerScript())
@@ -530,7 +536,7 @@ func renameIsWhole(ctx context.Context) error {
 		return err
 	}
 	defer reader.stop()
-	line, _, err := reader.await(ctx, "the first version to be whole on the other node", firstVersionWithin+30*time.Second, "ready",
+	line, _, err := reader.await(ctx, "the first version to be whole on the other node", firstVersionWithin+30*time.Second, readyLine,
 		"never-ready")
 	if err != nil {
 		return err
@@ -576,9 +582,9 @@ func describeRead(reads []facts.Read) string {
 		return strconv.Quote(read.Error)
 	}
 	runs := make([]string, 0, len(read.Runs))
-	for _, run := range read.Runs {
-		first, _, _ := strings.Cut(run.Line, " ")
-		runs = append(runs, fmt.Sprintf("%d lines of %q", run.Count, first))
+	for _, lines := range read.Runs {
+		first, _, _ := strings.Cut(lines.Line, " ")
+		runs = append(runs, fmt.Sprintf("%d lines of %q", lines.Count, first))
 	}
 	if len(runs) == 0 {
 		return "an empty file"
@@ -636,7 +642,7 @@ done
 	}
 	defer maker.stop()
 	for _, s := range []*session{lister, maker} {
-		if _, _, err := s.await(ctx, "the client to be ready", time.Minute, "ready"); err != nil {
+		if _, _, err := s.await(ctx, "the client to be ready", time.Minute, readyLine); err != nil {
 			return err
 		}
 	}
@@ -711,11 +717,11 @@ echo arrived
 		return err
 	}
 	defer watcher.stop()
-	line, _, err := watcher.await(ctx, "the watch to be ready", 30*time.Second, "ready", "untestable")
+	line, _, err := watcher.await(ctx, "the watch to be ready", 30*time.Second, readyLine, "untestable")
 	if err != nil {
 		return err
 	}
-	if line == "ready" {
+	if line == readyLine {
 		// The maker makes the directory as well: the one that the watcher made may not be in a lookup on its node yet.
 		if _, err := kubectlUntilItAnswers(ctx, "a file to be made in "+clientOne, "-n", run.namespace, "exec", clientOne, "--", "sh",
 			"-c", "mkdir -p "+eventsDir+" && : > "+eventsDir+"/other-node"); err != nil {
