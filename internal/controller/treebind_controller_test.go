@@ -31,6 +31,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -116,14 +117,16 @@ var _ = Describe("Treebind Controller", func() {
 			Expect(k8sClient.Status().Update(ctx, statefulSet)).To(Succeed())
 		}
 
-		// breakTemplate makes the pod template invalid: the claim and the SSH key
-		// would both be mounted at the same path, which the API server refuses.
+		// breakTemplate makes the pod template invalid: the sync container would
+		// request more CPU than its limit, which the API server refuses.
 		breakTemplate := func() {
 			GinkgoHelper()
-			resource := get()
-			resource.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{SSHKeySecretRef: sshKeyRef()}
-			resource.Spec.Target.MountPath = sshMountPath
-			Expect(k8sClient.Update(ctx, resource)).To(Succeed())
+			tb := get()
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{Resources: &corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")},
+				Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+			}}
+			Expect(k8sClient.Update(ctx, tb)).To(Succeed())
 		}
 
 		reconcileFails := func() error {
@@ -489,7 +492,7 @@ var _ = Describe("Treebind Controller", func() {
 		It("reports a failed reconcile in Ready, publishes the rest of the status and returns the error", func() {
 			breakTemplate()
 
-			Expect(reconcileFails()).To(MatchError(ContainSubstring("must be unique")))
+			Expect(reconcileFails()).To(MatchError(ContainSubstring("must be less than or equal to cpu limit")))
 
 			got := get()
 			ready := meta.FindStatusCondition(got.Status.Conditions, treebindv1alpha1.ConditionReady)
@@ -498,7 +501,7 @@ var _ = Describe("Treebind Controller", func() {
 			Expect(ready.Reason).To(Equal(treebindv1alpha1.ReasonReconcileFailed))
 			Expect(ready.Message).To(And(
 				HavePrefix("The last reconcile failed: ensure StatefulSet default/"+resourceName+"-sync"),
-				ContainSubstring("must be unique"),
+				ContainSubstring("must be less than or equal to cpu limit"),
 			))
 			Expect(ready.ObservedGeneration).To(Equal(got.Generation))
 			Expect(got.Status.ObservedGeneration).To(Equal(got.Generation))
@@ -542,7 +545,7 @@ var _ = Describe("Treebind Controller", func() {
 			Expect(reconcileFails()).To(HaveOccurred())
 
 			resource := get()
-			resource.Spec.Target.MountPath = testCustomPath
+			resource.Spec.Agent = nil
 			Expect(k8sClient.Update(ctx, resource)).To(Succeed())
 			reconcileOnce()
 
