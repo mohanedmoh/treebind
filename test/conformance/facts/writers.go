@@ -119,6 +119,18 @@ func (l *LockSeen) Holders() []string {
 	})
 }
 
+// HoldersFrom are the holders that made a slot numbered from the epoch on, in the order of their epochs: the holders since a tenure
+// began. A slot below it is of the holders before, which the holder removes only at its first heartbeat.
+func (l *LockSeen) HoldersFrom(epoch uint64) []string {
+	var since LockSeen
+	for _, slot := range l.slots {
+		if slot.Number >= epoch {
+			since.Add([]Slot{slot})
+		}
+	}
+	return since.Holders()
+}
+
 // epochs is the epoch of each holder, the lowest that its records give.
 func (l *LockSeen) epochs() map[string]uint64 {
 	epochs := map[string]uint64{}
@@ -240,4 +252,17 @@ func ReadyTogether(listings [][]Pod) []string {
 		}
 	}
 	return named(problems)
+}
+
+// volumeCheckedLine is the line in which an agent says that the probe of the volume passed, the last of its checks of the volume
+// (internal/agent/preflight). An agent that has passed them takes the writer lock next, or waits for it.
+var volumeCheckedLine = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg="volume check" check=POSIX outcome=Passed `)
+
+// VolumeChecked says whether the log of an agent says that it passed its checks of the volume.
+func VolumeChecked(log string) bool { return volumeCheckedLine.MatchString(log) }
+
+// NotBackInSync is the reason of a check that did not run because an earlier check failed and the Treebind did not come back in
+// sync after it, so that the check could not begin where it has to.
+func NotBackInSync(check string) string {
+	return check + " failed, and the Treebind did not come back in sync after it"
 }

@@ -96,6 +96,23 @@ func TestLockSeenNamesTheHoldersInTheOrderOfTheirEpochs(t *testing.T) {
 	}
 }
 
+func TestHoldersFromLeavesOutTheSlotsOfTheTenuresBefore(t *testing.T) {
+	var seen LockSeen
+	// The release of the holder before, which the next holder removes at its first heartbeat, and two slots of the next.
+	seen.Add([]Slot{{Number: 26, Holder: holderOld, Epoch: 19, Released: true}, {Number: 27, Holder: holderNew, Epoch: 27},
+		{Number: 30, Holder: holderNew, Epoch: 27}})
+	if got := seen.HoldersFrom(27); !reflect.DeepEqual(got, []string{holderNew}) {
+		t.Errorf("HoldersFrom(27) = %q, want the holder from 27 on", got)
+	}
+	seen.Add([]Slot{{Number: 31, Holder: holderStandby, Epoch: 31}})
+	if got := seen.HoldersFrom(27); !reflect.DeepEqual(got, []string{holderNew, holderStandby}) {
+		t.Errorf("HoldersFrom(27) = %q, want the holder from 27 on and the one after it", got)
+	}
+	if got := seen.HoldersFrom(32); len(got) != 0 {
+		t.Errorf("HoldersFrom(32) = %q, want none", got)
+	}
+}
+
 func TestTwoHoldersHoldsAHandOverWhereEachHolderStoppedBeforeTheNext(t *testing.T) {
 	for name, slots := range map[string][]Slot{
 		"one holder": {{Number: 19, Holder: holderOld, Epoch: 19}, {Number: 22, Holder: holderOld, Epoch: 19}},
@@ -237,5 +254,24 @@ func TestReadyTogetherSaysWhenTwoSyncPodsWereReadyAtOnce(t *testing.T) {
 	}
 	if problems := ReadyTogether(nil); len(problems) != 1 || !strings.Contains(problems[0], "not listed") {
 		t.Errorf("ReadyTogether of no listing = %q", problems)
+	}
+}
+
+func TestVolumeCheckedIsTheLineOfTheProbeThatPassed(t *testing.T) {
+	if !VolumeChecked(standbyLog) || !VolumeChecked(agentLog) {
+		t.Error("VolumeChecked does not find the probe that passed")
+	}
+	failed := `time=2026-12-02T21:04:37.954Z level=WARN msg="volume check" check=POSIX outcome=Failed reason=NoExclusiveCreate message="x"`
+	mount := `time=2026-12-02T21:04:37.953Z level=INFO msg="volume check" check=Mount outcome=Passed reason="" message="x"`
+	for _, log := range []string{failed, mount, ""} {
+		if VolumeChecked(log) {
+			t.Errorf("VolumeChecked(%q) is true", log)
+		}
+	}
+}
+
+func TestNotBackInSyncNamesTheCheckThatFailed(t *testing.T) {
+	if got := NotBackInSync("failure/x"); got != "failure/x failed, and the Treebind did not come back in sync after it" {
+		t.Errorf("NotBackInSync = %q", got)
 	}
 }
