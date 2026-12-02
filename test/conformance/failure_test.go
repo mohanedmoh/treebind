@@ -902,7 +902,7 @@ func syncSelector(name string) string {
 // that only the holder of the lock does, and its Treebind is not ready. It returns what it found wrong, at the first look that found
 // it.
 func watchStandby(ctx context.Context, lock *facts.LockSeen, first agentNow, until time.Time) ([]string, error) {
-	reads, lastErr := 0, ""
+	reads, logReads, lastErr := 0, 0, ""
 	for time.Now().Before(until) {
 		if slots, err := readSlots(ctx); err == nil {
 			lock.Add(slots)
@@ -917,9 +917,12 @@ func watchStandby(ctx context.Context, lock *facts.LockSeen, first agentNow, unt
 			}
 		}
 		if logs, err := kubectl(ctx, "-n", run.namespace, "logs", standbySyncPod, "-c", agentContainer); err == nil {
+			logReads++
 			if steps := facts.StepsTaken(logs); len(steps) > 0 {
 				return []string{"the agent of the second Treebind did more than wait: " + steps[0]}, nil
 			}
+		} else {
+			lastErr = err.Error()
 		}
 		if ready, err := get(ctx, run.namespace, "treebind/"+standbyName, `{.status.conditions[?(@.type=="Ready")].status}`); err == nil &&
 			ready == conditionTrue {
@@ -931,8 +934,26 @@ func watchStandby(ctx context.Context, lock *facts.LockSeen, first agentNow, unt
 		case <-time.After(2 * lookEvery):
 		}
 	}
-	if reads == 0 {
-		return nil, fmt.Errorf("the pod that mounts the claim could not list the writer lock: %s", lastErr)
+	if reads == 0 || logReads == 0 {
+		return nil, fmt.Errorf("the suite could not watch the second agent: %d listings of the lock and %d reads of its log answered; "+
+			"the last failure: %s", reads, logReads, lastErr)
+	}
+	// The watch ends with a read of the agent that the cluster answers, its log and how often it was started again: an agent that was
+	// started again has a log of its start only, and a waiting agent stops only when it fails or its lock was lost.
+	var standby agentNow
+	var logs string
+	if err := readUntilItAnswers(ctx, "the second agent to be read", func(ctx context.Context) (err error) {
+		standby, logs, err = readAgent(ctx, standbySyncPod)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if steps := facts.StepsTaken(logs); len(steps) > 0 {
+		return []string{"the agent of the second Treebind did more than wait: " + steps[0]}, nil
+	}
+	if standby.uid == "" || !standby.running || standby.restarts != "0" {
+		return []string{fmt.Sprintf("the agent of the second Treebind did not wait for the whole watch: its pod is %s, its agent runs: "+
+			"%t, and it was started again %s times", orNone(standby.uid), standby.running, orNone(standby.restarts))}, nil
 	}
 	problems := lock.TwoHolders()
 	if !slices.Contains(lock.HoldersFrom(first.epoch), first.holder) {
