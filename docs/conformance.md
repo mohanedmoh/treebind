@@ -77,8 +77,9 @@ A run that is still going after 110 minutes is ended, cleaned up and reported as
 command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 92 minutes between them when
 each takes all its time.
 On a cluster of kind with the class `standard` (local-path) a run takes about five and a half minutes, three of them for the checks
-of failure. Each check has a timeout, which the report names when it is the cause of a failure: a wait that is over says what it
-waited for and what it saw last.
+of failure. On `ReadWriteMany` the checks of several clients add about a minute, half of it the wait for a file event that a network
+file system does not pass on. Each check has a timeout, which the report names when it is the cause of a failure: a wait that is
+over says what it waited for and what it saw last.
 
 **The exit status is for the run, not for the class.** `make conformance` exits 0 when the suite ran to the end, whatever the
 status of the report: a class that fails is a result and not an error of the tool. It exits with an error only when the suite did
