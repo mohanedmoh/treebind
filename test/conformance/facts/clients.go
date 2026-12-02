@@ -116,22 +116,90 @@ type Client struct {
 	Waiting, Event string
 }
 
-// Unplaced says what it means that the two clients do not both run on two nodes after the wait for them. A client that the scheduler
-// could not place is a cluster that has no node for it away from the other, and the check is skipped as needing two nodes, unless
-// the scheduler names the volume, whose node affinity or zone keeps it off the other nodes: that is the class. A client that was
-// placed and does not run, which is how a claim that two nodes cannot mount shows (Multi-Attach, FailedMount), fails the check, and
-// so do two clients on one node, which the anti-affinity forbids.
-func Unplaced(clients []Client, schedulable int) (skip bool, reason string) {
+// ClientsFromJSON reads how the pods of the clients stand from what `kubectl get pods -o json` prints. A pod is running when its
+// phase is Running and its container is ready. The events of the pods are not in it.
+func ClientsFromJSON(data []byte) ([]Client, error) {
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				NodeName string `json:"nodeName"`
+			} `json:"spec"`
+			Status struct {
+				Phase      string `json:"phase"`
+				Conditions []struct {
+					Type    string `json:"type"`
+					Status  string `json:"status"`
+					Reason  string `json:"reason"`
+					Message string `json:"message"`
+				} `json:"conditions"`
+				ContainerStatuses []struct {
+					Ready bool `json:"ready"`
+					State struct {
+						Waiting struct {
+							Reason string `json:"reason"`
+						} `json:"waiting"`
+					} `json:"state"`
+				} `json:"containerStatuses"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, fmt.Errorf("read the pods of the clients: %w", err)
+	}
+	clients := make([]Client, 0, len(list.Items))
+	for _, item := range list.Items {
+		client := Client{Name: item.Metadata.Name, Node: item.Spec.NodeName}
+		for _, condition := range item.Status.Conditions {
+			if condition.Type == "PodScheduled" && condition.Status == "False" && condition.Reason == "Unschedulable" {
+				client.Unschedulable = condition.Message
+			}
+		}
+		if statuses := item.Status.ContainerStatuses; len(statuses) > 0 {
+			client.Running = item.Status.Phase == "Running" && statuses[0].Ready
+			client.Waiting = statuses[0].State.Waiting.Reason
+		}
+		clients = append(clients, client)
+	}
+	return clients, nil
+}
+
+// Running says whether every one of the clients runs, and there are two of them.
+func Running(clients []Client) bool {
+	return len(clients) == 2 && clients[0].Running && clients[1].Running
+}
+
+// Placement is how the two clients stand once the wait for them is over.
+type Placement string
+
+const (
+	// OnTwoNodes is two clients that run, each on a node of its own.
+	OnTwoNodes Placement = "on two nodes"
+	// NoSecondNode is a client that the scheduler could not place away from the other, for a reason that is the cluster's: the check
+	// is skipped as needing two nodes.
+	NoSecondNode Placement = "no second node"
+	// NotPlaced is clients that do not run on two nodes for a reason that is the class's, or that the suite cannot tell: the check fails.
+	NotPlaced Placement = "not placed"
+)
+
+// Place says how the clients stand, and why when they are not on two nodes. A client that the scheduler could not place is a
+// cluster that has no node for it away from the other, and the check is skipped as needing two nodes, unless the scheduler names
+// the volume, whose node affinity or zone keeps it off the other nodes: that is the class. A client that was placed and does not run,
+// which is how a claim that two nodes cannot mount shows (Multi-Attach, FailedMount), fails the check, and so do two clients on one
+// node, which their anti-affinity forbids, and a number of clients that is not two.
+func Place(clients []Client, schedulable int) (Placement, string) {
 	for _, client := range clients {
 		if client.Unschedulable == "" {
 			continue
 		}
 		if strings.Contains(strings.ToLower(client.Unschedulable), "volume") {
-			return false, fmt.Sprintf("the scheduler cannot put %s on a node of its own because of the volume: %s", client.Name,
+			return NotPlaced, fmt.Sprintf("the scheduler cannot put %s on a node of its own because of the volume: %s", client.Name,
 				client.Unschedulable)
 		}
-		return true, fmt.Sprintf("%s: the cluster has %d %s that a pod can be scheduled on, and the scheduler placed %s on none of them "+
-			"away from the other client: %s", NeedsTwoNodes, schedulable, nodesWord(schedulable), client.Name, client.Unschedulable)
+		return NoSecondNode, fmt.Sprintf("%s: the cluster has %d %s that a pod can be scheduled on, and the scheduler placed %s on none "+
+			"of them away from the other client: %s", NeedsTwoNodes, schedulable, nodesWord(schedulable), client.Name, client.Unschedulable)
 	}
 	for _, client := range clients {
 		if client.Running {
@@ -147,12 +215,15 @@ func Unplaced(clients []Client, schedulable int) (skip bool, reason string) {
 		if client.Event != "" {
 			state += "; " + client.Event
 		}
-		return false, fmt.Sprintf("%s %s", client.Name, state)
+		return NotPlaced, fmt.Sprintf("%s %s", client.Name, state)
 	}
-	if len(clients) == 2 && clients[0].Node == clients[1].Node {
-		return false, fmt.Sprintf("%s and %s run on one node, which their anti-affinity forbids", clients[0].Name, clients[1].Name)
+	switch {
+	case len(clients) != 2:
+		return NotPlaced, fmt.Sprintf("there are %d pods of the clients, and the suite made two", len(clients))
+	case clients[0].Node == clients[1].Node:
+		return NotPlaced, fmt.Sprintf("%s and %s run on one node, which their anti-affinity forbids", clients[0].Name, clients[1].Name)
 	}
-	return false, "the clients run on two nodes"
+	return OnTwoNodes, ""
 }
 
 // Creates is what a client of the race of exclusive creates said: the names that its exclusive create made, and for the others what

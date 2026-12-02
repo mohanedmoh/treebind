@@ -36,6 +36,7 @@ const (
 	podOne       = "conformance-client-1"
 	podTwo       = "conformance-client-2"
 	nodeOne      = "node-a"
+	nodeTwo      = "node-b"
 	exists       = "File exists"
 	aRead        = "read"
 	antiAffinity = "0/3 nodes are available: 1 node(s) didn't match pod anti-affinity rules, 2 node(s) had untolerated taint"
@@ -108,44 +109,99 @@ func TestTooFewNodesSaysHowManyNodesTheClusterHas(t *testing.T) {
 	}
 }
 
-func TestUnplacedTellsAClusterWithoutASecondNodeFromAClassThatTwoNodesCannotMount(t *testing.T) {
+func TestPlaceTellsAClusterWithoutASecondNodeFromAClassThatTwoNodesCannotMount(t *testing.T) {
 	running := func(name, node string) Client { return Client{Name: name, Node: node, Running: true} }
 	for name, tc := range map[string]struct {
-		clients  []Client
-		wantSkip bool
-		want     string
+		clients []Client
+		want    Placement
+		reason  string
 	}{
 		"the anti-affinity cannot be met": {
-			[]Client{running(podOne, nodeOne), {Name: podTwo, Unschedulable: antiAffinity}}, true,
+			[]Client{running(podOne, nodeOne), {Name: podTwo, Unschedulable: antiAffinity}}, NoSecondNode,
 			"needs two nodes: the cluster has 2 nodes that a pod can be scheduled on, and the scheduler placed conformance-client-2 on " +
 				"none of them away from the other client: " + antiAffinity,
 		},
 		"the volume keeps the client off the other nodes": {
 			[]Client{running(podOne, nodeOne), {Name: podTwo, Unschedulable: "0/3 nodes are available: 2 node(s) had volume node affinity " +
-				"conflict"}}, false, "the scheduler cannot put conformance-client-2 on a node of its own because of the volume",
+				"conflict"}}, NotPlaced, "the scheduler cannot put conformance-client-2 on a node of its own because of the volume",
 		},
 		"the volume does not attach to a second node": {
-			[]Client{running(podOne, nodeOne), {Name: podTwo, Node: "node-b", Waiting: "ContainerCreating",
-				Event: "the last event of the pod is Warning FailedAttachVolume: Multi-Attach error"}}, false,
+			[]Client{running(podOne, nodeOne), {Name: podTwo, Node: nodeTwo, Waiting: "ContainerCreating",
+				Event: "the last event of the pod is Warning FailedAttachVolume: Multi-Attach error"}}, NotPlaced,
 			"conformance-client-2 was placed on a node and does not run (ContainerCreating); the last event of the pod is Warning " +
 				"FailedAttachVolume: Multi-Attach error",
 		},
+		"a client that is placed and does not run, with no more to say": {
+			[]Client{running(podOne, nodeOne), {Name: podTwo, Node: nodeTwo}}, NotPlaced,
+			"conformance-client-2 was placed on a node and does not run",
+		},
 		"a client that is not placed and says nothing": {
-			[]Client{running(podOne, nodeOne), {Name: podTwo}}, false, "conformance-client-2 has not been placed on a node",
+			[]Client{running(podOne, nodeOne), {Name: podTwo}}, NotPlaced, "conformance-client-2 has not been placed on a node",
 		},
 		"two clients on one node": {
-			[]Client{running(podOne, nodeOne), running(podTwo, nodeOne)}, false, "run on one node, which their anti-affinity forbids",
+			[]Client{running(podOne, nodeOne), running(podTwo, nodeOne)}, NotPlaced,
+			"conformance-client-1 and conformance-client-2 run on one node, which their anti-affinity forbids",
 		},
+		"one client": {[]Client{running(podOne, nodeOne)}, NotPlaced, "there are 1 pods of the clients, and the suite made two"},
+		"no client":  {nil, NotPlaced, "there are 0 pods of the clients"},
 		"two clients on two nodes": {
-			[]Client{running(podOne, nodeOne), running(podTwo, "node-b")}, false, "the clients run on two nodes",
+			[]Client{running(podOne, nodeOne), running(podTwo, nodeTwo)}, OnTwoNodes, "",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			skip, reason := Unplaced(tc.clients, 2)
-			if skip != tc.wantSkip || !strings.Contains(reason, tc.want) {
-				t.Errorf("Unplaced = %t, %q, want %t and a reason with %q", skip, reason, tc.wantSkip, tc.want)
+			got, reason := Place(tc.clients, 2)
+			if got != tc.want || !strings.HasPrefix(reason, tc.reason) || (tc.reason == "") != (reason == "") {
+				t.Errorf("Place = %q, %q, want %q and a reason that begins with %q", got, reason, tc.want, tc.reason)
 			}
 		})
+	}
+}
+
+func TestClientsFromJSONReadsHowThePodsOfTheClientsStand(t *testing.T) {
+	clients, err := ClientsFromJSON([]byte(`{"items": [
+		{"metadata": {"name": "conformance-client-1"}, "spec": {"nodeName": "node-a"},
+		 "status": {"phase": "Running", "conditions": [{"type": "PodScheduled", "status": "True"}],
+		            "containerStatuses": [{"ready": true, "state": {"running": {}}}]}},
+		{"metadata": {"name": "conformance-client-2"}, "spec": {},
+		 "status": {"phase": "Pending", "conditions": [{"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+		            "message": "0/1 nodes are available"}]}},
+		{"metadata": {"name": "conformance-client-3"}, "spec": {"nodeName": "node-b"},
+		 "status": {"phase": "Pending", "containerStatuses": [{"ready": false, "state": {"waiting": {"reason": "ContainerCreating"}}}]}},
+		{"metadata": {"name": "conformance-client-4"}, "spec": {"nodeName": "node-b"},
+		 "status": {"phase": "Running", "containerStatuses": [{"ready": false, "state": {"running": {}}}]}}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Client{
+		{Name: podOne, Node: nodeOne, Running: true},
+		{Name: podTwo, Unschedulable: "0/1 nodes are available"},
+		{Name: "conformance-client-3", Node: nodeTwo, Waiting: "ContainerCreating"},
+		{Name: "conformance-client-4", Node: nodeTwo},
+	}
+	if !slices.Equal(clients, want) {
+		t.Errorf("clients %+v, want %+v", clients, want)
+	}
+	if _, err := ClientsFromJSON([]byte("error: the server could not find")); err == nil {
+		t.Error("what is not JSON is read as pods")
+	}
+}
+
+func TestRunningIsTwoClientsThatBothRun(t *testing.T) {
+	up := Client{Running: true}
+	for name, tc := range map[string]struct {
+		clients []Client
+		want    bool
+	}{
+		"two that run":            {[]Client{up, up}, true},
+		"one that does not":       {[]Client{up, {}}, false},
+		"one alone":               {[]Client{up}, false},
+		"none":                    {nil, false},
+		"three, which is not two": {[]Client{up, up, up}, false},
+	} {
+		if got := Running(tc.clients); got != tc.want {
+			t.Errorf("%s: Running = %t, want %t", name, got, tc.want)
+		}
 	}
 }
 
