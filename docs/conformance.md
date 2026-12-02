@@ -34,11 +34,15 @@ and one access mode in your cluster, and writes a report that says what held. `m
 | `kubectl`, `ssh-keygen`, Go and `make`, in a checkout of this repository | The suite is Go code that shells out to `kubectl`, and the ssh remote makes its deploy key with `ssh-keygen` |
 | Network access from the cluster | The pod of the ssh remote installs OpenSSH and Git from the Alpine repositories when it starts, from the image `alpine:3.22`, and the pod of the application is `busybox:1.37.0` |
 | A user who may make and delete namespaces, and read nodes, storage classes, volumes and the CRD | The suite makes two namespaces and reads the cluster. A user who may not read the nodes, the classes or the CRD, or make a namespace, stops the run, and the report says which. One who may not read volumes gets a run that did not look at the volume when it was removed, and says so. On a cluster of your own that is cluster-admin |
-| Room in the cluster for a `1Gi` claim, three small pods and a namespace of their own | |
+| Room in the cluster for a `1Gi` claim, five small pods and a namespace of their own | The pod of the application, the sync pod, the remote, and for the checks of failure a pod that lists the writer lock and the sync pod of a second Treebind |
 
 The remote is the one of [local development](development.md): a pod that runs `sshd` as root, which `sshd` needs to log a
 user in. It lives in a namespace of its own, so a cluster with a policy that does not take such a pod in a namespace has to let
 this one namespace have it.
+
+Two of the checks of failure and the writer lock list the slots of the lock from a pod that mounts the claim read-only and runs as
+root, which is not privileged. The namespace of the run has to take such a pod as well, and the server of the class has to let root
+read what the agent wrote: an NFS export with `root_squash` does not, and the run stops at the first of those checks and says so.
 
 ## Running it
 
@@ -84,7 +88,8 @@ in the cluster, a step of the setup failed, or the run was interrupted. The repo
 Each run makes two namespaces with a random suffix, `treebind-conformance-<id>` and `treebind-conformance-<id>-remote`, both
 with the label `treebind.example.org/conformance-run`. In them: a claim of the class and the mode (`1Gi`), the pod of an
 application that mounts it with a `subPath`, a Treebind that syncs the claim in both directions, its sync pod, and the ssh remote
-with a repository of one commit. The remote has a namespace of its own, so a run does not take the remote away from a
+with a repository of one commit. The checks of failure add a pod that lists the writer lock, and a second Treebind on the claim with
+its sync pod, and remove them when each check ends. The remote has a namespace of its own, so a run does not take the remote away from a
 development cluster that is using it ([local development](development.md)), or from another run.
 
 At the end, also after a check that failed or an interrupt (`Ctrl-C` once), it deletes both namespaces and waits for the
@@ -135,6 +140,50 @@ application wrote took to be a commit on the remote (`sync.write-to-commit`, whi
 suite sets short, and a look every second), and the mode and the owner of a file that the agent wrote, as the pod of the application
 sees it (`sync.file-mode-and-owner`).
 
+### Failure and the writer lock
+
+The checks of `failure/` run after the definition of done, on its claim and its remote. Its last check deleted the Treebind, and
+has to be its last, so each of them begins by making the Treebind again with the same spec: a Treebind that is made again on a claim
+that holds its checkout takes it up. They use only what every cluster allows, as the rest of the suite does.
+
+The first two have the application write a burst of files, one every 0.2 seconds in a directory of the check's own, and wait for one
+of them to be on the remote before they disrupt the sync: the agent is committing the burst then, and the application goes on
+writing. The burst is stopped only once the agent of the new sync pod holds the writer lock and the burst has written three files
+more, so that some files are written before the disruption, some while no agent writes, and some after; the output of the run says
+how many of each. Then every file of the burst has to be on the remote with what was written, and the Treebind has to say `Synced`
+`True` at the tip of the remote. In the history from the commit before the burst, each file is added by one commit and changed by no
+other, which a file that came twice, or in part and then whole, would be; no commit removes a file or joins two lines of history,
+and the history begins at that commit.
+
+- `failure/sync-pod-deleted-in-a-burst` deletes the sync pod with `--grace-period=0 --force`. kubectl turns a grace period of 0
+  into one of a second unless the deletion is forced; forced, the pod leaves the API at once and the StatefulSet makes the next
+  one, while the kubelet may still be stopping the agent of the one before. That is the case the writer lock is for. The agent of
+  the new pod has to say in its log that it holds the lock, at an epoch above the one of the agent before it.
+- `failure/rollout-in-a-burst-has-one-writer` runs `kubectl rollout restart` on the StatefulSet of the Treebind, and looks every
+  second, from before the rollout until the sync has settled, at the sync pods, the slots of the writer lock and the tip of the
+  remote. A second writer would show as two sync pods ready at once; as a slot of the lock that an agent made above the epoch of
+  an agent after it, which went on as if it held the lock after the other took it; or as a tip of the remote that does not descend
+  from the one seen before it. The looks have to see the slots of the agents before and after the rollout.
+- `failure/second-agent-waits-for-the-lock` makes a second Treebind on the claim and the `subPath` of the first, as a person can
+  by mistake. Once its agent has passed its checks of the volume it is watched for 50 seconds, the TTL of the lock and two of its
+  looks, while the application writes a file: it takes no slot of the lock, its log says no step that only the holder takes, and
+  its Treebind is not ready. Its status has to say `Ready` `False` and `Synced` `Unknown` with `SyncPending`, from a report that the
+  operator read (`AgentUnreachable` `False`), and the first agent commits the file once. When the second Treebind is deleted, the
+  first commits a file that the application writes after it, with the same pod, the same holder and epoch of the lock, and no slot
+  of another holder.
+
+The slots of the lock are in `.treebind/lock` at the root of the claim ([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)),
+which the application does not mount. The pod that lists them mounts the whole claim read-only. On a claim that one node mounts at a
+time it goes to the node of the pod of the application by a pod affinity to the label of that pod, and not by the name of a node.
+
+A check of failure that ends, whatever way, removes the second Treebind and the pod that lists the lock, and the next one makes the
+Treebind again. When the Treebind does not come back after a check that failed, the checks after it are skipped and say so.
+
+**What is not here.** The specs of failure that need the node stay in the end-to-end suite (`make test-e2e-failures`,
+[local development](development.md)): the agent killed from the node between two steps, in the middle of `git add` and in the middle
+of the files of an update, a holder of the lock frozen so that a second agent takes it over, and a volume filled up. They kill or
+freeze a process through a privileged pod with the process namespace of the node, which this suite does not have.
+
 ## Reading the report
 
 A run writes `report.json` and `report.md` in `REPORT_DIR`, and prints the same to the terminal. It writes them when it ended early
@@ -166,6 +215,8 @@ A result of a check is `Pass`, `Fail` or `Skipped`, with the reason in words whe
 - `the volume was refused`: the sync agent refused the volume, and the checks that need a volume that it accepts did not run.
 - `the check is for ReadWriteMany only`: the access mode of the run does not ask for it. Such a check is not required of the run, and
   it does not change the status.
+- `<check> failed, and the Treebind did not come back in sync after it`: a check of failure that comes after one that failed
+  could not begin with the Treebind of the run in sync.
 - `the run ended before this check ran`: the run was interrupted or stopped by a problem of the setup.
 
 A required check that was skipped for another reason, and any required check when the run ended early, keeps the status from being
