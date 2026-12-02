@@ -114,7 +114,11 @@ func syncPodDeletedInABurst(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = burstAround(ctx, before, deleteDir, "the sync pod was deleted at once", func(ctx context.Context) error {
+	base, err := run.repository(ctx).Tip()
+	if err != nil {
+		return fmt.Errorf("read the tip of the remote: %w", err)
+	}
+	_, err = burstAround(ctx, before, base, deleteDir, "the sync pod was deleted at once", func(ctx context.Context) error {
 		// kubectl makes a grace period of 0 one of a second unless the deletion is forced. Forced, the pod leaves the API at once and
 		// the StatefulSet makes the next one, while the kubelet may still be stopping the agent of the one before.
 		_, err := kubectl(ctx, "-n", run.namespace, "delete", "pod", syncPodName, "--grace-period=0", "--force", "--wait=false")
@@ -138,9 +142,14 @@ func rolloutInABurst(ctx context.Context) (err error) {
 	if err := startPeek(ctx); err != nil {
 		return err
 	}
+	// The looks begin after the tip is read that the history is judged from, so that every tip they see is in it.
+	base, err := run.repository(ctx).Tip()
+	if err != nil {
+		return fmt.Errorf("read the tip of the remote: %w", err)
+	}
 	looks := startLooking(ctx)
 	defer looks.stop()
-	result, err := burstAround(ctx, before, rolloutDir, "the StatefulSet was rolled", func(ctx context.Context) error {
+	result, err := burstAround(ctx, before, base, rolloutDir, "the StatefulSet was rolled", func(ctx context.Context) error {
 		_, err := kubectl(ctx, "-n", run.namespace, "rollout", "restart", "statefulset/"+statefulSetName)
 		return err
 	})
@@ -560,8 +569,8 @@ func (b *burst) stop() error {
 	return err
 }
 
-// burstResult is what burstAround saw: the tip of the remote before the burst and after it, the commits between them, and the agent
-// of the new sync pod.
+// burstResult is what burstAround saw: the tip of the remote before the burst, which it was given, and after it, the commits between
+// them, and the agent of the new sync pod.
 type burstResult struct {
 	base, tip string
 	commits   []facts.Commit
@@ -571,12 +580,10 @@ type burstResult struct {
 // burstAround has the application write a burst of files, and once the agent has begun to commit them, disrupts the sync while the
 // burst goes on. It waits for a new sync pod whose agent takes the writer lock again at a higher epoch, lets the burst write a few
 // files more and stops it, waits for every file to be on the remote and the Treebind to be in sync, and fails when the history of the
-// remote does not add each file once and whole. what says in words what disrupt did.
-func burstAround(ctx context.Context, before agentNow, dir, what string, disrupt func(context.Context) error) (result burstResult,
-	err error) {
-	if result.base, err = run.repository(ctx).Tip(); err != nil {
-		return result, fmt.Errorf("read the tip of the remote: %w", err)
-	}
+// remote, from base on, does not add each file once and whole. what says in words what disrupt did.
+func burstAround(ctx context.Context, before agentNow, base, dir, what string, disrupt func(context.Context) error) (
+	result burstResult, err error) {
+	result.base = base
 	step("writing a burst of files in " + dir + " in the pod of the application, a file every " + burstEvery.String())
 	b, err := startBurst(ctx, dir)
 	if err != nil {
