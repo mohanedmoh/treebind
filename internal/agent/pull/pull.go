@@ -612,6 +612,9 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 	if err := p.checkDeletions(ctx, from, to); err != nil {
 		return Result{}, err
 	}
+	if err := p.checkRemoved(ctx, from, to); err != nil {
+		return Result{}, err
+	}
 	// An update that does not fit is not begun, so that the files are not left half written (R-30).
 	writes, uncounted := checkout.Writes(ctx, p.git, p.o.Layout, from, to)
 	if err := p.room(p.o.Layout.WorkTree, writes, "the update was not applied", unchanged); err != nil {
@@ -723,6 +726,59 @@ func (p *Puller) mergeFailed(ctx context.Context, from, to string, err error) *E
 			"revert or remove them, or let them be committed, and the next pull goes on", what)
 	}
 	return p.fail(ReasonPullFailed, "the checkout in %s cannot be updated: %v", p.o.Layout.WorkTree, err)
+}
+
+// checkRemoved refuses an update that changes a file that is gone from the work tree. A removal is a local edit as much as a
+// change is, and Git's fast-forward and checkout write such a file again: the file would come back, and its removal would be
+// lost before it is committed. A file below a link that took the place of its directory is gone too, and Git would remove
+// the link of the application to write it.
+func (p *Puller) checkRemoved(ctx context.Context, from, to string) error {
+	if from == "" {
+		return nil
+	}
+	removed, err := p.names(ctx, "ls-files", "-z", "--deleted")
+	if errors.Is(err, git.ErrOutputLimit) {
+		return p.failUnlisted("so many files were removed from the directory")
+	}
+	if err != nil {
+		return p.fail(ReasonPullFailed, "the files that were removed from %s cannot be listed: %v", p.o.Layout.WorkTree, err)
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	// The files that the update adds or changes: one that it deletes is gone on both sides.
+	changed, err := p.names(ctx, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=d", "--name-only", from, to)
+	if errors.Is(err, git.ErrOutputLimit) {
+		return p.failUnlisted("the update changes so many files")
+	}
+	if err != nil {
+		return p.fail(ReasonPullFailed, "the files of the update cannot be listed: %v", err)
+	}
+	gone := make(map[string]bool, len(removed))
+	for _, name := range removed {
+		gone[name] = true
+	}
+	var blocked []string
+	for _, name := range changed {
+		if gone[name] {
+			blocked = append(blocked, name)
+		}
+	}
+	if len(blocked) == 0 {
+		return nil
+	}
+	return p.fail(ReasonBlocked, "the checkout was not updated, because %d file(s) that the update changes were removed from the "+
+		"directory, for example %s. Treebind does not write over them; let the removal be committed, or put the files back, and "+
+		"the next pull goes on", len(blocked), strings.Join(blocked[:min(len(blocked), maxNamed)], ", "))
+}
+
+// failUnlisted is the refusal of an update when the names of the files do not fit the output limit of Git, so that Treebind
+// cannot tell whether the update changes a file that the application removed. The cause is said, and the update is tried again
+// at the next interval, as for a file that is named.
+func (p *Puller) failUnlisted(cause string) *Error {
+	return p.fail(ReasonBlocked, "the checkout was not updated, because %s that Treebind cannot list them, and so cannot tell whether "+
+		"the update changes one that was removed. Treebind does not write over a file that was removed; let the removals be "+
+		"committed, or put the files back, and the next pull goes on", cause)
 }
 
 // inTheWay lists the files that the update changes and that have a local edit or are untracked, for
