@@ -25,7 +25,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -46,6 +45,7 @@ var _ = Describe("Objects of the name of the sync objects that the Treebind did 
 		foreignTarget = "web"
 	)
 	ctx := context.Background()
+	replicas := int32(3)
 	syncKey := types.NamespacedName{Name: name + "-sync", Namespace: namespace}
 	foreignLabels := map[string]string{appLabelKey: foreignLabel}
 
@@ -90,7 +90,7 @@ var _ = Describe("Objects of the name of the sync objects that the Treebind did 
 		Expect(k8sClient.Create(ctx, &appsv1.StatefulSet{
 			ObjectMeta: metav1.ObjectMeta{Name: syncKey.Name, Namespace: namespace, Labels: foreignLabels},
 			Spec: appsv1.StatefulSetSpec{
-				Replicas: ptr.To[int32](3),
+				Replicas: &replicas,
 				Selector: &metav1.LabelSelector{MatchLabels: foreignLabels},
 				Template: corev1.PodTemplateSpec{
 					ObjectMeta: metav1.ObjectMeta{Labels: foreignLabels},
@@ -107,7 +107,7 @@ var _ = Describe("Objects of the name of the sync objects that the Treebind did 
 		got := &appsv1.StatefulSet{}
 		Expect(k8sClient.Get(ctx, syncKey, got)).To(Succeed())
 		Expect(got.OwnerReferences).To(BeEmpty(), "the Treebind was made the owner, so deleting it deletes the StatefulSet")
-		Expect(got.Spec.Replicas).To(Equal(ptr.To[int32](3)))
+		Expect(got.Spec.Replicas).To(HaveValue(Equal(replicas)))
 		Expect(got.Spec.Template.Spec.Containers).To(HaveLen(1))
 		Expect(got.Spec.Template.Spec.Containers[0].Image).To(Equal(foreignImage))
 	})
