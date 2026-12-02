@@ -17,11 +17,13 @@ limitations under the License.
 package pull
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
 )
 
@@ -37,7 +39,7 @@ func wantEmpty(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	if len(entries) != 0 {
-		var names []string
+		names := make([]string, 0, len(entries))
 		for _, entry := range entries {
 			names = append(names, entry.Name())
 		}
@@ -100,9 +102,23 @@ func TestPullDoesNotWriteThroughALinkThatTheApplicationPutInPlaceOfADirectory(t 
 	})
 }
 
+// needTheAgentsGit skips a test on a Git that the agent refuses to start with, which lacks what the test is about: the
+// attributes of an empty tree (GIT_ATTR_SOURCE) came with Git 2.40.
+func needTheAgentsGit(t *testing.T, w *world) {
+	t.Helper()
+	runner, err := git.New(w.l.RunnerOptions(w.f.GitOptions()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.CheckVersion(context.Background()); err != nil {
+		t.Skipf("the Git of this host is not one that the agent runs with: %v", err)
+	}
+}
+
 func TestPullWritesTheBytesOfTheRepositoryWhateverItsAttributesSay(t *testing.T) {
 	eachLayout(t, func(t *testing.T, sub string) {
 		w := newWorld(t, sub)
+		needTheAgentsGit(t, w)
 		const text = "line one\nline two\n"
 		w.f.PublishRaw(branchMain, map[string]string{
 			".gitattributes": "* text eol=crlf ident\n*.txt working-tree-encoding=UTF-16\n",
