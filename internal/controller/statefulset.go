@@ -584,6 +584,9 @@ func (r *TreebindReconciler) ensureService(ctx context.Context, treebind *treebi
 	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: desired.Name, Namespace: desired.Namespace}}
 
 	result, err := controllerutil.CreateOrUpdate(ctx, r.Client, service, func() error {
+		if err := notMadeForTheTreebind(service, treebind); err != nil {
+			return err
+		}
 		service.Labels = mergeMap(service.Labels, desired.Labels)
 		service.Spec.Selector = desired.Spec.Selector
 		service.Spec.PublishNotReadyAddresses = desired.Spec.PublishNotReadyAddresses
@@ -623,6 +626,9 @@ func (r *TreebindReconciler) ensureStatefulSet(
 	statefulSet := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: desired.Name, Namespace: desired.Namespace}}
 
 	result, err := controllerutil.CreateOrUpdate(ctx, r.Client, statefulSet, func() error {
+		if err := notMadeForTheTreebind(statefulSet, treebind); err != nil {
+			return err
+		}
 		if readErr != nil {
 			if statefulSet.CreationTimestamp.IsZero() {
 				return readErr
@@ -654,6 +660,19 @@ func (r *TreebindReconciler) ensureStatefulSet(
 		return statefulSet, nil, readErr
 	}
 	return statefulSet, readErr, nil
+}
+
+// errNotTheTreebinds is the error of an object of the name of a sync object that the Treebind does not control.
+var errNotTheTreebinds = errors.New("an object of this name exists and is not the Treebind's")
+
+// notMadeForTheTreebind returns an error when object is there and the Treebind is not its controller. A person who may
+// create a Treebind, and may not change StatefulSets or Services, would otherwise have the operator change and own one
+// that someone else made, by naming the Treebind after it.
+func notMadeForTheTreebind(object metav1.Object, treebind *treebindv1alpha1.Treebind) error {
+	if created := object.GetCreationTimestamp(); created.IsZero() || metav1.IsControlledBy(object, treebind) {
+		return nil
+	}
+	return fmt.Errorf("%w: rename or delete it, or give the Treebind another name", errNotTheTreebinds)
 }
 
 func mergeMap(dst, src map[string]string) map[string]string {
