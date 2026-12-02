@@ -59,7 +59,7 @@ func clientsDefinitions() []report.Definition {
 		},
 		{
 			Name: ExclusiveCreate, Kind: report.Required, Modes: many, Timeout: 3 * time.Minute, Needs: []string{ClientsMountTheClaim},
-			Proves: "The two pods, started at one moment, create the same 500 names exclusively (O_CREAT|O_EXCL): each name is created " +
+			Proves: "The two pods, started at one moment, create the same 500 names exclusively (open with O_CREAT and O_EXCL): each name is created " +
 				"by one of them, never by both or neither, and holds what that one wrote, as both read it. The writer lock counts on it.",
 		},
 		{

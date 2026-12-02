@@ -83,6 +83,15 @@ func TestWhatTheChecksOfSeveralClientsProveSaysTheirNumbersAndMeasures(t *testin
 	}
 }
 
+// docs/conformance.md has a table of the checks that is made from what they prove, and a bar ends a cell of a table.
+func TestWhatTheChecksOfSeveralClientsProveFitsInACellOfTheTable(t *testing.T) {
+	for _, def := range clientsDefinitions() {
+		if strings.ContainsAny(def.Proves, "|\n") {
+			t.Errorf("what %s proves has a bar or a line break, which the table of the page cannot hold: %s", def.Name, def.Proves)
+		}
+	}
+}
+
 func findDefinition(t *testing.T, name string) report.Definition {
 	t.Helper()
 	for _, def := range clientsDefinitions() {
