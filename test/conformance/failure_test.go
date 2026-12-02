@@ -523,9 +523,7 @@ type burst struct {
 func startBurst(ctx context.Context, dir string) (*burst, error) {
 	most := int(scaled(firstCommitWithin+lockAgainWithin+burstMoreWithin) / burstEvery)
 	b := &burst{dir: dir, stopFile: "/tmp/conformance-stop-" + dir, done: make(chan struct{})}
-	script := fmt.Sprintf(`rm -f %[1]s && mkdir -p %[2]s && i=0 && while [ "$i" -lt %[3]d ] && [ ! -e %[1]s ]; do `+
-		`echo "file $i of %[4]s" > %[2]s/"$i".txt && echo "$i"; i=$((i + 1)); sleep %[5]g; done`,
-		b.stopFile, appPath(dir), most, dir, burstEvery.Seconds())
+	script := facts.BurstScript(appMount, dir, b.stopFile, most, burstEvery)
 	cmd := exec.CommandContext(ctx, "kubectl", "-n", run.namespace, "exec", appPodName, "--", "sh", "-c", script)
 	cmd.WaitDelay = 5 * time.Second
 	var stderr bytes.Buffer
@@ -547,10 +545,15 @@ func startBurst(ctx context.Context, dir string) (*burst, error) {
 				b.mu.Unlock()
 			}
 		}
-		// The output is read to its end before the wait, as the pipe asks.
+		// The output is read to its end before the wait, as the pipe asks. kubectl ends with the code of the command in the pod, and a
+		// write that the volume refused is the class's doing.
 		if err := cmd.Wait(); err != nil {
+			failure := fmt.Errorf("the burst in the pod of the application failed: %s", oneLine(stderr.String(), err))
+			if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == facts.BurstWriteFailed {
+				failure = fail("the application could not write a file of the burst on the volume: %s", oneLine(stderr.String(), err))
+			}
 			b.mu.Lock()
-			b.err = fmt.Errorf("the burst in the pod of the application failed: %s", oneLine(stderr.String(), err))
+			b.err = failure
 			b.mu.Unlock()
 		}
 	}()
@@ -576,13 +579,26 @@ func (b *burst) ended() (bool, error) {
 	}
 }
 
-// files are the files that the burst wrote, by their paths in the repository, with what it wrote in each, as its script writes it.
+// files are the files that the burst wrote, by their paths in the repository, with what it wrote in each. The script ends at a write
+// that fails, so the files it said it wrote are the first ones.
 func (b *burst) files() map[string]string {
 	files := map[string]string{}
 	for i := range b.count() {
-		files[fmt.Sprintf("%s/%d.txt", b.dir, i)] = fmt.Sprintf("file %d of %s", i, b.dir)
+		files[facts.BurstFile(b.dir, i)] = facts.BurstContent(b.dir, i)
 	}
 	return files
+}
+
+// endedEarly is the error of a burst that ended before the check stopped it: a write that the application could not make, which
+// fails the check, or what ended it, which is the suite's failure.
+func (b *burst) endedEarly(err error, before string) error {
+	if failure, ok := errors.AsType[*checkFailure](err); ok {
+		return failure
+	}
+	if err == nil {
+		return fmt.Errorf("the burst wrote the most files that it may, %d, %s", b.count(), before)
+	}
+	return fmt.Errorf("the burst ended after %d files, %s: %v", b.count(), before, err)
 }
 
 // more waits for the burst to have written the files.
@@ -592,7 +608,7 @@ func (b *burst) more(ctx context.Context, files int) error {
 			return true, "", nil
 		}
 		if ended, err := b.ended(); ended {
-			return false, "", fmt.Errorf("the burst ended after %d files, before %d: %v", b.count(), files, err)
+			return false, "", b.endedEarly(err, fmt.Sprintf("before it wrote %d", files))
 		}
 		return false, fmt.Sprintf("the burst has written %d files", b.count()), nil
 	})
@@ -675,7 +691,7 @@ func burstOnRemote(ctx context.Context, b *burst) (int, error) {
 	committed := 0
 	err := waitFor(ctx, "a file of the burst to be on the remote", firstCommitWithin, func(ctx context.Context) (bool, string, error) {
 		if ended, err := b.ended(); ended {
-			return false, "", fmt.Errorf("the burst ended after %d files, before one was on the remote: %v", b.count(), err)
+			return false, "", b.endedEarly(err, "before one was on the remote")
 		}
 		output, err := run.repository(ctx).Remote.Shell("git -C " + remoteRepository + " ls-tree -r --name-only refs/heads/" + branch +
 			" -- " + utils.ShellQuote(b.dir))
