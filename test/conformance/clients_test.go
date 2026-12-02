@@ -269,6 +269,10 @@ func (s *session) await(ctx context.Context, what string, limit time.Duration, w
 		select {
 		case <-s.more:
 		case <-s.ended:
+			// The end of the context kills kubectl, and the script ends with it: that is the end of the context, and not of the script.
+			if ctx.Err() != nil {
+				return "", time.Time{}, ctx.Err()
+			}
 			// What came before the end has been read above, once more after the signal of the end.
 			s.mu.Lock()
 			caught := s.cursor < len(s.lines)
@@ -320,6 +324,10 @@ func (s *session) finish(ctx context.Context, what string, limit time.Duration) 
 	case <-time.After(scaled(limit)):
 		return nil, fail("timed out after %s waiting for %s in %s; %s", scaled(limit).Round(time.Second), what, s.pod, s.said())
 	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	// A script that kubectl ended because the context did is the end of the context.
+	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	s.mu.Lock()
