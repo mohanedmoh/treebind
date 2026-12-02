@@ -362,12 +362,14 @@ func TestParseReadsReadsWhatUniqCountedOfEachRead(t *testing.T) {
 	count := func(n int, v int) string { return fmt.Sprintf("%7d %s", n, VersionLine(v)) }
 	reads := ParseReads([]string{
 		count(VersionLines, 0), aRead, count(VersionLines, 1), aRead, count(1000, 1), count(1048, 2), aRead,
-		"uniq: can't open '/clients/rename/target': No such file or directory", aRead, aRead, count(VersionLines, 3), "end",
-		aRead, count(VersionLines, 4),
+		"uniq: can't open '/clients/rename/target': No such file or directory", aRead, aRead, count(VersionLines, 3),
+		// A number alone is not a run: uniq -c puts a space after the count, also before an empty line.
+		aRead, "   42", aRead, "     42 ", "end", aRead, count(VersionLines, 4),
 	})
 	want := []Read{
 		whole(1), {Runs: []Run{{1000, VersionLine(1)}, {1048, VersionLine(2)}}},
-		{Error: "uniq: can't open '/clients/rename/target': No such file or directory"}, {}, whole(3),
+		{Error: "uniq: can't open '/clients/rename/target': No such file or directory"}, {}, whole(3), {Error: "42"},
+		{Runs: []Run{{42, ""}}},
 	}
 	if len(reads) != len(want) {
 		t.Fatalf("reads %+v, want %+v", reads, want)
