@@ -58,7 +58,7 @@ where it is documented.
 | A-4 | A pipe or a device in place of a file makes the commit hang | The commit looks at a file again before it reads it, opens it without waiting for a writer, and reads only a regular file | `TestAPipeThatTookThePlaceOfAFileDoesNotHoldTheCommit` (`internal/agent/commit/verify_test.go`) | None known | Held |
 | A-5 | The application writes a workflow or `.gitmodules` that the agent would push | The filter leaves out `.github`, `.gitlab`, `.gitlab-ci.yml`, `.gitea`, `.forgejo` and `.gitmodules` at the top of the synced directory, and the push refuses a commit that adds one ([ADR 0053](adr/0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md)) | `TestFilterLeavesOutWhatTheHostOrACloneRuns` (`internal/agent/paths/filter_test.go`), `TestAPlantedCommitThatAddsAWorkflowIsNotPushed` (`internal/agent/push/scope_test.go`) | A Treebind whose `spec.repository.path` is such a directory writes into it on purpose | Held |
 | A-6 | The application writes a secret that the agent would push | The scan by the rules of gitleaks leaves the file out ([ADR 0055](adr/0055-the-agent-leaves-out-of-its-commits-a-file-that-holds-a-new-secret-by-the-rules-of-gitleaks.md)) | `internal/agent/commit/secrets_test.go` | A secret of no known form, an encoded one, a file over 10 MiB or of an `exclude` pattern ([local changes](local-changes.md#it-leaves-out-a-file-that-holds-a-new-secret)) | Partly held |
-| A-7 | The application's own change is written over by a pull | Git's fast-forward refuses a local edit or an untracked file in the way ([ADR 0020](adr/0020-the-agent-pulls-by-fast-forward-and-never-writes-over-a-local-edit.md)) | `TestPullDoesNotWriteOverALocalEditAndSaysWhichFiles` (`internal/agent/pull/pull_test.go`) | A file that the application removed comes back, and a link it put in place of a directory is replaced, when the update changes that file (F-4) | Open |
+| A-7 | The application's own change, or the removal of a file, is written over by a pull | Git's fast-forward refuses a local edit or an untracked file in the way, and the pull refuses an update that changes a file that the application removed, which Git would write again ([ADR 0020](adr/0020-the-agent-pulls-by-fast-forward-and-never-writes-over-a-local-edit.md), [pull](pull.md)) | `TestPullDoesNotWriteOverALocalEditAndSaysWhichFiles` (`internal/agent/pull/pull_test.go`), `TestPullDoesNotBringBackAFileThatTheApplicationRemoved`, `TestPullDoesNotReplaceALinkThatTheApplicationPutInPlaceOfADirectory` (`internal/agent/pull/removed_test.go`) | A `pull` Treebind cannot commit a removal, so its pull stays `Blocked` until the file is put back | Held |
 | A-8 | The application fills the claim so that a checkout is left half written | Room is asked for before each step ([Git directory](git-directory.md#room-on-the-claim)) | `internal/agent/pull/space_test.go` | A write that the volume refuses anyway says `InsufficientSpace` | Held |
 
 ### A writer of the repository (2)
@@ -79,8 +79,8 @@ where it is documented.
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | T-1 | The operator reads a Secret for them | No role of the operator reaches Secrets ([RBAC](rbac.md)) | `TestNoRoleOfTheOperatorReachesSecrets` (`internal/controller/rbac_exact_test.go`) | None in the operator | Held |
 | T-2 | The sync pod sends a Secret of the namespace to a host they choose, or syncs a claim of the namespace to a repository they choose | Nothing checks the references of a Treebind against the rights of the person who wrote it | None | Any Secret whose value is a single word, and any claim of the namespace (F-3, #300) | Open |
-| T-3 | `spec.target.mountPath` puts the claim over a directory of the agent image | Nothing: the CRD admits any absolute path | None | Files of the claim run as the agent or replace the certificate authorities (F-2). [ADR 0041](adr/0041-what-the-breaking-release-before-beta-changes-in-the-api.md) removes the field | Open |
-| T-4 | A Treebind named so that its sync objects take the name of an existing StatefulSet or Service | The status keys ConfigMap is changed only when the Treebind is its first owner | `internal/controller/statuskeys_test.go` for the ConfigMap | The StatefulSet and the Service are taken over (F-1) | Open |
+| T-3 | `spec.target.mountPath` puts the claim over a directory of the agent image | A rule of the CRD refuses `/`, a `//` or `.` segment, and a path on or above the directories of the image ([RBAC](rbac.md#what-a-treebind-chooses-for-its-sync-pod)) | `The mountPath of a Treebind` (`internal/controller/mount_path_schema_test.go`) | The list is of the directories of today's image. [ADR 0041](adr/0041-what-the-breaking-release-before-beta-changes-in-the-api.md) removes the field | Held |
+| T-4 | A Treebind named so that its sync objects take the name of an existing StatefulSet or Service | The operator changes an object of that name only when the Treebind controls it; otherwise the reconcile fails and `Ready` says `ReconcileFailed` ([RBAC](rbac.md#what-it-can-never-do)) | `Objects of the name of the sync objects that the Treebind did not make` (`internal/controller/foreign_objects_test.go`), `internal/controller/statuskeys_test.go` for the ConfigMap | None known | Held |
 | T-5 | `spec.agent` gives the sync pod what a pod author chooses | User 0 is refused; seccomp, no privilege escalation and dropped capabilities stay ([pod security](pod-security.md#the-overrides-of-specagent), [ADR 0044](adr/0044-the-operator-applies-spec-agent-to-the-sync-pod-except-fsgroup.md)) | `internal/controller/agent_overrides_test.go` | Priority, tolerations, labels and annotations are theirs to choose, as [RBAC](rbac.md#what-a-treebind-chooses-for-its-sync-pod) lists | Accepted |
 | T-6 | A reference to another namespace | References are names in the Treebind's namespace | `internal/controller/statefulset_test.go` | None known | Held |
 | T-7 | A URL with a password, a `file://`, `git://` or `ext::` transport | CRD rules, `protocol.allow=never` with ssh and https only, `GIT_ALLOW_PROTOCOL` | `internal/controller/treebind_schema_test.go`, `TestOnlySSHAndHTTPSCanBeUsed` (`internal/agent/git/transport_test.go`) | Plain `http://` is admitted and is not safe for a token (#268) | Partly held |
@@ -120,12 +120,14 @@ are.
 
 | ID | Severity | Party | What | Row |
 | :-- | :-- | :-- | :-- | :-- |
-| F-2 | Critical | 3 | `spec.target.mountPath` can put the claim over the agent's binary, Git and its helpers, or the certificate authorities, so files of the claim run in the sync container or decide what it trusts | T-3 |
 | F-3 | Critical | 3 | The references of a Treebind are not checked against the rights of its author: any Secret of the namespace can be sent to a host they choose, and any claim synced to or from a repository they choose. #300 covers the use of a deploy key | T-2 |
-| F-1 | High | 3 | A Treebind takes over a StatefulSet or a Service named `<name>-sync` that it did not make, changes it and becomes its owner | T-4 |
-| F-4 | High | 1, 2 | A pull brings back a file that the application removed, and replaces a link that it put in place of a directory, when the update changes that file | A-7 |
 | F-5 | Low | 4 | A bad token at the metrics endpoint gives `500` and an `ERROR` log with a stack trace for each request | P-3 |
 | F-6 | Low | 1 | Some checks of the type or the size of a synced file join paths and follow a link in a directory on the way | A-2 |
+
+Fixed after the review, before this page was published: **F-1**, a Treebind took over a StatefulSet or a Service named
+`<name>-sync` that it did not make (#349); **F-2**, `spec.target.mountPath` could put the claim over the agent's programs, Git
+or the certificate authorities (#350); and **F-4**, a pull wrote back a file that the application had removed (#351). Their
+rows are in the table above.
 
 Issues that were open before the review and that it touches: #88 (signed commits, which nothing checks today), #268
 (plain `http://`), #293 (a review of changes to the API, the lock and security), #297 (Treebinds in the built-in roles:
@@ -140,4 +142,5 @@ with F-3 open, adding them to `edit` is safe and adding them to `view` is not ne
 - **The content of the base images** beyond the versions of Git and OpenSSH, and the rules of gitleaks themselves.
 - **A token sent over https on kind**: the image trusts only public authorities, so no in-cluster host could ask for it.
   The tests of `internal/agent/git/token_test.go` send it to a local host with an authority of their own.
-- **A demonstration of F-2 in a running pod**: the evidence is the rule, the pod spec and the image.
+- **A demonstration of F-2 in a running pod**: the evidence was the rule, the pod spec and the image, and the fix is a rule of
+  the API; no planted file was run.
