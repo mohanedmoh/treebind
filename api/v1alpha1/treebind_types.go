@@ -191,6 +191,7 @@ type TargetSpec struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=1024
 	// +kubebuilder:validation:XValidation:rule="self.startsWith('/') && !('..' in self.split('/'))",message="mountPath must be an absolute path without '..'"
+	// +kubebuilder:validation:XValidation:rule="!self.contains('//') && !('.' in self.split('/')) && !self.matches('^/(bin|dev|etc|home|ko-app|lib|lib64|proc|root|run|sbin|sys|tmp|usr)(/|$)') && !self.matches('^/(var(/run)?/?)?$') && !self.startsWith('/var/run/')",message="mountPath must not be '/', hold '//' or a '.' segment, or be on or above a directory of the agent image such as /etc, /usr or /ko-app: the files of the claim would take the place of the agent's programs, certificates or credentials"
 	MountPath string `json:"mountPath,omitempty"`
 }
 

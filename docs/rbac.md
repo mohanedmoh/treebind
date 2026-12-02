@@ -63,6 +63,11 @@ even without the right to create pods
   and drops every capability, so the pod security admission of the namespace sees the same pod but for the IDs.
 - **`resources`**: requests and limits, within the quotas and LimitRanges of the namespace.
 
+`spec.target.mountPath`, where the sync container mounts the claim, is theirs to choose within limits: the API refuses `/`, a
+path with `//` or a `.` segment, and a path on or above a directory of the agent image (`/bin`, `/dev`, `/etc`, `/home`,
+`/ko-app`, `/lib`, `/lib64`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/tmp`, `/usr`, `/var` and `/var/run`). The files of
+the claim would otherwise take the place of the programs, the certificates and the credentials of the sync container.
+
 The pod security admission and quotas of the namespace hold for the sync pod as for any other: it is made in that
 namespace, by the StatefulSet controller.
 
