@@ -143,41 +143,47 @@ sees it (`sync.file-mode-and-owner`).
 ### Failure and the writer lock
 
 The checks of `failure/` run after the definition of done, on its claim and its remote. Its last check deleted the Treebind, and
-has to be its last, so each of them begins by making the Treebind again with the same spec: a Treebind that is made again on a claim
-that holds its checkout takes it up. They use only what every cluster allows, as the rest of the suite does.
+has to be its last, so each of them begins by making the Treebind again with the same spec, and waits for its agent to hold the
+writer lock and for the Treebind to say `Synced` `True` at the tip of the remote: a Treebind that is made again on a claim that holds
+its checkout takes it up, and nothing waits to be synced when the check begins. They use only what every cluster allows, as the rest
+of the suite does.
 
 The first two have the application write a burst of files, one every 0.2 seconds in a directory of the check's own, and wait for one
 of them to be on the remote before they disrupt the sync: the agent is committing the burst then, and the application goes on
 writing. The burst is stopped only once the agent of the new sync pod holds the writer lock and the burst has written three files
 more, so that some files are written before the disruption, some while no agent writes, and some after; the output of the run says
-how many of each. Then every file of the burst has to be on the remote with what was written, and the Treebind has to say `Synced`
+how many of each. A file that the application cannot write fails the check. Then every file of the burst has to be on the remote
+with what was written, and the Treebind has to say `Synced`
 `True` at the tip of the remote. In the history from the commit before the burst, each file is added by one commit and changed by no
 other, which a file that came twice, or in part and then whole, would be; no commit removes a file or joins two lines of history,
 and the history begins at that commit.
 
-- `failure/sync-pod-deleted-in-a-burst` deletes the sync pod with `--grace-period=0 --force`. kubectl turns a grace period of 0
-  into one of a second unless the deletion is forced; forced, the pod leaves the API at once and the StatefulSet makes the next
-  one, while the kubelet may still be stopping the agent of the one before. That is the case the writer lock is for. The agent of
-  the new pod has to say in its log that it holds the lock, at an epoch above the one of the agent before it.
+- `failure/sync-pod-deleted-in-a-burst` deletes the sync pod with `--grace-period=0 --force`. kubectl turns a grace period of 0 into
+  one of a second unless the deletion is forced; forced, the pod leaves the API at once and the StatefulSet makes the next one,
+  while the kubelet may still be stopping the agent of the one before. That is the case the writer lock is for. The agent of the new
+  pod has to say in its log that it holds the lock, at an epoch above the one of the agent before it. On kind the kubelet still
+  stops the agent before with a signal, and it gives the lock back within a second or two: the run shows the lock handed over in a
+  burst, not taken over after its TTL from an agent that could not give it back, which is the end-to-end suite's (below).
 - `failure/rollout-in-a-burst-has-one-writer` runs `kubectl rollout restart` on the StatefulSet of the Treebind, and looks every
   second, from before the rollout until the sync has settled, at the sync pods, the slots of the writer lock and the tip of the
   remote. A second writer would show as two sync pods ready at once; as a slot of the lock that an agent made above the epoch of
   an agent after it, which went on as if it held the lock after the other took it; or as a tip of the remote that does not descend
-  from the one seen before it. The looks have to see the slots of the agents before and after the rollout.
-- `failure/second-agent-waits-for-the-lock` makes a second Treebind on the claim and the `subPath` of the first, as a person can
-  by mistake. Once its agent has passed its checks of the volume it is watched for 50 seconds, the TTL of the lock and two of its
-  looks, while the application writes a file: it takes no slot of the lock, its log says no step that only the holder takes, and
-  its Treebind is not ready. Its status has to say `Ready` `False` and `Synced` `Unknown` with `SyncPending`, from a report that the
-  operator read (`AgentUnreachable` `False`), and the first agent commits the file once. When the second Treebind is deleted, the
-  first commits a file that the application writes after it, with the same pod, the same holder and epoch of the lock, and no slot
-  of another holder.
+  from the one seen before it. The lock is listed once before the rollout, and has to show a slot of the agent that holds it.
+- `failure/second-agent-waits-for-the-lock` makes a second Treebind on the claim and the `subPath` of the first, as a person can by
+  mistake. Once its agent has passed its checks of the volume it is watched for 50 seconds, the TTL of the lock and two of its
+  looks, while the application writes a file: it takes no slot of the lock, its log says no step that only the holder takes, and its
+  Treebind is not ready; the watch ends with a read of its log, and its agent has not been started again. Its status has to say
+  `Ready` `False` and `Synced` `Unknown` with `SyncPending`, from a report that the operator read (`AgentUnreachable` `False`), and
+  the first agent commits the file once. When the second Treebind is deleted, the first commits a file that the application writes
+  after it, with the same pod, the same holder and epoch of the lock, and no slot of another holder.
 
 The slots of the lock are in `.treebind/lock` at the root of the claim ([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)),
 which the application does not mount. The pod that lists them mounts the whole claim read-only. On a claim that one node mounts at a
 time it goes to the node of the pod of the application by a pod affinity to the label of that pod, and not by the name of a node.
 
 A check of failure that ends, whatever way, removes the second Treebind and the pod that lists the lock, and the next one makes the
-Treebind again. When the Treebind does not come back after a check that failed, the checks after it are skipped and say so.
+Treebind again. When the Treebind does not come back in sync after a check of failure that failed, the checks after it are skipped
+and say so; the first check of failure that cannot begin fails on its own.
 
 **What is not here.** The specs of failure that need the node stay in the end-to-end suite (`make test-e2e-failures`,
 [local development](development.md)): the agent killed from the node between two steps, in the middle of `git add` and in the middle
