@@ -162,6 +162,10 @@ func TestCommittedOnceSaysWhatIsWrong(t *testing.T) {
 			[]Commit{{ID: idTwo, Parents: []string{idOne}, Changes: []Change{{"M", fileOne}, {"A", fileTwo}}}, aLine[1]}, burstWant,
 			"burst/1.txt is not added by its commit (M in dfaeb8800000)",
 		},
+		"a file whose type a commit changed and none added": {
+			[]Commit{{ID: idTwo, Parents: []string{idOne}, Changes: []Change{{"T", fileOne}, {"A", fileTwo}}}, aLine[1]}, burstWant,
+			"burst/1.txt is not added by its commit (T in dfaeb8800000)",
+		},
 		"a file that is not whole at the tip": {
 			aLine, map[string]string{fileZero: textZero, fileOne: "fil", fileTwo: "file 2"},
 			`burst/1.txt says "fil" at the tip, and the application wrote "file 1"`,

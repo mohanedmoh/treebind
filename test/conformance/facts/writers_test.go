@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -122,6 +123,18 @@ func TestLockSeenKeepsWhatOneListingShowedAndTheNextDidNot(t *testing.T) {
 	}
 	if got := seen.Slots(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Slots = %+v, want %+v", got, want)
+	}
+	// Many slots come out in the order of their numbers, whatever the order they were seen in.
+	var many LockSeen
+	for _, number := range []uint64{90, 12, 55, 3, 77, 41, 18, 66, 29, 84} {
+		many.Add([]Slot{{Number: number}})
+	}
+	numbers := make([]uint64, 0, 10)
+	for _, slot := range many.Slots() {
+		numbers = append(numbers, slot.Number)
+	}
+	if !slices.IsSorted(numbers) || len(numbers) != 10 {
+		t.Errorf("Slots are in the order %v", numbers)
 	}
 }
 

@@ -39,11 +39,11 @@ type Slot struct {
 }
 
 // SlotsScript is the shell that lists the slots of the lock directory, one a line: the number of the slot, a space and its record.
-// A slot that the holder removes while it is listed is left out. A directory that cannot be entered fails it, with what the shell
-// said, as one that a pod of root cannot read on a server that maps root to another user.
+// A slot that the holder removes while it is listed is left out, as is the pattern itself in a directory with no slot, which cat
+// does not find either. A directory that cannot be entered fails it, with what the shell said, as one that a pod of root cannot
+// read on a server that maps root to another user.
 func SlotsScript(dir string) string {
-	return "cd " + dir + ` && for f in slot-*; do [ -e "$f" ] || continue; r="$(cat "$f" 2>/dev/null)" || continue; ` +
-		`echo "${f#slot-} $r"; done`
+	return "cd " + dir + ` && for f in slot-*; do r="$(cat "$f" 2>/dev/null)" || continue; echo "${f#slot-} $r"; done`
 }
 
 // ParseSlots reads what SlotsScript printed. A record that is not one that the agent writes, empty or torn, is a slot of a holder
