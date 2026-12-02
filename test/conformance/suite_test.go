@@ -117,6 +117,9 @@ var _ = Describe("storage conformance", Ordered, func() {
 	check(checks.GitPush, gitPush)
 	check(checks.BothSidesChanged, bothSidesChanged)
 	check(checks.DeleteKeepsData, deleteKeepsData)
+	check(checks.SyncPodDeleted, syncPodDeletedInABurst)
+	check(checks.RolloutOneWriter, rolloutInABurst)
+	check(checks.SecondAgentWaits, secondAgentWaits)
 })
 
 // check registers the spec of a check. The spec asks the recorder whether the check may run; if it may not, the check is skipped and
@@ -143,11 +146,14 @@ func check(name string, body func(context.Context) error) {
 		ended.Duration = time.Since(started)
 
 		var failure *checkFailure
+		var skipped *cannotGoOn
 		switch {
 		case err == nil:
 			ended.Result = report.Pass
 		case errors.As(err, &failure):
 			ended.Result, ended.Reason, ended.Refusal = report.Fail, failure.reason, failure.refusal
+		case errors.As(err, &skipped):
+			ended.Result, ended.Reason = report.Skipped, skipped.reason
 		case errors.Is(err, errInterrupted):
 			ended.Result, ended.Reason = report.Skipped, "the run was interrupted during this check"
 			recordCheck(ended)

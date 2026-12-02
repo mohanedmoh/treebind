@@ -17,6 +17,7 @@ limitations under the License.
 package checks
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,16 +50,20 @@ func TestEveryCheckSaysWhatItProvesAndGivesItsTimeInTheNames(t *testing.T) {
 			t.Errorf("%s is defined twice", def.Name)
 		}
 		seen[def.Name] = true
-		if group, _, ok := strings.Cut(def.Name, "/"); !ok || (group != "volume" && group != "done") {
+		if group, _, ok := strings.Cut(def.Name, "/"); !ok || (group != "volume" && group != "done" && group != failureGroup) {
 			t.Errorf("%s is in no group of this suite", def.Name)
 		}
 	}
 }
 
-func TestTheDeletionOfTheTreebindRunsLastBecauseTheOthersNeedIt(t *testing.T) {
+func TestOnlyTheChecksOfFailureRunAfterTheDeletionOfTheTreebind(t *testing.T) {
 	defs := Definitions()
-	if last := defs[len(defs)-1].Name; last != DeleteKeepsData {
-		t.Errorf("the last check is %s: %s deletes the Treebind that the checks after it use", last, DeleteKeepsData)
+	deleted := slices.IndexFunc(defs, func(def report.Definition) bool { return def.Name == DeleteKeepsData })
+	// The checks of failure make the Treebind again, and the others use it as the volume group made it.
+	for _, def := range defs[deleted+1:] {
+		if group, _, _ := strings.Cut(def.Name, "/"); group != failureGroup {
+			t.Errorf("%s runs after %s, which deletes the Treebind that it uses", def.Name, DeleteKeepsData)
+		}
 	}
 }
 
@@ -78,7 +83,7 @@ func TestTheScopeNamesTheGroupsThatTheSuiteHas(t *testing.T) {
 	}
 	// A group that is added to the checks is a group that the scope has to say the suite has, and the number that is left is the
 	// number of groups that the issue asks for.
-	if len(groups) != 2 || !strings.HasPrefix(Scope, "groups 1 (the volume) and 2 (the definition of done) of 4;") {
+	if len(groups) != 3 || !strings.HasPrefix(Scope, "groups 1 (the volume), 2 (the definition of done) and 3 (failure and the writer lock) of 4;") {
 		t.Errorf("the suite has the groups %v, and Scope says %q: change Scope with the groups", groups, Scope)
 	}
 }

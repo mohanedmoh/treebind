@@ -13,8 +13,8 @@ and one access mode in your cluster, and writes a report that says what held. `m
 - **It does not say that a class is supported.** The status in its report is what the rules of
   [the status values](storage-support.md#status-values) give for the checks that ran. A row of the matrix changes only when a
   report is accepted into it, by a pull request that links the report issue. Running the suite changes nothing in the repository.
-- **It has two of its four groups in this release.** The checks of the volume and of the definition of done are here. The checks of
-  failure and the writer lock (the sync pod killed in the middle of a burst of writes, a rollout, a second agent on the claim) and
+- **It has three of its four groups in this release.** The checks of the volume, of the definition of done, and of failure and the
+  writer lock (the sync pod deleted in the middle of a burst of writes, a rollout, a second agent on the claim) are here. The checks
   of several clients on `ReadWriteMany` (exclusive create and rename from two nodes) come after them
   ([#108](https://github.com/mohanedmoh/treebind/issues/108)). Until they are there, a status of `Supported` is the status for
   these checks, and a person who accepts a report reads it so. The report says it on its `Suite covers` line, and `report.json` in
@@ -72,11 +72,12 @@ What a run reads from the environment:
 | `KEEP` | Not set | `1` leaves everything that the run made, for you to look at |
 | `TIMEOUT_SCALE` | `1` | Multiplies every wait: `2` for a class that is slow, `0.2` to see a class fail quickly |
 
-A run that is still going after 55 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=90` on the
-command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 41 minutes between them when
+A run that is still going after 100 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=200` on the
+command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 85 minutes between them when
 each takes all its time.
-On a cluster of kind with the class `standard` (local-path) a run takes about a minute and a half. Each check has a timeout, which
-the report names when it is the cause of a failure: a wait that is over says what it waited for and what it saw last.
+On a cluster of kind with the class `standard` (local-path) a run takes about five and a half minutes, three of them for the checks
+of failure. Each check has a timeout, which the report names when it is the cause of a failure: a wait that is over says what it
+waited for and what it saw last.
 
 **The exit status is for the run, not for the class.** `make conformance` exits 0 when the suite ran to the end, whatever the
 status of the report: a class that fails is a result and not an error of the tool. It exits with an error only when the suite did
@@ -126,6 +127,9 @@ pass.
 | `done/git-push-reaches-the-application` | required | `done/first-pull` | A commit that is pushed from Git becomes a file in the pod of the application. |
 | `done/same-file-changed-on-both-sides` | required | `done/first-pull` | A file that the application and the repository both changed between two syncs is settled by the default policy: the pod has the repository's version, and Conflict says ConflictResolved. |
 | `done/deleting-the-treebind-keeps-the-data` | required | `done/first-pull` | Deleting the Treebind removes its sync pod and leaves the claim, bound, with the files on it. |
+| `failure/sync-pod-deleted-in-a-burst` | required | `done/application-write-is-a-commit` | The sync pod deleted at once, forced with a grace period of 0, while the application writes a burst of files and the agent commits it, is replaced by one whose agent takes the writer lock again at a higher epoch, and every file of the burst is on the remote with what was written, added by one commit. |
+| `failure/rollout-in-a-burst-has-one-writer` | required | `done/application-write-is-a-commit` | A rollout of the StatefulSet of the Treebind while the application writes a burst of files has one writer at every look, a second apart: never two sync pods ready, never a slot of the writer lock that an agent made after another took the lock over, and never a tip of the branch that does not descend from the one before. Every file of the burst is on the remote once. |
+| `failure/second-agent-waits-for-the-lock` | required | `done/application-write-is-a-commit` | A second Treebind on the claim and the subPath of the first does not get the writer lock while the first holds it: for longer than the TTL of the lock it takes no slot and does no step, is not ready and says SyncPending, while the first commits what the application writes, once. When it is deleted, the first goes on with the lock that it had. |
 <!-- /checks -->
 
 The class `WaitForFirstConsumer` binds a claim when the first pod uses it, so the pod of the application is made with the claim, and
