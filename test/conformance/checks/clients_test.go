@@ -26,9 +26,12 @@ import (
 	"github.com/mohanedmoh/treebind/test/conformance/report"
 )
 
+// groupClients is the group of the checks of several clients.
+const groupClients = "clients"
+
 func TestTheChecksOfSeveralClientsAreForReadWriteManyOnly(t *testing.T) {
 	for _, def := range clientsDefinitions() {
-		if group, _, _ := strings.Cut(def.Name, "/"); group != "clients" {
+		if group, _, _ := strings.Cut(def.Name, "/"); group != groupClients {
 			t.Errorf("%s is not in the group clients", def.Name)
 		}
 		if !slices.Equal(def.Modes, []string{facts.ReadWriteMany}) {
