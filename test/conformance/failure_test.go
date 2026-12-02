@@ -146,7 +146,16 @@ func rolloutInABurst(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("read the tip of the remote: %w", err)
 	}
-	looks := startLooking(ctx)
+	// One listing before the rollout has to show the agent that holds the lock: the next holder removes its slots, and the looks that
+	// follow could miss them.
+	var slots []facts.Slot
+	if err := readUntilItAnswers(ctx, "the writer lock to be listed", func(ctx context.Context) (err error) {
+		slots, err = readSlots(ctx)
+		return err
+	}); err != nil {
+		return err
+	}
+	looks := startLooking(ctx, slots)
 	defer looks.stop()
 	result, err := burstAround(ctx, before, base, rolloutDir, "the StatefulSet was rolled", func(ctx context.Context) error {
 		_, err := kubectl(ctx, "-n", run.namespace, "rollout", "restart", "statefulset/"+statefulSetName)
@@ -452,7 +461,7 @@ spec:
   containers:
   - name: peek
     image: %[4]s
-    command: ["sleep", "3600"]
+    command: ["sh", "-c", "while true; do sleep 3600; done"]
     volumeMounts:
     - {name: data, mountPath: %[5]s, readOnly: true}
   volumes:
@@ -774,10 +783,11 @@ type looks struct {
 	lastErr   string
 }
 
-// startLooking begins to look, until stop.
-func startLooking(ctx context.Context) *looks {
+// startLooking begins to look, until stop, with the slots of a listing of the lock that was taken before.
+func startLooking(ctx context.Context, slots []facts.Slot) *looks {
 	ctx, cancel := context.WithCancel(ctx)
-	l := &looks{cancel: cancel, done: make(chan struct{})}
+	l := &looks{cancel: cancel, done: make(chan struct{}), lockReads: 1}
+	l.lock.Add(slots)
 	go func() {
 		defer close(l.done)
 		every := time.NewTicker(lookEvery)
@@ -837,8 +847,8 @@ func (l *looks) stop() {
 }
 
 // oneWriter judges the looks of a rollout: never two sync pods ready, never a slot of the lock that an agent made after another took
-// it over, never a tip of the remote that does not descend from the one before, and the slots of the agents before and after the
-// rollout both seen, so that the looks did see the handover.
+// it over, never a tip of the remote that does not descend from the one before, and a slot of the agent before the rollout, which
+// the listing before it shows. Looks that did not see the slots of the agent after it did not look, which is the suite's failure.
 func (l *looks) oneWriter(result burstResult, before agentNow) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -846,13 +856,18 @@ func (l *looks) oneWriter(result burstResult, before agentNow) error {
 		return fmt.Errorf("the suite could not look at who writes: of %d looks, %d listed the pods, %d the lock and %d read the tip; "+
 			"the last failure: %s", l.taken, len(l.pods), l.lockReads, len(l.tips), l.lastErr)
 	}
+	holders := l.lock.Holders()
+	// The agent of the new sync pod holds the lock until the end, so looks that list the lock see its slots: when they did not, they
+	// did not look, which is the suite's failure.
+	if !slices.Contains(holders, result.agent.holder) {
+		return fmt.Errorf("the looks did not list the writer lock after the agent of the new sync pod took it as %s; they saw %s; "+
+			"the last failure: %s", result.agent.holder, strings.Join(holders, ", "), l.lastErr)
+	}
 	problems := facts.ReadyTogether(l.pods)
 	problems = append(problems, l.lock.TwoHolders()...)
-	holders := l.lock.Holders()
-	for _, holder := range []string{before.holder, result.agent.holder} {
-		if !slices.Contains(holders, holder) {
-			problems = append(problems, fmt.Sprintf("no slot of the agent %s was seen, so the looks did not see the handover", holder))
-		}
+	if !slices.Contains(holders, before.holder) {
+		problems = append(problems, fmt.Sprintf("the agent that said it held the lock before the rollout, %s, had no slot of it",
+			before.holder))
 	}
 	problems = append(problems, facts.Forward(result.base, result.commits, l.tips)...)
 	if len(problems) > 0 {
