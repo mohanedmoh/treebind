@@ -182,3 +182,11 @@ func TestBurstScriptEndsWithItsCodeWhenAWriteFails(t *testing.T) {
 		t.Errorf("a burst whose first write failed printed %q", output)
 	}
 }
+
+func TestTheCodeOfAFailedWriteIsNoneThatKubectlOrTheShellGive(t *testing.T) {
+	// kubectl ends with 1 for its own errors and passes on the code of the command, sh ends with 2 for a misuse, 126 and 127 when it
+	// cannot run a command, and 128 and more for a signal: none of them may be read as a write that the volume refused.
+	if BurstWriteFailed <= 2 || BurstWriteFailed >= 126 {
+		t.Errorf("BurstWriteFailed is %d, which kubectl or the shell give for a failure of their own", BurstWriteFailed)
+	}
+}
