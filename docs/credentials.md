@@ -1,7 +1,7 @@
 # Credentials
 
 The sync agent reaches a repository with one credential, in a Secret that the sync pod mounts and the operator never reads
-([RBAC](rbac.md)):
+([RBAC](rbac.md), [threat model](threat-model.md)):
 
 | Address | `spec.repository.auth` | What it is |
 | :-- | :-- | :-- |

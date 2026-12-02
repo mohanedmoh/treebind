@@ -97,7 +97,8 @@ A Treebind can change some of its sync pod with `spec.agent`. What the operator 
 itself stays: `runAsNonRoot`, the seccomp profile, the security context of the
 container, the labels that select the pod and the annotations the operator puts on
 it. [ADR 0044](adr/0044-the-operator-applies-spec-agent-to-the-sync-pod-except-fsgroup.md)
-has the reasons. Each field that is set changes the pod template, so the sync pod is
+has the reasons, and the [threat model](threat-model.md#a-person-who-may-create-or-change-a-treebind-3) what is
+left. Each field that is set changes the pod template, so the sync pod is
 replaced once when you set or change one.
 
 | Field | What it does |
