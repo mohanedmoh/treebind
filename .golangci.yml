@@ -1,6 +1,10 @@
 version: "2"
 run:
   allow-parallel-runners: true
+  # The storage conformance suite (test/conformance) is behind this tag, and a package that the linter does not build is one that
+  # it does not read. The e2e suite is behind its own tag and is not linted.
+  build-tags:
+    - conformance
 linters:
   default: none
   enable:
@@ -52,6 +56,9 @@ linters:
           - dupl
           - lll
         path: internal/*
+      - linters:
+          - lll
+        path: test/*
     paths:
       - third_party$
       - builtin$
