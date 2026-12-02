@@ -110,7 +110,7 @@ afterwards, run `git rebase --signoff upstream/main` and force-push your branch.
 | envtest | `internal/controller` | Reconciler behaviour against a real API server |
 | End-to-end | `test/e2e` | The whole sync loop on kind |
 | Failure injection | `test/e2e` | Crashes, conflicts, a lost lock, a full disk |
-| Storage conformance (planned) | `test/conformance` | A storage class against the sync guarantees. Once it exists, reports are welcome: run `make conformance STORAGE_CLASS=<name>` and open a conformance report issue. |
+| Storage conformance | `test/conformance` | A storage class against the sync guarantees ([the suite](docs/conformance.md)). Reports are welcome: run `make conformance STORAGE_CLASS=<name>` and open a conformance report issue. |
 
 ## Changing the API
 
