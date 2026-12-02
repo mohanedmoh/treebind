@@ -16,8 +16,9 @@ kubectl describe treebind <name>
 
 ## What it does
 
-- **It never writes over your application's edits.** An update that would change a file that has a local edit,
-  or that would put a file where the application made one of its own, is not applied at all. A file that a
+- **It never writes over your application's edits.** An update that would change a file that has a local edit
+  or that the application removed, or that would put a file where the application made one of its own, is not applied at
+  all. A file that the application replaced by a link, in the place of its directory, is a removal of the files below it. A file that a
   `.gitignore` hides is the application's too. Every other local edit stays as it is.
 - **It applies a fast-forward, and resolves a conflict by the policy.** When the repository and your directory each have
   commits that the other lacks, a `bidirectional` Treebind resolves it with `spec.sync.conflictPolicy` (see
@@ -63,7 +64,7 @@ from the conditions of the Treebind and says what to do.
 
 | Reason | What it means | What to do | The next pull |
 | :-- | :-- | :-- | :-- |
-| `Blocked` | A file that the update changes has a local edit, or an untracked file is in its way. The message names some of them. Nothing was written | Commit, revert or remove the files. The next pull goes on | At the interval |
+| `Blocked` | A file that the update changes has a local edit or was removed, or an untracked file is in its way. The message names some of them. Nothing was written | Commit, revert or remove the files; put back a file that you removed, or let a `bidirectional` Treebind commit the removal. The next pull goes on | At the interval |
 | `Diverged` | Your directory and the branch each have commits that the other lacks, and the Treebind only pulls, so it has no policy to say which side wins. The message says how many. Nothing was written. A branch that was force-pushed looks like this | Nothing is lost. Decide which side is right: [recovering from a conflict or a rejected push](recovering-from-a-conflict-or-a-rejected-push.md#a-branch-that-was-rewritten-under-a-treebind-that-only-pulls) says how to make the volume follow the branch | At the interval |
 | `RepositoryMismatch` | The checkout has no history in common with the branch: it is of another repository. Only the first pull that fetches after a start that had [no room](git-directory.md#room-on-the-claim) to fetch says this; a start with room says it in the `Checkout` check. Nothing was applied | Set the URL back, or empty `.treebind/git` to start again ([the checkout](checkout.md)) | At the interval |
 | `BranchGone` | The repository has no such branch any more | Put the branch back, or set `spec.repository.branch` to one it has | At the interval |
@@ -87,7 +88,7 @@ from the conditions of the Treebind and says what to do.
 - **Commits on the branch that remove files remove them from your directory**, up to 100 files in one update.
   The commit your directory was at is kept, and [the deletion guard](deletion-guard.md) says how to get files
   back from it.
-- **A conflict is resolved by an update, so it is refused for what an update is refused for.** A file that has a local edit and
+- **A conflict is resolved by an update, so it is refused for what an update is refused for.** A file that has a local edit or was removed and
   that the resolution would change, an untracked file in its way, too many deletions and a lost lock are `Blocked`,
   `TooManyDeletions` and `Refused` for a resolution as they are for an update, and nothing is written.
 - **A pull that is `Blocked`, `Diverged` or `TooManyDeletions` is tried again at every interval**, and is logged
