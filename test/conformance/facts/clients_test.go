@@ -46,7 +46,8 @@ func TestNodesFromJSONReadsWhatDecidesWhereAPodCanGo(t *testing.T) {
 	nodes, err := NodesFromJSON([]byte(`{"items": [
 		{"metadata": {"name": "cp"}, "spec": {"taints": [{"key": "node-role.kubernetes.io/control-plane", "effect": "NoSchedule"}]},
 		 "status": {"conditions": [{"type": "MemoryPressure", "status": "False"}, {"type": "Ready", "status": "True"}]}},
-		{"metadata": {"name": "w1"}, "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
+		{"metadata": {"name": "w1"}, "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"},
+		 {"type": "DiskPressure", "status": "False"}]}},
 		{"metadata": {"name": "w2"}, "spec": {"unschedulable": true}, "status": {"conditions": [{"type": "Ready", "status": "Unknown"}]}}
 	]}`))
 	if err != nil {
@@ -168,7 +169,9 @@ func TestClientsFromJSONReadsHowThePodsOfTheClientsStand(t *testing.T) {
 		{"metadata": {"name": "conformance-client-3"}, "spec": {"nodeName": "node-b"},
 		 "status": {"phase": "Pending", "containerStatuses": [{"ready": false, "state": {"waiting": {"reason": "ContainerCreating"}}}]}},
 		{"metadata": {"name": "conformance-client-4"}, "spec": {"nodeName": "node-b"},
-		 "status": {"phase": "Running", "containerStatuses": [{"ready": false, "state": {"running": {}}}]}}
+		 "status": {"phase": "Running", "conditions": [{"type": "PodScheduled", "status": "True", "reason": "Unschedulable",
+		            "message": "from before it was placed"}],
+		            "containerStatuses": [{"ready": false, "state": {"running": {}}}]}}
 	]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -264,6 +267,15 @@ func TestExclusiveRaceHoldsWhenEveryNameWasCreatedOnceAndHoldsWhatItsCreatorWrot
 			func(c []RaceClient) { c[1].Creates.Won = []string{nameB, nameC} },
 			[]string{"1 of 3 names were created by both clients", nameC},
 		},
+		"two names were created by neither, and the first is told": {
+			func(c []RaceClient) {
+				c[0].Creates.Won = []string{nameA}
+				c[1].Creates.Won = nil
+				c[0].Creates.Lost[nameC] = "said of race-0003"
+				c[0].Creates.Lost[nameB] = "said of race-0002"
+			},
+			[]string{"2 of 3 names were created by neither client: race-0002, race-0003 (for race-0002, client-1 was told \"said of race-0002\""},
+		},
 		"a name was created by neither": {
 			func(c []RaceClient) {
 				c[1].Creates.Won = nil
@@ -304,15 +316,19 @@ func TestExclusiveRaceHoldsWhenEveryNameWasCreatedOnceAndHoldsWhatItsCreatorWrot
 		})
 	}
 
-	if got := ExclusiveRace(nil, race()); got == "" {
-		t.Error("a race of no names holds")
+	if got := ExclusiveRace(nil, race()); got != "the race had 0 names and 2 clients, and needs names and two clients" {
+		t.Errorf("a race of no names: %q", got)
 	}
-	if got := ExclusiveRace(names, race()[:1]); got == "" {
-		t.Error("a race of one client holds")
+	if got := ExclusiveRace(names, race()[:1]); got != "the race had 3 names and 1 clients, and needs names and two clients" {
+		t.Errorf("a race of one client: %q", got)
 	}
 }
 
 func TestExclusiveRaceNamesFiveNamesAndCountsTheRest(t *testing.T) {
+	five := []string{"race-0001", "race-0002", "race-0003", "race-0004", "race-0005"}
+	if got := someOf(five); got != strings.Join(five, ", ") {
+		t.Errorf("someOf(five names) = %q", got)
+	}
 	var names []string
 	for i := 1; i <= 8; i++ {
 		names = append(names, fmt.Sprintf("race-%04d", i))
@@ -330,7 +346,8 @@ func TestVersionLinesAreOfOneSizeAndTellTheirVersion(t *testing.T) {
 	}
 	for line, want := range map[string]int{
 		VersionLine(0): 0, VersionLine(100): 100, "v0007 xx": -1, "w0007 " + versionPad: -1, "v07 " + versionPad: -1,
-		"v00a7 " + versionPad: -1, "": -1, VersionLine(7) + "x": -1,
+		"v00a7 " + versionPad: -1, "": -1, VersionLine(7) + "x": -1, "0007 " + versionPad: -1,
+		"v0007 " + strings.Repeat("y", len(versionPad)): -1,
 	} {
 		if got := version(line); got != want {
 			t.Errorf("version(%q) = %d, want %d", line, got, want)
@@ -397,7 +414,7 @@ func TestWholeReadsHoldsWhenEveryReadWasOneWholeVersionAndTheLastWasTheLast(t *t
 			[]Read{whole(0), {Runs: []Run{{VersionLines, "v0005 xx"}}}, whole(last)}, "read 2: not a version: 2048 lines that no version has",
 		},
 		"a version after the last": {
-			[]Read{whole(0), whole(last + 1), whole(last)}, "read 2: not a version",
+			[]Read{whole(0), whole(last + 1), whole(last)}, "read 2: not a version: 2048 lines that no version has",
 		},
 		"the old one and lines that no version has": {
 			[]Read{whole(0), {Runs: []Run{{1000, VersionLine(4)}, {1, "garbage"}}}, whole(last)},
@@ -422,7 +439,8 @@ func TestWholeReadsHoldsWhenEveryReadWasOneWholeVersionAndTheLastWasTheLast(t *t
 }
 
 func TestVersionsCountsTheWholeVersionsThatWereRead(t *testing.T) {
-	reads := []Read{whole(0), whole(0), whole(3), {Runs: []Run{{1, "garbage"}}}, {}, whole(9)}
+	reads := []Read{whole(0), whole(0), whole(3), {Runs: []Run{{1, "garbage"}}}, {}, whole(9),
+		{Runs: []Run{{1000, VersionLine(4)}, {1048, VersionLine(5)}}}}
 	if got := Versions(reads); got != 3 {
 		t.Errorf("Versions = %d, want 3", got)
 	}
