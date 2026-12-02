@@ -65,6 +65,20 @@ vet: ## Run go vet against code.
 test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
+# The storage conformance suite (test/conformance) runs against the cluster of the current kubeconfig and builds nothing: the operator has
+# to be installed. It has the build tag conformance, so `make test` does not build it. Its checks that fail are results in the report, and
+# the exit status says only whether the suite ran to the end. A run that is still going after CONFORMANCE_MINUTES is ended by Ginkgo, with
+# its cleanup and its report, and the timeout of go test, which kills the run with neither, is 15 minutes after that. The checks have
+# 41 minutes between them when each takes all its time, so raise CONFORMANCE_MINUTES with TIMEOUT_SCALE.
+ACCESS_MODE ?= ReadWriteOnce
+REPORT_DIR ?= conformance-report
+CONFORMANCE_MINUTES ?= 55
+
+.PHONY: conformance
+conformance: ## Run the storage conformance suite against STORAGE_CLASS (ACCESS_MODE=ReadWriteOnce|ReadWriteMany, REPORT_DIR, KEEP=1): exits 0 when it ran to the end, whatever the status, and non-zero when it did not.
+	STORAGE_CLASS="$(STORAGE_CLASS)" ACCESS_MODE="$(ACCESS_MODE)" REPORT_DIR="$(abspath $(REPORT_DIR))" KEEP="$(KEEP)" TIMEOUT_SCALE="$(TIMEOUT_SCALE)" \
+		go test -tags=conformance -count=1 -v ./test/conformance/ -timeout $$(( $(CONFORMANCE_MINUTES) + 15 ))m -ginkgo.timeout=$(CONFORMANCE_MINUTES)m -ginkgo.no-color
+
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
 # The default setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
 # kubectl kuberc is disabled by default for test isolation; enable with:
