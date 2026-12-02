@@ -32,6 +32,9 @@ the operator makes, and stay (see [deleting a Treebind](deleting-a-treebind.md))
   ([credentials](credentials.md)).
 - **Write a claim or a volume.** The most that any role gives on them is a read.
 - **Mint a token for any account but its own.**
+- **Change an object that it did not make.** The StatefulSet and the Service of a Treebind are named `<name>-sync`. When an
+  object of that name is there and the Treebind is not its controller, the operator leaves it as it is, does not become its
+  owner, and `Ready` says `ReconcileFailed` with the name of the object. Rename or delete it, or give the Treebind another name.
 
 Tests hold each of these on every role that the repository ships, in the kustomize base and in the chart, and
 hold each list above exactly, so a verb cannot be added by accident.
