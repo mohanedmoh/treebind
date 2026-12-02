@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	"github.com/mohanedmoh/treebind/test/conformance/report"
 )
@@ -49,12 +51,9 @@ func ParseSyncState(output string) SyncState {
 // InSync says whether the Treebind says that the volume and the repository agree at the tip of the remote, and that it is ready:
 // nothing that it knows of waits to be synced. A tip that was not read is never agreed at.
 func InSync(state SyncState, tip string) bool {
-	return tip != "" && state.Synced == string(metav1ConditionTrue) && state.Reason == treebindv1alpha1.ReasonInSync &&
-		state.Commit == tip && state.Ready == string(metav1ConditionTrue)
+	return tip != "" && state.Synced == string(metav1.ConditionTrue) && state.Reason == treebindv1alpha1.ReasonInSync &&
+		state.Commit == tip && state.Ready == string(metav1.ConditionTrue)
 }
-
-// metav1ConditionTrue is the status of a condition that holds.
-const metav1ConditionTrue = "True"
 
 // LastFailed is the last check of the group that failed, or nothing when none did. A check of another group answers for nothing of
 // this one: the first check of a group that cannot begin fails on its own.

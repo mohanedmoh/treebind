@@ -29,19 +29,26 @@ import (
 	"github.com/mohanedmoh/treebind/test/conformance/report"
 )
 
+// The words of the status of a Treebind that the tests repeat.
+const (
+	statusTrue    = "True"
+	statusUnknown = "Unknown"
+	reasonInSync  = "InSync"
+)
+
 func TestInSyncIsSyncedAtTheTipOfTheRemoteAndReady(t *testing.T) {
 	const tip = idTwo
-	if !InSync(SyncState{Synced: "True", Reason: "InSync", Commit: tip, Ready: "True"}, tip) {
+	if !InSync(SyncState{Synced: statusTrue, Reason: reasonInSync, Commit: tip, Ready: statusTrue}, tip) {
 		t.Error("InSync is false for a Treebind that is in sync at the tip and ready")
 	}
 	for name, state := range map[string]SyncState{
-		"Synced Unknown":               {Synced: "Unknown", Reason: "SyncPending", Commit: tip, Ready: "True"},
-		"Synced False":                 {Synced: "False", Reason: "PushFailed", Commit: tip, Ready: "False"},
-		"in sync at an older commit":   {Synced: "True", Reason: "InSync", Commit: idOne, Ready: "True"},
-		"in sync and not ready":        {Synced: "True", Reason: "InSync", Commit: tip, Ready: "False"},
-		"True with another reason":     {Synced: "True", Reason: "Other", Commit: tip, Ready: "True"},
+		"Synced Unknown":               {Synced: statusUnknown, Reason: "SyncPending", Commit: tip, Ready: statusTrue},
+		"Synced False":                 {Synced: conditionFalse, Reason: "PushFailed", Commit: tip, Ready: conditionFalse},
+		"in sync at an older commit":   {Synced: statusTrue, Reason: reasonInSync, Commit: idOne, Ready: statusTrue},
+		"in sync and not ready":        {Synced: statusTrue, Reason: reasonInSync, Commit: tip, Ready: conditionFalse},
+		"True with another reason":     {Synced: statusTrue, Reason: "Other", Commit: tip, Ready: statusTrue},
 		"nothing read":                 {},
-		"in sync at no commit, no tip": {Synced: "True", Reason: "InSync", Ready: "True"},
+		"in sync at no commit, no tip": {Synced: statusTrue, Reason: reasonInSync, Ready: statusTrue},
 	} {
 		tipOf := tip
 		if name == "in sync at no commit, no tip" {
@@ -55,23 +62,24 @@ func TestInSyncIsSyncedAtTheTipOfTheRemoteAndReady(t *testing.T) {
 
 func TestParseSyncStateReadsTheFieldsOfSyncedPath(t *testing.T) {
 	got := ParseSyncState("True|InSync|" + idTwo + "|True")
-	want := SyncState{Synced: "True", Reason: "InSync", Commit: idTwo, Ready: "True"}
+	want := SyncState{Synced: statusTrue, Reason: reasonInSync, Commit: idTwo, Ready: statusTrue}
 	if got != want {
 		t.Errorf("ParseSyncState = %+v, want %+v", got, want)
 	}
-	if got := ParseSyncState("Unknown|SyncPending"); got != (SyncState{Synced: "Unknown", Reason: "SyncPending"}) {
+	if got := ParseSyncState("Unknown|SyncPending"); got != (SyncState{Synced: statusUnknown, Reason: "SyncPending"}) {
 		t.Errorf("ParseSyncState of a status with no commit = %+v", got)
 	}
 }
 
 func TestLastFailedIsTheLastCheckOfTheGroupThatFailed(t *testing.T) {
-	checks := []report.Check{
+	checks := make([]report.Check, 0, 6)
+	checks = append(checks, []report.Check{
 		{Name: "volume/class-facts", Kind: report.Informational, Result: report.Fail},
 		{Name: "done/git-push", Kind: report.Required, Result: report.Fail},
 		{Name: "failure/one", Kind: report.Required, Result: report.Fail},
 		{Name: "failure/two", Kind: report.Required, Result: report.Pass},
 		{Name: "failure/three", Kind: report.Required, Result: report.Skipped, Reason: "x"},
-	}
+	}...)
 	if got := LastFailed(checks, "failure"); got != "failure/one" {
 		t.Errorf("LastFailed = %q, want failure/one", got)
 	}

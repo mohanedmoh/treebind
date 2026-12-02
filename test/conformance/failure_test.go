@@ -34,7 +34,6 @@ import (
 
 	"github.com/mohanedmoh/treebind/internal/agent/app"
 	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
 	"github.com/mohanedmoh/treebind/test/utils"
 )
 
@@ -244,8 +243,10 @@ func secondAgentWaits(ctx context.Context) (err error) {
 }
 
 // treebindBack makes the Treebind of the run again, as the definition of done had it, after it has removed what an earlier check of
-// the group may have left, and waits until its sync pod is ready and its agent says that it holds the writer lock. A Treebind that
-// does not come back is a failure of the check, or, after an earlier check failed, the reason that this one cannot go on.
+// the group may have left, and waits until its sync pod is ready, its agent says that it holds the writer lock, and the Treebind says
+// that the volume and the repository agree at the tip of the remote: nothing waits to be synced when the check begins. A Treebind
+// that does not come back is a failure of the check, or, after an earlier check of the group failed, the reason that this one cannot
+// go on.
 func treebindBack(ctx context.Context) (agentNow, error) {
 	step("making the Treebind of the run again on the claim, and waiting for its agent to hold the writer lock")
 	if err := removeExtras(ctx); err != nil {
@@ -255,11 +256,18 @@ func treebindBack(ctx context.Context) (agentNow, error) {
 		return agentNow{}, fmt.Errorf("make the Treebind again: %w", err)
 	}
 	var agent agentNow
-	err := waitFor(ctx, "the sync pod of the Treebind to be ready with its agent holding the writer lock", backInSyncWithin,
-		func(ctx context.Context) (bool, string, error) {
+	err := waitFor(ctx, "the sync pod of the Treebind to be ready with its agent holding the writer lock, and the Treebind in sync",
+		backInSyncWithin, func(ctx context.Context) (bool, string, error) {
 			now, seen := lookAtAgent(ctx, syncPodName)
 			agent = now
-			return now.ready && now.holds, seen, nil
+			if !now.ready || !now.holds {
+				return false, seen, nil
+			}
+			tip, state, err := syncNow(ctx)
+			if err != nil {
+				return false, err.Error(), nil
+			}
+			return facts.InSync(state, tip), seen + "; " + describeSync(state, tip), nil
 		})
 	if _, ok := errors.AsType[*checkFailure](err); ok {
 		if earlier := lastFailed(); earlier != "" {
@@ -270,15 +278,29 @@ func treebindBack(ctx context.Context) (agentNow, error) {
 	return agent, err
 }
 
-// lastFailed is the last check of the run that failed, or nothing.
-func lastFailed() string {
-	last := ""
-	for _, check := range run.recorder.Checks() {
-		if check.Result == report.Fail {
-			last = check.Name
-		}
+// lastFailed is the last check of the group that failed, or nothing: a check of another group answers for nothing of this one.
+func lastFailed() string { return facts.LastFailed(run.recorder.Checks(), failureGroup) }
+
+// failureGroup is the group of the names of the checks of failure and the writer lock (checks.Definitions).
+const failureGroup = "failure"
+
+// syncNow reads the tip of the remote and what the Treebind says of the sync.
+func syncNow(ctx context.Context) (string, facts.SyncState, error) {
+	tip, err := run.repository(ctx).Tip()
+	if err != nil {
+		return "", facts.SyncState{}, err
 	}
-	return last
+	output, err := get(ctx, run.namespace, "treebind/"+treebindName, facts.SyncStatePath)
+	if err != nil {
+		return "", facts.SyncState{}, err
+	}
+	return tip, facts.ParseSyncState(output), nil
+}
+
+// describeSync says in words what the Treebind says of the sync, against the tip of the remote.
+func describeSync(state facts.SyncState, tip string) string {
+	return fmt.Sprintf("Synced is %s with the reason %s at %s, the tip is %s, and Ready is %s", orNone(state.Synced), orNone(state.Reason),
+		orNone(shortID(state.Commit)), shortID(tip), orNone(state.Ready))
 }
 
 // agentNow is a sync pod and its agent as one look sees them: the pod, whether its agent runs, is ready and how often it was started
@@ -296,26 +318,39 @@ const agentPodPath = `{.metadata.uid}{"|"}{.status.containerStatuses[?(@.name=="
 	`{.status.containerStatuses[?(@.name=="agent")].restartCount}{"|"}` +
 	`{.status.containerStatuses[?(@.name=="agent")].state.running.startedAt}`
 
-// lookAtAgent reads a sync pod and the log of its agent once, and says what it saw.
-func lookAtAgent(ctx context.Context, pod string) (agentNow, string) {
+// readAgent reads a sync pod and the log of its agent once, and returns them. A pod that is not there has no uid, and one whose agent
+// does not run has no log. The error is that of a look that the cluster did not answer.
+func readAgent(ctx context.Context, pod string) (now agentNow, logs string, err error) {
 	output, err := kubectl(ctx, "-n", run.namespace, "get", "pod", pod, "--ignore-not-found", "-o", "jsonpath="+agentPodPath)
 	if err != nil {
-		return agentNow{}, err.Error()
+		return agentNow{}, "", err
 	}
 	fields := strings.Split(strings.TrimSpace(output), "|")
 	if len(fields) != 4 || fields[0] == "" {
-		return agentNow{}, "there is no pod " + pod
+		return agentNow{}, "", nil
 	}
-	now := agentNow{uid: fields[0], ready: fields[1] == "true", restarts: fields[2], running: fields[3] != ""}
+	now = agentNow{uid: fields[0], ready: fields[1] == "true", restarts: fields[2], running: fields[3] != ""}
 	if !now.running {
-		return now, "the agent of the pod " + pod + " does not run yet"
+		return now, "", nil
 	}
-	logs, err := kubectl(ctx, "-n", run.namespace, "logs", pod, "-c", agentContainer)
-	if err != nil {
-		return now, err.Error()
+	if logs, err = kubectl(ctx, "-n", run.namespace, "logs", pod, "-c", agentContainer); err != nil {
+		return now, "", err
 	}
 	now.holder, now.epoch, now.holds = facts.LockTaken(logs)
-	if !now.holds {
+	return now, logs, nil
+}
+
+// lookAtAgent reads a sync pod and the log of its agent once, and says what it saw.
+func lookAtAgent(ctx context.Context, pod string) (agentNow, string) {
+	now, _, err := readAgent(ctx, pod)
+	switch {
+	case err != nil:
+		return now, err.Error()
+	case now.uid == "":
+		return now, "there is no pod " + pod
+	case !now.running:
+		return now, "the agent of the pod " + pod + " does not run yet"
+	case !now.holds:
 		return now, "the agent of the pod " + pod + " has not said that it holds the writer lock"
 	}
 	ready := "not ready"
@@ -644,11 +679,6 @@ func burstOnRemote(ctx context.Context, b *burst) (int, error) {
 	return committed, explain(err, syncAgentSays)
 }
 
-// syncedPath reads what the Treebind says of the sync: Synced, its reason, the commit it says the volume and the repository agree
-// at, and Ready.
-const syncedPath = `{.status.conditions[?(@.type=="Synced")].status}{"|"}{.status.conditions[?(@.type=="Synced")].reason}{"|"}` +
-	`{.status.lastSyncedCommit}{"|"}{.status.conditions[?(@.type=="Ready")].status}`
-
 // settled waits for every file that the application wrote in the directory to be on the remote with what it wrote, and for the
 // Treebind to say that the volume and the repository agree at the tip of the remote, and returns the tip and the files of the
 // directory at it.
@@ -674,18 +704,12 @@ func settled(ctx context.Context, dir string, want map[string]string) (tip strin
 			if there < len(want) {
 				return false, fmt.Sprintf("%d of the %d files are on the remote with what was written", there, len(want)), nil
 			}
-			output, err := get(ctx, run.namespace, "treebind/"+treebindName, syncedPath)
+			output, err := get(ctx, run.namespace, "treebind/"+treebindName, facts.SyncStatePath)
 			if err != nil {
 				return false, err.Error(), nil
 			}
-			fields := strings.SplitN(output, "|", 4)
-			for len(fields) < 4 {
-				fields = append(fields, "")
-			}
-			synced, reason, commit, ready := fields[0], fields[1], fields[2], fields[3]
-			seen := fmt.Sprintf("every file is on the remote; Synced is %s with the reason %s at %s, the tip is %s, and Ready is %s",
-				orNone(synced), orNone(reason), orNone(shortID(commit)), shortID(now), orNone(ready))
-			return synced == conditionTrue && reason == "InSync" && commit == now && ready == conditionTrue, seen, nil
+			state := facts.ParseSyncState(output)
+			return facts.InSync(state, now), "every file is on the remote; " + describeSync(state, now), nil
 		})
 	return tip, at, explain(err, syncAgentSays)
 }
@@ -921,14 +945,24 @@ func standbySays(ctx context.Context) error {
 // firstHeldOn checks that the first agent held the writer lock through the check: its pod is the one it was, its agent was not
 // started again, the log says the same holder and epoch, and no slot of the lock was made by another.
 func firstHeldOn(ctx context.Context, lock *facts.LockSeen, first agentNow) error {
-	now, seen := lookAtAgent(ctx, syncPodName)
-	if now.uid != first.uid || now.restarts != first.restarts || now.holder != first.holder || now.epoch != first.epoch {
-		return fail("the first agent did not hold the writer lock through the check: its pod %s, was %s, its agent was started "+
-			"again %s times, was %s, and %s", orNone(now.uid), first.uid, orNone(now.restarts), first.restarts, seen)
+	var now agentNow
+	if err := readUntilItAnswers(ctx, "the first agent to be read", func(ctx context.Context) (err error) {
+		now, _, err = readAgent(ctx, syncPodName)
+		return err
+	}); err != nil {
+		return err
 	}
-	slots, err := readSlots(ctx)
-	if err != nil {
-		return fmt.Errorf("list the writer lock: %w", err)
+	if now.uid != first.uid || now.restarts != first.restarts || now.holder != first.holder || now.epoch != first.epoch {
+		return fail("the first agent did not hold the writer lock through the check: its pod is %s and was %s, its agent was "+
+			"started again %s times and was %s times, and it says it holds the lock as %s from the epoch %d, and said %s from %d",
+			orNone(now.uid), first.uid, orNone(now.restarts), first.restarts, orNone(now.holder), now.epoch, first.holder, first.epoch)
+	}
+	var slots []facts.Slot
+	if err := readUntilItAnswers(ctx, "the writer lock to be listed", func(ctx context.Context) (err error) {
+		slots, err = readSlots(ctx)
+		return err
+	}); err != nil {
+		return err
 	}
 	lock.Add(slots)
 	problems := lock.TwoHolders()
@@ -940,6 +974,22 @@ func firstHeldOn(ctx context.Context, lock *facts.LockSeen, first agentNow) erro
 		return fail("%s", strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// readUntilItAnswers reads until the cluster answers, for up to answerWithin, as kubectlUntilItAnswers does: a read that fails once
+// is the cluster being slow, and not an answer about the class. A cluster that does not answer is the suite's failure, so the error
+// is not a failure of the check.
+func readUntilItAnswers(ctx context.Context, what string, read func(context.Context) error) error {
+	err := waitFor(ctx, what, answerWithin, func(ctx context.Context) (bool, string, error) {
+		if err := read(ctx); err != nil {
+			return false, err.Error(), nil
+		}
+		return true, "", nil
+	})
+	if failure, ok := errors.AsType[*checkFailure](err); ok {
+		return errors.New(failure.reason)
+	}
+	return err
 }
 
 // shortID is the beginning of a commit id, as a person reads it.
