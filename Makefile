@@ -120,6 +120,11 @@ test-chart: setup-test-e2e ko ## Install the Helm chart on a Kind cluster, with 
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KO=$(KO) KUBECTL=$(KUBECTL) hack/test-chart.sh
 	$(MAKE) cleanup-test-e2e
 
+.PHONY: test-conformance
+test-conformance: setup-test-e2e ko ## Install the Helm chart on a Kind cluster, with images built from the checkout, and run the storage conformance suite against the class standard (local-path). Expected an isolated environment using Kind.
+	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KO=$(KO) KUBECTL=$(KUBECTL) hack/test-conformance.sh
+	$(MAKE) cleanup-test-e2e
+
 .PHONY: test-quickstart
 test-quickstart: setup-test-e2e ko ## Run the commands of docs/quickstart.md and docs/examples/ on a Kind cluster, with the chart and the images of the checkout (RELEASED=1: of the release that the page installs). Expected an isolated environment using Kind.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KO=$(KO) KUBECTL=$(KUBECTL) RELEASED=$(RELEASED) hack/test-quickstart.sh
