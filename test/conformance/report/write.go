@@ -32,6 +32,9 @@ const (
 	MarkdownFile = "report.md"
 )
 
+// ScopeLabel is the label of the line of the report that says which groups of the suite the run had.
+const ScopeLabel = "Suite covers"
+
 // SchemaVersion is the version of the layout of report.json. It changes when a field is renamed or leaves, not when one is added.
 const SchemaVersion = 1
 
@@ -94,6 +97,7 @@ type jsonReport struct {
 	Date              string        `json:"date"`
 	Namespace         string        `json:"namespace"`
 	DurationSeconds   float64       `json:"durationSeconds"`
+	Scope             string        `json:"scope"`
 	Overall           Overall       `json:"overall"`
 	Status            Status        `json:"status"`
 	StatusReason      string        `json:"statusReason"`
@@ -112,7 +116,8 @@ func WriteJSON(w io.Writer, r Report) error {
 		SchemaVersion: SchemaVersion, TreebindVersion: shown.Version, OperatorImage: shown.OperatorImage,
 		AgentImage: shown.AgentImage, StorageClass: shown.Class, Provisioner: shown.Provisioner, AccessMode: shown.AccessMode,
 		KubernetesVersion: shown.KubernetesVersion, Nodes: shown.Nodes, Date: shown.Date.UTC().Format(time.RFC3339),
-		Namespace: shown.Namespace, DurationSeconds: seconds(shown.Duration), Overall: shown.Overall(), Status: verdict.Status,
+		Namespace: shown.Namespace, DurationSeconds: seconds(shown.Duration), Scope: shown.Scope, Overall: shown.Overall(),
+		Status:       verdict.Status,
 		StatusReason: verdict.Reason, Problem: shown.Problem,
 		Checks: make([]jsonCheck, 0, len(shown.Checks)), Measures: make([]jsonMeasure, 0, len(shown.Measures)),
 		Left: append([]string{}, shown.Left...),
@@ -150,6 +155,7 @@ func WriteText(w io.Writer, r Report) error {
 	line("Date:               %s", r.Date.UTC().Format(time.RFC3339))
 	line("Namespace of run:   %s", orNone(r.Namespace))
 	line("Run time:           %s", r.Duration.Round(time.Second))
+	line("%-20s%s", ScopeLabel+":", orNone(r.Scope))
 	line("")
 	line("Checks")
 	for _, check := range r.Checks {

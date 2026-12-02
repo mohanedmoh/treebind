@@ -26,6 +26,12 @@ import (
 	"github.com/mohanedmoh/treebind/test/conformance/report"
 )
 
+// Scope says which of the four groups of the suite this version of it has (docs/conformance.md). The report carries it, so that a
+// report that is accepted into the matrix says what it was measured against, and a status of Supported is read for those groups. It
+// changes with the pull request that adds a group.
+const Scope = "groups 1 (the volume) and 2 (the definition of done) of 4; groups 3 (failure and the writer lock) and 4 (several clients) " +
+	"are not in this version"
+
 // The names of the checks. A report is compared with another by them, so a name is never reused for another thing.
 const (
 	ClaimBinds       = "volume/claim-binds"

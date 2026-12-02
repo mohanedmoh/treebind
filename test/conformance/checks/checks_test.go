@@ -69,3 +69,16 @@ func TestOnlyTheFactsOfTheClassAreInformational(t *testing.T) {
 		}
 	}
 }
+
+func TestTheScopeNamesTheGroupsThatTheSuiteHas(t *testing.T) {
+	groups := map[string]bool{}
+	for _, def := range Definitions() {
+		group, _, _ := strings.Cut(def.Name, "/")
+		groups[group] = true
+	}
+	// A group that is added to the checks is a group that the scope has to say the suite has, and the number that is left is the
+	// number of groups that the issue asks for.
+	if len(groups) != 2 || !strings.HasPrefix(Scope, "groups 1 (the volume) and 2 (the definition of done) of 4;") {
+		t.Errorf("the suite has the groups %v, and Scope says %q: change Scope with the groups", groups, Scope)
+	}
+}

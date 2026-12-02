@@ -17,7 +17,8 @@ and one access mode in your cluster, and writes a report that says what held. `m
   failure and the writer lock (the sync pod killed in the middle of a burst of writes, a rollout, a second agent on the claim) and
   of several clients on `ReadWriteMany` (exclusive create and rename from two nodes) come after them
   ([#108](https://github.com/mohanedmoh/treebind/issues/108)). Until they are there, a status of `Supported` is the status for
-  these checks, and a person who accepts a report reads it so.
+  these checks, and a person who accepts a report reads it so. The report says it on its `Suite covers` line, and `report.json` in
+  `scope`, so that a report that is accepted says what it was measured against.
 - **It builds nothing and makes no cluster.** The operator has to be installed in the cluster of the current kubeconfig, and the
   suite uses the agent image that the operator gives its sync pods.
 - **It needs no privilege.** No privileged pod, no access to a node, no kind. It runs on a managed cluster as it does on a

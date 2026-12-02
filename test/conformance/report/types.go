@@ -152,6 +152,9 @@ type Report struct {
 	Namespace string
 	// Duration is how long the run took.
 	Duration time.Duration
+	// Scope says which groups of the suite this version of it has, in a line. A report carries it, so that a report that is accepted
+	// into the matrix says what it was measured against, and a status of Supported is read for those groups.
+	Scope    string
 	Checks   []Check
 	Measures []Measure
 	// Problem is why the run did not run to the end, in words, and is empty when it did.

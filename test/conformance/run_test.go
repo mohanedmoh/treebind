@@ -29,6 +29,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 
+	"github.com/mohanedmoh/treebind/test/conformance/checks"
 	"github.com/mohanedmoh/treebind/test/conformance/facts"
 	"github.com/mohanedmoh/treebind/test/conformance/report"
 	"github.com/mohanedmoh/treebind/test/utils"
@@ -95,7 +96,7 @@ type runState struct {
 
 // run is the one run of the process. Its configuration is the default until setup has read what the person asked, so that what
 // is scaled before that is not made nothing.
-var run = &runState{started: time.Now(), config: facts.Config{TimeoutScale: 1}}
+var run = &runState{started: time.Now(), config: facts.Config{TimeoutScale: 1}, header: report.Report{Scope: checks.Scope}}
 
 // remote is the ssh remote of the run, and repository the bare repository on it that the Treebind follows. They are valid once
 // the namespace of the remote is set.

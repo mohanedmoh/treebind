@@ -35,13 +35,16 @@ const testVersion = "v1.37.0"
 
 var date = time.Date(2026, 12, 2, 16, 30, 0, 0, time.UTC)
 
+// testScope is what the reports of the tests say that the suite has.
+const testScope = "groups 1 and 2 of 4; the others are not in this version"
+
 // supported is the report of a run that ended well.
 func supported() Report {
 	return Report{
 		Version: "v0.0.1-alpha.6", OperatorImage: "ghcr.io/example/treebind-operator:v0.0.1-alpha.6",
 		AgentImage: "ghcr.io/example/treebind-agent@sha256:" + strings.Repeat("a", 64), Class: "standard", Provisioner: "rancher.io/local-path",
 		AccessMode: modeRWO, KubernetesVersion: testVersion, Nodes: 1, Date: date, Namespace: testNamespace,
-		Duration: 3*time.Minute + 20*time.Second,
+		Duration: 3*time.Minute + 20*time.Second, Scope: testScope,
 		Checks: []Check{
 			{Name: nameClaimBinds, Kind: Required, Result: Pass, Duration: 3200 * time.Millisecond},
 			{Name: "volume/class-facts", Kind: Informational, Result: Pass, Duration: 100 * time.Millisecond},
@@ -77,7 +80,7 @@ func TestWriteJSONHasWhatTheIssueAsksForAndTheResultsOfTheRules(t *testing.T) {
 	for key, want := range map[string]any{
 		"schemaVersion": 1.0, "treebindVersion": "v0.0.1-alpha.6", "storageClass": "standard", "provisioner": "rancher.io/local-path",
 		"accessMode": modeRWO, "kubernetesVersion": "v1.37.0", "nodes": 1.0, "date": "2026-12-02T16:30:00Z",
-		"namespace": testNamespace, "durationSeconds": 200.0, "overall": "Some checks failed", "status": "Failed",
+		"namespace": testNamespace, "durationSeconds": 200.0, "overall": "Some checks failed", "status": "Failed", "scope": testScope,
 		"statusReason":  "the volume was refused: NoExclusiveCreate",
 		"operatorImage": "ghcr.io/example/treebind-operator:v0.0.1-alpha.6",
 		"agentImage":    "ghcr.io/example/treebind-agent@sha256:" + strings.Repeat("a", 64),
@@ -151,6 +154,7 @@ func TestWriteTextShowsEveryCheckWithItsKindResultAndReason(t *testing.T) {
 		"Kubernetes:         v1.37.0, 1 node(s)",
 		"Date:               2026-12-02T16:30:00Z",
 		"Namespace of run:   treebind-conformance-ab12c",
+		"Suite covers:       " + testScope,
 		"Measures (recorded, they decide nothing)",
 		"class.binding-mode",
 		"WaitForFirstConsumer",

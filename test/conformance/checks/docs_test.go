@@ -258,7 +258,7 @@ func TestThePageUsesTheWordsOfTheReport(t *testing.T) {
 		string(report.Required), string(report.Informational),
 		report.VolumeRefused, report.RunEndedBeforeCheck,
 		"ObjectStoreVolume", "NoExclusiveCreate", "NoAtomicRename",
-		report.JSONFile, report.MarkdownFile, facts.DefaultReportDir,
+		report.JSONFile, report.MarkdownFile, facts.DefaultReportDir, report.ScopeLabel,
 	} {
 		if !strings.Contains(page, word) {
 			t.Errorf("docs/conformance.md does not use %q", word)
