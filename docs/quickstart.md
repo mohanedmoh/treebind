@@ -29,7 +29,7 @@ kind create cluster --name treebind
 
 <!-- tested: install -->
 ```sh
-helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version 0.0.1-alpha.6 \
+helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version 0.0.1-alpha.7 \
   --namespace treebind-system --create-namespace --wait
 ```
 
@@ -216,9 +216,8 @@ What the Treebind says:
 The operator makes a StatefulSet `quickstart-sync` with one pod, which mounts the claim, clones the repository into `files/` and
 then syncs it. A `ReadWriteOnce` claim can be mounted on one node only, so the sync pod and the application have to run on the
 same node, which on a cluster of one node, as here, they always do. On more nodes, name the application's pods in
-`spec.placement.appSelector`, which is newer than the release that this page installs
-([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)). The application here runs as root;
-an application that runs as another user needs the settings of
+`spec.placement.appSelector` ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)). The
+application here runs as root; an application that runs as another user needs the settings of
 [Pod Security and file ownership](pod-security.md#what-the-volume-needs), so that it and the agent can change each other's
 files.
 
@@ -430,16 +429,15 @@ deleting the CRD deletes every Treebind of the cluster.
   storage. `v0.0.1-alpha.5` was also tried once by hand on a kubeadm cluster of two nodes, with `local-path` and NFS volumes,
   which no test repeats. No storage class is listed as supported yet ([storage support](storage-support.md)), and managed
   clusters and cloud storage are not tested.
-- **The release that this page installs does not place the sync pod next to the application.** With a `ReadWriteOnce` claim
-  on a cluster of several nodes, the scheduler can put the sync pod on another node than the application, where it cannot
-  mount the claim. `spec.placement.appSelector`, which a later release has, keeps them on one node
-  ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)), and the operator of that
-  release replaces the sync pod beside an application that moves later ([when the application moves](storage-support.md#when-the-application-moves)).
+- **Placement next to the application is opt-in.** With a `ReadWriteOnce` claim on a cluster of several nodes, the scheduler
+  can put the sync pod on another node than the application, where it cannot mount the claim. `spec.placement.appSelector`
+  keeps them on one node ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)), and the
+  operator then replaces the sync pod beside an application that moves later
+  ([when the application moves](storage-support.md#when-the-application-moves)).
 - **Some fields are accepted and ignored.** `spec.placement.mode: sidecar`, `spec.agent.fsGroup` and
   `spec.agent.resources.claims` are not built yet, and a Treebind that sets one says so in its condition `SpecSupported`.
-- **The release that this page installs has only an ssh key as a credential.** An `https://` address is accepted, but that
-  agent has no credentials to send with it. `spec.repository.auth.tokenSecretRef`, which a later release has, gives a token
-  for an `https://` repository ([credentials](credentials.md)). A host that needs a particular user name with its token, such
-  as a GitLab deploy token or Bitbucket Cloud, is not supported yet.
+- **It signs in with an ssh key.** An `https://` repository takes a token instead, in `spec.repository.auth.tokenSecretRef`
+  ([credentials](credentials.md)). A host that needs a particular user name with its token, such as a GitLab deploy token or
+  Bitbucket Cloud, is not supported yet.
 - **The agent polls.** It asks the repository at every interval; webhooks from Git hosts are planned
   ([#61](https://github.com/mohanedmoh/treebind/issues/61)).

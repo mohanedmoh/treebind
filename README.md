@@ -92,7 +92,7 @@ Push a commit from Git, and the file appears in the application's directory with
 You need Kubernetes 1.35 or later, [Helm](https://helm.sh), an existing PVC, and a Git repository that you can give an ssh deploy key.
 
 ```sh
-helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version 0.0.1-alpha.6 \
+helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version 0.0.1-alpha.7 \
   --namespace treebind-system --create-namespace --wait
 ```
 
@@ -114,8 +114,8 @@ Treebind is alpha, and its releases are pre-releases. Do not use it with data yo
 
 - **The API will change.** The group `treebind.example.org` is a placeholder ([#15](https://github.com/mohanedmoh/treebind/issues/15)), and when it changes you will create every Treebind again.
 - **Tested on kind.** The tests run on kind clusters of one node with `local-path` storage. `v0.0.1-alpha.5` was also tried by hand on a cluster of two nodes, with local and NFS volumes. **No storage class is listed as supported yet** ([storage support](docs/storage-support.md)).
-- **Placement next to the application is opt-in.** With a `ReadWriteOnce` claim on several nodes, set [`spec.placement.appSelector`](docs/storage-support.md#access-modes-and-where-the-sync-pod-runs) (newer than 0.0.1-alpha.5), or the scheduler can put the two on different nodes. When the application moves to another node, the operator replaces the sync pod beside it, after 30 seconds and at most once in 2 minutes ([when the application moves](docs/storage-support.md#when-the-application-moves)); a Deployment needs `strategy: type: Recreate` to move such a claim at all.
-- **The only credential is an ssh key** ([tokens for https: #58](https://github.com/mohanedmoh/treebind/issues/58)). The agent polls, and webhooks are planned ([#61](https://github.com/mohanedmoh/treebind/issues/61)).
+- **Placement next to the application is opt-in.** With a `ReadWriteOnce` claim on several nodes, set [`spec.placement.appSelector`](docs/storage-support.md#access-modes-and-where-the-sync-pod-runs), or the scheduler can put the two on different nodes. When the application moves to another node, the operator replaces the sync pod beside it, after 30 seconds and at most once in 2 minutes ([when the application moves](docs/storage-support.md#when-the-application-moves)); a Deployment needs `strategy: type: Recreate` to move such a claim at all.
+- **Credentials are an ssh key, or a token over https** ([credentials](docs/credentials.md)). A host that needs a particular user name with its token, such as a GitLab deploy token or Bitbucket Cloud, is not supported yet. The agent polls, and webhooks are planned ([#61](https://github.com/mohanedmoh/treebind/issues/61)).
 - **Some fields are accepted and ignored.** `spec.placement.mode: sidecar`, `spec.agent.fsGroup` and `spec.agent.resources.claims` are not built yet, and the condition `SpecSupported` says so.
 
 ## Documentation
