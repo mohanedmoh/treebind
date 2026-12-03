@@ -175,6 +175,13 @@ func (l *LockSeen) TwoHolders() []string {
 	return named(problems)
 }
 
+// HolderOf says whether a holder of the writer lock is an agent of the pod: the agent names itself with the name of its pod and a
+// token (internal/agent/app).
+func HolderOf(holder, pod string) bool {
+	token, found := strings.CutPrefix(holder, pod+"-")
+	return found && token != "" && !strings.Contains(token, "-")
+}
+
 // lockTakenLine is the line in which an agent says that it took the writer lock (internal/agent/app), with its holder and its
 // epoch.
 var lockTakenLine = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg="writer lock" check=Lock outcome=Passed .*` +
@@ -232,13 +239,25 @@ func ParsePods(output string) ([]Pod, error) {
 	return pods, nil
 }
 
-// ReadyTogether says in which listings two sync pods were ready at once, and nothing when there was never more than one. No listing
-// is a problem too: nothing then shows how many there were.
+// ReadyTogether says in which listings two sync pods were ready at once, and nothing when there was never more than one: once for
+// each run of listings, one after the other, in which the same pods were. No listing is a problem too: nothing then shows how many
+// there were.
 func ReadyTogether(listings [][]Pod) []string {
 	if len(listings) == 0 {
 		return []string{"the sync pods were not listed"}
 	}
 	var problems []string
+	together, from := "", 0 // the pods ready at once in the listings from the one at from on; "" when there were not two
+	end := func(to int) {
+		if together == "" {
+			return
+		}
+		where := fmt.Sprintf("in the listing %d of %d", from+1, len(listings))
+		if to > from {
+			where = fmt.Sprintf("in the listings %d to %d of %d", from+1, to+1, len(listings))
+		}
+		problems = append(problems, "the sync pods "+together+" were ready at once, "+where)
+	}
 	for i, pods := range listings {
 		var ready []string
 		for _, pod := range pods {
@@ -246,11 +265,16 @@ func ReadyTogether(listings [][]Pod) []string {
 				ready = append(ready, pod.UID)
 			}
 		}
+		now := ""
 		if len(ready) > 1 {
-			problems = append(problems, fmt.Sprintf("the sync pods %s were ready at once, in the listing %d of %d",
-				strings.Join(ready, " and "), i+1, len(listings)))
+			now = strings.Join(ready, " and ")
+		}
+		if now != together {
+			end(i - 1)
+			together, from = now, i
 		}
 	}
+	end(len(listings) - 1)
 	return named(problems)
 }
 

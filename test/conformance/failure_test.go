@@ -220,7 +220,7 @@ func secondAgentWaits(ctx context.Context) (err error) {
 		return err
 	}
 	if len(problems) > 0 {
-		return fail("the second agent did not wait for the writer lock: %s", strings.Join(problems, "; "))
+		return fail("while the second agent was watched for %s: %s", standbyWatch, strings.Join(problems, "; "))
 	}
 	if err := standbySays(ctx); err != nil {
 		return err
@@ -912,8 +912,8 @@ func watchStandby(ctx context.Context, lock *facts.LockSeen, first agentNow, unt
 		}
 		for _, holder := range lock.HoldersFrom(first.epoch) {
 			if holder != first.holder {
-				return []string{fmt.Sprintf("the writer lock has a slot of %s, while the first agent holds it as %s", holder,
-					first.holder)}, nil
+				return []string{fmt.Sprintf("the writer lock has a slot of %s, %s, after the first agent took it as %s at the epoch %d",
+					holder, whose(holder), first.holder, first.epoch)}, nil
 			}
 		}
 		if logs, err := kubectl(ctx, "-n", run.namespace, "logs", standbySyncPod, "-c", agentContainer); err == nil {
@@ -960,6 +960,18 @@ func watchStandby(ctx context.Context, lock *facts.LockSeen, first agentNow, unt
 		problems = append(problems, fmt.Sprintf("no slot of the first agent, %s, was seen", first.holder))
 	}
 	return problems, nil
+}
+
+// whose names the agent of a holder of the writer lock that is not the first agent.
+func whose(holder string) string {
+	switch {
+	case facts.HolderOf(holder, standbySyncPod):
+		return "the agent of the second Treebind"
+	case facts.HolderOf(holder, syncPodName):
+		return "an agent of the first Treebind that started after it"
+	default:
+		return "an agent of neither Treebind"
+	}
 }
 
 // standbyPath reads what the second Treebind says of its agent: Ready, Synced with its reason and message, and AgentUnreachable.

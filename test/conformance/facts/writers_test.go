@@ -244,6 +244,30 @@ time=2026-12-02T21:04:37.954Z level=INFO msg="volume check" check=POSIX outcome=
 `
 )
 
+func TestHolderOfTellsTheAgentsOfAPodFromThoseOfAPodWhoseNameEndsTheSame(t *testing.T) {
+	const first, second = "conformance-sync-0", "conformance-standby-sync-0"
+	cases := []struct {
+		holder, pod string
+		want        bool
+	}{
+		{first + "-902b0316", first, true},
+		{second + "-902b0316", second, true},
+		{second + "-902b0316", first, false},
+		{first + "-902b0316", second, false},
+		{first + "-", first, false},
+		{first, first, false},
+		{first + "1-902b0316", first, false},
+		{first + "-1-902b0316", first, false},
+		{"", first, false},
+		{"902b0316", first, false},
+	}
+	for _, c := range cases {
+		if got := HolderOf(c.holder, c.pod); got != c.want {
+			t.Errorf("HolderOf(%q, %q) = %t, want %t", c.holder, c.pod, got, c.want)
+		}
+	}
+}
+
 func TestLockTakenReadsTheHolderAndTheEpochOfTheLastLineThatSaysSo(t *testing.T) {
 	holder, epoch, ok := LockTaken(agentLog)
 	if !ok || holder != holderOld || epoch != 19 {
@@ -307,6 +331,16 @@ func TestReadyTogetherSaysWhenTwoSyncPodsWereReadyAtOnce(t *testing.T) {
 	problems := ReadyTogether(twice)
 	if len(problems) != 1 || !strings.Contains(problems[0], "the sync pods old and new were ready at once, in the listing 6 of 6") {
 		t.Errorf("ReadyTogether = %q", problems)
+	}
+	both, oldAndThird := []Pod{{UID: old, Ready: true}, {UID: new, Ready: true}}, []Pod{{UID: old, Ready: true}, {UID: "third", Ready: true}}
+	runs := [][]Pod{both, both, both, {{UID: old, Ready: true}}, both, oldAndThird, oldAndThird}
+	want := []string{
+		"the sync pods old and new were ready at once, in the listings 1 to 3 of 7",
+		"the sync pods old and new were ready at once, in the listing 5 of 7",
+		"the sync pods old and third were ready at once, in the listings 6 to 7 of 7",
+	}
+	if problems := ReadyTogether(runs); !slices.Equal(problems, want) {
+		t.Errorf("ReadyTogether of runs of listings = %q, want %q", problems, want)
 	}
 	if problems := ReadyTogether(nil); len(problems) != 1 || !strings.Contains(problems[0], "not listed") {
 		t.Errorf("ReadyTogether of no listing = %q", problems)
