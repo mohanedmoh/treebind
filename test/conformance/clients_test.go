@@ -52,8 +52,8 @@ const (
 	clientsMount   = "/clients"
 )
 
-// clientsManifest is the two pods of the clients: busybox, unprivileged, each with the claim of the run, and kept on two nodes by a
-// required anti-affinity between them on the name of the node, which names no node. On a cluster that has no second node for the
+// clientsManifest is the two pods of the clients: busybox, not privileged, on nodes of Linux, each with the claim of the run, and
+// kept on two nodes by a required anti-affinity between them on the name of the node, which names no node. On a cluster that has no second node for the
 // second pod, the scheduler leaves it Pending as unschedulable.
 func clientsManifest() string {
 	var manifest strings.Builder
@@ -69,6 +69,8 @@ metadata:
 spec:
   # sleep does not end at SIGTERM, and a pod that waits out the default grace period holds up the removal of the namespace.
   terminationGracePeriodSeconds: 1
+  # busybox is an image of Linux, and facts.Schedulable counts only the nodes of Linux.
+  nodeSelector: {kubernetes.io/os: linux}
   affinity:
     podAntiAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -311,10 +313,14 @@ func (s *session) said() string {
 	return last
 }
 
-// send gives the script a line on its input.
-func (s *session) send(line string) error {
+// send gives the script a line on its input. A script that ended with the context of the check cannot take it, which is the end of
+// the check (an interrupt, or its time) and not a problem of the run.
+func (s *session) send(ctx context.Context, line string) error {
 	if _, err := io.WriteString(s.stdin, line+"\n"); err != nil {
-		return fmt.Errorf("send %q to the script in %s: %w", line, s.pod, err)
+		if ctx.Err() != nil {
+			return fmt.Errorf("send %q to the script in %s: %w", line, s.pod, ctx.Err())
+		}
+		return fmt.Errorf("send %q to the script in %s: %w; %s", line, s.pod, err, s.said())
 	}
 	return nil
 }
@@ -456,7 +462,7 @@ func raceOnce(ctx context.Context, dir string, names []string) ([]facts.RaceClie
 		}
 	}
 	for _, s := range sessions {
-		if err := s.send("go"); err != nil {
+		if err := s.send(ctx, "go"); err != nil {
 			return nil, err
 		}
 	}
@@ -489,7 +495,8 @@ func raceOnce(ctx context.Context, dir string, names []string) ([]facts.RaceClie
 // renameDir is the directory of the file that one client renames over and the other reads.
 const renameDir = clientsMount + "/rename"
 
-// The waits of the reader of the rename: for the first version to be whole on its node, and for the last after it has begun.
+// The waits of the rename: for the first version to be whole on the node of the reader, and for the renames, after which the reader
+// waits as long again for the last version.
 const (
 	firstVersionWithin = time.Minute
 	lastVersionWithin  = 2 * time.Minute
@@ -524,8 +531,10 @@ echo done
 
 // readerScript reads the file in a loop with uniq -c, which counts its runs of equal lines. It waits for the first version to be
 // whole on its node and says `ready`, or `never-ready` with its last read. From then on it says `read` and what uniq said for each
-// read, until a read has the last version or its time is up, and then `end`. That loop reads as often as the node lets it, to read
-// while the renames happen: it ends at the last version, which comes seconds after the first on a volume that holds.
+// read, until a read has the last version or its time is up, and then `end`. For the time that the writer has for the renames the
+// loop reads as often as the node lets it, to read while the renames happen, and for as long again it reads twice a second, as no
+// rename is left to catch and only the last version is waited for: the loop ends at the last version, which comes seconds after
+// the first on a volume that holds.
 func readerScript() string {
 	lines := versionLines()
 	last := fmt.Sprintf("v%04d ", checks.Versions)
@@ -537,15 +546,23 @@ until [ "$(uniq -c "$f" 2>&1)" = "$first" ]; do
   sleep 0.05
 done
 echo ready
-end=$(( $(date +%s) + ` + seconds(lastVersionWithin) + ` ))
+now=$(date +%s)
+fast=$(( now + ` + seconds(lastVersionWithin) + ` ))
+end=$(( now + ` + seconds(2*lastVersionWithin) + ` ))
 n=0
+slow=
 while :; do
   r=$(uniq -c "$f" 2>&1)
   echo read
   echo "$r"
   case "$r" in *"` + last + `"*) break ;; esac
   n=$((n+1))
-  if [ $((n % 25)) -eq 0 ] && [ "$(date +%s)" -ge "$end" ]; then break; fi
+  if [ -n "$slow" ] || [ $((n % 25)) -eq 0 ]; then
+    now=$(date +%s)
+    if [ "$now" -ge "$end" ]; then break; fi
+    if [ "$now" -ge "$fast" ]; then slow=1; fi
+  fi
+  if [ -n "$slow" ]; then sleep 0.5; fi
 done
 echo end
 `
@@ -553,8 +570,9 @@ echo end
 
 // renameIsWhole has one client rename versions over a file while the other reads it, and decides the reads with facts.WholeReads.
 // The reader reads from the moment the first version is whole on its node, through all the renames, which take seconds, until it
-// reads the last version, for up to two minutes: more than the minute for which a client of NFS keeps the attributes of a file by
-// default, after which a reader that has not seen the last version will not. It does not show that a reader sees every version,
+// reads the last version, for up to the two minutes that the writer has for the renames and two more: at least two minutes after the
+// last rename, more than the minute for which a client of NFS keeps the attributes of a file by default, after which a reader that
+// has not seen the last version will not. It does not show that a reader sees every version,
 // what a reader that holds the file open across a rename sees, or anything of more than two clients.
 func renameIsWhole(ctx context.Context) error {
 	writer, err := startSession(ctx, clientOne, writerScript())
@@ -583,7 +601,7 @@ func renameIsWhole(ctx context.Context) error {
 		return fail("the first version of the file, which %s wrote, was not whole in %s after %s; the last read was %s", clientOne,
 			clientTwo, scaled(firstVersionWithin).Round(time.Second), describeRead(facts.ParseReads(lines)))
 	}
-	if err := writer.send("go"); err != nil {
+	if err := writer.send(ctx, "go"); err != nil {
 		return err
 	}
 	line, _, err = writer.await(ctx, "the renames", lastVersionWithin, "done", "error:")
@@ -593,7 +611,7 @@ func renameIsWhole(ctx context.Context) error {
 	if line != "done" {
 		return fail("%s could not write the file: %s", clientOne, line)
 	}
-	lines, err := reader.finish(ctx, "the end of the reads", lastVersionWithin+30*time.Second)
+	lines, err := reader.finish(ctx, "the end of the reads", 2*lastVersionWithin+30*time.Second)
 	if err != nil {
 		return err
 	}
@@ -645,6 +663,22 @@ func listingDelay(ctx context.Context) error {
 	for i := 1; i <= listedFiles; i++ {
 		names = append(names, fmt.Sprintf("listed-%d", i))
 	}
+	maker, err := startSession(ctx, clientOne, `d=`+listingDir+`
+mkdir -p "$d" 2>&1 && cd "$d" || { echo "error: the directory $d cannot be used"; exit 1; }
+echo ready
+while read -r name; do
+  if : > "$name"; then echo "created $name"; else echo "error: $name cannot be made"; fi
+done
+`)
+	if err != nil {
+		return err
+	}
+	defer maker.stop()
+	if _, _, err := maker.await(ctx, "the client that makes the files to be ready", time.Minute, readyLine); err != nil {
+		return err
+	}
+	// The lister begins to wait for the first file once it is ready, so it starts after the maker is: the start of the maker does not
+	// take from the time that it waits.
 	lister, err := startSession(ctx, clientTwo, `d=`+listingDir+`
 mkdir -p "$d" 2>&1 && ls -A "$d" > /dev/null || { echo "error: the directory $d cannot be listed"; exit 1; }
 echo ready
@@ -664,27 +698,14 @@ echo done
 		return err
 	}
 	defer lister.stop()
-	maker, err := startSession(ctx, clientOne, `d=`+listingDir+`
-mkdir -p "$d" 2>&1 && cd "$d" || { echo "error: the directory $d cannot be used"; exit 1; }
-echo ready
-while read -r name; do
-  if : > "$name"; then echo "created $name"; else echo "error: $name cannot be made"; fi
-done
-`)
-	if err != nil {
+	if _, _, err := lister.await(ctx, "the client that lists the files to be ready", time.Minute, readyLine); err != nil {
 		return err
-	}
-	defer maker.stop()
-	for _, s := range []*session{lister, maker} {
-		if _, _, err := s.await(ctx, "the client to be ready", time.Minute, readyLine); err != nil {
-			return err
-		}
 	}
 
 	var delays []time.Duration
 	unseen := time.Duration(0)
 	for _, name := range names {
-		if err := maker.send(name); err != nil {
+		if err := maker.send(ctx, name); err != nil {
 			return err
 		}
 		line, made, err := maker.await(ctx, "the file "+name+" to be made", 30*time.Second, "created", "error:")
@@ -761,7 +782,7 @@ echo arrived
 			"-c", "mkdir -p "+eventsDir+" && : > "+eventsDir+"/other-node"); err != nil {
 			return err
 		}
-		if err := watcher.send("go"); err != nil {
+		if err := watcher.send(ctx, "go"); err != nil {
 			return err
 		}
 		if line, _, err = watcher.await(ctx, "the event of the file of the other node", eventsWithin+15*time.Second, "arrived",

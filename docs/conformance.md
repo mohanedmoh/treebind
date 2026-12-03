@@ -72,8 +72,8 @@ What a run reads from the environment:
 | `KEEP` | Not set | `1` leaves everything that the run made, for you to look at |
 | `TIMEOUT_SCALE` | `1` | Multiplies every wait: `2` for a class that is slow, `0.2` to see a class fail quickly |
 
-A run that is still going after 130 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=260` on the
-command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 113 minutes between them when
+A run that is still going after 140 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=280` on the
+command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 122 minutes between them when
 each takes all its time.
 On a cluster of kind with the class `standard` (local-path) a run takes about five and a half minutes, three of them for the checks
 of failure. On `ReadWriteMany` the checks of several clients add about a minute, half of it the wait for a file event that a network
@@ -160,20 +160,22 @@ volume ([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-sl
 mounts the claim, and the listing delay and the file events are measures, which decide nothing. Run them with
 `ACCESS_MODE=ReadWriteMany`, as above, on a cluster with two nodes or more that a pod can be scheduled on.
 
-- **Two clients on two nodes.** The suite makes two pods of `busybox:1.37.0`, unprivileged, that mount the claim of the run, and
-  keeps them on two nodes with a required pod anti-affinity between them on `kubernetes.io/hostname`, which names no node. They
-  mount a directory of the claim of their own, `clients`, beside the directory that the Treebind syncs and its state directory
+- **Two clients on two nodes.** The suite makes two pods of `busybox:1.37.0`, not privileged, on nodes of Linux, that mount the
+  claim of the run, and keeps them on two nodes with a required pod anti-affinity between them on `kubernetes.io/hostname`,
+  which names no node. They mount a directory of the claim of their own, `clients`, beside the directory that the Treebind syncs
+  and its state directory
   `.treebind`. The agent watches and scans only the directory that it syncs, so nothing of the sync and nothing of theirs meet,
   also when the Treebind that the checks of failure made again is syncing while they run, as they run last. They use the claim of
   the run and not one of their own: a second claim would be a second volume of the class, made and removed for four checks, which
   some classes make slowly or charge for, and the volume that is tested would not be the one that the Treebind was given.
-- **`needs two nodes`.** Before it makes the pods, the suite counts the nodes that a pod can be scheduled on: Ready, not cordoned,
-  and without a taint `NoSchedule` or `NoExecute`. With fewer than two, `clients/two-nodes-mount-the-claim` is skipped as
+- **`needs two nodes`.** Before it makes the pods, the suite counts the nodes that a pod can be scheduled on: of Linux, Ready, not
+  cordoned, and without a taint `NoSchedule` or `NoExecute`. With fewer than two, `clients/two-nodes-mount-the-claim` is skipped as
   `needs two nodes: the cluster has 1 node that a pod can be scheduled on`, and the checks of the group that need it say the same.
   It is skipped the same way when the scheduler leaves the second pod `Pending` for five minutes because no node away from the first
-  can take it, unless the scheduler names the volume as the cause, which is the class's and fails the check, as a second pod that is
-  placed and cannot mount the claim does. The exclusive create and the rename are required, so a `ReadWriteMany` run on one node is
-  `Partial`, and names them: a class cannot be `Supported` for `ReadWriteMany` without being run on two nodes.
+  can take it, unless the scheduler says that the volume keeps it off the other nodes, by its node affinity or its zone, which is
+  the class's and fails the check, as a second pod that is placed and cannot mount the claim does. A node that has attached as many
+  volumes as it may is the cluster's, and skips it. The exclusive create and the rename are required, so a `ReadWriteMany` run on
+  one node is `Partial`, and names them: a class cannot be `Supported` for `ReadWriteMany` without being run on two nodes.
 - **The exclusive create.** The two pods create the same 500 names, in the same order, each with `set -C` in the shell, which opens
   the file of a `>` with `O_CREAT|O_EXCL` as Git opens a lock file and the agent a slot of the writer lock, and each writes its own
   name in the files that it made. They start at one moment: each says that it is ready, and the suite then writes a line to both,
@@ -192,8 +194,9 @@ mounts the claim, and the listing delay and the file events are measures, which 
   pods make one name.
 - **The rename.** One pod writes 100 versions of a file of 128 KiB, each in many writes to a file of its own in the same directory,
   and renames each over the same file, as Git replaces a ref or its index. The other pod reads the file in a loop from the moment the
-  first version is whole on its node, through the renames, which take seconds, until it reads the last version, for up to two
-  minutes: more than the minute for which a client of NFS keeps the attributes of a file by default. Every read has to be one
+  first version is whole on its node, through the renames, which take seconds, until it reads the last version: as often as it can
+  for the two minutes that the renames may take, and twice a second for two minutes more, so that it looks at least two minutes
+  after the last rename, more than the minute for which a client of NFS keeps the attributes of a file by default. Every read has to be one
   version and all of it, never a mix of two, never empty and never missing, and the last read the last version. It does not show that
   a reader sees every version, what a reader that keeps the file open across a rename sees, a rename of a directory, or anything of
   more than two clients.

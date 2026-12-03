@@ -56,7 +56,7 @@ func TestSessionSaysLinesTakesLinesAndEnds(t *testing.T) {
 	if line, _, err := s.await(ctx, readyLine, 10*time.Second, readyLine); err != nil || line != readyLine {
 		t.Fatalf("await = %q, %v", line, err)
 	}
-	if err := s.send("go"); err != nil {
+	if err := s.send(ctx, "go"); err != nil {
 		t.Fatal(err)
 	}
 	if line, _, err := s.await(ctx, "the word", 10*time.Second, "got"); err != nil || line != "got go" {
@@ -65,6 +65,25 @@ func TestSessionSaysLinesTakesLinesAndEnds(t *testing.T) {
 	lines, err := s.finish(ctx, "the end", 10*time.Second)
 	if err != nil || !slices.Equal(lines, []string{readyLine, "got go", "done"}) {
 		t.Errorf("finish = %q, %v", lines, err)
+	}
+}
+
+func TestSessionThatEndedWithTheCheckSaysSoWhenItIsSentALine(t *testing.T) {
+	fakeKubectl(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s, err := startSession(ctx, "pod", "echo ready; read -r word")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.stop()
+	if _, _, err := s.await(ctx, readyLine, 10*time.Second, readyLine); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	<-s.ended
+	// The end of the check is told by its context, as the time of the check or an interrupt, and not as a problem of the run.
+	if err := s.send(ctx, "go"); !errors.Is(err, context.Canceled) {
+		t.Errorf("send after the end of the check = %v, want the end of its context", err)
 	}
 }
 

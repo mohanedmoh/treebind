@@ -32,6 +32,8 @@ import (
 // Node is what a node says of itself that decides whether a pod of the suite can be scheduled on it.
 type Node struct {
 	Ready, Unschedulable bool
+	// OS is the label kubernetes.io/os of the node: the clients run busybox for Linux, and select nodes whose OS is linux.
+	OS string
 	// Taints are the effects of the taints of the node.
 	Taints []string
 }
@@ -40,6 +42,9 @@ type Node struct {
 func NodesFromJSON(data []byte) ([]Node, error) {
 	var list struct {
 		Items []struct {
+			Metadata struct {
+				Labels map[string]string `json:"labels"`
+			} `json:"metadata"`
 			Spec struct {
 				Unschedulable bool `json:"unschedulable"`
 				Taints        []struct {
@@ -59,7 +64,7 @@ func NodesFromJSON(data []byte) ([]Node, error) {
 	}
 	nodes := make([]Node, 0, len(list.Items))
 	for _, item := range list.Items {
-		node := Node{Unschedulable: item.Spec.Unschedulable}
+		node := Node{Unschedulable: item.Spec.Unschedulable, OS: item.Metadata.Labels[OSLabel]}
 		for _, condition := range item.Status.Conditions {
 			if condition.Type == "Ready" {
 				node.Ready = condition.Status == "True"
@@ -73,12 +78,19 @@ func NodesFromJSON(data []byte) ([]Node, error) {
 	return nodes, nil
 }
 
-// Schedulable is how many of the nodes a pod of the suite can be scheduled on: one that is Ready, not cordoned, and has no taint
+// OSLabel is the label of a node that says its system, and LinuxOS its value on a node of Linux, which the clients select.
+const (
+	OSLabel = "kubernetes.io/os"
+	LinuxOS = "linux"
+)
+
+// Schedulable is how many of the nodes a client can be scheduled on: one of Linux that is Ready, not cordoned, and has no taint
 // with the effect NoSchedule or NoExecute, as the pods of the suite tolerate none. PreferNoSchedule only steers the scheduler.
 func Schedulable(nodes []Node) int {
 	count := 0
 	for _, node := range nodes {
-		if node.Ready && !node.Unschedulable && !slices.Contains(node.Taints, "NoSchedule") && !slices.Contains(node.Taints, "NoExecute") {
+		if node.Ready && node.OS == LinuxOS && !node.Unschedulable && !slices.Contains(node.Taints, "NoSchedule") &&
+			!slices.Contains(node.Taints, "NoExecute") {
 			count++
 		}
 	}
@@ -92,7 +104,7 @@ const NeedsTwoNodes = "needs two nodes"
 func TooFewNodes(schedulable, all int) string {
 	reason := fmt.Sprintf("%s: the cluster has %d %s that a pod can be scheduled on", NeedsTwoNodes, schedulable, nodesWord(schedulable))
 	if all > schedulable {
-		reason += fmt.Sprintf(", of %d: the others are cordoned, not Ready, or have a taint that the pods of the suite do not tolerate", all)
+		reason += fmt.Sprintf(", of %d: the others are cordoned, not Ready, not Linux, or have a taint that the pods of the suite do not tolerate", all)
 	}
 	return reason
 }
@@ -184,17 +196,29 @@ const (
 	NotPlaced Placement = "not placed"
 )
 
+// volumePlacements are what the scheduler says when the volume itself keeps a pod off a node (the plugins VolumeBinding and
+// VolumeZone): its node affinity, or its zone. Other reasons that name volumes, as a node that attaches as many as it may, are the
+// node's.
+var volumePlacements = []string{"volume node affinity", "volume zone"}
+
+// VolumeKeepsOff says whether the scheduler, in its message of a pod that it could not place, names the volume as the cause: the
+// class keeps the volume to some nodes.
+func VolumeKeepsOff(message string) bool {
+	message = strings.ToLower(message)
+	return slices.ContainsFunc(volumePlacements, func(reason string) bool { return strings.Contains(message, reason) })
+}
+
 // Place says how the clients stand, and why when they are not on two nodes. A client that the scheduler could not place is a
-// cluster that has no node for it away from the other, and the check is skipped as needing two nodes, unless the scheduler names
-// the volume, whose node affinity or zone keeps it off the other nodes: that is the class. A client that was placed and does not run,
-// which is how a claim that two nodes cannot mount shows (Multi-Attach, FailedMount), fails the check, and so do two clients on one
-// node, which their anti-affinity forbids, and a number of clients that is not two.
+// cluster that has no node for it away from the other, and the check is skipped as needing two nodes, unless the scheduler says that
+// the volume, by its node affinity or zone, keeps it off the other nodes (VolumeKeepsOff): that is the class. A client that was
+// placed and does not run, which is how a claim that two nodes cannot mount shows (Multi-Attach, FailedMount), fails the check, and
+// so do two clients on one node, which their anti-affinity forbids, and a number of clients that is not two.
 func Place(clients []Client, schedulable int) (Placement, string) {
 	for _, client := range clients {
 		if client.Unschedulable == "" {
 			continue
 		}
-		if strings.Contains(strings.ToLower(client.Unschedulable), "volume") {
+		if VolumeKeepsOff(client.Unschedulable) {
 			return NotPlaced, fmt.Sprintf("the scheduler cannot put %s on a node of its own because of the volume: %s", client.Name,
 				client.Unschedulable)
 		}

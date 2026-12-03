@@ -42,23 +42,30 @@ const (
 	antiAffinity = "0/3 nodes are available: 1 node(s) didn't match pod anti-affinity rules, 2 node(s) had untolerated taint"
 )
 
+// linux is the label kubernetes.io/os of a node of Linux.
+const linux = "linux"
+
 func TestNodesFromJSONReadsWhatDecidesWhereAPodCanGo(t *testing.T) {
 	nodes, err := NodesFromJSON([]byte(`{"items": [
-		{"metadata": {"name": "cp"}, "spec": {"taints": [{"key": "node-role.kubernetes.io/control-plane", "effect": "NoSchedule"}]},
+		{"metadata": {"name": "cp", "labels": {"kubernetes.io/os": "linux"}}, "spec": {"taints": [{"key": "node-role.kubernetes.io/control-plane", "effect": "NoSchedule"}]},
 		 "status": {"conditions": [{"type": "MemoryPressure", "status": "False"}, {"type": "Ready", "status": "True"}]}},
-		{"metadata": {"name": "w1"}, "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"},
+		{"metadata": {"name": "w1", "labels": {"kubernetes.io/os": "linux"}}, "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"},
 		 {"type": "DiskPressure", "status": "False"}]}},
-		{"metadata": {"name": "w2"}, "spec": {"unschedulable": true}, "status": {"conditions": [{"type": "Ready", "status": "Unknown"}]}}
+		{"metadata": {"name": "w2"}, "spec": {"unschedulable": true}, "status": {"conditions": [{"type": "Ready", "status": "Unknown"}]}},
+		{"metadata": {"name": "win", "labels": {"kubernetes.io/os": "windows"}}, "spec": {}, "status": {"conditions": [{"type": "Ready",
+		 "status": "True"}]}}
 	]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Node{{Ready: true, Taints: []string{noSchedule}}, {Ready: true}, {Unschedulable: true}}
+	want := []Node{{Ready: true, OS: linux, Taints: []string{noSchedule}}, {Ready: true, OS: linux}, {Unschedulable: true},
+		{Ready: true, OS: "windows"}}
 	if len(nodes) != len(want) {
 		t.Fatalf("nodes %+v, want %+v", nodes, want)
 	}
 	for i := range want {
-		if nodes[i].Ready != want[i].Ready || nodes[i].Unschedulable != want[i].Unschedulable || !slices.Equal(nodes[i].Taints, want[i].Taints) {
+		if nodes[i].Ready != want[i].Ready || nodes[i].Unschedulable != want[i].Unschedulable || nodes[i].OS != want[i].OS ||
+			!slices.Equal(nodes[i].Taints, want[i].Taints) {
 			t.Errorf("node %d is %+v, want %+v", i, nodes[i], want[i])
 		}
 	}
@@ -68,20 +75,23 @@ func TestNodesFromJSONReadsWhatDecidesWhereAPodCanGo(t *testing.T) {
 }
 
 func TestSchedulableCountsTheNodesThatAPodOfTheSuiteCanGoTo(t *testing.T) {
-	ready := Node{Ready: true}
+	ready := Node{Ready: true, OS: linux}
 	for name, tc := range map[string]struct {
 		nodes []Node
 		want  int
 	}{
-		"no node":                       {nil, 0},
-		"one node":                      {[]Node{ready}, 1},
-		"two nodes":                     {[]Node{ready, ready}, 2},
-		"a control plane that is taint": {[]Node{{Ready: true, Taints: []string{noSchedule}}, ready, ready}, 2},
-		"a taint that evicts":           {[]Node{{Ready: true, Taints: []string{"NoExecute"}}, ready}, 1},
-		"a taint that only steers":      {[]Node{{Ready: true, Taints: []string{"PreferNoSchedule"}}, ready}, 2},
-		"a node that is cordoned":       {[]Node{{Ready: true, Unschedulable: true}, ready}, 1},
-		"a node that is not ready":      {[]Node{{}, ready}, 1},
-		"one taint of several":          {[]Node{{Ready: true, Taints: []string{"PreferNoSchedule", noSchedule}}, ready}, 1},
+		// The clients run busybox for Linux, and their pods select Linux nodes.
+		"a node of another system":            {[]Node{{Ready: true, OS: "windows"}, ready}, 1},
+		"a node that does not say its system": {[]Node{{Ready: true}, ready}, 1},
+		"no node":                             {nil, 0},
+		"one node":                            {[]Node{ready}, 1},
+		"two nodes":                           {[]Node{ready, ready}, 2},
+		"a control plane that is taint":       {[]Node{{Ready: true, OS: linux, Taints: []string{noSchedule}}, ready, ready}, 2},
+		"a taint that evicts":                 {[]Node{{Ready: true, OS: linux, Taints: []string{"NoExecute"}}, ready}, 1},
+		"a taint that only steers":            {[]Node{{Ready: true, OS: linux, Taints: []string{"PreferNoSchedule"}}, ready}, 2},
+		"a node that is cordoned":             {[]Node{{Ready: true, OS: linux, Unschedulable: true}, ready}, 1},
+		"a node that is not ready":            {[]Node{{OS: linux}, ready}, 1},
+		"one taint of several":                {[]Node{{Ready: true, OS: linux, Taints: []string{"PreferNoSchedule", noSchedule}}, ready}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := Schedulable(tc.nodes); got != tc.want {
@@ -99,7 +109,7 @@ func TestTooFewNodesSaysHowManyNodesTheClusterHas(t *testing.T) {
 		{1, 1, "needs two nodes: the cluster has 1 node that a pod can be scheduled on"},
 		{0, 0, "needs two nodes: the cluster has 0 nodes that a pod can be scheduled on"},
 		{1, 3, "needs two nodes: the cluster has 1 node that a pod can be scheduled on, of 3: the others are cordoned, not Ready, " +
-			"or have a taint that the pods of the suite do not tolerate"},
+			"not Linux, or have a taint that the pods of the suite do not tolerate"},
 	} {
 		if got := TooFewNodes(tc.schedulable, tc.all); got != tc.want {
 			t.Errorf("TooFewNodes(%d, %d) = %q, want %q", tc.schedulable, tc.all, got, tc.want)
@@ -125,6 +135,17 @@ func TestPlaceTellsAClusterWithoutASecondNodeFromAClassThatTwoNodesCannotMount(t
 		"the volume keeps the client off the other nodes": {
 			[]Client{running(podOne, nodeOne), {Name: podTwo, Unschedulable: "0/3 nodes are available: 2 node(s) had volume node affinity " +
 				"conflict"}}, NotPlaced, "the scheduler cannot put conformance-client-2 on a node of its own because of the volume",
+		},
+		"the volume is out of the zone of the other nodes": {
+			[]Client{running(podOne, nodeOne), {Name: podTwo, Unschedulable: "0/3 nodes are available: 2 node(s) had no available " +
+				"volume zone"}}, NotPlaced, "the scheduler cannot put conformance-client-2 on a node of its own because of the volume",
+		},
+		// How many volumes a node may attach is the node's, whatever class the volume is of.
+		"the other node has as many volumes as it may attach": {
+			[]Client{running(podOne, nodeOne), {Name: podTwo, Unschedulable: "0/2 nodes are available: 1 node(s) didn't match pod " +
+				"anti-affinity rules, 1 node(s) exceed max volume count"}}, NoSecondNode,
+			"needs two nodes: the cluster has 2 nodes that a pod can be scheduled on, and the scheduler placed conformance-client-2 on " +
+				"none of them away from the other client: ",
 		},
 		"the volume does not attach to a second node": {
 			[]Client{running(podOne, nodeOne), {Name: podTwo, Node: nodeTwo, Waiting: "ContainerCreating",

@@ -67,19 +67,24 @@ func clientsDefinitions() []report.Definition {
 				"A cluster with fewer than two nodes that a pod can be scheduled on skips it, and the group, as needing two nodes.",
 		},
 		{
-			Name: ExclusiveCreate, Kind: report.Required, Modes: many, Timeout: 3 * time.Minute, Needs: []string{ClientsMountTheClaim},
+			// One race: the two clients ready (1) and done (2) together, and what each read (1). The suite races again only while
+			// the time of the check has room for one more.
+			Name: ExclusiveCreate, Kind: report.Required, Modes: many, Timeout: 5 * time.Minute, Needs: []string{ClientsMountTheClaim},
 			Proves: "The two pods, started at one moment, create the same 500 names exclusively (open with O_CREAT and O_EXCL): each name is created " +
 				"by one of them, never by both or neither, and holds what that one wrote, as both read it. The writer lock counts on it. " +
 				"How many each created is the measure clients.race-split. A race in which one created fewer than 25 was not contested: " +
 				"the suite races up to 3 times, with fresh names, and then skips the check.",
 		},
 		{
-			Name: RenameIsWhole, Kind: report.Required, Modes: many, Timeout: 4 * time.Minute, Needs: []string{ClientsMountTheClaim},
+			// The writer ready (1), the reader ready (1.5), and the renames (2) with the reader's two minutes after them and the end
+			// of its reads (2.5).
+			Name: RenameIsWhole, Kind: report.Required, Modes: many, Timeout: 8 * time.Minute, Needs: []string{ClientsMountTheClaim},
 			Proves: "While one pod renames 100 versions of 128 KiB, one after the other, over a file, the other reads it whole each " +
 				"time: one version and all of it, never a mix, an empty or a missing file, and the last version in the end. Git counts on it.",
 		},
 		{
-			Name: ListingDelay, Kind: report.Informational, Modes: many, Timeout: 6 * time.Minute, Needs: []string{ClientsMountTheClaim},
+			// The two clients ready (2), and each of three files made and seen (2).
+			Name: ListingDelay, Kind: report.Informational, Modes: many, Timeout: 9 * time.Minute, Needs: []string{ClientsMountTheClaim},
 			Proves: "How long a new file that one pod makes takes to be in a listing of the directory on the other node, " +
 				"for three files: the measure clients.listing-delay.",
 		},
