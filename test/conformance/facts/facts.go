@@ -160,6 +160,26 @@ func VolumeStateOf(status, reason string) (VolumeState, string) {
 	return VolumeIsPending, ""
 }
 
+// OperatorFault says why a Treebind without VolumeReady tells of the operator and nothing of the volume, and is empty when it
+// does not. ready is the status of the condition Ready in the same read, empty when that one is not there either, and over says
+// that the wait for VolumeReady has ended. The operator writes both in one update, so Ready without VolumeReady is an operator
+// that does not have the condition. A Treebind with neither is the operator's only once the wait is over: before that, it may not
+// have looked yet.
+func OperatorFault(ready, volume string, over bool) string {
+	const where = " (docs/conformance.md#on-your-own-cluster)"
+	switch {
+	case volume != "":
+		return ""
+	case ready != "":
+		return "the operator wrote Ready on the Treebind and no VolumeReady: it is older than the suite. Install a release newer " +
+			"than 0.0.1-alpha.6 and run the suite of that release" + where
+	case over:
+		return "the operator wrote no condition on the Treebind: it does not serve the namespace of the run, as one that " +
+			"rbac.namespaced limits, or it is not at work. Its log says which" + where
+	}
+	return ""
+}
+
 // ImageVersion is the version that an image reference names: its tag, or its digest when it has none. A reference with both, as
 // ko and the release give, is named by the tag, which a person can read.
 func ImageVersion(reference string) string {

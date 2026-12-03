@@ -8,7 +8,8 @@ body:
       value: |
         Reports from real storage help decide which setups Treebind can
         support. Run `make conformance STORAGE_CLASS=<name>` against a cluster
-        that uses the storage class, then paste the result below.
+        that uses the storage class, then fill the fields from `report.md`
+        ([how to run it on your cluster](https://github.com/mohanedmoh/treebind/blob/main/docs/conformance.md#on-your-own-cluster)).
         Do not post credentials, tokens or private hostnames.
   - type: input
     id: version
@@ -64,7 +65,7 @@ body:
     id: notes
     attributes:
       label: Anything else
-      description: Mount options, node types, network setup, or anything unusual.
+      description: Mount options, node types, network setup, TIMEOUT_SCALE if you set it, or anything unusual.
   - type: checkboxes
     id: checks
     attributes:

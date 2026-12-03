@@ -186,6 +186,29 @@ func TestVolumeStateOfReadsTheConditionOfVolumeReady(t *testing.T) {
 	}
 }
 
+func TestOperatorFaultIsOfAnOperatorWithoutVolumeReadyOrWithoutAWord(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ready, volume string
+		over          bool
+		want          string
+	}{
+		"Ready and no VolumeReady is an old operator":    {ready: conditionFalse, want: "it is older than the suite"},
+		"the same once the wait is over":                 {ready: statusTrue, over: true, want: "it is older than the suite"},
+		"no condition yet may still come":                {},
+		"no condition once the wait is over":             {over: true, want: "wrote no condition"},
+		"VolumeReady that waits is the volume's to tell": {ready: conditionFalse, volume: statusUnknown, over: true},
+		"VolumeReady False is the volume's to tell":      {ready: conditionFalse, volume: conditionFalse},
+		"VolumeReady without Ready":                      {volume: statusTrue, over: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := OperatorFault(tc.ready, tc.volume, tc.over)
+			if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+				t.Errorf("OperatorFault(%q, %q, %t) = %q, want one that has %q", tc.ready, tc.volume, tc.over, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestImageVersionIsTheTagOrTheDigest(t *testing.T) {
 	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	for reference, want := range map[string]string{

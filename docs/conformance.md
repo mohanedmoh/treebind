@@ -28,7 +28,7 @@ and one access mode in your cluster, and writes a report that says what held. `m
 | What | Why |
 | :-- | :-- |
 | A cluster, and a kubeconfig that reaches it | The suite uses the current context, and fails as "did not run to the end" when it does not reach a cluster |
-| The operator installed: the Deployment `treebind-controller-manager` available in `treebind-system`, and the CRD established | [The quickstart](quickstart.md) installs it. The suite takes the Treebind version from its image, and the agent image from its `AGENT_IMAGE` |
+| The operator installed: the Deployment `treebind-controller-manager` available in `treebind-system`, and the CRD established | [On your own cluster](#on-your-own-cluster) installs a release. The suite takes the Treebind version from its image, and the agent image from its `AGENT_IMAGE` |
 | The storage class to test | `STORAGE_CLASS`. It has to exist, and a claim of it has to be able to bind |
 | `kubectl`, `ssh-keygen`, Go and `make`, in a checkout of this repository | The suite is Go code that shells out to `kubectl`, and the ssh remote makes its deploy key with `ssh-keygen` |
 | Network access from the cluster | The pod of the ssh remote installs OpenSSH and Git from the Alpine repositories when it starts, from the image `alpine:3.22`, and the pod of the application is `busybox:1.37.0` |
@@ -43,6 +43,62 @@ this one namespace have it.
 Two of the checks of failure and the writer lock list the slots of the lock from a pod that mounts the claim read-only and runs as
 root, which is not privileged. The namespace of the run has to take such a pod as well, and the server of the class has to let root
 read what the agent wrote: an NFS export with `root_squash` does not, and the run stops at the first of those checks and says so.
+
+## On your own cluster
+
+A report that can go into [the matrix](storage-support.md#storage-support-matrix) is of a release of Treebind, measured by the
+suite of that release, so both come from one tag.
+
+1. **Choose a release** on the [releases page](https://github.com/mohanedmoh/treebind/releases), one newer than 0.0.1-alpha.6:
+   that release and the ones before it have no `VolumeReady` condition, and a run against one of them stops at
+   `volume/volume-ready` and says so. If your cluster runs a newer one already, that is the release. Put it in `VERSION`, without
+   its `v`:
+
+<!-- tested: choose-the-release -->
+```sh
+VERSION=x.y.z
+```
+
+2. **Install it** with Helm, as [the quickstart](quickstart.md#1-install-the-operator) does, unless your cluster runs it already.
+   The operator has to serve the whole cluster, as a plain install does. One that is limited to namespaces
+   ([permissions](rbac.md)) does not see those of a run, which have new names each time.
+
+<!-- tested: install-the-release -->
+```sh
+helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version "$VERSION" \
+  --namespace treebind-system --create-namespace --wait
+```
+
+3. **Check out the same release.**
+
+<!-- tested: check-out-the-release -->
+```sh
+git clone --depth 1 --branch "v$VERSION" https://github.com/mohanedmoh/treebind.git
+cd treebind
+```
+
+4. **Look at what the run will use.** It uses the current context of your kubeconfig, and `STORAGE_CLASS` is one of the classes
+   of the cluster. `ReadWriteMany` needs two nodes.
+
+<!-- tested: look-at-the-cluster -->
+```sh
+kubectl config current-context
+kubectl get storageclass
+kubectl get nodes
+```
+
+5. **Run the suite** ([running it](#running-it)), once for each access mode that you want a result for. Give a second run a
+   `REPORT_DIR` of its own, or it writes over the report of the first.
+6. **Read the report and send it** ([sending a report](#sending-a-report)).
+7. **Remove Treebind** if you installed it for this alone. The chart keeps the CRD when it is uninstalled, and deleting the CRD
+   deletes every Treebind of the cluster, so do not do this on a cluster that uses Treebind.
+
+<!-- tested: remove-the-release -->
+```sh
+helm uninstall treebind --namespace treebind-system
+kubectl delete crd treebinds.treebind.example.org
+kubectl delete namespace treebind-system
+```
 
 ## Running it
 
@@ -82,8 +138,9 @@ over says what it waited for and what it saw last.
 
 **The exit status is for the run, not for the class.** `make conformance` exits 0 when the suite ran to the end, whatever the
 status of the report: a class that fails is a result and not an error of the tool. It exits with an error only when the suite did
-not run to the end: the kubeconfig does not reach a cluster, the operator is not installed or not available, the storage class is not
-in the cluster, a step of the setup failed, or the run was interrupted. The report is written in each of those cases too.
+not run to the end: the kubeconfig does not reach a cluster, the operator is not installed or not available, or does not give a
+Treebind of the run the condition `VolumeReady`, the storage class is not in the cluster, a step of the setup failed, or the run was
+interrupted. The report is written in each of those cases too.
 
 ## What it makes, and what it removes
 
@@ -307,11 +364,12 @@ A required check that was skipped for another reason, and any required check whe
 
 ## Sending a report
 
-Open a [storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml) and paste
-`report.md`: its headings are the fields of the form, in the order of the form, and the last block is the output. Read it before
-you post it. The report hides the names of the nodes and of the remote and every address, but a message that the cluster gave can
-hold something that the suite does not know to hide. Add to "Anything else" what the report cannot know: the distribution and the
-cloud, mount options, node types, and the network.
+Open a [storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml) and fill
+its fields from `report.md`: its headings are the fields of the form, in the order of the form, and the last block is the output.
+Read it before you post it. The report hides the names of the nodes and of the remote and every address, but a message that the
+cluster gave can hold something that the suite does not know to hide. Add what the report cannot know: the distribution and the
+cloud beside the Kubernetes version, and under "Anything else" the mount options, node types, the network, and `TIMEOUT_SCALE` if
+you set it.
 
 Do not change the statuses of the matrix yourself: a report that is accepted is entered by a maintainer, in a pull request that
-links the report.
+links the report ([how a report becomes a row](storage-support.md#how-a-report-becomes-a-row)).

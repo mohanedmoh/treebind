@@ -220,19 +220,31 @@ func classFacts(ctx context.Context) error {
 }
 
 // volumeReady makes the Treebind on the claim and waits for VolumeReady. True is a pass. A refusal that holds for refusalGrace is a
-// failure with the reason of the agent, and the checks that need the volume are skipped as refused.
+// failure with the reason of the agent, and the checks that need the volume are skipped as refused. An operator that does not give
+// the condition says nothing of the volume, so the run does not run to the end.
 func volumeReady(ctx context.Context) error {
 	if _, err := kubectlStdin(ctx, treebindManifest(), "apply", "-f", "-"); err != nil {
 		return fmt.Errorf("make the Treebind: %w", err)
 	}
 	var refusedSince time.Time
 	var refusal *checkFailure
+	// The conditions of the last look that the cluster answered, to tell at the end of the wait whose it was.
+	var ready, volume string
+	answered := false
 	err := waitFor(ctx, "VolumeReady of the Treebind to be True", 5*time.Minute, func(ctx context.Context) (bool, string, error) {
-		output, err := get(ctx, run.namespace, "treebind/"+treebindName, conditionPath("VolumeReady"))
+		// One read, so that Ready and VolumeReady are those of one moment.
+		output, err := get(ctx, run.namespace, "treebind/"+treebindName,
+			`{.status.conditions[?(@.type=="Ready")].status}{"|"}`+conditionPath("VolumeReady"))
 		if err != nil {
 			return false, err.Error(), nil
 		}
-		status, reason, message := condition(output)
+		var of string
+		ready, of, _ = strings.Cut(output, "|")
+		status, reason, message := condition(of)
+		volume, answered = status, true
+		if fault := facts.OperatorFault(ready, volume, false); fault != "" {
+			return false, "", errors.New(fault)
+		}
 		state, agent := facts.VolumeStateOf(status, reason)
 		seen := fmt.Sprintf("VolumeReady is %s with the reason %s", orNone(status), orNone(reason))
 		switch state {
@@ -252,6 +264,12 @@ func volumeReady(ctx context.Context) error {
 		return false, seen, nil
 	})
 	if err != nil {
+		var timeout *checkFailure
+		if errors.As(err, &timeout) && answered {
+			if fault := facts.OperatorFault(ready, volume, true); fault != "" {
+				return errors.New(fault)
+			}
+		}
 		return explain(err, podDiagnosis)
 	}
 	if refusal != nil {

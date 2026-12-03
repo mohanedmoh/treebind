@@ -63,7 +63,10 @@ func block(t *testing.T, page, name string) string {
 
 // testedBlocks are the names of every tested block of the page, which this test has to know of: a block that no test holds is not
 // tested.
-var testedBlocks = []string{"run-read-write-once", "run-read-write-many", "find-what-a-run-left"}
+var testedBlocks = []string{
+	"choose-the-release", "install-the-release", "check-out-the-release", "look-at-the-cluster", "remove-the-release",
+	"run-read-write-once", "run-read-write-many", "find-what-a-run-left",
+}
 
 func TestEveryTestedBlockOfThePageIsOneThatATestHolds(t *testing.T) {
 	page := read(t, "docs", "conformance.md")
@@ -220,6 +223,69 @@ func TestTheCommandsToFindWhatARunLeftUseTheLabelOfItsNamespaces(t *testing.T) {
 		if commands[i] != want {
 			t.Errorf("command %d is %q, want %q", i+1, commands[i], want)
 		}
+	}
+}
+
+// commands are the commands of a block, a command that goes on over the end of a line made one line.
+func commands(body string) []string {
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(body, "\\\n", " ")), "\n")
+	for i := range lines {
+		lines[i] = squash(lines[i])
+	}
+	return lines
+}
+
+func TestAContributorInstallsAndRemovesAReleaseAsTheQuickstartDoes(t *testing.T) {
+	page := read(t, "docs", "conformance.md")
+	quickstart := read(t, "docs", "quickstart.md")
+
+	if choose := commands(block(t, page, "choose-the-release")); !slices.Equal(choose, []string{"VERSION=x.y.z"}) {
+		t.Errorf("the release is chosen with %q, want a VERSION that the reader fills in", choose)
+	}
+	// The install is the quickstart's, which its own test runs, with the release that the reader chose for its version.
+	install := commands(block(t, page, "install-the-release"))
+	theirs := commands(block(t, quickstart, "install"))
+	version := regexp.MustCompile(`--version \S+`)
+	want := []string{version.ReplaceAllString(theirs[0], `--version "$$VERSION"`)}
+	if len(theirs) != 1 || !slices.Equal(install, want) {
+		t.Errorf("the install of the page is %q, want %q", install, want)
+	}
+
+	for _, command := range commands(block(t, page, "remove-the-release")) {
+		if !strings.Contains(quickstart, "\n"+command+"\n") {
+			t.Errorf("the quickstart does not remove Treebind with %q", command)
+		}
+	}
+}
+
+func TestAContributorChecksOutTheTagOfTheReleaseAndOnlyReadsTheCluster(t *testing.T) {
+	page := read(t, "docs", "conformance.md")
+	module := regexp.MustCompile(`(?m)^module (\S+)$`).FindStringSubmatch(read(t, "go.mod"))
+	if module == nil {
+		t.Fatal("go.mod names no module")
+	}
+	want := []string{`git clone --depth 1 --branch "v$VERSION" https://` + module[1] + ".git", "cd " + filepath.Base(module[1])}
+	if got := commands(block(t, page, "check-out-the-release")); !slices.Equal(got, want) {
+		t.Errorf("the checkout of the page is %q, want %q", got, want)
+	}
+
+	for _, command := range commands(block(t, page, "look-at-the-cluster")) {
+		if !strings.HasPrefix(command, "kubectl get ") && command != "kubectl config current-context" {
+			t.Errorf("%q does not only read the cluster", command)
+		}
+	}
+}
+
+func TestThePageNamesTheReleasesThatTheSuiteStopsAt(t *testing.T) {
+	page := squash(read(t, "docs", "conformance.md"))
+	const newer = "newer than 0.0.1-alpha.6"
+	fault := facts.OperatorFault("True", "", false)
+	if !strings.Contains(page, newer) || !strings.Contains(fault, newer) {
+		t.Errorf("the page and the suite do not both ask for a release %s: the suite says %q", newer, fault)
+	}
+	// The suite sends the reader to the page, under a heading that it has.
+	if !strings.Contains(fault, "docs/conformance.md#on-your-own-cluster") || !strings.Contains(page, "## On your own cluster") {
+		t.Errorf("the suite sends the reader to a part of the page that is not there: %q", fault)
 	}
 }
 
