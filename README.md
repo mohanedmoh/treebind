@@ -43,10 +43,11 @@ Treebind puts such a directory under Git, **in both directions**:
 ## Features
 
 - **Two-way, or pull-only.** `bidirectional` commits and pushes the application's edits. `pull` is a read-only mirror of the repository.
-- **Safe by default.** It never force-pushes and never writes over an uncommitted local edit. It refuses an update that would remove more than 100 files at once ([deletion guard](docs/deletion-guard.md)), it never commits files named like secrets, such as `.env` and private keys, and it leaves out of its commits a file that holds what looks like a new token or private key ([secret scan](docs/local-changes.md#it-leaves-out-a-file-that-holds-a-new-secret)).
+- **Safe by default.** It never force-pushes and never writes over an uncommitted local edit. It refuses an update that would remove more than 100 files at once ([deletion guard](docs/deletion-guard.md)), it never commits files named like secrets, such as `.env` and private keys, and it leaves out of its commits a file that holds what looks like a new token or private key ([secret scan](docs/local-changes.md#it-leaves-out-a-file-that-holds-a-new-secret)). It refuses storage that cannot hold a checkout, such as an object store mounted as a file system ([storage that is refused](docs/storage-support.md#storage-that-is-refused)).
 - **Breaks echo loops.** `commit.maxPerHour` (60 by default) stops an application and a repository that answer each other from committing for ever ([echo loops](docs/echo-loops.md)).
 - **Syncs exactly what you mean.** `repository.path` syncs one directory of a monorepo, and `paths.include` / `paths.exclude` take `.gitignore` patterns.
-- **Observable.** `kubectl get treebind` shows `Ready`, `Synced` and `Conflict`. Changes of `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` are also events and Prometheus metrics, with alert expressions in the [docs](docs/metrics-and-events.md).
+- **Observable.** `kubectl get treebind` shows `Ready`, `Synced` and `Conflict`. Changes of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeReady` are also events and Prometheus metrics, with alert expressions in the [docs](docs/metrics-and-events.md).
+- **Measured on your storage.** The [conformance suite](docs/conformance.md) runs the sync guarantees against a storage class in your cluster, and the [storage matrix](docs/storage-support.md) lists a class as supported only after it passed.
 - **Locked down.** Two operator replicas with leader election. Pods run under the `restricted` Pod Security level. The operator never reads a Secret and can be limited to the namespaces you name ([RBAC](docs/rbac.md)). The chart and images are signed, with SBOMs, for amd64 and arm64.
 
 ## See it work
@@ -113,7 +114,7 @@ Each example is a complete, tested walk-through that starts where the quickstart
 Treebind is alpha, and its releases are pre-releases. Do not use it with data you cannot lose. Read this before you use it with anything that matters.
 
 - **The API will change.** The group `treebind.example.org` is a placeholder ([#15](https://github.com/mohanedmoh/treebind/issues/15)), and when it changes you will create every Treebind again.
-- **Tested on kind.** The tests run on kind clusters of one node with `local-path` storage. `v0.0.1-alpha.5` was also tried by hand on a cluster of two nodes, with local and NFS volumes. **No storage class is listed as supported yet** ([storage support](docs/storage-support.md)).
+- **Tested on kind.** The tests run on kind clusters of one node with `local-path` storage. `v0.0.1-alpha.5` was also tried by hand on a cluster of two nodes, with local and NFS volumes. **The only storage listed as supported is `local-path` on a one-node kind cluster** ([storage support](docs/storage-support.md)).
 - **Placement next to the application is opt-in.** With a `ReadWriteOnce` claim on several nodes, set [`spec.placement.appSelector`](docs/storage-support.md#access-modes-and-where-the-sync-pod-runs), or the scheduler can put the two on different nodes. When the application moves to another node, the operator replaces the sync pod beside it, after 30 seconds and at most once in 2 minutes ([when the application moves](docs/storage-support.md#when-the-application-moves)); a Deployment needs `strategy: type: Recreate` to move such a claim at all.
 - **Credentials are an ssh key, or a token over https** ([credentials](docs/credentials.md)). A host that needs a particular user name with its token, such as a GitLab deploy token or Bitbucket Cloud, is not supported yet. The agent polls, and webhooks are planned ([#61](https://github.com/mohanedmoh/treebind/issues/61)).
 - **Some fields are accepted and ignored.** `spec.placement.mode: sidecar`, `spec.agent.fsGroup` and `spec.agent.resources.claims` are not built yet, and the condition `SpecSupported` says so.
@@ -125,7 +126,7 @@ Treebind is alpha, and its releases are pre-releases. Do not use it with data yo
 | Get started | [Quickstart](docs/quickstart.md) · [Credentials](docs/credentials.md) · [Examples](#examples) |
 | How the sync behaves | [Pulling](docs/pull.md) · [Local changes and commits](docs/local-changes.md) · [Conflicts](docs/conflicts.md) · [Deletion guard](docs/deletion-guard.md) · [Echo loops](docs/echo-loops.md) |
 | When something is wrong | [Recovering from a conflict or a rejected push](docs/recovering-from-a-conflict-or-a-rejected-push.md) · [Reading the agent's status](docs/agent-status.md) · [Host keys and their rotation](docs/host-keys.md) · [Network policies and service meshes](docs/network-policies.md) |
-| Running it | [Operator replicas](docs/operator-replicas.md) · [RBAC](docs/rbac.md) · [Pod Security and file ownership](docs/pod-security.md) · [Metrics and events](docs/metrics-and-events.md) · [Deleting a Treebind](docs/deleting-a-treebind.md) |
+| Running it | [Operator replicas](docs/operator-replicas.md) · [RBAC](docs/rbac.md) · [Pod Security and file ownership](docs/pod-security.md) · [Metrics and events](docs/metrics-and-events.md) · [Deleting a Treebind](docs/deleting-a-treebind.md) · [Storage support](docs/storage-support.md) |
 | Design decisions | [Architecture decision records](docs/adr/README.md) |
 
 ## Contributing
