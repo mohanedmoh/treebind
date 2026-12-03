@@ -68,5 +68,11 @@ if [ "$status" -ne 0 ]; then
   kube -n nfs logs deployment/nfs-server --tail=60 || true
   kube -n kube-system logs --selector app=csi-nfs-controller --all-containers --prefix --tail=40 || true
   kube -n kube-system logs --selector app=csi-nfs-node --container nfs --prefix --tail=40 || true
+  exit "$status"
 fi
-exit "$status"
+
+# The server of the kernel has to be taken down by the programs that run it, while all of them run. A node that is removed with the
+# server still in it kills them together, the kernel then waits for one that is gone, rpcbind, and the node may not stop, so that the
+# cluster cannot be deleted. The run has left no volume, so nothing mounts the server any more.
+step "stopping the NFS server"
+kube -n nfs delete deployment nfs-server --cascade=foreground --timeout=120s
