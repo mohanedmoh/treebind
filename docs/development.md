@@ -309,9 +309,11 @@ sudo modprobe -a nfsd nfsv4
 sudo sysctl -w fs.inotify.max_user_instances=512
 ```
 
-A run that fails keeps the cluster. If the namespaces of the run are still in it (`kubectl get namespace -l
-treebind.example.org/conformance-run`), remove them while the NFS server runs, before `make cleanup-test-e2e`: a mount whose server
-is gone does not end, and the container of the node may then stay until the machine restarts.
+A run that fails keeps the cluster, with the NFS server running. Before `make cleanup-test-e2e`, remove the namespaces of the run if
+they are still there (`kubectl get namespace -l treebind.example.org/conformance-run`), and then stop the server with
+`kubectl -n nfs delete deployment nfs-server --cascade=foreground`. Both in that order: a mount whose server is gone does not end,
+and a node that is removed while the server of the kernel runs in it may not stop. Either way the container of a node can then stay
+until the machine restarts.
 
 ## Make targets
 
