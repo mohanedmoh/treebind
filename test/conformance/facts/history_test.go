@@ -269,4 +269,12 @@ func TestForwardSaysWhereTheBranchWentBackOrWasRewritten(t *testing.T) {
 	if problems := Forward(idBase, aLine, []string{idElse, idElse, idElse}); len(problems) != 1 {
 		t.Errorf("Forward named a tip that the history does not have %d times: %q", len(problems), problems)
 	}
+	// The tip after one that is not in the history is judged from the last tip that is, so that one rewrite is one problem.
+	if problems := Forward(idBase, aLine, []string{idBase, idElse, idTwo}); len(problems) != 1 {
+		t.Errorf("Forward named one tip that the history does not have as %d problems: %q", len(problems), problems)
+	}
+	if problems := Forward(idBase, aLine, []string{idTwo, idElse, idOne}); len(problems) != 2 ||
+		!strings.Contains(problems[1], "the tip db05ecc00000 does not descend from dfaeb8800000") {
+		t.Errorf("Forward = %q, want the tip not in the history, and the one after it judged from the tip before it", problems)
+	}
 }

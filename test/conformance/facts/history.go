@@ -175,8 +175,8 @@ func CommittedOnce(base string, commits []Commit, want, at map[string]string) []
 }
 
 // Forward says which of the tips of the branch that were seen in turn did not move the branch forward: a tip that is not in the
-// history from the base to the last tip was replaced, and one that is not a descendant of the tip seen before it went back or
-// aside. commits are the commits after the base to the last tip, as git log gives them. Seeing no tip is a problem: nothing then
+// history from the base to the last tip was replaced, and one that is not a descendant of the tip of the history seen before
+// it went back or aside. commits are the commits after the base to the last tip, as git log gives them. Seeing no tip is a problem: nothing then
 // shows that the branch moved forward.
 func Forward(base string, commits []Commit, tips []string) []string {
 	if len(tips) == 0 {
@@ -188,7 +188,8 @@ func Forward(base string, commits []Commit, tips []string) []string {
 	}
 	var problems []string
 	known := map[string]bool{}
-	for i, tip := range tips {
+	last := "" // the last tip seen that is in the history, which the next one is judged from
+	for _, tip := range tips {
 		_, inHistory := parents[tip]
 		if !inHistory && tip != base {
 			if !known[tip] {
@@ -198,10 +199,11 @@ func Forward(base string, commits []Commit, tips []string) []string {
 			known[tip] = true
 			continue
 		}
-		if i > 0 && tip != tips[i-1] && !ancestor(parents, tips[i-1], tip) {
-			problems = append(problems, fmt.Sprintf("the tip %s does not descend from %s, the tip that was seen before it",
-				short(tip), short(tips[i-1])))
+		if last != "" && tip != last && !ancestor(parents, last, tip) {
+			problems = append(problems, fmt.Sprintf("the tip %s does not descend from %s, the tip of the history that was seen before it",
+				short(tip), short(last)))
 		}
+		last = tip
 	}
 	return named(problems)
 }

@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,24 +73,30 @@ func TestParseSyncStateReadsTheFieldsOfSyncedPath(t *testing.T) {
 }
 
 func TestLastFailedIsTheLastCheckOfTheGroupThatFailed(t *testing.T) {
-	checks := make([]report.Check, 0, 6)
-	checks = append(checks, []report.Check{
+	other := []report.Check{
 		{Name: "volume/class-facts", Kind: report.Informational, Result: report.Fail},
 		{Name: "done/git-push", Kind: report.Required, Result: report.Fail},
-		{Name: "failure/one", Kind: report.Required, Result: report.Fail},
-		{Name: "failure/two", Kind: report.Required, Result: report.Pass},
-		{Name: "failure/three", Kind: report.Required, Result: report.Skipped, Reason: "x"},
-	}...)
-	if got := LastFailed(checks, "failure"); got != "failure/one" {
-		t.Errorf("LastFailed = %q, want failure/one", got)
 	}
-	// A check of another group that failed does not answer for the group: its first check fails on its own.
-	if got := LastFailed(checks[:2], "failure"); got != "" {
-		t.Errorf("LastFailed of other groups = %q, want none", got)
-	}
-	checks = append(checks, report.Check{Name: "failure/four", Kind: report.Required, Result: report.Fail})
-	if got := LastFailed(checks, "failure"); got != "failure/four" {
-		t.Errorf("LastFailed = %q, want the last, failure/four", got)
+	const one = "failure/one"
+	failed := report.Check{Name: one, Kind: report.Required, Result: report.Fail}
+	passed := report.Check{Name: "failure/two", Kind: report.Required, Result: report.Pass}
+	skipped := report.Check{Name: "failure/three", Kind: report.Required, Result: report.Skipped, Reason: NotBackInSync(one)}
+	again := report.Check{Name: "failure/four", Kind: report.Required, Result: report.Fail}
+	for name, tc := range map[string]struct {
+		checks []report.Check
+		want   string
+	}{
+		// A check of another group that failed does not answer for the group: its first check fails on its own.
+		"only other groups failed":                 {other, ""},
+		"the check before failed":                  {append(slices.Clone(other), failed), one},
+		"skipped after the one that failed":        {append(slices.Clone(other), failed, skipped), one},
+		"a check passed after the one that failed": {append(slices.Clone(other), failed, passed), ""},
+		"a check passed, and a later one failed":   {append(slices.Clone(other), failed, passed, again), "failure/four"},
+		"none of the group ran":                    {nil, ""},
+	} {
+		if got := LastFailed(tc.checks, "failure"); got != tc.want {
+			t.Errorf("%s: LastFailed = %q, want %q", name, got, tc.want)
+		}
 	}
 }
 
@@ -122,6 +129,25 @@ func TestBurstScriptWritesNumberedFilesAndSaysEachOnce(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Join(root, "burst"))
 	if len(entries) != 4 {
 		t.Errorf("the burst wrote %d files, want 4", len(entries))
+	}
+}
+
+func TestBurstScriptWritesInADirectoryWhateverItsNameHolds(t *testing.T) {
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh to run the script with")
+	}
+	root := t.TempDir()
+	dir := `it's "a" $HOME ` + "`x`"
+	script := BurstScript(root, dir, filepath.Join(root, "stop"), 2, 10*time.Millisecond)
+	if out, err := exec.Command(shell, "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("the burst failed: %v: %s", err, out)
+	}
+	for i := range 2 {
+		data, err := os.ReadFile(filepath.Join(root, BurstFile(dir, i)))
+		if err != nil || strings.TrimSpace(string(data)) != BurstContent(dir, i) {
+			t.Errorf("file %d holds %q (%v), want %q", i, data, err, BurstContent(dir, i))
+		}
 	}
 }
 

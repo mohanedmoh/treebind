@@ -72,8 +72,8 @@ What a run reads from the environment:
 | `KEEP` | Not set | `1` leaves everything that the run made, for you to look at |
 | `TIMEOUT_SCALE` | `1` | Multiplies every wait: `2` for a class that is slow, `0.2` to see a class fail quickly |
 
-A run that is still going after 100 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=200` on the
-command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 85 minutes between them when
+A run that is still going after 110 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=200` on the
+command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 92 minutes between them when
 each takes all its time.
 On a cluster of kind with the class `standard` (local-path) a run takes about five and a half minutes, three of them for the checks
 of failure. Each check has a timeout, which the report names when it is the cause of a failure: a wait that is over says what it

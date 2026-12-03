@@ -552,6 +552,11 @@ func startBurst(ctx context.Context, dir string) (*burst, error) {
 			if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == facts.BurstWriteFailed {
 				failure = fail("the application could not write a file of the burst on the volume: %s", oneLine(stderr.String(), err))
 			}
+			// kubectl is killed when the context of the check ends: the burst then ended with the check, which says how it ended (an
+			// interrupt, or its time), and did not fail.
+			if ctx.Err() != nil {
+				failure = fmt.Errorf("the burst ended with the check: %w", ctx.Err())
+			}
 			b.mu.Lock()
 			b.err = failure
 			b.mu.Unlock()
@@ -598,7 +603,7 @@ func (b *burst) endedEarly(err error, before string) error {
 	if err == nil {
 		return fmt.Errorf("the burst wrote the most files that it may, %d, %s", b.count(), before)
 	}
-	return fmt.Errorf("the burst ended after %d files, %s: %v", b.count(), before, err)
+	return fmt.Errorf("the burst ended after %d files, %s: %w", b.count(), before, err)
 }
 
 // more waits for the burst to have written the files.
@@ -802,7 +807,7 @@ type looks struct {
 // startLooking begins to look, until stop, with the slots of a listing of the lock that was taken before.
 func startLooking(ctx context.Context, slots []facts.Slot) *looks {
 	ctx, cancel := context.WithCancel(ctx)
-	l := &looks{cancel: cancel, done: make(chan struct{}), lockReads: 1}
+	l := &looks{cancel: cancel, done: make(chan struct{})}
 	l.lock.Add(slots)
 	go func() {
 		defer close(l.done)

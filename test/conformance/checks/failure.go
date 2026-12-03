@@ -37,15 +37,15 @@ func failureDefinitions() []report.Definition {
 	return []report.Definition{
 		{
 			// The Treebind made again (3), the first commit of the burst (2), the new agent with the lock (2), the burst after it (1),
-			// and the sync settled (3).
-			Name: SyncPodDeleted, Kind: report.Required, Timeout: 12 * time.Minute, Needs: []string{ApplicationWrite},
+			// the burst stopped (1), and the sync settled (3).
+			Name: SyncPodDeleted, Kind: report.Required, Timeout: 13 * time.Minute, Needs: []string{ApplicationWrite},
 			Proves: "The sync pod deleted at once, forced with a grace period of 0, while the application writes a burst of files and " +
 				"the agent commits it, is replaced by one whose agent takes the writer lock again at a higher epoch, and every file " +
 				"of the burst is on the remote with what was written, added by one commit.",
 		},
 		{
-			// As the deletion, and the pod that lists the lock (2).
-			Name: RolloutOneWriter, Kind: report.Required, Timeout: 14 * time.Minute, Needs: []string{ApplicationWrite},
+			// As the deletion, the pod that lists the lock (2), and the listing of the lock before the rollout (half a minute).
+			Name: RolloutOneWriter, Kind: report.Required, Timeout: 16 * time.Minute, Needs: []string{ApplicationWrite},
 			Proves: "A rollout of the StatefulSet of the Treebind while the application writes a burst of files has one writer at " +
 				"every look, a second apart: never two sync pods ready, never a slot of the writer lock that an agent made after " +
 				"another took the lock over, and never a tip of the branch that does not descend from the one before. Every file " +
@@ -53,9 +53,10 @@ func failureDefinitions() []report.Definition {
 		},
 		{
 			// The Treebind made again (3), the pod that lists the lock (2), the second agent past its checks of the volume (2), the
-			// watch of the lock's TTL and two looks (1), the status of the second (1), the sync settled (3), the second gone (2) and
-			// the sync settled again (3).
-			Name: SecondAgentWaits, Kind: report.Required, Timeout: 18 * time.Minute, Needs: []string{ApplicationWrite},
+			// watch of the lock's TTL and two looks and the read after it (1.5), the status of the second (1), the sync settled (3),
+			// the second deleted (2) and its sync pod gone (2), the sync settled again (3), and the reads of the first agent and the
+			// lock (1).
+			Name: SecondAgentWaits, Kind: report.Required, Timeout: 22 * time.Minute, Needs: []string{ApplicationWrite},
 			Proves: "A second Treebind on the claim and the subPath of the first does not get the writer lock while the first holds " +
 				"it: for longer than the TTL of the lock it takes no slot and does no step, is not ready and says SyncPending, " +
 				"while the first commits what the application writes, once. When it is deleted, the first goes on with the lock " +

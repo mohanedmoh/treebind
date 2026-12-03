@@ -55,13 +55,20 @@ func InSync(state SyncState, tip string) bool {
 		state.Commit == tip && state.Ready == string(metav1.ConditionTrue)
 }
 
-// LastFailed is the last check of the group that failed, or nothing when none did. A check of another group answers for nothing of
-// this one: the first check of a group that cannot begin fails on its own.
+// LastFailed is the check of the group that failed last, when no check of the group passed after it, or nothing. A check that passed
+// after it began with the Treebind in sync, so a later check that cannot begin fails on its own, as the first check of a group does:
+// a check of another group answers for nothing of this one.
 func LastFailed(checks []report.Check, group string) string {
 	last := ""
 	for _, check := range checks {
-		if strings.HasPrefix(check.Name, group+"/") && check.Result == report.Fail {
+		if !strings.HasPrefix(check.Name, group+"/") {
+			continue
+		}
+		switch check.Result {
+		case report.Fail:
 			last = check.Name
+		case report.Pass:
+			last = ""
 		}
 	}
 	return last
@@ -84,8 +91,8 @@ func BurstContent(dir string, i int) string { return fmt.Sprintf("file %d of %s"
 func BurstScript(root, dir, stop string, most int, every time.Duration) string {
 	target := root + "/" + dir
 	return fmt.Sprintf(`rm -f %[1]s; mkdir -p %[2]s || exit %[6]d; i=0; while [ "$i" -lt %[3]d ] && [ ! -e %[1]s ]; do `+
-		`echo "file $i of %[4]s" > %[2]s/"$i".txt || exit %[6]d; echo "$i"; i=$((i + 1)); sleep %[5]g; done`,
-		quote(stop), quote(target), most, dir, every.Seconds(), BurstWriteFailed)
+		`echo "file $i of "%[4]s > %[2]s/"$i".txt || exit %[6]d; echo "$i"; i=$((i + 1)); sleep %[5]g; done`,
+		quote(stop), quote(target), most, quote(dir), every.Seconds(), BurstWriteFailed)
 }
 
 // quote makes a word of the shell of a string, whatever it holds.
