@@ -13,8 +13,8 @@ and one access mode in your cluster, and writes a report that says what held. `m
 - **It does not say that a class is supported.** The status in its report is what the rules of
   [the status values](storage-support.md#status-values) give for the checks that ran. A row of the matrix changes only when a
   report is accepted into it, by a pull request that links the report issue. Running the suite changes nothing in the repository.
-- **It has two of its four groups in this release.** The checks of the volume and of the definition of done are here. The checks of
-  failure and the writer lock (the sync pod killed in the middle of a burst of writes, a rollout, a second agent on the claim) and
+- **It has three of its four groups in this release.** The checks of the volume, of the definition of done, and of failure and the
+  writer lock (the sync pod deleted in the middle of a burst of writes, a rollout, a second agent on the claim) are here. The checks
   of several clients on `ReadWriteMany` (exclusive create and rename from two nodes) come after them
   ([#108](https://github.com/mohanedmoh/treebind/issues/108)). Until they are there, a status of `Supported` is the status for
   these checks, and a person who accepts a report reads it so. The report says it on its `Suite covers` line, and `report.json` in
@@ -34,11 +34,15 @@ and one access mode in your cluster, and writes a report that says what held. `m
 | `kubectl`, `ssh-keygen`, Go and `make`, in a checkout of this repository | The suite is Go code that shells out to `kubectl`, and the ssh remote makes its deploy key with `ssh-keygen` |
 | Network access from the cluster | The pod of the ssh remote installs OpenSSH and Git from the Alpine repositories when it starts, from the image `alpine:3.22`, and the pod of the application is `busybox:1.37.0` |
 | A user who may make and delete namespaces, and read nodes, storage classes, volumes and the CRD | The suite makes two namespaces and reads the cluster. A user who may not read the nodes, the classes or the CRD, or make a namespace, stops the run, and the report says which. One who may not read volumes gets a run that did not look at the volume when it was removed, and says so. On a cluster of your own that is cluster-admin |
-| Room in the cluster for a `1Gi` claim, three small pods and a namespace of their own | |
+| Room in the cluster for a `1Gi` claim, five small pods and a namespace of their own | The pod of the application, the sync pod, the remote, and for the checks of failure a pod that lists the writer lock and the sync pod of a second Treebind |
 
 The remote is the one of [local development](development.md): a pod that runs `sshd` as root, which `sshd` needs to log a
 user in. It lives in a namespace of its own, so a cluster with a policy that does not take such a pod in a namespace has to let
 this one namespace have it.
+
+Two of the checks of failure and the writer lock list the slots of the lock from a pod that mounts the claim read-only and runs as
+root, which is not privileged. The namespace of the run has to take such a pod as well, and the server of the class has to let root
+read what the agent wrote: an NFS export with `root_squash` does not, and the run stops at the first of those checks and says so.
 
 ## Running it
 
@@ -68,11 +72,12 @@ What a run reads from the environment:
 | `KEEP` | Not set | `1` leaves everything that the run made, for you to look at |
 | `TIMEOUT_SCALE` | `1` | Multiplies every wait: `2` for a class that is slow, `0.2` to see a class fail quickly |
 
-A run that is still going after 55 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=90` on the
-command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 41 minutes between them when
+A run that is still going after 110 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=200` on the
+command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 92 minutes between them when
 each takes all its time.
-On a cluster of kind with the class `standard` (local-path) a run takes about a minute and a half. Each check has a timeout, which
-the report names when it is the cause of a failure: a wait that is over says what it waited for and what it saw last.
+On a cluster of kind with the class `standard` (local-path) a run takes about five and a half minutes, three of them for the checks
+of failure. Each check has a timeout, which the report names when it is the cause of a failure: a wait that is over says what it
+waited for and what it saw last.
 
 **The exit status is for the run, not for the class.** `make conformance` exits 0 when the suite ran to the end, whatever the
 status of the report: a class that fails is a result and not an error of the tool. It exits with an error only when the suite did
@@ -84,7 +89,8 @@ in the cluster, a step of the setup failed, or the run was interrupted. The repo
 Each run makes two namespaces with a random suffix, `treebind-conformance-<id>` and `treebind-conformance-<id>-remote`, both
 with the label `treebind.example.org/conformance-run`. In them: a claim of the class and the mode (`1Gi`), the pod of an
 application that mounts it with a `subPath`, a Treebind that syncs the claim in both directions, its sync pod, and the ssh remote
-with a repository of one commit. The remote has a namespace of its own, so a run does not take the remote away from a
+with a repository of one commit. The checks of failure add a pod that lists the writer lock, and a second Treebind on the claim with
+its sync pod, and remove them when each check ends. The remote has a namespace of its own, so a run does not take the remote away from a
 development cluster that is using it ([local development](development.md)), or from another run.
 
 At the end, also after a check that failed or an interrupt (`Ctrl-C` once), it deletes both namespaces and waits for the
@@ -121,6 +127,9 @@ pass.
 | `done/git-push-reaches-the-application` | required | `done/first-pull` | A commit that is pushed from Git becomes a file in the pod of the application. |
 | `done/same-file-changed-on-both-sides` | required | `done/first-pull` | A file that the application and the repository both changed between two syncs is settled by the default policy: the pod has the repository's version, and Conflict says ConflictResolved. |
 | `done/deleting-the-treebind-keeps-the-data` | required | `done/first-pull` | Deleting the Treebind removes its sync pod and leaves the claim, bound, with the files on it. |
+| `failure/sync-pod-deleted-in-a-burst` | required | `done/application-write-is-a-commit` | The sync pod deleted at once, forced with a grace period of 0, while the application writes a burst of files and the agent commits it, is replaced by one whose agent takes the writer lock again at a higher epoch, and every file of the burst is on the remote with what was written, added by one commit. |
+| `failure/rollout-in-a-burst-has-one-writer` | required | `done/application-write-is-a-commit` | A rollout of the StatefulSet of the Treebind while the application writes a burst of files has one writer at every look, a second apart: never two sync pods ready, never a slot of the writer lock that an agent made after another took the lock over, and never a tip of the branch that does not descend from the one before. Every file of the burst is on the remote once. |
+| `failure/second-agent-waits-for-the-lock` | required | `done/application-write-is-a-commit` | A second Treebind on the claim and the subPath of the first does not get the writer lock while the first holds it: for longer than the TTL of the lock it takes no slot and does no step, is not ready and says SyncPending, while the first commits what the application writes, once. When it is deleted, the first goes on with the lock that it had. |
 <!-- /checks -->
 
 The class `WaitForFirstConsumer` binds a claim when the first pod uses it, so the pod of the application is made with the claim, and
@@ -134,6 +143,56 @@ The measures that a run records, which decide nothing: what the class is (`class
 application wrote took to be a commit on the remote (`sync.write-to-commit`, which is the time of the settle and the scan that the
 suite sets short, and a look every second), and the mode and the owner of a file that the agent wrote, as the pod of the application
 sees it (`sync.file-mode-and-owner`).
+
+### Failure and the writer lock
+
+The checks of `failure/` run after the definition of done, on its claim and its remote. Its last check deleted the Treebind, and
+has to be its last, so each of them begins by making the Treebind again with the same spec, and waits for its agent to hold the
+writer lock and for the Treebind to say `Synced` `True` at the tip of the remote: a Treebind that is made again on a claim that holds
+its checkout takes it up, and nothing waits to be synced when the check begins. They use only what every cluster allows, as the rest
+of the suite does.
+
+The first two have the application write a burst of files, one every 0.2 seconds in a directory of the check's own, and wait for one
+of them to be on the remote before they disrupt the sync: the agent is committing the burst then, and the application goes on
+writing. The burst is stopped only once the agent of the new sync pod holds the writer lock and the burst has written three files
+more, so that some files are written before the disruption, some while no agent writes, and some after; the output of the run says
+how many of each. A file that the application cannot write fails the check. Then every file of the burst has to be on the remote
+with what was written, and the Treebind has to say `Synced`
+`True` at the tip of the remote. In the history from the commit before the burst, each file is added by one commit and changed by no
+other, which a file that came twice, or in part and then whole, would be; no commit removes a file or joins two lines of history,
+and the history begins at that commit.
+
+- `failure/sync-pod-deleted-in-a-burst` deletes the sync pod with `--grace-period=0 --force`. kubectl turns a grace period of 0 into
+  one of a second unless the deletion is forced; forced, the pod leaves the API at once and the StatefulSet makes the next one,
+  while the kubelet may still be stopping the agent of the one before. That is the case the writer lock is for. The agent of the new
+  pod has to say in its log that it holds the lock, at an epoch above the one of the agent before it. On kind the kubelet still
+  stops the agent before with a signal, and it gives the lock back within a second or two: the run shows the lock handed over in a
+  burst, not taken over after its TTL from an agent that could not give it back, which is the end-to-end suite's (below).
+- `failure/rollout-in-a-burst-has-one-writer` runs `kubectl rollout restart` on the StatefulSet of the Treebind, and looks every
+  second, from before the rollout until the sync has settled, at the sync pods, the slots of the writer lock and the tip of the
+  remote. A second writer would show as two sync pods ready at once; as a slot of the lock that an agent made above the epoch of
+  an agent after it, which went on as if it held the lock after the other took it; or as a tip of the remote that does not descend
+  from the one seen before it. The lock is listed once before the rollout, and has to show a slot of the agent that holds it.
+- `failure/second-agent-waits-for-the-lock` makes a second Treebind on the claim and the `subPath` of the first, as a person can by
+  mistake. Once its agent has passed its checks of the volume it is watched for 50 seconds, the TTL of the lock and two of its
+  looks, while the application writes a file: it takes no slot of the lock, its log says no step that only the holder takes, and its
+  Treebind is not ready; the watch ends with a read of its log, and its agent has not been started again. Its status has to say
+  `Ready` `False` and `Synced` `Unknown` with `SyncPending`, from a report that the operator read (`AgentUnreachable` `False`), and
+  the first agent commits the file once. When the second Treebind is deleted, the first commits a file that the application writes
+  after it, with the same pod, the same holder and epoch of the lock, and no slot of another holder.
+
+The slots of the lock are in `.treebind/lock` at the root of the claim ([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)),
+which the application does not mount. The pod that lists them mounts the whole claim read-only. On a claim that one node mounts at a
+time it goes to the node of the pod of the application by a pod affinity to the label of that pod, and not by the name of a node.
+
+A check of failure that ends, whatever way, removes the second Treebind and the pod that lists the lock, and the next one makes the
+Treebind again. When the Treebind does not come back in sync after a check of failure that failed, the checks after it are skipped
+and say so; the first check of failure that cannot begin fails on its own.
+
+**What is not here.** The specs of failure that need the node stay in the end-to-end suite (`make test-e2e-failures`,
+[local development](development.md)): the agent killed from the node between two steps, in the middle of `git add` and in the middle
+of the files of an update, a holder of the lock frozen so that a second agent takes it over, and a volume filled up. They kill or
+freeze a process through a privileged pod with the process namespace of the node, which this suite does not have.
 
 ## Reading the report
 
@@ -166,6 +225,8 @@ A result of a check is `Pass`, `Fail` or `Skipped`, with the reason in words whe
 - `the volume was refused`: the sync agent refused the volume, and the checks that need a volume that it accepts did not run.
 - `the check is for ReadWriteMany only`: the access mode of the run does not ask for it. Such a check is not required of the run, and
   it does not change the status.
+- `<check> failed, and the Treebind did not come back in sync after it`: a check of failure that comes after one that failed
+  could not begin with the Treebind of the run in sync.
 - `the run ended before this check ran`: the run was interrupted or stopped by a problem of the setup.
 
 A required check that was skipped for another reason, and any required check when the run ended early, keeps the status from being

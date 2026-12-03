@@ -65,7 +65,8 @@ spec:
   containers:
   - name: app
     image: %[7]s
-    command: ["sleep", "3600"]
+    # A run can take longer than an hour, and a container that ends is started again, with its execs ended.
+    command: ["sh", "-c", "while true; do sleep 3600; done"]
     volumeMounts:
     - {name: data, mountPath: %[8]s, subPath: %[9]s}
   volumes:

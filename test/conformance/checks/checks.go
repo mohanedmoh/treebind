@@ -29,8 +29,8 @@ import (
 // Scope says which of the four groups of the suite this version of it has (docs/conformance.md). The report carries it, so that a
 // report that is accepted into the matrix says what it was measured against, and a status of Supported is read for those groups. It
 // changes with the pull request that adds a group.
-const Scope = "groups 1 (the volume) and 2 (the definition of done) of 4; groups 3 (failure and the writer lock) and 4 (several clients) " +
-	"are not in this version"
+const Scope = "groups 1 (the volume), 2 (the definition of done) and 3 (failure and the writer lock) of 4; group 4 (several clients) " +
+	"is not in this version"
 
 // The names of the checks. A report is compared with another by them, so a name is never reused for another thing.
 const (
@@ -46,11 +46,11 @@ const (
 )
 
 // Definitions are the checks of the suite in the order they run in. Group 1 is the volume, and group 2 the definition of done,
-// the release scenarios that need no access to a node (test/e2e/definition_of_done_test.go). A timeout is the longest wait of the
-// check and a minute more for the steps around it, so that the wait ends first and says what it waited for; it is for a class that
-// is not quick, and the run on kind with local-path takes a fraction of it.
+// the release scenarios that need no access to a node (test/e2e/definition_of_done_test.go); group 3, failure and the writer lock,
+// is in failure.go. A timeout is the longest wait of the check and a minute more for the steps around it, so that the wait ends
+// first and says what it waited for; it is for a class that is not quick, and the run on kind with local-path takes a fraction of it.
 func Definitions() []report.Definition {
-	return []report.Definition{
+	return append([]report.Definition{
 		{
 			Name: ClaimBinds, Kind: report.Required, Timeout: 6 * time.Minute,
 			Proves: "A claim of the class and the access mode is bound to a volume, once a pod uses it when the class binds at the first use.",
@@ -89,5 +89,5 @@ func Definitions() []report.Definition {
 			Name: DeleteKeepsData, Kind: report.Required, Timeout: 5 * time.Minute, Needs: []string{FirstPull},
 			Proves: "Deleting the Treebind removes its sync pod and leaves the claim, bound, with the files on it.",
 		},
-	}
+	}, failureDefinitions()...)
 }
