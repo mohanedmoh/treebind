@@ -35,15 +35,24 @@ const (
 
 // The measures of group 4, which decide nothing.
 const (
+	RaceSplitMeasure    = "clients.race-split"
 	ListingDelayMeasure = "clients.listing-delay"
 	FileEventsMeasure   = "clients.file-events"
 )
 
 // RaceNames is how many names the two clients race to create, and Versions how many versions one renames over the file that the
 // other reads.
+//
+// RaceMinimum is how many of the names each client has to create for the race to have been contested, 5% of them. On a kind
+// cluster of two nodes with an NFS server, three races were split 260 and 240, 264 and 236, 234 and 266: two clients that race
+// create about half each, as the one that is behind finds the files of the other quickly and catches up, and one that creates fewer
+// than the minimum began when the other had made almost all of them. A race that was not contested is run again, with fresh names,
+// up to RaceTries races in all, and then the check is skipped.
 const (
-	RaceNames = 500
-	Versions  = 100
+	RaceNames   = 500
+	RaceMinimum = 25
+	RaceTries   = 3
+	Versions    = 100
 )
 
 // clientsDefinitions are the checks of group 4. None of them uses the Treebind, and they work in a directory of the claim that it
@@ -61,7 +70,9 @@ func clientsDefinitions() []report.Definition {
 		{
 			Name: ExclusiveCreate, Kind: report.Required, Modes: many, Timeout: 3 * time.Minute, Needs: []string{ClientsMountTheClaim},
 			Proves: "The two pods, started at one moment, create the same 500 names exclusively (open with O_CREAT and O_EXCL): each name is created " +
-				"by one of them, never by both or neither, and holds what that one wrote, as both read it. The writer lock counts on it.",
+				"by one of them, never by both or neither, and holds what that one wrote, as both read it. The writer lock counts on it. " +
+				"How many each created is the measure clients.race-split. A race in which one created fewer than 25 was not contested: " +
+				"the suite races up to 3 times, with fresh names, and then skips the check.",
 		},
 		{
 			Name: RenameIsWhole, Kind: report.Required, Modes: many, Timeout: 4 * time.Minute, Needs: []string{ClientsMountTheClaim},

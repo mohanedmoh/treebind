@@ -75,14 +75,29 @@ func TestTheChecksOfSeveralClientsNeedTheClientsAndTheClientsNeedTheVolume(t *te
 }
 
 func TestWhatTheChecksOfSeveralClientsProveSaysTheirNumbersAndMeasures(t *testing.T) {
-	for name, want := range map[string]string{
-		ExclusiveCreate: strconv.Itoa(RaceNames) + " names", RenameIsWhole: strconv.Itoa(Versions) + " versions",
-		ListingDelay: ListingDelayMeasure, FileEvents: FileEventsMeasure,
+	for name, wants := range map[string][]string{
+		ExclusiveCreate: {strconv.Itoa(RaceNames) + " names", RaceSplitMeasure, "fewer than " + strconv.Itoa(RaceMinimum),
+			"up to " + strconv.Itoa(RaceTries) + " times"},
+		RenameIsWhole: {strconv.Itoa(Versions) + " versions"},
+		ListingDelay:  {ListingDelayMeasure}, FileEvents: {FileEventsMeasure},
 	} {
 		def := findDefinition(t, name)
-		if !strings.Contains(def.Proves, want) {
-			t.Errorf("%s says %q, and not %q", name, def.Proves, want)
+		for _, want := range wants {
+			if !strings.Contains(def.Proves, want) {
+				t.Errorf("%s says %q, and not %q", name, def.Proves, want)
+			}
 		}
+	}
+}
+
+// A client that created fewer than the minimum of the names did not race the other for them: the minimum is a few of the names, far
+// from the half that each created in a race that was contested, and more races than one leave a race that the lag of a node lost.
+func TestARaceIsContestedWhenEachClientCreatedAFewOfTheNamesAndIsRunAFewTimes(t *testing.T) {
+	if RaceMinimum < 1 || RaceMinimum*10 > RaceNames {
+		t.Errorf("the minimum of a contested race is %d of %d names", RaceMinimum, RaceNames)
+	}
+	if RaceTries < 2 {
+		t.Errorf("a race that was not contested is run %d times", RaceTries)
 	}
 }
 

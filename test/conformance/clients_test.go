@@ -367,16 +367,17 @@ func raceNames() []string {
 	return names
 }
 
-// raceDir is the directory of the race of exclusive creates.
+// raceDir is the directory of the races of exclusive creates. Each race has a directory of its own in it, so that a race that is run
+// again has fresh names.
 const raceDir = clientsMount + "/exclusive"
 
-// raceScript is the script of a client of the race. It says `ready` when it is ready and waits for `go`, then creates each name
-// exclusively, in the order that both clients have, and says `won` or `lost` with what the shell said. `set -C` makes the shell create
-// the file of a `>` with O_CREAT|O_EXCL, as Git creates a lock file and the agent a slot of the writer lock; a `>|` is not
-// exclusive, and is what the file of the message uses.
-func raceScript(client string, names []string) string {
+// raceScript is the script of a client of a race in the directory. It says `ready` when it is ready and waits for `go`, then creates
+// each name exclusively, in the order that both clients have, and says `won` or `lost` with what the shell said. `set -C` makes the
+// shell create the file of a `>` with O_CREAT|O_EXCL, as Git creates a lock file and the agent a slot of the writer lock; a `>|` is
+// not exclusive, and is what the file of the message uses.
+func raceScript(client, dir string, names []string) string {
 	return `set -C
-mkdir -p ` + raceDir + ` 2>&1 && cd ` + raceDir + ` || { echo "error: the directory ` + raceDir + ` cannot be used"; exit 1; }
+mkdir -p ` + dir + ` 2>&1 && cd ` + dir + ` || { echo "error: the directory ` + dir + ` cannot be used"; exit 1; }
 echo ready
 read -r go
 for n in ` + strings.Join(names, " ") + `; do
@@ -391,13 +392,51 @@ echo done
 `
 }
 
-// exclusiveCreate starts the two clients at one moment, and they race to create the same names exclusively. The moment is the line
-// `go` that the suite writes to the two of them, one after the other, once both have said that they are ready: the lines reach the
-// two pods some milliseconds apart, through the API server and the kubelets, and the clients try the names in the same order, so the
-// one that is behind finds the names that the other made until it has caught up, and then the two race for the same names. Then
-// each reads what every name holds, and the race is decided by facts.ExclusiveRace.
+// exclusiveCreate has the two clients race to create the same names exclusively, and decides the race by facts.ExclusiveRace: a
+// name created by both, by neither, or that holds what the other wrote fails the check, whatever the race was. A race in which a
+// client created fewer than checks.RaceMinimum of the names was not contested, and showed nothing of two creates of one name at
+// once: it is run again, with fresh names, up to checks.RaceTries races while the time of the check allows, and then the check is
+// skipped. How many names each client created in each race is the measure checks.RaceSplitMeasure.
 func exclusiveCreate(ctx context.Context) error {
 	names := raceNames()
+	var splits []string
+	for races := 1; ; races++ {
+		started := time.Now()
+		clients, err := raceOnce(ctx, fmt.Sprintf("%s/%d", raceDir, races), names)
+		if err != nil {
+			return err
+		}
+		split := facts.RaceSplit(len(names), clients)
+		splits = append(splits, split)
+		run.measure(checks.RaceSplitMeasure, strings.Join(splits, ", then "))
+		if verdict := facts.ExclusiveRace(names, clients); verdict != "" {
+			if races > 1 {
+				verdict = fmt.Sprintf("in race %d, as the ones before were not contested: %s", races, verdict)
+			}
+			return fail("%s", verdict)
+		}
+		thin := facts.Uncontested(len(names), clients, checks.RaceMinimum)
+		if thin == "" {
+			progress("     %s and %s created %s", clients[0].ID, clients[1].ID, split)
+			return nil
+		}
+		left := time.Hour
+		if deadline, ok := ctx.Deadline(); ok {
+			left = time.Until(deadline)
+		}
+		if !facts.RaceAgain(races, checks.RaceTries, time.Since(started), left) {
+			return report.Skip(facts.NotContestedReason(races, thin))
+		}
+		progress("     race %d was not contested: %s; it is run again with fresh names", races, thin)
+	}
+}
+
+// raceOnce starts the two clients at one moment, and they race to create the same names exclusively in the directory. The moment is
+// the line `go` that the suite writes to the two of them, one after the other, once both have said that they are ready: the lines
+// reach the two pods some milliseconds apart, through the API server and the kubelets, and the clients try the names in the same
+// order, so the one that is behind finds the names that the other made until it has caught up, and then the two race for the same
+// names. Then each reads what every name holds.
+func raceOnce(ctx context.Context, dir string, names []string) ([]facts.RaceClient, error) {
 	var sessions []*session
 	defer func() {
 		for _, s := range sessions {
@@ -405,20 +444,20 @@ func exclusiveCreate(ctx context.Context) error {
 		}
 	}()
 	for _, pod := range []string{clientOne, clientTwo} {
-		s, err := startSession(ctx, pod, raceScript(pod, names))
+		s, err := startSession(ctx, pod, raceScript(pod, dir, names))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		sessions = append(sessions, s)
 	}
 	for _, s := range sessions {
 		if _, _, err := s.await(ctx, "the client to be ready to race", time.Minute, readyLine); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, s := range sessions {
 		if err := s.send("go"); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -426,11 +465,11 @@ func exclusiveCreate(ctx context.Context) error {
 	for _, s := range sessions {
 		lines, err := s.finish(ctx, "the end of the race", 2*time.Minute)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		creates, err := facts.ParseCreates(lines)
 		if err != nil {
-			return fail("%s: %v", s.pod, err)
+			return nil, fail("%s: %v", s.pod, err)
 		}
 		clients = append(clients, facts.RaceClient{ID: s.pod, Creates: creates})
 	}
@@ -438,18 +477,13 @@ func exclusiveCreate(ctx context.Context) error {
 	// created and not written yet.
 	for i := range clients {
 		contents, err := kubectlUntilItAnswers(ctx, "the names of the race to be read in "+clients[i].ID, "-n", run.namespace, "exec",
-			clients[i].ID, "--", "sh", "-c", "cd "+raceDir+" && grep -H '' race-* 2>&1; exit 0")
+			clients[i].ID, "--", "sh", "-c", "cd "+dir+" && grep -H '' race-* 2>&1; exit 0")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		clients[i].Read = facts.ParseContents(utils.GetNonEmptyLines(contents))
 	}
-	if verdict := facts.ExclusiveRace(names, clients); verdict != "" {
-		return fail("%s", verdict)
-	}
-	progress("     %s created %d of the %d names, and %s %d", clients[0].ID, len(clients[0].Creates.Won), len(names), clients[1].ID,
-		len(clients[1].Creates.Won))
-	return nil
+	return clients, nil
 }
 
 // renameDir is the directory of the file that one client renames over and the other reads.
