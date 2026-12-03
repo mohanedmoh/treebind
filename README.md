@@ -134,7 +134,7 @@ Contributions are welcome, and you do not need to know Kubernetes internals to s
 
 - Start with [CONTRIBUTING.md](CONTRIBUTING.md). Commits are signed off (`git commit -s`), and [docs/development.md](docs/development.md) gets you a working setup.
 - Ask questions and share ideas in [Discussions](https://github.com/mohanedmoh/treebind/discussions).
-- **Storage reports wanted.** Tried Treebind on your storage class? The [storage support matrix](docs/storage-support.md) fills in from what people report.
+- **Storage reports wanted.** The [storage support matrix](docs/storage-support.md) fills in from what people report: [run the conformance suite on your cluster](docs/conformance.md#on-your-own-cluster).
 - Decisions are made as described in [GOVERNANCE.md](GOVERNANCE.md). Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License

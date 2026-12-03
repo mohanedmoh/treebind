@@ -4,9 +4,9 @@ Treebind syncs files through a PVC, so how well it works depends on the storage
 behind that PVC: locking, atomic rename, file events and the executable bit all
 differ between local disks, NFS and cloud file systems.
 
-**Status: not measured yet.** No storage class has been tested, so nothing is
-listed as supported. The matrix below fills in as the conformance suite lands
-and as people report results.
+**Status: not measured yet.** No storage class has a result in the matrix, so
+nothing is listed as supported. The matrix below fills in as people
+[report results](#report-a-result) of [the conformance suite](conformance.md).
 
 | Storage | Access mode | Result | Treebind version | Date | Tested on | Report |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
@@ -121,14 +121,44 @@ For `ClaimNotFound`, make the claim, or correct the name in a new Treebind: the 
 ## Report a result
 
 Run [the conformance suite](conformance.md) (`make conformance STORAGE_CLASS=<name>`)
-against a cluster that uses your storage class and open a
+[on your own cluster](conformance.md#on-your-own-cluster) against your storage class and open a
 [storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml).
 Please remove credentials and private hostnames from the output first.
 
-Community results arrive through that form. Use the date the report issue was
-opened as the `Date` value, and link that report issue in the `Report` column so
-anyone can check the result. The form has no separate date field; the report
-issue is the source of the date.
+Community results arrive through that form.
+
+## How a report becomes a row
+
+A maintainer enters a report, in a pull request that changes the matrix and links the report issue. Nothing else changes a
+row: no program writes the table, and a run of CI is no report.
+
+A report is accepted when:
+
+- **It ran to the end.** One whose overall result is `The suite did not run to the end` measured no storage. It is still worth
+  opening, as the report of a problem.
+- **It measured a release.** Its Treebind version is that of a release, and the suite was run from the tag of that release
+  ([on your own cluster](conformance.md#on-your-own-cluster)).
+- **Its output is whole.** It is what the suite wrote. A word that you replaced to hide a name is fine; a check, a result or a
+  reason that was left out or changed is not.
+- **It says what the suite cannot know**: the distribution and the cloud, the mount options, and `TIMEOUT_SCALE` if the run set
+  it.
+
+A maintainer may ask for another run before entering a result, as when a check ran out of time on a cluster that was busy.
+
+| Column | What goes in it |
+| :-- | :-- |
+| Storage | The storage and the provisioner of the report, and the mount options or settings that the result depends on |
+| Access mode | The access mode of the run |
+| Result | The status of the report. `Partial` names the required checks that did not pass, and `Failed` the reason of the refusal or the checks that failed |
+| Treebind version | The version of the report |
+| Date | The day the report issue was opened: the form has no date field of its own |
+| Tested on | The Kubernetes version, the distribution or cloud, and the number of nodes |
+| Report | A link to the report issue, so that anyone can check the result |
+
+There is a row for each storage and access mode. A row that names several, such as `CephFS / RBD`, is split when one of them has
+a result. A newer accepted report of the same storage and access mode replaces the row, whether it is better or worse, and the
+earlier report stays in its issue. A row says what one run measured, of one version on one setup: it promises nothing of another
+version or setup.
 
 ## Access modes and where the sync pod runs
 
