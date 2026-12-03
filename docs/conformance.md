@@ -145,16 +145,16 @@ The measures that a run records, which decide nothing: what the class is (`class
 `class.reclaim-policy`), the type of the file system that the pod mounts (`volume.filesystem-type`), how long a file that the
 application wrote took to be a commit on the remote (`sync.write-to-commit`, which is the time of the settle and the scan that the
 suite sets short, and a look every second), and the mode and the owner of a file that the agent wrote, as the pod of the application
-sees it (`sync.file-mode-and-owner`). On `ReadWriteMany`, the checks of several clients add `clients.listing-delay` and
-`clients.file-events` (below).
+sees it (`sync.file-mode-and-owner`). On `ReadWriteMany`, the checks of several clients add `clients.race-split`,
+`clients.listing-delay` and `clients.file-events` (below).
 
 ### Several clients, on `ReadWriteMany`
 
 The checks of the group `clients` are for a `ReadWriteMany` run: a `ReadWriteOnce` run does not ask for them, and its report has
 them as `not applicable`. On a `ReadWriteMany` run the exclusive create and the rename are required, because the writer lock of the
 volume ([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)) and Git count on them from every node that
-mounts the claim, and the two measures decide nothing. Run them with `ACCESS_MODE=ReadWriteMany`, as above, on a cluster with two
-nodes or more that a pod can be scheduled on.
+mounts the claim, and the listing delay and the file events are measures, which decide nothing. Run them with
+`ACCESS_MODE=ReadWriteMany`, as above, on a cluster with two nodes or more that a pod can be scheduled on.
 
 - **Two clients on two nodes.** The suite makes two pods of `busybox:1.37.0`, unprivileged, that mount the claim of the run, and
   keeps them on two nodes with a required pod anti-affinity between them on `kubernetes.io/hostname`, which names no node. They
@@ -178,6 +178,14 @@ nodes or more that a pod can be scheduled on.
   names. The check passes when every name was made by exactly one pod, none by both and none by neither, and holds the name of that
   pod as both pods read it. A volume that lets both pods think they made a file, as a cache of the attributes or a lock that is not
   shared does, fails it, and the reason names the names.
+
+  How many names each pod made is the measure `clients.race-split`, as `260 and 240 of 500 names`, which decides nothing: two pods
+  that race make about half each. A race in which a pod made fewer than 25 of the names, 5%, was not contested: that pod began when
+  the other had made almost all of them, as when the line that starts it reaches it late, and the race showed nothing of two creates
+  of one name at once. The suite then races again, in a directory of its own with fresh names, up to 3 races in all while the time of
+  the check allows, and the measure has the split of each race. When none was contested, the check is skipped as `not contested: ...`. A name made by both pods or by neither,
+  or that holds the wrong name, fails the check whatever the split: a race that was not contested still fails a class that let both
+  pods make one name.
 - **The rename.** One pod writes 100 versions of a file of 128 KiB, each in many writes to a file of its own in the same directory,
   and renames each over the same file, as Git replaces a ref or its index. The other pod reads the file in a loop from the moment the
   first version is whole on its node, through the renames, which take seconds, until it reads the last version, for up to two
@@ -185,13 +193,13 @@ nodes or more that a pod can be scheduled on.
   version and all of it, never a mix of two, never empty and never missing, and the last read the last version. It does not show that
   a reader sees every version, what a reader that keeps the file open across a rename sees, a rename of a directory, or anything of
   more than two clients.
-- **The two measures, which decide nothing.** `clients.listing-delay` is how long a new file that one pod makes takes to be in a
-  listing of the directory on the other node, for three files, on the clock of the suite, which is good to about a tenth of a second;
-  a file that is not in a listing after 90 seconds is told as such. `clients.file-events` says whether a watch of the directory with
-  inotify (busybox `inotifyd`) on one node has an event of a file that the other node makes: `arrives`, `does not arrive`, or
-  `could not be tested` and why. The watcher first has to see an event of a file of its own node, so that a watch that does not work
-  is not told as an event that does not arrive. A network file system passes no events from one node to another, and the agent then
-  finds a change of the application by its scan. Neither fails a class, whatever it says.
+- **The listing delay and the file events, which decide nothing.** `clients.listing-delay` is how long a new file that one pod
+  makes takes to be in a listing of the directory on the other node, for three files, on the clock of the suite, which is good to
+  about a tenth of a second; a file that is not in a listing after 90 seconds is told as such. `clients.file-events` says whether a
+  watch of the directory with inotify (busybox `inotifyd`) on one node has an event of a file that the other node makes: `arrives`,
+  `does not arrive`, or `could not be tested` and why. The watcher first has to see an event of a file of its own node, so that a
+  watch that does not work is not told as an event that does not arrive. A network file system passes no events from one node to
+  another, and the agent then finds a change of the application by its scan. Neither fails a class, whatever it says.
 
 ### Failure and the writer lock
 
@@ -279,6 +287,11 @@ A result of a check is `Pass`, `Fail` or `Skipped`, with the reason in words whe
 - `needs two nodes: ...`: the cluster has fewer than two nodes that a pod can be scheduled on, which it says, so the checks of
   several clients could not be done. The exclusive create and the rename are required on `ReadWriteMany`, so it keeps the status from
   `Supported`.
+- `not contested: ...`: in every race of `clients/exclusive-create-across-nodes`, one pod made fewer than 25 of the 500 names,
+  which it says for the last race, so the two pods did not race for them and the check showed nothing. It is not a failure of the
+  class, and the check is required, so it keeps the status from `Supported`. It comes from a pod that began late, as an API server or
+  a node that is busy can make it: run the suite again with the same settings, for example
+  `make conformance STORAGE_CLASS=my-nfs ACCESS_MODE=ReadWriteMany`, when the cluster is quieter.
 - `could not be tested: ...`: `clients/file-events` could not make a watch work on its own node, and says why. It is informational.
 - `the run ended before this check ran`: the run was interrupted or stopped by a problem of the setup.
 

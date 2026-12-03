@@ -32,9 +32,11 @@ func TestThePageSaysWhatTheChecksOfSeveralClientsDoAndRecord(t *testing.T) {
 	for _, want := range []string{
 		"### Several clients, on `ReadWriteMany`", "(#several-clients-on-readwritemany)",
 		"`" + facts.NeedsTwoNodes + ": ...`", "`" + facts.TooFewNodes(1, 1) + "`",
-		"`" + ListingDelayMeasure + "`", "`" + FileEventsMeasure + "`",
+		"`" + ListingDelayMeasure + "`", "`" + FileEventsMeasure + "`", "`" + RaceSplitMeasure + "`",
+		"`" + facts.NotContested + ": ...`", "fewer than " + strconv.Itoa(RaceMinimum) + " of the names",
+		"up to " + strconv.Itoa(RaceTries) + " races", "a race that was not contested",
 		"`" + facts.EventsArrive + "`", "`" + facts.EventsDoNotArrive + "`", "`" + facts.EventsCannotBeTried + "`",
-		"The two measures, which decide nothing.", "Neither fails a class",
+		"The listing delay and the file events, which decide nothing.", "Neither fails a class",
 		"create the same " + strconv.Itoa(RaceNames) + " names", "writes " + strconv.Itoa(Versions) + " versions",
 		"`O_CREAT|O_EXCL`", "a `ReadWriteMany` run on one node is `Partial`",
 	} {
