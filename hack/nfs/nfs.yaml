@@ -1,0 +1,75 @@
+# The NFS server of `make test-conformance-nfs` and the StorageClass `nfs`, whose volumes csi-driver-nfs makes on it. For a
+# throwaway kind cluster only: the server is a privileged pod, it exports to anyone who reaches it, and its data goes with it.
+#
+# The server is the NFS server of the Linux kernel, in the image that the tests of Kubernetes use. The kernel is that of the
+# machine, which needs the module nfsd. docs/conformance.md names the image and the mount option: change them there too.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nfs
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nfs-server
+  namespace: nfs
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nfs-server
+  template:
+    metadata:
+      labels:
+        app: nfs-server
+    spec:
+      containers:
+        - name: nfs-server
+          image: registry.k8s.io/e2e-test-images/volume/nfs:1.6.0@sha256:fd050af01687ef04d87bcef58b9e27f8e74cde52293113cfb35e63a0253e29c2
+          # The directory that is exported, as the root of NFS version 4.
+          args: ["/exports"]
+          securityContext:
+            privileged: true
+          ports:
+            - name: nfs
+              containerPort: 2049
+          readinessProbe:
+            tcpSocket:
+              port: nfs
+            periodSeconds: 2
+          volumeMounts:
+            # The kernel cannot export the file system of the container itself.
+            - name: exports
+              mountPath: /exports
+      volumes:
+        - name: exports
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nfs-server
+  namespace: nfs
+spec:
+  selector:
+    app: nfs-server
+  ports:
+    - name: nfs
+      port: 2049
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: nfs
+provisioner: nfs.csi.k8s.io
+parameters:
+  server: nfs-server.nfs.svc.cluster.local
+  share: /
+  # The driver makes the directory of a volume as root; this lets the user of the sync pod and of the application write to it.
+  mountPermissions: "0777"
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+mountOptions:
+  - nfsvers=4.1

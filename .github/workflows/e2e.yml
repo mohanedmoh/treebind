@@ -11,7 +11,8 @@ name: e2e
 # and of the worked examples of docs/ as a reader does (`make test-quickstart`).
 # With upgrade: true it installs the newest release, syncs a Treebind, upgrades to the
 # checkout and checks that nothing is lost (`make test-upgrade`). With conformance: true it installs the chart and runs the storage
-# conformance suite against the class that kind has, local-path (`make test-conformance`), and uploads its report.
+# conformance suite against the class that kind has, local-path (`make test-conformance`), and uploads its report. With nfs: true as
+# well, the cluster has three nodes and the suite runs in ReadWriteMany against an NFS server in it (`make test-conformance-nfs`).
 on:
   workflow_call:
     inputs:
@@ -43,19 +44,24 @@ on:
         description: Install the Helm chart and run the storage conformance suite against the class standard (make test-conformance) instead of the suite
         type: boolean
         default: false
+      nfs:
+        description: With conformance, run it in ReadWriteMany against an in-cluster NFS server on three nodes (make test-conformance-nfs)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   e2e:
-    name: ${{ inputs.quickstart && 'quickstart' || inputs.upgrade && 'upgrade' || inputs.conformance && 'conformance' || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || '') }} (kubernetes ${{ inputs.kubernetes }})
+    name: ${{ inputs.quickstart && 'quickstart' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || '') }} (kubernetes ${{ inputs.kubernetes }})
     runs-on: ubuntu-latest
     # The suite has its own timeouts (30 minutes, and 60 for the failures); this one is for a job that hangs outside it. The
     # install of the chart, the quickstart and the upgrade have none of their own, and take a few minutes and about ten, so their
-    # limit is short. The conformance suite ends itself after 12 minutes (hack/test-conformance.sh), with its cleanup and its report,
-    # which is well inside this limit with the cluster and the images that come before it.
-    timeout-minutes: ${{ (inputs.chart || inputs.quickstart || inputs.upgrade || inputs.conformance) && 30 || inputs.failures && 90 || 45 }}
+    # limit is short. The conformance suite ends itself after 12 minutes (hack/test-conformance.sh), and after 20 on NFS
+    # (hack/test-conformance-nfs.sh), with its cleanup and its report, which is well inside the limit with the cluster and the images
+    # that come before it.
+    timeout-minutes: ${{ inputs.nfs && 40 || (inputs.chart || inputs.quickstart || inputs.upgrade || inputs.conformance) && 30 || inputs.failures && 90 || 45 }}
     env:
       KIND_VERSION: v0.33.0
       KIND_SHA256_AMD64: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
@@ -79,12 +85,22 @@ jobs:
           sudo install -m 0755 kind /usr/local/bin/kind
           kind version
 
+      # The NFS server of the run is the one of the runner's kernel, and three nodes on one machine need more inotify instances
+      # and watches than the runner gives, without which the check of file events cannot be done.
+      - name: Prepare the kernel for NFS
+        if: inputs.nfs
+        run: |
+          set -euo pipefail
+          sudo modprobe -a nfsd nfsv4
+          sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
+
       # The Makefile reuses a cluster that already exists, so creating it here
       # with the requested node image is enough.
       - name: Create the kind cluster
         env:
           NODE_IMAGE: ${{ inputs.node-image }}
-        run: kind create cluster --name "$KIND_CLUSTER" --image "$NODE_IMAGE" --wait 120s
+          KIND_CONFIG: ${{ inputs.nfs && 'hack/nfs/kind.yaml' || '' }}
+        run: kind create cluster --name "$KIND_CLUSTER" --image "$NODE_IMAGE" ${KIND_CONFIG:+--config "$KIND_CONFIG"} --wait 120s
 
       # setup-go pins the toolchain that go.mod names and sets GOTOOLCHAIN=local, and a release of the ko that the suite
       # builds the agent image with can need a newer Go than that to be built. The toolchain that it asks for is allowed
@@ -98,7 +114,7 @@ jobs:
 
       - name: Run the end-to-end suite, the install of the chart, the quickstart, the upgrade or the conformance suite
         env:
-          TARGET: ${{ inputs.quickstart && 'test-quickstart' || inputs.upgrade && 'test-upgrade' || inputs.conformance && 'test-conformance' || inputs.chart && 'test-chart' || inputs.failures && 'test-e2e-failures' || 'test-e2e' }}
+          TARGET: ${{ inputs.quickstart && 'test-quickstart' || inputs.upgrade && 'test-upgrade' || inputs.nfs && 'test-conformance-nfs' || inputs.conformance && 'test-conformance' || inputs.chart && 'test-chart' || inputs.failures && 'test-e2e-failures' || 'test-e2e' }}
         run: make "$TARGET"
 
       # The report is what the run is for, so it is kept whatever the result: a run that failed has the one that says why.
@@ -106,7 +122,7 @@ jobs:
         if: always() && inputs.conformance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: conformance-report-${{ inputs.kubernetes }}
+          name: conformance-report-${{ inputs.kubernetes }}${{ inputs.nfs && '-nfs' || '' }}
           path: conformance-report
           if-no-files-found: warn
           retention-days: 14
@@ -116,13 +132,14 @@ jobs:
         run: |
           mkdir -p kind-logs
           kind export logs kind-logs --name "$KIND_CLUSTER" || true
+          sudo dmesg > kind-logs/dmesg.log || true
           kubectl --context "kind-${KIND_CLUSTER}" get pods -A -o wide || true
 
       - name: Upload cluster logs on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}
+          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}${{ inputs.nfs && '-nfs' || '' }}
           path: kind-logs
           retention-days: 7
 

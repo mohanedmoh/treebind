@@ -136,6 +136,13 @@ of failure. On `ReadWriteMany` the checks of several clients add about a minute,
 file system does not pass on. Each check has a timeout, which the report names when it is the cause of a failure: a wait that is
 over says what it waited for and what it saw last.
 
+**What CI runs.** For every change of the code, CI runs the suite twice on kind with the chart and the images of the change: in
+`ReadWriteOnce` against `standard` (local-path) on one node, and in `ReadWriteMany` against NFS on three nodes. Both have to end with
+every check passed. The NFS server is the one of the Linux kernel, in the image `registry.k8s.io/e2e-test-images/volume/nfs:1.6.0`
+of the Kubernetes tests, its volumes are made by `csi-driver-nfs` 4.13.6, and they are mounted with `nfsvers=4.1`
+([the manifests](../hack/nfs/nfs.yaml)). What passes there says nothing of another server or other mount options. A run of CI is no
+[report](storage-support.md#how-a-report-becomes-a-row), and changes no row of the matrix.
+
 **The exit status is for the run, not for the class.** `make conformance` exits 0 when the suite ran to the end, whatever the
 status of the report: a class that fails is a result and not an error of the tool. It exits with an error only when the suite did
 not run to the end: the kubeconfig does not reach a cluster, the operator is not installed or not available, or does not give a
