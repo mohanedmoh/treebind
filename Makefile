@@ -86,6 +86,8 @@ conformance: ## Run the storage conformance suite against STORAGE_CLASS (ACCESS_
 # CertManager is installed by default; skip with:
 # - CERT_MANAGER_INSTALL_SKIP=true
 KIND_CLUSTER ?= treebind-test-e2e
+# A kind configuration for the cluster that setup-test-e2e creates, for a target that needs more than the one node of kind.
+KIND_CONFIG ?=
 
 .PHONY: setup-test-e2e
 setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
@@ -98,7 +100,7 @@ setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
 			echo "Kind cluster '$(KIND_CLUSTER)' already exists. Skipping creation." ;; \
 		*) \
 			echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
-			$(KIND) create cluster --name $(KIND_CLUSTER) ;; \
+			$(KIND) create cluster --name $(KIND_CLUSTER) $(if $(KIND_CONFIG),--config $(KIND_CONFIG)) ;; \
 	esac
 
 # The specs that cause a failure on purpose carry the Ginkgo label "failure" (test/e2e/setup_test.go). test-e2e leaves them out and
@@ -123,6 +125,12 @@ test-chart: setup-test-e2e ko ## Install the Helm chart on a Kind cluster, with 
 .PHONY: test-conformance
 test-conformance: setup-test-e2e ko ## Install the Helm chart on a Kind cluster, with images built from the checkout, and run the storage conformance suite against the class standard (local-path). Expected an isolated environment using Kind.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KO=$(KO) KUBECTL=$(KUBECTL) hack/test-conformance.sh
+	$(MAKE) cleanup-test-e2e
+
+.PHONY: test-conformance-nfs
+test-conformance-nfs: KIND_CONFIG = hack/nfs/kind.yaml
+test-conformance-nfs: setup-test-e2e ko ## Run the storage conformance suite in ReadWriteMany against an in-cluster NFS server, on a Kind cluster of three nodes. Needs a Linux host with the kernel modules nfsd and nfsv4. Expected an isolated environment using Kind.
+	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KO=$(KO) KUBECTL=$(KUBECTL) hack/test-conformance-nfs.sh
 	$(MAKE) cleanup-test-e2e
 
 .PHONY: test-quickstart

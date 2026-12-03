@@ -495,8 +495,8 @@ jobs:
   # The storage conformance suite (test/conformance) runs on a kind cluster, against the class that kind has, local-path, with the
   # chart and the images of the pull request (hack/test-conformance.sh, `make test-conformance`). It says that the suite works on a
   # cluster, that Treebind passes it on local storage, and that a run leaves nothing behind, and it keeps the report as an artifact.
-  # It follows the code filter, like the jobs above, and the gate waits for it. The checks of NFS, of three nodes and of the
-  # clouds are other jobs (issues 109, 110, 119 and 120).
+  # It follows the code filter, like the jobs above, and the gate waits for it. NFS is the job below; the specs that need three
+  # nodes and the clouds are other jobs (issues 110, 119 and 120).
   conformance:
     name: conformance
     needs: changes
@@ -507,13 +507,28 @@ jobs:
     with:
       conformance: true
 
+  # The same suite in ReadWriteMany against NFS, on a kind cluster of three nodes with an NFS server in it
+  # (hack/test-conformance-nfs.sh, `make test-conformance-nfs`). A network file system differs from a local disk in what Treebind
+  # counts on, so every check has to pass here as well, with the two clients of the claim on two nodes. It runs beside the jobs
+  # above and takes less time than e2e-failures.
+  conformance-nfs:
+    name: conformance-nfs
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      conformance: true
+      nfs: true
+
   # The only required check besides dco. A required job that a path filter
   # skips would stay pending and block the merge; this gate treats a skipped
   # job as passing and fails only on a failure or a cancellation.
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [approve, changes, lint, vulncheck, unit, envtest, build, image, chart, dco, pr-title, e2e, e2e-failures, chart-install, upgrade, quickstart, conformance]
+    needs: [approve, changes, lint, vulncheck, unit, envtest, build, image, chart, dco, pr-title, e2e, e2e-failures, chart-install, upgrade, quickstart, conformance, conformance-nfs]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any needed job failed or was cancelled

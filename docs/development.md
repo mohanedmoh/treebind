@@ -293,6 +293,26 @@ cluster, as `make test-chart` does; `make cleanup-test-e2e` deletes it.
 A change that this test turns red is a change that a cluster feels when it upgrades. Fix the change, or, when the break is meant (the API
 is `v1alpha1`), write what to do in the upgrade notes of the release and adapt the test in the same pull request.
 
+## The conformance suite on kind
+
+`make test-conformance` installs the chart with the images of the checkout on a kind cluster that it creates and deletes, runs
+[the storage conformance suite](conformance.md) against the class that kind has, local-path, and asks for every check to pass and for
+nothing to be left in the cluster (`hack/test-conformance.sh`). `make test-conformance-nfs` does the same in `ReadWriteMany` on a
+cluster of three nodes, against an NFS server that it puts in the cluster (`hack/test-conformance-nfs.sh`, `hack/nfs/`). CI runs the
+two as the jobs `conformance` and `conformance-nfs` for a pull request that changes code.
+
+The NFS server is the one of the kernel of the machine, so `make test-conformance-nfs` needs a Linux host with two modules loaded and
+enough inotify instances for three nodes. The script stops with the command to run when one is missing:
+
+```sh
+sudo modprobe -a nfsd nfsv4
+sudo sysctl -w fs.inotify.max_user_instances=512
+```
+
+A run that fails keeps the cluster. If the namespaces of the run are still in it (`kubectl get namespace -l
+treebind.example.org/conformance-run`), remove them while the NFS server runs, before `make cleanup-test-e2e`: a mount whose server
+is gone does not end, and the container of the node may then stay until the machine restarts.
+
 ## Make targets
 
 | Target | What it does | Status |
@@ -306,6 +326,7 @@ is `v1alpha1`), write what to do in the upgrade notes of the release and adapt t
 | `make test-chart` | Installs the Helm chart on a kind cluster, created if missing and deleted after, and syncs a Treebind through it (`hack/test-chart.sh`) | Available |
 | `make test-quickstart` | Runs the commands of the quickstart and of the worked examples on a kind cluster, created if missing and deleted after, with the chart and images of the checkout, or of the release with `RELEASED=1` (`hack/test-quickstart.sh`) | Available |
 | `make test-upgrade` | Installs the newest release (or `FROM_VERSION`) on a kind cluster, created if missing and deleted after, syncs a Treebind, upgrades to the checkout and checks that nothing is lost (`hack/test-upgrade.sh`) | Available |
+| `make test-conformance` / `make test-conformance-nfs` | Runs the storage conformance suite on a kind cluster, created if missing and deleted after, against local-path or against an NFS server in the cluster ([above](#the-conformance-suite-on-kind)) | Available |
 | `make cleanup-test-e2e` | Deletes the kind cluster used by the e2e suite | Available |
 | `make install` / `make uninstall` | Installs or removes the CRD in the current cluster | Available |
 | `make build` | Builds the operator (`cmd/operator`) and agent (`cmd/agent`) binaries into `bin/` | Available |

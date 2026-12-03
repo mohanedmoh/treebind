@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Installs the Helm chart on a kind cluster, with the operator and the agent image built from the checkout by ko, and runs the storage
-# conformance suite (make conformance, test/conformance) against the class that kind has, standard, which is local-path. It is the
-# check that the suite runs on a cluster, and that Treebind passes it on local storage: the report has to say that all checks passed
-# and that the class is Supported, and the run has to leave nothing in the cluster.
+# conformance suite (make conformance, test/conformance) against a class of the cluster, standard when unset, which is the local-path
+# of kind. It is the check that the suite runs on a cluster, and that Treebind passes it on that class: the report has to say that
+# all checks passed and that the class is Supported, and the run has to leave nothing in the cluster. hack/test-conformance-nfs.sh
+# runs it against NFS.
 #
 # Usage: hack/test-conformance.sh      (make test-conformance makes the cluster, runs this and deletes it)
 #
@@ -12,9 +13,10 @@
 #   KIND, KO, KUBECTL  the programs, `kind`, bin/ko and `kubectl` when unset
 #   HELM, HELM_DIR     as for hack/pinned-helm.sh
 #   STORAGE_CLASS  the class to run the suite against, standard when unset
+#   ACCESS_MODE    the access mode of the claim of the run, ReadWriteOnce when unset
 #   REPORT_DIR     where the report goes, conformance-report/ of the checkout when unset
-#   CONFORMANCE_MINUTES  how long the suite has before it is ended and says so, 12 when unset: on kind it takes a few minutes, and
-#                  the job that runs this has 30 minutes for the cluster, the images, the chart and the cleanup as well
+#   CONFORMANCE_MINUTES  how long the suite has before it is ended and says so, 12 when unset: on local-path it takes a few
+#                  minutes, and the job that runs this has 30 minutes for the cluster, the images, the chart and the cleanup as well
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,6 +28,7 @@ KO="${KO:-$root/bin/ko}"
 KUBECTL="${KUBECTL:-kubectl}"
 export KUBECTL
 STORAGE_CLASS="${STORAGE_CLASS:-standard}"
+ACCESS_MODE="${ACCESS_MODE:-ReadWriteOnce}"
 REPORT_DIR="${REPORT_DIR:-$root/conformance-report}"
 # shellcheck source=hack/pinned-helm.sh
 source "$root/hack/pinned-helm.sh"
@@ -97,9 +100,10 @@ step "installing the chart"
 "$KUBECTL" wait --for=condition=Established "crd/$CRD" --timeout=60s
 "$KUBECTL" -n "$NAMESPACE" rollout status deployment/treebind-controller-manager --timeout=120s
 
-step "running the storage conformance suite against the class $STORAGE_CLASS"
+step "running the storage conformance suite against the class $STORAGE_CLASS, $ACCESS_MODE"
 # The exit status of the suite is for the run and not for the class, so it is the report that says whether the class passed.
-make conformance STORAGE_CLASS="$STORAGE_CLASS" REPORT_DIR="$REPORT_DIR" CONFORMANCE_MINUTES="${CONFORMANCE_MINUTES:-12}"
+make conformance STORAGE_CLASS="$STORAGE_CLASS" ACCESS_MODE="$ACCESS_MODE" REPORT_DIR="$REPORT_DIR" \
+  CONFORMANCE_MINUTES="${CONFORMANCE_MINUTES:-12}"
 
 step "reading the report"
 report="$REPORT_DIR/report.json"
@@ -107,6 +111,7 @@ report="$REPORT_DIR/report.json"
 grep -q '"overall": "All checks passed"' "$report" || fail "the overall result of the report is not 'All checks passed': $(grep '"overall"' "$report")"
 grep -q '"status": "Supported"' "$report" || fail "the status of the report is not 'Supported': $(grep -E '"(status|statusReason)"' "$report" | tr -d '\n')"
 grep -q "\"storageClass\": \"$STORAGE_CLASS\"" "$report" || fail "the report is not of the class $STORAGE_CLASS"
+grep -q "\"accessMode\": \"$ACCESS_MODE\"" "$report" || fail "the report is not of the access mode $ACCESS_MODE"
 
 step "checking that the run left nothing behind"
 left="$("$KUBECTL" get namespace -l "$RUN_LABEL" -o name)"
