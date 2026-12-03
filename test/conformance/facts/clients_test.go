@@ -340,6 +340,81 @@ func TestExclusiveRaceNamesFiveNamesAndCountsTheRest(t *testing.T) {
 	}
 }
 
+// split is a race of two clients that created one and two names, as RaceSplit and Uncontested count them.
+func split(one, two int) []RaceClient {
+	return []RaceClient{
+		{ID: clientOne, Creates: Creates{Won: make([]string, one)}}, {ID: clientTwo, Creates: Creates{Won: make([]string, two)}},
+	}
+}
+
+func TestRaceSplitSaysHowManyOfTheNamesEachClientCreated(t *testing.T) {
+	for _, tc := range []struct {
+		clients []RaceClient
+		names   int
+		want    string
+	}{
+		{race(), 3, "2 and 1 of 3 names"},
+		{split(234, 266), 500, "234 and 266 of 500 names"},
+		{split(500, 0), 500, "500 and 0 of 500 names"},
+	} {
+		if got := RaceSplit(tc.names, tc.clients); got != tc.want {
+			t.Errorf("RaceSplit = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestUncontestedTellsARaceInWhichAClientCreatedFewerNamesThanTheMinimum(t *testing.T) {
+	const minimum = 25
+	for _, tc := range []struct {
+		one, two int
+		want     string
+	}{
+		{260, 240, ""}, {234, 266, ""}, {minimum, 500 - minimum, ""}, {500 - minimum, minimum, ""},
+		{minimum - 1, 501 - minimum, "client-1 created 24 and client-2 created 476 of the 500 names, and each has to create at least 25 " +
+			"for the two to have raced"},
+		{501 - minimum, minimum - 1, "client-1 created 476 and client-2 created 24 of the 500 names"},
+		{500, 0, "client-1 created 500 and client-2 created 0 of the 500 names"},
+		{0, 500, "client-1 created 0 and client-2 created 500 of the 500 names"},
+	} {
+		got := Uncontested(500, split(tc.one, tc.two), minimum)
+		if tc.want == "" && got != "" || !strings.HasPrefix(got, tc.want) {
+			t.Errorf("Uncontested(%d and %d) = %q, want %q", tc.one, tc.two, got, tc.want)
+		}
+	}
+}
+
+func TestRaceAgainWhileThereAreRacesLeftAndTheTimeForOne(t *testing.T) {
+	const took = 10 * time.Second
+	for _, tc := range []struct {
+		races int
+		left  time.Duration
+		want  bool
+	}{
+		{1, 170 * time.Second, true}, {2, 160 * time.Second, true}, {3, 150 * time.Second, false}, {4, time.Hour, false},
+		{1, 2*took + 1, true}, {1, 2 * took, false}, {2, 0, false},
+	} {
+		if got := RaceAgain(tc.races, 3, took, tc.left); got != tc.want {
+			t.Errorf("RaceAgain(after race %d, with %s left) = %t", tc.races, tc.left, got)
+		}
+	}
+}
+
+func TestNotContestedSaysHowManyRacesWereRunAndTheLast(t *testing.T) {
+	last := "client-1 created 500 and client-2 created 0 of the 500 names"
+	for races, want := range map[int]string{
+		1: "not contested: the two clients did not overlap in the race: " + last + ". Run the suite again",
+		3: "not contested: the two clients did not overlap in 3 races, with fresh names each time; in the last, " + last +
+			". Run the suite again",
+	} {
+		if got := NotContestedReason(races, last); got != want {
+			t.Errorf("NotContestedReason(%d) = %q, want %q", races, got, want)
+		}
+	}
+	if !strings.HasPrefix(NotContestedReason(2, last), NotContested+": ") {
+		t.Errorf("the reason does not begin with %q", NotContested)
+	}
+}
+
 func TestVersionLinesAreOfOneSizeAndTellTheirVersion(t *testing.T) {
 	if line := VersionLine(7); len(line)+1 != 64 || !strings.HasPrefix(line, "v0007 ") {
 		t.Errorf("VersionLine(7) = %q, of %d bytes with its newline", line, len(line)+1)

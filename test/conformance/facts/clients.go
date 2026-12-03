@@ -344,6 +344,51 @@ func ExclusiveRace(names []string, clients []RaceClient) string {
 	return strings.Join(problems, "; ")
 }
 
+// NotContested begins the reason of a race of exclusive creates that is skipped because the clients did not race.
+const NotContested = "not contested"
+
+// RaceSplit is how many of the names each client created, in the order of the clients: "234 and 266 of 500 names".
+func RaceSplit(names int, clients []RaceClient) string {
+	counts := make([]string, 0, len(clients))
+	for _, client := range clients {
+		counts = append(counts, strconv.Itoa(len(client.Creates.Won)))
+	}
+	return fmt.Sprintf("%s of %d names", strings.Join(counts, " and "), names)
+}
+
+// Uncontested says whether the clients raced, which is empty when each of them created at least minimum of the names. A client that
+// created fewer found the names made by the other, which began before it, and did not race it for them: a race that passes then
+// shows nothing of two exclusive creates of one name at once. It says how many each created.
+func Uncontested(names int, clients []RaceClient, minimum int) string {
+	thin := false
+	created := make([]string, 0, len(clients))
+	for _, client := range clients {
+		thin = thin || len(client.Creates.Won) < minimum
+		created = append(created, fmt.Sprintf("%s created %d", client.ID, len(client.Creates.Won)))
+	}
+	if !thin {
+		return ""
+	}
+	return fmt.Sprintf("%s of the %d names, and each has to create at least %d for the two to have raced", strings.Join(created, " and "),
+		names, minimum)
+}
+
+// RaceAgain says whether a race that was not contested is run again, with fresh names: while fewer than most races have been run, and
+// the time left is more than twice what the last race took, so that the next one ends before the check is out of time.
+func RaceAgain(races, most int, took, left time.Duration) bool {
+	return races < most && left > 2*took
+}
+
+// NotContestedReason is the reason of the skip of a check whose races were none of them contested: how many were run, and how the
+// last one was not.
+func NotContestedReason(races int, last string) string {
+	if races == 1 {
+		return fmt.Sprintf("%s: the two clients did not overlap in the race: %s. Run the suite again", NotContested, last)
+	}
+	return fmt.Sprintf("%s: the two clients did not overlap in %d races, with fresh names each time; in the last, %s. Run the suite again",
+		NotContested, races, last)
+}
+
 // lostAs says what the clients were told when they did not create the name.
 func lostAs(name string, clients []RaceClient) string {
 	said := make([]string, 0, len(clients))
