@@ -34,6 +34,7 @@ import (
 
 	"github.com/mohanedmoh/treebind/internal/agent/app"
 	"github.com/mohanedmoh/treebind/test/conformance/facts"
+	"github.com/mohanedmoh/treebind/test/conformance/report"
 	"github.com/mohanedmoh/treebind/test/utils"
 )
 
@@ -100,12 +101,6 @@ const (
 	conditionTrue  = "True"
 	conditionFalse = "False"
 )
-
-// cannotGoOn ends a check that cannot begin where it has to, because an earlier check failed and left the Treebind so: the check is
-// skipped and says why, and the run goes on.
-type cannotGoOn struct{ reason string }
-
-func (c *cannotGoOn) Error() string { return c.reason }
 
 // syncPodDeletedInABurst deletes the sync pod at once while the application writes a burst of files and the agent commits it.
 func syncPodDeletedInABurst(ctx context.Context) error {
@@ -280,7 +275,7 @@ func treebindBack(ctx context.Context) (agentNow, error) {
 		})
 	if _, ok := errors.AsType[*checkFailure](err); ok {
 		if earlier := lastFailed(); earlier != "" {
-			return agentNow{}, &cannotGoOn{reason: facts.NotBackInSync(earlier)}
+			return agentNow{}, report.Skip(facts.NotBackInSync(earlier))
 		}
 		return agentNow{}, explain(err, syncAgentSays)
 	}

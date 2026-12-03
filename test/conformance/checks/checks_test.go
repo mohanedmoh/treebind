@@ -50,26 +50,27 @@ func TestEveryCheckSaysWhatItProvesAndGivesItsTimeInTheNames(t *testing.T) {
 			t.Errorf("%s is defined twice", def.Name)
 		}
 		seen[def.Name] = true
-		if group, _, ok := strings.Cut(def.Name, "/"); !ok || (group != "volume" && group != "done" && group != failureGroup) {
+		if group, _, ok := strings.Cut(def.Name, "/"); !ok || !slices.Contains([]string{"volume", "done", failureGroup, groupClients}, group) {
 			t.Errorf("%s is in no group of this suite", def.Name)
 		}
 	}
 }
 
-func TestOnlyTheChecksOfFailureRunAfterTheDeletionOfTheTreebind(t *testing.T) {
+func TestTheDeletionOfTheTreebindRunsAfterEveryCheckThatUsesIt(t *testing.T) {
 	defs := Definitions()
-	deleted := slices.IndexFunc(defs, func(def report.Definition) bool { return def.Name == DeleteKeepsData })
-	// The checks of failure make the Treebind again, and the others use it as the volume group made it.
-	for _, def := range defs[deleted+1:] {
-		if group, _, _ := strings.Cut(def.Name, "/"); group != failureGroup {
+	at := slices.IndexFunc(defs, func(def report.Definition) bool { return def.Name == DeleteKeepsData })
+	// Only the checks of failure, which make the Treebind again, and of several clients, which do not use it, come after the check
+	// that deletes it.
+	for _, def := range defs[at+1:] {
+		if group, _, _ := strings.Cut(def.Name, "/"); group != failureGroup && group != groupClients {
 			t.Errorf("%s runs after %s, which deletes the Treebind that it uses", def.Name, DeleteKeepsData)
 		}
 	}
 }
 
-func TestOnlyTheFactsOfTheClassAreInformational(t *testing.T) {
+func TestOnlyTheFactsOfTheClassAndTheMeasuresOfTheClientsAreInformational(t *testing.T) {
 	for _, def := range Definitions() {
-		if (def.Kind == report.Informational) != (def.Name == ClassFacts) {
+		if (def.Kind == report.Informational) != slices.Contains([]string{ClassFacts, ListingDelay, FileEvents}, def.Name) {
 			t.Errorf("%s is %s", def.Name, def.Kind)
 		}
 	}
@@ -81,9 +82,9 @@ func TestTheScopeNamesTheGroupsThatTheSuiteHas(t *testing.T) {
 		group, _, _ := strings.Cut(def.Name, "/")
 		groups[group] = true
 	}
-	// A group that is added to the checks is a group that the scope has to say the suite has, and the number that is left is the
-	// number of groups that the issue asks for.
-	if len(groups) != 3 || !strings.HasPrefix(Scope, "groups 1 (the volume), 2 (the definition of done) and 3 (failure and the writer lock) of 4;") {
+	// A group that is added to or taken from the checks changes what the scope says that the suite has.
+	if len(groups) != 4 || !strings.HasPrefix(Scope, "all four groups: 1 (the volume), 2 (the definition of done), 3 (failure and the "+
+		"writer lock) and 4 (several clients, for ReadWriteMany)") {
 		t.Errorf("the suite has the groups %v, and Scope says %q: change Scope with the groups", groups, Scope)
 	}
 }
