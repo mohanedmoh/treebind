@@ -4,15 +4,16 @@ Treebind syncs files through a PVC, so how well it works depends on the storage
 behind that PVC: locking, atomic rename, file events and the executable bit all
 differ between local disks, NFS and cloud file systems.
 
-**Status: little measured yet.** One storage has a result, `local-path` on a
-kind cluster of one node, and no other is listed as supported. The matrix below
-fills in as people [report results](#report-a-result) of
+**Status: little measured yet.** Two setups have a result, both of kind on one
+machine: `local-path` on a cluster of one node, and NFS from the server of the
+Linux kernel on a cluster of three. No other is listed as supported. The matrix
+below fills in as people [report results](#report-a-result) of
 [the conformance suite](conformance.md).
 
 | Storage | Access mode | Result | Treebind version | Date | Tested on | Report |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | local-path (`rancher.io/local-path`) | ReadWriteOnce | Supported | v0.0.1-alpha.7 | 2026-12-03 | Kubernetes 1.37.0, kind, 1 node | [#359](https://github.com/mohanedmoh/treebind/issues/359) |
-| NFS (in-cluster) | ReadWriteMany | Not tested | | | | |
+| NFS, Linux kernel server (`nfs.csi.k8s.io`), `nfsvers=4.1`, `mountPermissions: "0777"` | ReadWriteMany | Supported | v0.0.1-alpha.7 | 2026-12-03 | Kubernetes 1.37.0, kind, 3 nodes | [#363](https://github.com/mohanedmoh/treebind/issues/363) |
 | CephFS / RBD | | Not tested | | | | |
 | AWS EFS / EBS | | Not tested | | | | |
 | Azure Files / Disk | | Not tested | | | | |

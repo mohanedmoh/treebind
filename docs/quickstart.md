@@ -426,8 +426,9 @@ deleting the CRD deletes every Treebind of the cluster.
   placeholder that will change before a stable release ([#15](https://github.com/mohanedmoh/treebind/issues/15)), and with it
   the `apiVersion` of every Treebind, which you will then have to create again. Do not use it with data that you cannot lose.
 - **Its tests run on kind.** This page and the end-to-end tests run on kind clusters of one node, with kind's `local-path`
-  storage. `v0.0.1-alpha.5` was also tried once by hand on a kubeadm cluster of two nodes, with `local-path` and NFS volumes,
-  which no test repeats. That `local-path` storage of kind is the only one listed as supported
+  storage, and the conformance suite also runs against NFS on a kind cluster of three nodes. `v0.0.1-alpha.5` was also tried
+  once by hand on a kubeadm cluster of two nodes, with `local-path` and NFS volumes, which no test repeats. Two setups of kind
+  are listed as supported, that `local-path` storage and NFS from the server of the Linux kernel
   ([storage support](storage-support.md)), and managed clusters and cloud storage are not tested.
 - **Placement next to the application is opt-in.** With a `ReadWriteOnce` claim on a cluster of several nodes, the scheduler
   can put the sync pod on another node than the application, where it cannot mount the claim. `spec.placement.appSelector`
