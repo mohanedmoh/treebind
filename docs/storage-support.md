@@ -273,8 +273,9 @@ What it does not do:
 
 A drain stops the sync pod gently, and the StatefulSet makes it again where the claim lets it run: on any node for a
 `ReadWriteMany` claim, beside the application for a `ReadWriteOnce` claim with `appSelector`, once a disk that one node
-attaches has moved there, and only on its own node for a local volume. A node that is lost keeps its sync pod until the node is
-back, or until a person confirms that it is down and gives it the out-of-service taint.
+attaches has moved there, and for a local volume only on its own node, once it is uncordoned, so that the sync waits for the
+maintenance. A node that is lost keeps its sync pod until the node is back, until its Node is deleted, as a cloud does for a
+machine that is gone, or until a person confirms that it is down and gives it the out-of-service taint.
 [When the node of a sync pod is drained or lost](node-loss-and-drain.md) says what to check and do in each case, and how
 long the sync stops on each kind of storage.
 

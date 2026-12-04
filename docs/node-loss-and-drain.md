@@ -54,8 +54,8 @@ What happens to the sync pod:
 2. The StatefulSet makes the pod again once the old one is gone, and the scheduler places it where the claim lets it run
    ([below](#where-the-new-sync-pod-goes)).
 3. The new agent finds the lock given up and takes it at its first look, opens the checkout and pulls. The pod is ready after the
-   first pull that passes, and the Treebind is `Synced` again at the operator's next read of the report, which comes every 30
-   seconds.
+   first pull that passes, and the Treebind is `Synced` again at the operator's next read of the report. That read comes every 30
+   seconds while the reads succeed, and about a minute after one failed, as one does while the old pod stops.
 
 Measured on kind, with a claim that every node mounts and with files written in the application and commits pushed from Git all
 along: the drain was done in 2 to 7 seconds, the new agent took the lock 2.5 to 8 seconds after the old one had stopped, the
@@ -91,7 +91,8 @@ kubectl get treebind <name> -n <namespace>
 ```
 
 The first names the node of the new sync pod, the second waits for its first pull, and the third shows `Ready`, `Synced` and
-`Conflict`. After every start of a sync pod `Synced` is `Unknown` with `SyncPending` until the agent has seen the volume and the
+`Conflict`. On a local volume the new sync pod cannot start before the node is uncordoned, so run `kubectl uncordon <node>` first
+there, once the maintenance is done, or the wait runs out. After every start of a sync pod `Synced` is `Unknown` with `SyncPending` until the agent has seen the volume and the
 repository agree ([Synced](agent-status.md#synced)). Once the maintenance is done, run `kubectl uncordon <node>`, and see whether
 the replicas of the operator now share a node ([operator replicas](operator-replicas.md#after-a-node-was-lost-or-drained)).
 
@@ -116,7 +117,9 @@ node still runs, so may the agent.
   kubelet has not reported for 50 seconds, the default of `--node-monitor-grace-period`
   ([kube-controller-manager](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/)).
 - `Ready` of the Treebind is `False` with `SyncPodNodeNotReady`, and its message names the node and the pod
-  ([the probes](agent-status.md#the-probes)). After 3 minutes `AgentUnreachable` is `True` with `ConnectionFailed`, and `Synced` is
+  ([the probes](agent-status.md#the-probes)). That is said only of a sync pod that was ready when its node was lost: one that was
+  not ready yet, such as one before its first pull, or one with a readiness gate, keeps `SyncPodNotReady`. `kubectl get nodes` is
+  the sign that always holds. After 3 minutes `AgentUnreachable` is `True` with `ConnectionFailed`, and `Synced` is
   `Unknown` with `AgentUnreachable`.
 - The sync pod is `Running` on that node, and turns `Terminating` 5 minutes after the node was marked: Kubernetes evicts the pods
   of a node that stays unreachable
@@ -131,7 +134,8 @@ kubectl get pod <name>-sync-0 -n <namespace> -o wide
 
 Measured on kind, with the container of the node paused: the node was `NotReady` about 42 seconds after the loss, and `Ready` said
 `SyncPodNodeNotReady` at once. To be told of it, alert on
-`treebind_status_condition{condition="Ready", reason="SyncPodNodeNotReady"} == 1` ([metrics](metrics-and-events.md#metrics)).
+`treebind_status_condition{condition="Ready", reason="SyncPodNodeNotReady"} == 1` ([metrics](metrics-and-events.md#metrics)), and
+on nodes that are not ready, for the sync pods that were not ready yet.
 
 **Kubernetes does not replace the sync pod by itself.** A pod of a StatefulSet on a node that does not answer stays until the
 kubelet comes back and ends it, until the Node is deleted, or until it is deleted by force, and the StatefulSet makes no second pod
@@ -162,8 +166,10 @@ What goes wrong when the node still runs:
   ([forced storage detach](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#storage-force-detach-on-timeout)).
   The writer lock is a file on that same file system, and cannot guard a file system that two machines mount at once.
 - **On a shared file system the lock keeps the agents apart, as far as a lease can.** An agent that still runs and reaches the
-  volume renews the lock every 10 seconds, so the new agent waits for it and writes nothing, however long that is. An agent that
-  cannot renew the lock for a TTL of its own clock counts it as lost and stops. But the lock is a lease and not a fence
+  volume renews the lock every 10 seconds, so the new agent waits for it and writes nothing, however long that is. An agent whose volume
+  answers its renewals with errors for a TTL of its own clock counts the lock as lost and stops. One whose mount hangs, as a hard
+  NFS mount does when its server cannot be reached, is held where it is until the mount answers again, as a frozen one is. And the
+  lock is a lease and not a fence
   ([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)): an agent that was frozen or cut off after its
   last check of the lock, in the middle of a step, finishes that step when it wakes up.
   - A push is a compare-and-swap: the Git host moves the branch only while it is still at the commit that the agent read, and the
@@ -230,15 +236,18 @@ once the sync pod runs on another node.
    ([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)). Do not delete the pod while it waits: the
    next one waits again from the start. Never remove the files of the lock on the volume, which can let two agents hold it.
 3. The agent opens the checkout, takes up what was not committed or pushed yet, and pulls. The pod is ready after its first pull,
-   and `Synced` is `True` again at the operator's next read of the report.
+   and `Synced` is `True` again at the operator's next read of the report, which comes about a minute after its reads of the lost
+   pod failed, and every 30 seconds once they succeed.
 
 ```sh
 kubectl get pod <name>-sync-0 -n <namespace> -o wide -w
 kubectl logs <name>-sync-0 -n <namespace> | grep 'msg="writer lock"'
 ```
 
-The second command prints a line with `check=Lock outcome=Passed` and `from epoch <n>` once the new agent holds the lock. When the
-new agent still waits a minute after it started, the old agent still renews the lock: its node, or at least its agent, still runs
+The second command prints a line with `check=Lock outcome=Passed` and `from epoch <n>` once the new agent holds the lock. The
+agent looks at the lock only after the checks of its volume have passed, so first see that `VolumeReady` of the Treebind is
+`True`: a new sync pod whose volume checks fail writes no such line either, and `VolumeReady` says why. When the checks have passed
+and the new agent still waits a minute after it started, the old agent still renews the lock: its node, or at least its agent, still runs
 and reaches the volume, and the node was not down. Find out why it is cut off from the cluster, and leave the lock alone.
 
 Measured on kind: the new agent took the lock 39 seconds after the taint, about 80 seconds after the loss, and the Treebind was
@@ -271,13 +280,13 @@ Treebind's own settings give, and none of it is measured.
 
 | Step | How long | Source |
 | :-- | :-- | :-- |
-| The node is `NotReady` | Up to 50 seconds after its kubelet last reported (`--node-monitor-grace-period`) | Kubernetes documentation |
+| The node is `NotReady` | At least 50 seconds after its kubelet last reported (`--node-monitor-grace-period`), and up to about 55, as the controller looks every 5 seconds (`--node-monitor-period`) | Kubernetes documentation |
 | The node is `NotReady` | About 42 seconds after the loss | Measured |
 | `Ready` of the Treebind says `SyncPodNodeNotReady` | At once | Measured |
 | Without the taint, the sync pod is evicted and shows `Terminating` | 5 minutes after the node was marked `NotReady`, and it is not replaced | Kubernetes documentation |
 | You confirm that the node is down, and taint it | Your time | |
-| The volumes of the pod are detached | At once | Kubernetes documentation |
-| The pod is deleted by force, and the StatefulSet makes a new one | Within seconds, inside the 39 seconds below | Measured |
+| The pod is deleted by force, and the StatefulSet makes a new one | At the next look of the pod garbage collector, which looks every 20 seconds, inside the 39 seconds below | Kubernetes, and measured |
+| The volumes of the pod are detached | Once the pod is deleted | Kubernetes documentation |
 | A disk that one node attaches is attached to the new node | The time that your provider takes | Not in the Kubernetes documentation, and not measured |
 | The new agent waits for the writer lock and takes it | 30 to 40 seconds after its first look: a TTL, and one more look | Treebind's settings ([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)) |
 | The new agent takes the lock | 39 seconds after the taint, about 80 seconds after the loss | Measured |
@@ -303,9 +312,11 @@ kubectl get volumeattachments -o custom-columns=PV:.spec.source.persistentVolume
 
 A local volume is on the disk of one node, and a pod that uses it cannot run while that node is unhealthy
 ([local volumes](https://kubernetes.io/docs/reference/storage/volume-types/#local)). If the node will not come back, its data is
-lost with it: what the agent pushed is on the Git host, and what was not committed or pushed yet is gone. Make a new claim, point
-the application at it, and make a new Treebind for it, since `spec.target.claimName` cannot be changed: its first checkout fills
-the empty directory from the branch ([the checkout](checkout.md)).
+lost with it: what the agent pushed is on the Git host, and what was not committed or pushed yet is gone. Delete the old Treebind
+([deleting a Treebind](deleting-a-treebind.md)) and the Node of the machine that is gone (`kubectl delete node <node>`), so that
+the old sync pod goes with it and stops making `Ready` say so. Then make a new claim, point the application at it, and make a new
+Treebind for it, since `spec.target.claimName` cannot be changed: its first checkout fills the empty directory from the branch
+([the checkout](checkout.md)).
 
 If you drain or lose a node on other storage, the times you saw are welcome in
 [Discussions](https://github.com/mohanedmoh/treebind/discussions): the storage and its CSI driver, the Kubernetes version and the
@@ -322,4 +333,6 @@ provider, and the times from the loss to `NotReady`, to the taint, to the line `
 - **It runs one sync pod for each Treebind**, with no standby that takes over by itself, and makes no PodDisruptionBudget for it.
 - **The next agent always waits a TTL** after an agent that did not give the lock up, whatever the cause.
 - **A recovery that needs no person is not built yet.** It is planned for a later release. Until then a lost node stops the sync
-  of its Treebinds until a person acts or the node is back.
+  of its Treebinds until a person acts or the node is back, except where the provider has Kubernetes delete the Node of a machine
+  that is gone, as a cloud does: then Kubernetes deletes the sync pod and the StatefulSet makes it again
+  ([above](#a-node-that-is-lost)).
