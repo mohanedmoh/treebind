@@ -105,4 +105,9 @@ Not taken:
 - A Treebind whose operator has had no token, or could not put the keys in place, for 3 minutes shows `Synced` `Unknown` where it
   kept the last value. A Treebind that has never been read keeps `AwaitingAgentReport`, as before, unless `AgentUnreachable`
   turns `True`.
-- Not tried on a cluster: the drain and the lost node of the issues with this change, and the out-of-service taint.
+- Not tried on a cluster with this change: the drain and the lost node of the issues, and the out-of-service taint. The lost node
+  and the taint are tried since by the end-to-end specs of #121, on kind, with a node whose container is paused and a claim that
+  every node mounts: the node was NotReady about 40 seconds after the pause, `Ready` said `SyncPodNodeNotReady` with the node and
+  the pod at the same poll, and after the taint Kubernetes deleted the pod and the StatefulSet made a new one on the other node,
+  whose agent took the writer lock 39 seconds after the taint, a TTL after it started. The drain of #266, of a claim that only its
+  node mounts, is still not tried.

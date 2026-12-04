@@ -363,9 +363,14 @@ func expectLinearHistory(t syncTarget) {
 	Expect(err).NotTo(HaveOccurred(), "Failed to read the history of the repository")
 	Expect(commits).To(Equal("4"), "the history of the remote has a commit more than the four files need")
 	t.expectRemoteFsck()
+	expectNoStepFiles(t, holderPeek)
+}
 
+// expectNoStepFiles checks, through a pod that mounts the whole claim of the target at peekMount, that no lock file of Git and no
+// journal of a step of the agent is left on the volume.
+func expectNoStepFiles(t syncTarget, peek string) {
 	By("checking that no lock file and no journal of a step is left on the volume")
-	litter, err := utils.Run(exec.Command("kubectl", "-n", t.namespace, "exec", holderPeek, "--", "find", peekMount, "(", "-name", "*.lock",
+	litter, err := utils.Run(exec.Command("kubectl", "-n", t.namespace, "exec", peek, "--", "find", peekMount, "(", "-name", "*.lock",
 		"-o", "-name", "commit-paths", "-o", "-name", "updating", ")"))
 	Expect(err).NotTo(HaveOccurred(), "Failed to look for lock files on the volume")
 	Expect(utils.GetNonEmptyLines(litter)).To(BeEmpty(), "files of a step are left on the volume")
@@ -376,20 +381,26 @@ func holderSlots(g Gomega) []lockSlot {
 	output, err := utils.Run(exec.Command("kubectl", "-n", failureNamespace, "exec", holderPeek, "--", "sh", "-c",
 		"cd "+peekLockDir+` && for f in slot-*; do r="$(cat "$f" 2>/dev/null)" || continue; echo "${f#slot-} $r"; done`))
 	g.Expect(err).NotTo(HaveOccurred(), "Failed to read the lock on the volume")
-	var slots []lockSlot
-	for _, line := range utils.GetNonEmptyLines(output) {
-		number, record, _ := strings.Cut(line, " ")
-		slot := lockSlot{}
-		var err error
-		slot.number, err = strconv.ParseUint(number, 10, 64)
-		g.Expect(err).NotTo(HaveOccurred(), "the name of a slot is %q", number)
-		// A slot is made before its record is written, so one may be empty for a moment.
-		if record != "" {
-			g.Expect(json.Unmarshal([]byte(record), &slot)).To(Succeed(), "the record of the slot %d is %q", slot.number, record)
-		}
-		slots = append(slots, slot)
+	lines := utils.GetNonEmptyLines(output)
+	slots := make([]lockSlot, 0, len(lines))
+	for _, line := range lines {
+		slots = append(slots, parseSlot(g, line))
 	}
 	return slots
+}
+
+// parseSlot reads a slot from a line of the number in its name, a space and its record, as a pod that looks at a claim prints it.
+func parseSlot(g Gomega, line string) lockSlot {
+	number, record, _ := strings.Cut(line, " ")
+	slot := lockSlot{}
+	var err error
+	slot.number, err = strconv.ParseUint(number, 10, 64)
+	g.Expect(err).NotTo(HaveOccurred(), "the name of a slot is %q", number)
+	// A slot is made before its record is written, so one may be empty for a moment.
+	if record != "" {
+		g.Expect(json.Unmarshal([]byte(record), &slot)).To(Succeed(), "the record of the slot %d is %q", slot.number, record)
+	}
+	return slot
 }
 
 // topSlot is the slot of the highest number, whose maker holds the lock, or the zero slot when there is none.

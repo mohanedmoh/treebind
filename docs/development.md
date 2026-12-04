@@ -206,6 +206,32 @@ runs](storage-support.md#access-modes-and-where-the-sync-pod-runs) and that it f
   event `SyncPodFollowsApplication`, the scheduler puts the new one beside the application
   ([when the application moves](storage-support.md#when-the-application-moves)), and again nothing is lost on either side.
 
+They then take away the node of a sync pod that holds the writer lock
+([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)), on a `ReadWriteMany` claim without
+`appSelector`, with the sync pod on the first worker and the application and the ssh remote on the second, where a file is written
+in the application and a commit is pushed from Git every 4 seconds while the node is away:
+
+- `kubectl drain` of the node of the sync pod is done within 2 minutes, because no PodDisruptionBudget holds the sync pod: the
+  operator makes none. The agent stops on `SIGTERM` and gives the lock up, the new sync pod on the other worker takes it at once
+  with a higher epoch, every file is on both sides, added once, and the Treebind is `Synced` again;
+- the node of the sync pod is lost: the spec pauses its container with `docker pause`, which freezes its kubelet and the agent where
+  they are, waits for the node to be `NotReady` and for `Ready` to say `SyncPodNodeNotReady`, and then gives the node the taint
+  `node.kubernetes.io/out-of-service`, as [the table of the probes](agent-status.md#the-probes) says to. Kubernetes deletes the
+  pod, the StatefulSet makes a new one on the other worker, and its agent takes the lock a TTL after the last heartbeat of the
+  frozen one, with a higher epoch, and syncs what was written on both sides while the node is down. The spec then unpauses the
+  node, and the frozen agent wakes up in a pod that is gone, with changes to sync on both sides: it has to find the lock lost and
+  write nothing. Its log says no commit, push or update after it woke up, it makes no slot of the lock, and the remote takes no push
+  from its address. Then every file is on both sides, added once, and the Treebind is `Synced` again.
+
+Each check of the lock reads what the agents left: a pod on the second worker mounts the whole claim read-only and prints each slot
+of the lock that it finds, so that the specs see which agent made which slot and that the lock went from one agent to the next
+once, and a hook of the repository on the remote writes down the address that each push comes from. The node is paused and not
+stopped because a node that is stopped and started again comes back without the processes of its pods, so that no agent wakes up,
+and the new sync pod sees the same in both cases, a heartbeat that stops. The agent is frozen between two steps, once it has synced
+what was written before: a holder that is frozen in the middle of a step finishes it when it wakes up, which ADR 0012 gives as the
+limit of the lock and which the compare-and-swap of the push, the commit and the fast-forward is for. The specs pause the node and
+look at its containers with `docker`, so they need kind on Docker, as the image build of the suite does.
+
 A volume of kind's class `standard` is a directory on the disk of one node, with that node in its affinity, so that a pod that uses
 it can never run on another node. Every node of `hack/nodes/kind.yaml` mounts the directory `/tmp/treebind-e2e-nodes` of the
 machine, and the specs add the class `shared`, whose volumes kind's provisioner makes there (`sharedFileSystemPath`): they have no
@@ -217,14 +243,18 @@ does not have.
 A cluster named `KIND_CLUSTER` that is already there is used as it is, so remove one of a single node first: the specs stop when
 they do not find two workers. Three nodes on one machine need more inotify instances and watches than many systems give, and CI
 raises them as `make test-conformance-nfs` asks; on a machine where a node does not become ready, run
-`sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`. The run takes about 17 minutes on a
-machine with a warm Go cache, of which the specs are four, nearly two of them the wait of the operator, which lets a sync pod run
-for 2 minutes before it moves it; most of the rest is the cluster of three nodes and the two image builds. CI runs the specs as the
-job `e2e-nodes` for a pull request that changes code.
+`sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`. The run takes about 22 minutes on a
+machine with a warm Go cache, of which the specs are nine: nearly two of them the wait of the operator, which lets a sync pod run
+for 2 minutes before it moves it, and five the specs of the writer lock, most of it what they wait for, about 40 seconds for a
+paused node to be `NotReady`, the TTL of the lock of 30 seconds, and the operator, which reads the report of the agent every 30
+seconds. Most of the rest is the cluster of three nodes and the two image builds. CI runs the specs as the job `e2e-nodes` for a
+pull request that changes code.
 
 A run that fails keeps the cluster. Delete the namespace `treebind-nodes-e2e` before `make cleanup-test-e2e`, so that the
 provisioner removes the directories of its volumes: what the pods wrote there belongs to root and to the user of the agent, and a
-cluster that is deleted first leaves it in `/tmp/treebind-e2e-nodes`.
+cluster that is deleted first leaves it in `/tmp/treebind-e2e-nodes`. A spec that fails unpauses the node that it paused, but a
+run that is killed in the middle can leave it paused, with its pods: `docker ps` shows it `Paused`, and `docker unpause <name>`
+comes first, or the namespace is not deleted.
 
 ## The Helm chart
 

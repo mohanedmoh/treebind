@@ -40,9 +40,9 @@ import (
 const failureLabel = "failure"
 
 // nodesLabel is the Ginkgo label of the specs that need a cluster of several nodes: they check on which node the scheduler puts the
-// sync pod, and move the application from one node to another (nodes_test.go). `make test-e2e` and `make test-e2e-failures` leave
-// them out, and `make test-e2e-nodes` runs only them (-ginkgo.label-filter=nodes), on a kind cluster of three nodes of its own
-// (hack/nodes/kind.yaml).
+// sync pod, move the application from one node to another (nodes_test.go), and drain and pause the node of the sync pod that holds
+// the writer lock (nodes_lock_test.go). `make test-e2e` and `make test-e2e-failures` leave them out, and `make test-e2e-nodes` runs
+// only them (-ginkgo.label-filter=nodes), on a kind cluster of three nodes of its own (hack/nodes/kind.yaml).
 const nodesLabel = "nodes"
 
 // installAgentImage builds the sync agent image with ko into the cluster, sets it as AGENT_IMAGE on the deployment of the operator
