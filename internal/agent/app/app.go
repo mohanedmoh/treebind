@@ -74,9 +74,17 @@ const (
 	refusedLogEvery = 30 * time.Second
 
 	// DefaultShutdownGrace is how long the requests that are being answered get when
-	// the agent is told to stop, and then how long a volume check that is running
-	// gets: each has the whole period.
+	// the agent is told to stop.
 	DefaultShutdownGrace = 5 * time.Second
+
+	// DefaultWorkGrace is how long the work of the agent gets once the requests are
+	// done: a volume check that is running, and the merge of an update, which has
+	// pull.DefaultDrain to finish and then git.StopGrace to stop (docs/adr/0028), with
+	// two seconds for the writer lock to be given up after it. The lock is given up only
+	// once the work has ended, so a shorter wait would cut the merge off, kill Git in the
+	// middle of the files and leave the lock to run out. With DefaultShutdownGrace the
+	// stop takes at most 22 seconds, inside the 30 that Kubernetes gives the pod.
+	DefaultWorkGrace = pull.DefaultDrain + git.StopGrace + 2*time.Second
 
 	// maxReasonLog bounds the reason of a refusal that is logged.
 	maxReasonLog = 200
@@ -152,8 +160,8 @@ type Options struct {
 	Logger *slog.Logger
 	// Listener, when set, is served instead of listening on Config.StatusAddr.
 	Listener net.Listener
-	// RetryMin, RetryMax and ShutdownGrace default to the constants above.
-	RetryMin, RetryMax, ShutdownGrace time.Duration
+	// RetryMin, RetryMax, ShutdownGrace and WorkGrace default to the constants above.
+	RetryMin, RetryMax, ShutdownGrace, WorkGrace time.Duration
 	// Now defaults to time.Now.
 	Now func() time.Time
 	// Free says what the volume has free, which the wait after a checkout that fetched for nothing, for want of room, asks to end
@@ -259,9 +267,10 @@ func Run(ctx context.Context, options Options) error {
 
 	serveErr, lostErr := a.waitToStop(ctx, served)
 
-	// The endpoint stops taking requests first. A volume check that does not return
-	// is given the rest of the grace period and then left behind, so that a hung
-	// mount cannot hold the agent past the time its pod gives it.
+	// The endpoint stops taking requests first. The work of the agent then has
+	// WorkGrace: the merge of an update finishes in it, and the lock is given up after
+	// it. A volume check or a pull that does not return is left behind after it, so
+	// that a hung mount cannot hold the agent past the time its pod gives it.
 	stopChecking()
 	serving, cancelServing := context.WithTimeout(context.Background(), a.ShutdownGrace)
 	defer cancelServing()
@@ -275,12 +284,12 @@ func Run(ctx context.Context, options Options) error {
 		a.background.Wait()
 		close(finished)
 	}()
-	timer := time.NewTimer(a.ShutdownGrace)
+	timer := time.NewTimer(a.WorkGrace)
 	defer timer.Stop()
 	select {
 	case <-finished:
 	case <-timer.C:
-		a.Logger.Warn("a volume check did not stop in time and was left behind")
+		a.Logger.Warn("a volume check or a pull did not stop in time and was left behind", "waited", a.WorkGrace)
 	}
 
 	// The keeper gives the lock up once the work has stopped, and finds there that another agent holds it, which
@@ -361,6 +370,9 @@ func (a *agent) fillDefaults() {
 	}
 	if a.ShutdownGrace <= 0 {
 		a.ShutdownGrace = DefaultShutdownGrace
+	}
+	if a.WorkGrace <= 0 {
+		a.WorkGrace = DefaultWorkGrace
 	}
 	if a.Now == nil {
 		a.Now = time.Now

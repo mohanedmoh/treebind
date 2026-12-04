@@ -32,7 +32,9 @@ import (
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
+	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
 
@@ -408,6 +410,20 @@ func TestLongRefusalReasonsAreCutShort(t *testing.T) {
 	}
 }
 
+// The stop of the agent waits for the merge of an update to drain and for Git to stop, and gives the writer lock up after
+// that, all inside the 30 seconds that Kubernetes gives the sync pod: the operator sets no termination grace period of its
+// own (docs/adr/0028).
+func TestTheStopWaitsForTheDrainInsideTheGraceOfThePod(t *testing.T) {
+	if DefaultWorkGrace < pull.DefaultDrain+git.StopGrace {
+		t.Errorf("the work gets %s once the agent is told to stop, less than the drain of a merge (%s) and the stop of Git (%s)",
+			DefaultWorkGrace, pull.DefaultDrain, git.StopGrace)
+	}
+	const podGrace = 30 * time.Second
+	if stop := DefaultShutdownGrace + DefaultWorkGrace; stop >= podGrace {
+		t.Errorf("a stop takes up to %s, which is not inside the %s that the pod has", stop, podGrace)
+	}
+}
+
 func TestStopsOnRequest(t *testing.T) {
 	t.Run("returns without an error and stops serving", func(t *testing.T) {
 		r := start(t, nil)
@@ -469,6 +485,7 @@ func TestStopsOnRequest(t *testing.T) {
 		defer close(release)
 		r := start(t, func(o *Options) {
 			o.ShutdownGrace = 200 * time.Millisecond
+			o.WorkGrace = 200 * time.Millisecond
 			o.Preflight = func(context.Context, string, string) []preflight.Result {
 				close(entered)
 				<-release // a call that ignores the context, as one stuck on a dead mount does
@@ -495,13 +512,14 @@ func TestStopsOnRequest(t *testing.T) {
 	t.Run("gives a check that is winding down its own time after a slow request", func(t *testing.T) {
 		// The request is answered 400 ms after the stop, so the server is done then,
 		// and the check needs until 900 ms: after the time the server had (600 ms),
-		// within the time the check has once the server is done.
+		// within the time the work has once the server is done (600 ms more).
 		entered := make(chan struct{})
 		var finished atomic.Bool
 		unblock := make(chan struct{})
 		verifying := make(chan struct{})
 		r := start(t, func(o *Options) {
 			o.ShutdownGrace = 600 * time.Millisecond
+			o.WorkGrace = 600 * time.Millisecond
 			o.Verifier = verifierFunc(func(string) error {
 				close(verifying)
 				<-unblock
@@ -529,6 +547,38 @@ func TestStopsOnRequest(t *testing.T) {
 		}
 		if strings.Contains(r.logs.String(), "did not stop in time") {
 			t.Errorf("the check was reported as left behind although it had time:\n%s", r.logs.String())
+		}
+	})
+
+	t.Run("gives the work the time of a merge that drains, and not the time of the requests", func(t *testing.T) {
+		// The merge of an update has pull.DefaultDrain to finish once the agent is told to stop, which is longer than the
+		// requests get. A check that winds down for 700 ms stands for it: past the 200 ms of the requests, within the 2 s
+		// of the work. It ends, and nothing is left behind (docs/adr/0028).
+		entered := make(chan struct{})
+		var finished atomic.Bool
+		r := start(t, func(o *Options) {
+			o.ShutdownGrace = 200 * time.Millisecond
+			o.WorkGrace = 2 * time.Second
+			o.Preflight = func(ctx context.Context, _, _ string) []preflight.Result {
+				close(entered)
+				<-ctx.Done()
+				time.Sleep(700 * time.Millisecond)
+				finished.Store(true)
+				return failed
+			}
+		})
+		<-entered
+
+		r.cancel()
+		if err := r.waitStopped(t); err != nil {
+			t.Errorf("Run returned %v", err)
+		}
+
+		if !finished.Load() {
+			t.Error("Run returned before the work that was winding down had ended")
+		}
+		if strings.Contains(r.logs.String(), "did not stop in time") {
+			t.Errorf("the work was reported as left behind although it had time:\n%s", r.logs.String())
 		}
 	})
 

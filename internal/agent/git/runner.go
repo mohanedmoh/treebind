@@ -63,6 +63,10 @@ const (
 	// a control master can, holds the pipe open, and would otherwise hold the call.
 	killGrace = 2 * time.Second
 
+	// StopGrace is the longest that a command which is told to stop takes to end: termGrace before it is killed,
+	// then killGrace for its output. What waits for a command that is stopping waits this long after the stop.
+	StopGrace = termGrace + killGrace
+
 	// defaultPath is where the programs that Git starts itself are looked for.
 	defaultPath = "/usr/local/bin:/usr/bin:/bin"
 )
