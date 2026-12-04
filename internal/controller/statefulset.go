@@ -27,6 +27,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -603,11 +604,21 @@ func (r *TreebindReconciler) ensureService(ctx context.Context, treebind *treebi
 	return nil
 }
 
+// replacementOutcome is what a pass did about a change of the pod template that is the operator's own (replacement.go):
+// waits says that the change waits for other sync pods to be replaced, and recheck is how soon a pass should look again
+// for it, zero when nothing asks for one.
+type replacementOutcome struct {
+	waits   bool
+	recheck time.Duration
+}
+
 // ensureStatefulSet creates the sync StatefulSet or brings it back to the
 // desired state, and returns it as the API server last reported it. It always
 // restores one replica, rewrites the pod template only when its hash changed,
 // and sets the fields a StatefulSet cannot change only on creation, so a
-// reconcile with nothing to do writes nothing.
+// reconcile with nothing to do writes nothing. A change of the template that the
+// spec did not make waits while as many sync pods as the operator allows are being
+// replaced for such a change (decideReplacement), and outcome says so.
 //
 // claim is what the read of the claim found. While the claim cannot be read, no
 // StatefulSet is created, since nothing says where its pod may run or whether the
@@ -617,14 +628,15 @@ func (r *TreebindReconciler) ensureService(ctx context.Context, treebind *treebi
 // claimErr when it may pass by itself, and err when only a person cures it.
 func (r *TreebindReconciler) ensureStatefulSet(
 	ctx context.Context, treebind *treebindv1alpha1.Treebind, claim claimVerdict,
-) (ensured *appsv1.StatefulSet, claimErr, err error) {
+) (ensured *appsv1.StatefulSet, outcome replacementOutcome, claimErr, err error) {
 	readErr := claim.err
 	desired, err := desiredStatefulSet(treebind, r.agentSettings(), claim.modes...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("build StatefulSet for Treebind %s/%s: %w", treebind.Namespace, treebind.Name, err)
+		return nil, outcome, nil, fmt.Errorf("build StatefulSet for Treebind %s/%s: %w", treebind.Namespace, treebind.Name, err)
 	}
 	statefulSet := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: desired.Name, Namespace: desired.Namespace}}
 
+	var plan replacementPlan
 	result, err := controllerutil.CreateOrUpdate(ctx, r.Client, statefulSet, func() error {
 		if err := notMadeForTheTreebind(statefulSet, treebind); err != nil {
 			return err
@@ -646,20 +658,41 @@ func (r *TreebindReconciler) ensureStatefulSet(
 		}
 		statefulSet.Spec.Replicas = desired.Spec.Replicas
 
-		if statefulSet.Annotations[templateHashAnnotation] != desired.Annotations[templateHashAnnotation] {
-			statefulSet.Spec.Template = desired.Spec.Template
-			statefulSet.Annotations = mergeMap(statefulSet.Annotations, desired.Annotations)
+		wanted := desired.Annotations[templateHashAnnotation]
+		switch {
+		case statefulSet.Annotations[templateHashAnnotation] == wanted:
+			plan = finishedReplacement(statefulSet, r.clock())
+		case statefulSet.CreationTimestamp.IsZero():
+			// A new Treebind waits for nothing.
+			plan = replacementPlan{write: true}
+		default:
+			var err error
+			if plan, err = r.decideReplacement(ctx, treebind, statefulSet, wanted); err != nil {
+				return err
+			}
 		}
+		applyReplacement(statefulSet, desired, plan, treebind.Generation)
 		return controllerutil.SetControllerReference(treebind, statefulSet, r.Scheme)
 	})
+	key := client.ObjectKeyFromObject(statefulSet)
 	if err != nil {
-		return nil, nil, fmt.Errorf("ensure StatefulSet %s/%s: %w", desired.Namespace, desired.Name, err)
+		if plan.staggered {
+			r.gate.release(key)
+		}
+		return nil, outcome, nil, fmt.Errorf("ensure StatefulSet %s/%s: %w", desired.Namespace, desired.Name, err)
 	}
-	logResult(ctx, "StatefulSet", client.ObjectKeyFromObject(statefulSet).String(), result)
+	if plan.write && !plan.staggered {
+		r.gate.release(key)
+	}
+	logResult(ctx, "StatefulSet", key.String(), result)
+	r.recordReplacement(treebind, plan)
+	now := r.clock()
+	own, _ := replacementCounts(statefulSet, now)
+	outcome = replacementOutcome{waits: plan.wait, recheck: recheckAfter(plan, own, now)}
 	if onlyAPersonCures(readErr) {
-		return statefulSet, nil, readErr
+		return statefulSet, outcome, nil, readErr
 	}
-	return statefulSet, readErr, nil
+	return statefulSet, outcome, readErr, nil
 }
 
 // errNotTheTreebinds is the error of an object of the name of a sync object that the Treebind does not control.

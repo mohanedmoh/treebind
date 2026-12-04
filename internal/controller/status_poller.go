@@ -21,9 +21,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
 	"github.com/mohanedmoh/treebind/internal/statusclient"
 )
@@ -253,6 +257,7 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 	} else {
 		log.V(1).Info("Read the sync agent's report", "checks", len(report.Checks))
+		specHash = r.expectedTemplateHash(ctx, treebind, report, specHash)
 	}
 
 	key := client.ObjectKeyFromObject(treebind)
@@ -318,6 +323,54 @@ func (r *StatusPollerReconciler) report(
 		treebindv1alpha1.ConditionFilesLeftOut, treebindv1alpha1.ConditionGitHostReachable,
 		treebindv1alpha1.ConditionAgentUnreachable)
 	r.Metrics.recordSync(treebind, polled, r.clock())
+}
+
+// expectedTemplateHash returns the hash of the pod template that the report has to be of to say something of the current
+// spec: specHash, the one that the spec and the settings of the operator give, or the one of the template that the
+// StatefulSet keeps while a change of the operator's own waits (replacement.go). That template is of the current spec when
+// the reconcile of the spec says so, by the generation of the Treebind that it names, and its agent syncs that spec with
+// the image and the settings that the operator had before. Without this every Treebind whose change waits would be
+// Unknown with AgentOutdated until its turn, which can be long after the upgrade of an operator of many Treebinds. A
+// StatefulSet that cannot be read leaves specHash: the report is then taken for one of another template, as before.
+func (r *StatusPollerReconciler) expectedTemplateHash(
+	ctx context.Context, treebind *treebindv1alpha1.Treebind, report *status.Report, specHash string,
+) string {
+	if report.TemplateHash == "" || report.TemplateHash == specHash {
+		return specHash
+	}
+	statefulSet := &appsv1.StatefulSet{}
+	key := client.ObjectKey{Namespace: treebind.Namespace, Name: syncName(treebind)}
+	if err := r.Get(ctx, key, statefulSet); err != nil {
+		if !apierrors.IsNotFound(err) {
+			logf.FromContext(ctx).V(1).Info("Could not read the StatefulSet to see whether its template waits",
+				"error", err.Error())
+		}
+		return specHash
+	}
+	if !metav1.IsControlledBy(statefulSet, treebind) ||
+		statefulSet.Annotations[heldForGenerationAnnotation] != strconv.FormatInt(treebind.Generation, 10) {
+		return specHash
+	}
+	if held := templateHashOf(statefulSet.Spec.Template); held == report.TemplateHash {
+		return held
+	}
+	return specHash
+}
+
+// templateHashOf is the value of the variable that gives the agent of the template the hash of its template, empty when
+// it has none, as in a template of a release that did not give it.
+func templateHashOf(template corev1.PodTemplateSpec) string {
+	for _, container := range template.Spec.Containers {
+		if container.Name != agentContainerName {
+			continue
+		}
+		for _, variable := range container.Env {
+			if variable.Name == agentconfig.EnvTemplateHash {
+				return variable.Value
+			}
+		}
+	}
+	return ""
 }
 
 // countsAsFailing says whether a failed poll is the agent failing to answer, which

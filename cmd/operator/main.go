@@ -94,6 +94,28 @@ func parseArbitraryUserID(value string) (bool, error) {
 	return on, nil
 }
 
+// maxUnavailableEnv is the variable that says how many sync pods the operator replaces at a time for a change of the
+// pod template that the spec of a Treebind did not make, such as the new agent image of an upgrade (docs/adr/0060).
+const maxUnavailableEnv = "AGENT_MAX_UNAVAILABLE"
+
+// defaultMaxUnavailable is that number when nothing sets it: one sync pod at a time, as a DaemonSet replaces its pods
+// by default, so that an agent image that does not work stops one sync and not every one (docs/adr/0060).
+const defaultMaxUnavailable = 1
+
+// parseMaxUnavailable reads the setting of maxUnavailableEnv: defaultMaxUnavailable when it is empty, and a whole
+// number of 1 or more otherwise. 0 would never replace a sync pod for an upgrade, so it is refused like a word.
+func parseMaxUnavailable(value string) (int, error) {
+	if value == "" {
+		return defaultMaxUnavailable, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%s and --agent-max-unavailable take a whole number of 1 or more, not %q",
+			maxUnavailableEnv, value)
+	}
+	return n, nil
+}
+
 // envOrDefault returns the value of the environment variable, or fallback when
 // it is unset or empty.
 func envOrDefault(name, fallback string) string {
@@ -115,6 +137,7 @@ func main() {
 	var enableHTTP2 bool
 	var agentImage string
 	var arbitraryUserID string
+	var maxUnavailable string
 	var statusIssuer, statusSubject string
 	var watchNamespaces string
 	var tlsOpts []func(*tls.Config)
@@ -142,6 +165,10 @@ func main() {
 	flag.StringVar(&arbitraryUserID, "agent-arbitrary-user-id", os.Getenv(arbitraryUserIDEnv),
 		"true gives every sync pod the passwd file of the user it runs as, so that it runs under any user ID, "+
 			"and replaces every sync pod once. Defaults to the "+arbitraryUserIDEnv+" environment variable, and to false.")
+	flag.StringVar(&maxUnavailable, "agent-max-unavailable", os.Getenv(maxUnavailableEnv),
+		"The most sync pods that are replaced at a time for a change that no Treebind's spec made, such as a new agent "+
+			"image: the next ones are replaced when those are ready. Defaults to the "+maxUnavailableEnv+
+			" environment variable, and to 1.")
 	flag.StringVar(&statusIssuer, "status-issuer", os.Getenv("STATUS_ISSUER"),
 		"The issuer of the cluster's service account tokens, which the sync agents check in the operator's token. "+
 			"Read from the API server when empty.")
@@ -164,6 +191,12 @@ func main() {
 	agentArbitraryUserID, err := parseArbitraryUserID(arbitraryUserID)
 	if err != nil {
 		setupLog.Error(err, "Invalid --agent-arbitrary-user-id")
+		os.Exit(1)
+	}
+
+	agentMaxUnavailable, err := parseMaxUnavailable(maxUnavailable)
+	if err != nil {
+		setupLog.Error(err, "Invalid --agent-max-unavailable")
 		os.Exit(1)
 	}
 
@@ -300,6 +333,7 @@ func main() {
 		AgentImage: agentImage,
 
 		AgentArbitraryUserID: agentArbitraryUserID,
+		AgentMaxUnavailable:  agentMaxUnavailable,
 		StatusIssuer:         status.Issuer,
 		StatusSubject:        status.Subject,
 		StatusKeys:           statusKeys,

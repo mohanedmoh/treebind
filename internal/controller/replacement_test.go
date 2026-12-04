@@ -1,0 +1,573 @@
+/*
+Copyright The Treebind Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	"github.com/mohanedmoh/treebind/internal/agent/status"
+)
+
+// The image of the agent after an upgrade of the operator, in the tests of the replacements for a change of the operator's
+// own (replacement.go).
+const upgradedImage = "example.com/treebind-agent:v2"
+
+// The namespace of the StatefulSets of the tests of the gate alone, and the hashes of a template before and after a change,
+// which stand for the revisions of the StatefulSet as well.
+const (
+	gateNamespace = "gate"
+	oldTemplate   = "template-before"
+	newTemplate   = "template-after"
+)
+
+var _ = Describe("Replacing the sync pods for a change of the operator's own", func() {
+	ctx := context.Background()
+	var (
+		namespace string
+		spaces    int
+		clock     time.Time
+		recorder  *capturedEvents
+		metrics   *Metrics
+	)
+
+	BeforeEach(func() {
+		spaces++
+		namespace = fmt.Sprintf("replace-%d", spaces)
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
+		clock = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+		recorder = &capturedEvents{}
+		var err error
+		metrics, err = NewMetrics(prometheus.NewRegistry())
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	AfterEach(func() {
+		// envtest has no garbage collector, and the count of the replacements reads the StatefulSets of every namespace.
+		for _, list := range []client.ObjectList{
+			&treebindv1alpha1.TreebindList{}, &appsv1.StatefulSetList{}, &corev1.ServiceList{}, &corev1.ConfigMapList{},
+		} {
+			Expect(k8sClient.List(ctx, list, client.InNamespace(namespace))).To(Succeed())
+			Expect(meta.EachListItem(list, func(object runtime.Object) error {
+				return client.IgnoreNotFound(k8sClient.Delete(ctx, object.(client.Object)))
+			})).To(Succeed())
+		}
+	})
+
+	// operator is the reconcile of the spec of an operator with the image and the limit. Each call is a new process,
+	// which remembers nothing of the one before.
+	operator := func(image string, limit int) *TreebindReconciler {
+		return &TreebindReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), AgentImage: image, AgentMaxUnavailable: limit,
+			StatusIssuer: testIssuer, StatusSubject: testSubject, StatusKeys: newTestPublisher(), Metrics: metrics,
+			Recorder: recorder, now: func() time.Time { return clock },
+		}
+	}
+	key := func(name string) types.NamespacedName { return types.NamespacedName{Namespace: namespace, Name: name} }
+	syncKey := func(name string) types.NamespacedName { return key(name + "-sync") }
+	names := func(n int) []string {
+		all := make([]string, 0, n)
+		for i := range n {
+			all = append(all, fmt.Sprintf("tb-%d", i))
+		}
+		return all
+	}
+	create := func(name string) {
+		GinkgoHelper()
+		treebind := newTreebind(name)
+		treebind.Namespace = namespace
+		Expect(k8sClient.Create(ctx, treebind)).To(Succeed())
+	}
+	get := func(name string) *treebindv1alpha1.Treebind {
+		GinkgoHelper()
+		treebind := &treebindv1alpha1.Treebind{}
+		Expect(k8sClient.Get(ctx, key(name), treebind)).To(Succeed())
+		return treebind
+	}
+	statefulSet := func(name string) *appsv1.StatefulSet {
+		GinkgoHelper()
+		got := &appsv1.StatefulSet{}
+		Expect(k8sClient.Get(ctx, syncKey(name), got)).To(Succeed())
+		return got
+	}
+	pass := func(reconciler *TreebindReconciler, name string) reconcile.Result {
+		GinkgoHelper()
+		result, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key(name)})
+		Expect(err).NotTo(HaveOccurred())
+		return result
+	}
+	passAll := func(reconciler *TreebindReconciler, all []string) {
+		GinkgoHelper()
+		for _, name := range all {
+			pass(reconciler, name)
+		}
+	}
+	// pod plays the StatefulSet controller and the kubelet for the template that the StatefulSet has now: it has seen it,
+	// and its pod is ready or not. The revision of the template is the current one once its pod is ready, and the one
+	// before stays current until then.
+	pod := func(name string, ready bool) {
+		GinkgoHelper()
+		got := statefulSet(name)
+		revision := fmt.Sprintf("%s-%d", got.Name, got.Generation)
+		got.Status.ObservedGeneration = got.Generation
+		got.Status.Replicas = 1
+		got.Status.UpdateRevision = revision
+		got.Status.ReadyReplicas = 0
+		if ready {
+			got.Status.ReadyReplicas, got.Status.UpdatedReplicas, got.Status.CurrentReplicas = 1, 1, 1
+			got.Status.CurrentRevision = revision
+		}
+		Expect(k8sClient.Status().Update(ctx, got)).To(Succeed())
+	}
+	imageOf := func(name string) string {
+		GinkgoHelper()
+		return statefulSet(name).Spec.Template.Spec.Containers[0].Image
+	}
+	// replacing are the Treebinds whose sync pod is being replaced for the change of the operator's own: their template has
+	// the new image and its pod is not ready yet.
+	replacing := func(all []string) []string {
+		GinkgoHelper()
+		var got []string
+		for _, name := range all {
+			if imageOf(name) == upgradedImage && !replacementDone(statefulSet(name)) {
+				got = append(got, name)
+			}
+		}
+		return got
+	}
+	upgraded := func(all []string) []string {
+		GinkgoHelper()
+		var got []string
+		for _, name := range all {
+			if imageOf(name) == upgradedImage {
+				got = append(got, name)
+			}
+		}
+		return got
+	}
+	ready := func(name string) metav1.Condition {
+		GinkgoHelper()
+		condition := meta.FindStatusCondition(get(name).Status.Conditions, treebindv1alpha1.ConditionReady)
+		Expect(condition).NotTo(BeNil())
+		return *condition
+	}
+	eventsOf := func(reason string) []types.NamespacedName {
+		var got []types.NamespacedName
+		for _, event := range recorder.taken() {
+			if event.reason == reason {
+				got = append(got, event.regarding)
+			}
+		}
+		return got
+	}
+	// running makes the Treebinds and their sync pods with the operator before the upgrade, all of them ready.
+	running := func(all []string) {
+		GinkgoHelper()
+		before := operator(testImage, 0)
+		for _, name := range all {
+			create(name)
+		}
+		passAll(before, all)
+		for _, name := range all {
+			Expect(imageOf(name)).To(Equal(testImage))
+			pod(name, true)
+		}
+		passAll(before, all)
+	}
+
+	It("replaces at most the limit at a time, the next ones when those are ready, and goes on from the cluster after a restart", func() {
+		const limit = 2
+		all := names(6)
+		running(all)
+
+		By("the upgrade: a new agent image")
+		upgrade := operator(upgradedImage, limit)
+		passAll(upgrade, all)
+		started := replacing(all)
+		Expect(started).To(HaveLen(limit))
+		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(ConsistOf(key(started[0]), key(started[1])))
+		for _, name := range all {
+			if slices.Contains(started, name) {
+				Expect(statefulSet(name).Annotations).To(HaveKey(replacingUntilAnnotation))
+				Expect(statefulSet(name).Annotations).NotTo(HaveKey(heldForGenerationAnnotation))
+				continue
+			}
+			Expect(imageOf(name)).To(Equal(testImage), "%s was replaced beyond the limit", name)
+			Expect(statefulSet(name).Annotations).To(HaveKeyWithValue(heldForGenerationAnnotation,
+				strconv.FormatInt(get(name).Generation, 10)))
+			waits := ready(name)
+			Expect(waits.Status).To(Equal(metav1.ConditionTrue), "the sync pod that waits still runs")
+			Expect(waits.Message).To(ContainSubstring("waits to replace it"))
+			Expect(waits.Message).To(ContainSubstring("at most 2 sync pods are replaced at a time"))
+		}
+
+		By("passes while the two are replaced replace no more")
+		for _, name := range started {
+			pod(name, false)
+		}
+		passAll(upgrade, all)
+		Expect(replacing(all)).To(ConsistOf(started))
+
+		By("an operator that restarts, or another replica that takes the lead, counts what the cluster says")
+		upgrade = operator(upgradedImage, limit)
+		passAll(upgrade, all)
+		Expect(replacing(all)).To(ConsistOf(started))
+		Expect(upgraded(all)).To(HaveLen(limit))
+
+		By("one is ready: the first that waits is woken, and takes its place")
+		pod(started[0], true)
+		woken := upgrade.wakeWaiting(ctx, statefulSet(started[0]))
+		Expect(woken).To(HaveLen(limit))
+		for _, request := range woken {
+			Expect(request.Namespace).To(Equal(namespace))
+			pass(upgrade, request.Name)
+		}
+		Expect(replacing(all)).To(HaveLen(limit))
+		Expect(upgraded(all)).To(HaveLen(limit + 1))
+
+		By("its own pass takes the time of the replacement that is over away, and says nothing of it")
+		pass(upgrade, started[0])
+		Expect(statefulSet(started[0]).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+		Expect(eventsOf(ReasonSyncPodReplacementLate)).To(BeEmpty())
+
+		By("and so on, never more than the limit at a time, until every sync pod has the new image")
+		for range all {
+			for _, name := range replacing(all) {
+				pod(name, true)
+			}
+			passAll(upgrade, all)
+			Expect(len(replacing(all))).To(BeNumerically("<=", limit))
+		}
+		Expect(upgraded(all)).To(ConsistOf(all))
+		for _, name := range replacing(all) {
+			pod(name, true)
+		}
+		passAll(upgrade, all)
+		for _, name := range all {
+			Expect(statefulSet(name).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+			Expect(statefulSet(name).Annotations).NotTo(HaveKey(heldForGenerationAnnotation))
+			Expect(ready(name).Message).NotTo(ContainSubstring("waits"))
+		}
+		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(HaveLen(len(all)))
+	})
+
+	It("does not hold the others back for ever behind a sync pod that does not become ready", func() {
+		all := names(3)
+		running(all)
+		upgrade := operator(upgradedImage, 1)
+		passAll(upgrade, all)
+		stuck := replacing(all)
+		Expect(stuck).To(HaveLen(1))
+		pod(stuck[0], false)
+		var waiting string
+		for _, name := range all {
+			if name != stuck[0] {
+				waiting = name
+			}
+		}
+
+		By("a Treebind that waits is looked at again when the replacement stops counting")
+		result := pass(upgrade, waiting)
+		bound := replacementWait + syncInterval(get(stuck[0]))
+		Expect(result.RequeueAfter).To(BeNumerically("<=", replacementRecheck*6/5))
+		Expect(imageOf(waiting)).To(Equal(testImage))
+
+		By("past its time it no longer counts")
+		clock = clock.Add(bound + time.Second)
+		pass(upgrade, waiting)
+		Expect(imageOf(waiting)).To(Equal(upgradedImage))
+
+		By("and the pass of its own Treebind takes the time away, and warns")
+		pass(upgrade, stuck[0])
+		Expect(statefulSet(stuck[0]).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+		Expect(eventsOf(ReasonSyncPodReplacementLate)).To(ConsistOf(key(stuck[0])))
+		late := recorder.taken()[len(recorder.taken())-1]
+		Expect(late.eventType).To(Equal(corev1.EventTypeWarning))
+		Expect(late.note).To(ContainSubstring(stuck[0] + "-sync-0"))
+	})
+
+	It("applies a change of the spec at once, to a Treebind whose change of the operator's own waits", func() {
+		all := names(2)
+		running(all)
+		upgrade := operator(upgradedImage, 1)
+		passAll(upgrade, all)
+		first := replacing(all)
+		Expect(first).To(HaveLen(1))
+		other := all[0]
+		if other == first[0] {
+			other = all[1]
+		}
+		Expect(statefulSet(other).Annotations).To(HaveKey(heldForGenerationAnnotation))
+
+		changed := get(other)
+		changed.Spec.Sync.Interval = &metav1.Duration{Duration: time.Minute}
+		Expect(k8sClient.Update(ctx, changed)).To(Succeed())
+		pass(upgrade, other)
+
+		Expect(imageOf(other)).To(Equal(upgradedImage), "the change of the spec waited")
+		Expect(statefulSet(other).Annotations).NotTo(HaveKey(replacingUntilAnnotation), "a change of the spec counted")
+		Expect(statefulSet(other).Annotations).NotTo(HaveKey(heldForGenerationAnnotation))
+		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(ConsistOf(key(first[0])))
+		Expect(ready(other).Message).NotTo(ContainSubstring("waits"))
+	})
+
+	It("replaces a sync pod that is not ready at once and does not count it, and makes a new Treebind's at once", func() {
+		all := names(2)
+		running(all)
+		pod(all[1], false)
+		upgrade := operator(upgradedImage, 1)
+
+		pass(upgrade, all[1])
+		Expect(imageOf(all[1])).To(Equal(upgradedImage))
+		Expect(statefulSet(all[1]).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+		pass(upgrade, all[0])
+		Expect(imageOf(all[0])).To(Equal(upgradedImage), "a sync pod that was not ready took the place")
+		Expect(statefulSet(all[0]).Annotations).To(HaveKey(replacingUntilAnnotation))
+
+		By("a Treebind made while the place is taken")
+		create("tb-new")
+		pass(upgrade, "tb-new")
+		Expect(imageOf("tb-new")).To(Equal(upgradedImage))
+		Expect(statefulSet("tb-new").Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+	})
+
+	It("replaces every sync pod at once without a limit, as the operators before did", func() {
+		all := names(3)
+		running(all)
+		passAll(operator(upgradedImage, 0), all)
+		Expect(upgraded(all)).To(ConsistOf(all))
+		for _, name := range all {
+			Expect(statefulSet(name).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+		}
+	})
+
+	It("takes the reports of the template that waits for reports of the spec, and of no other spec", func() {
+		all := names(2)
+		running(all)
+		upgrade := operator(upgradedImage, 1)
+		passAll(upgrade, all)
+		waiting := all[0]
+		if len(replacing(all)) == 1 && replacing(all)[0] == waiting {
+			waiting = all[1]
+		}
+		Expect(statefulSet(waiting).Annotations).To(HaveKey(heldForGenerationAnnotation), "%s does not wait", waiting)
+		agents := &fakeAgents{}
+		poller := &StatusPollerReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), Agents: agents, StatusKeys: newTestPublisher(),
+			AgentImage: upgradedImage, StatusIssuer: testIssuer, StatusSubject: testSubject,
+			Recorder: recorder, Metrics: metrics,
+		}
+		treebind := get(waiting)
+		report := syncReport(treebind.Spec.Sync.Direction, strings.Repeat("a", 40))
+		report.Treebind = status.Treebind{Namespace: namespace, Name: waiting}
+		report.TemplateHash = templateHashOf(statefulSet(waiting).Spec.Template)
+		agents.answer(report)
+		poll := func() *metav1.Condition {
+			GinkgoHelper()
+			_, err := poller.Reconcile(ctx, reconcile.Request{NamespacedName: key(waiting)})
+			Expect(err).NotTo(HaveOccurred())
+			return meta.FindStatusCondition(get(waiting).Status.Conditions, treebindv1alpha1.ConditionSynced)
+		}
+
+		Expect(poll()).To(HaveField("Reason", treebindv1alpha1.ReasonInSync))
+
+		By("a change of the spec makes the report one of the spec before")
+		changed := get(waiting)
+		changed.Spec.Sync.Interval = &metav1.Duration{Duration: time.Minute}
+		Expect(k8sClient.Update(ctx, changed)).To(Succeed())
+		Expect(poll()).To(HaveField("Reason", treebindv1alpha1.ReasonAgentOutdated))
+	})
+})
+
+// A replacement counts while it has a time that is not past and its pod of the new template is not ready, and its end is
+// planned once it is done or late.
+func TestAReplacementCountsUntilItIsDoneOrLate(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	until := now.Add(time.Minute)
+	statefulSet := func(annotation string, done bool) *appsv1.StatefulSet {
+		s := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Generation: 3}}
+		if annotation != "" {
+			s.Annotations = map[string]string{replacingUntilAnnotation: annotation}
+		}
+		s.Status = appsv1.StatefulSetStatus{ObservedGeneration: 3, UpdateRevision: newTemplate, CurrentRevision: oldTemplate}
+		if done {
+			s.Status.CurrentRevision, s.Status.ReadyReplicas = newTemplate, 1
+		}
+		return s
+	}
+	stamp := until.Format(time.RFC3339)
+	for name, test := range map[string]struct {
+		statefulSet              *appsv1.StatefulSet
+		at                       time.Time
+		counts, finished, isLate bool
+	}{
+		"underway":                   {statefulSet(stamp, false), now, true, false, false},
+		"done":                       {statefulSet(stamp, true), now, false, true, false},
+		"past its time":              {statefulSet(stamp, false), until, false, true, true},
+		"no time":                    {statefulSet("", false), now, false, false, false},
+		"a time that cannot be read": {statefulSet("soon", false), now, false, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, counts := replacementCounts(test.statefulSet, test.at); counts != test.counts {
+				t.Errorf("counts = %v, want %v", counts, test.counts)
+			}
+			plan := finishedReplacement(test.statefulSet, test.at)
+			if plan.finished != test.finished || plan.late != test.isLate {
+				t.Errorf("finished, late = %v, %v, want %v, %v", plan.finished, plan.late, test.finished, test.isLate)
+			}
+		})
+	}
+
+	// A status that the StatefulSet controller wrote before it saw the template is of the template before.
+	behind := statefulSet(stamp, true)
+	behind.Generation = 4
+	if replacementDone(behind) {
+		t.Error("a replacement is done by a status of the generation before")
+	}
+}
+
+// staleReader lists the StatefulSets that it is given, as a cache that has not caught up does.
+type staleReader struct {
+	client.Reader
+	items []appsv1.StatefulSet
+}
+
+func (s *staleReader) List(_ context.Context, list client.ObjectList, _ ...client.ListOption) error {
+	list.(*appsv1.StatefulSetList).Items = slices.Clone(s.items)
+	return nil
+}
+
+// A replacement that this process wrote counts from the write on, before the cache shows it, and the cache decides once it
+// shows the template that was written. Without that, the pass after a write could take the same place.
+func TestAReplacementCountsBeforeTheCacheShowsIt(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	until := now.Add(time.Minute)
+	first, second := types.NamespacedName{Namespace: gateNamespace, Name: "a-sync"}, types.NamespacedName{Namespace: gateNamespace, Name: "b-sync"}
+	old := func(name types.NamespacedName) appsv1.StatefulSet {
+		return appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+			Namespace: name.Namespace, Name: name.Name, Annotations: map[string]string{templateHashAnnotation: oldTemplate},
+		}}
+	}
+	reader := &staleReader{items: []appsv1.StatefulSet{old(first), old(second)}}
+	var gate replacementGate
+	ctx := context.Background()
+
+	plan, err := gate.reserve(ctx, reader, types.NamespacedName{Name: "a"}, first, newTemplate, 1, now, until)
+	if err != nil || !plan.write || !plan.staggered {
+		t.Fatalf("the first change was not written: %+v, %v", plan, err)
+	}
+	plan, err = gate.reserve(ctx, reader, types.NamespacedName{Name: "b"}, second, newTemplate, 1, now, until)
+	if err != nil || plan.write || !plan.wait || !plan.next.Equal(until) {
+		t.Fatalf("the second change took the place that the first one has in a cache that is behind: %+v, %v", plan, err)
+	}
+
+	// The cache shows the write, and the replacement is done: the place is free.
+	caughtUp := old(first)
+	caughtUp.Annotations = map[string]string{templateHashAnnotation: newTemplate, replacingUntilAnnotation: until.Format(time.RFC3339)}
+	caughtUp.Status = appsv1.StatefulSetStatus{UpdateRevision: "r", CurrentRevision: "r", ReadyReplicas: 1}
+	reader.items[0] = caughtUp
+	plan, err = gate.reserve(ctx, reader, types.NamespacedName{Name: "b"}, second, newTemplate, 1, now, until)
+	if err != nil || !plan.write {
+		t.Fatalf("the second change still waits once the first replacement is done: %+v, %v", plan, err)
+	}
+	if _, kept := gate.started[first]; kept {
+		t.Error("the gate keeps a replacement that the cache shows")
+	}
+	if requests := gate.firstWaiting(5); len(requests) != 0 {
+		t.Errorf("a Treebind whose change was written still waits: %v", requests)
+	}
+
+	// A write that failed gives the place back.
+	gate.release(second)
+	plan, err = gate.reserve(ctx, reader, types.NamespacedName{Name: "c"}, types.NamespacedName{Namespace: gateNamespace, Name: "c-sync"},
+		newTemplate, 1, now, until)
+	if err != nil || !plan.write {
+		t.Fatalf("a place that a failed write released is still taken: %+v, %v", plan, err)
+	}
+}
+
+// Treebinds are woken in the order in which they began to wait, as many as the limit.
+func TestTheTreebindsThatWaitAreWokenInTheOrderInWhichTheyBeganToWait(t *testing.T) {
+	var gate replacementGate
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	underway := appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: gateNamespace, Name: "busy-sync", Annotations: map[string]string{
+		replacingUntilAnnotation: now.Add(time.Minute).Format(time.RFC3339),
+	}}}
+	reader := &staleReader{items: []appsv1.StatefulSet{underway}}
+	for _, name := range []string{"c", "a", "b", "a"} {
+		if _, err := gate.reserve(context.Background(), reader, types.NamespacedName{Namespace: gateNamespace, Name: name},
+			types.NamespacedName{Namespace: gateNamespace, Name: name + "-sync"}, newTemplate, 1, now, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := make([]string, 0, 2)
+	for _, request := range gate.firstWaiting(2) {
+		got = append(got, request.Name)
+	}
+	if !slices.Equal(got, []string{"c", "a"}) {
+		t.Errorf("woken %v, want [c a]", got)
+	}
+	gate.stopWaiting(types.NamespacedName{Namespace: gateNamespace, Name: "c"})
+	if requests := gate.firstWaiting(5); len(requests) != 2 {
+		t.Errorf("%d wait after one stopped, want 2", len(requests))
+	}
+}
+
+// The pages say what the operator does: the names of the setting, the annotations, the events and the time a replacement
+// counts for, so that a change of one of them changes the pages too.
+func TestThePagesNameTheSettingTheAnnotationsAndTheEventsOfTheReplacements(t *testing.T) {
+	statusPage, events := pageOf(t, "agent-status.md"), pageOf(t, metricsPage)
+	minutes := strconv.Itoa(int(replacementWait/time.Minute)) + " minutes and its sync interval"
+	for _, want := range []string{
+		"`agent.maxUnavailable`", "`--agent-max-unavailable`", "`AGENT_MAX_UNAVAILABLE`", "replaces at most 1 sync pod at a time",
+		"`" + replacingUntilAnnotation + "`", "`" + heldForGenerationAnnotation + "`",
+		"`" + ReasonSyncPodReplacementStarted + "`", "`" + ReasonSyncPodReplacementLate + "`", minutes,
+	} {
+		if !strings.Contains(statusPage, want) {
+			t.Errorf("docs/agent-status.md does not say %s", want)
+		}
+	}
+	for _, row := range []string{
+		"| `Normal` | `" + ReasonSyncPodReplacementStarted + "` | `" + replaceAction + "` |",
+		"| `Warning` | `" + ReasonSyncPodReplacementLate + "` | `" + replaceAction + "` |",
+	} {
+		if !strings.Contains(events, row) {
+			t.Errorf("docs/%s has no row that starts %s", metricsPage, row)
+		}
+	}
+	if !strings.Contains(events, minutes) {
+		t.Errorf("docs/%s does not say %s", metricsPage, minutes)
+	}
+}

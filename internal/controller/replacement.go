@@ -1,0 +1,384 @@
+/*
+Copyright The Treebind Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+)
+
+// The sync pods are replaced a few at a time for a change of the operator's own (#87, R-31, docs/adr/0060). A change of the
+// pod template that the spec of a Treebind did not make, such as the new agent image of an upgrade or a setting of the
+// operator, would otherwise replace every sync pod at once: every sync stops together, every node pulls the new image
+// together, every agent asks its Git host at once when it starts, and an agent image that does not work breaks every
+// Treebind before anyone can look. So such a change replaces at most AgentMaxUnavailable sync pods at a time, and the next
+// ones once those are ready, or once one has not become ready within replacementWait and its sync interval. A change of
+// the spec of a Treebind is still applied to it at once: the person who made it waits for it, and it is one pod.
+//
+// What counts is in the cluster, on the StatefulSets, so that an operator that restarts, or another replica that takes the
+// lead, goes on from where the one before stopped: replacingUntilAnnotation marks a replacement that counts, and
+// heldForGenerationAnnotation a template that waits. The memory of the process (replacementGate) only covers what its cache
+// has not seen yet, and which Treebinds to wake when a replacement is over.
+
+const (
+	// replacingUntilAnnotation is on a StatefulSet whose pod template the operator wrote for a change of its own, and says
+	// until when the replacement of its pod counts against the limit, in RFC 3339. The reconcile of its Treebind takes it
+	// away once the replacement is done, or once the time is past.
+	replacingUntilAnnotation = "treebind.example.org/replacing-until"
+	// heldForGenerationAnnotation is on a StatefulSet whose template waits for a change of the operator's own, and names the
+	// generation of the Treebind whose spec the template that it keeps is of. The status poller takes a report of that
+	// template for one of the spec while the generation is the Treebind's (status_poller.go).
+	heldForGenerationAnnotation = "treebind.example.org/held-for-generation"
+
+	// replacementWait is how long a replacement for a change of the operator's own counts against the limit, beyond the
+	// sync interval of its Treebind, when the new pod does not become ready. A new pod is ready after its first pull, which
+	// comes up to one interval after the agent has started (docs/agent-status.md#the-probes), and the start, the pull of
+	// the image and the writer lock take a minute or two at most. After that the next sync pods are replaced without
+	// waiting for it, so that one Treebind whose repository does not answer does not hold back the others for ever.
+	replacementWait = 5 * time.Minute
+	// replacementRecheck is about how often a Treebind whose change waits is looked at again when no replacement ends
+	// sooner. The end of a replacement wakes the Treebinds that wait at once (wakeWaiting), so this only covers what no
+	// event says, such as a StatefulSet that was deleted.
+	replacementRecheck = time.Minute
+
+	// ReasonSyncPodReplacementStarted is the reason of the event that the operator records on a Treebind when it replaces
+	// its sync pod for a change of its own, and ReasonSyncPodReplacementLate the one when that pod was not ready in time.
+	ReasonSyncPodReplacementStarted = "SyncPodReplacementStarted"
+	ReasonSyncPodReplacementLate    = "SyncPodReplacementLate"
+	// replaceAction is the action of both events.
+	replaceAction = "ReplaceSyncPod"
+)
+
+// replacementPlan is what a pass does with the pod template of a StatefulSet that is there (decideReplacement).
+type replacementPlan struct {
+	// write says to write the template that the spec and the settings give. staggered says that the write is one of a
+	// change of the operator's own, which counts against the limit until until.
+	write, staggered bool
+	until            time.Time
+	// wait says that the template that the spec and the settings give waits: as many sync pods as the limit allows are
+	// being replaced for such a change. next is when the first of them stops counting, zero when none has a time.
+	wait bool
+	next time.Time
+	// finished says that the replacement that counted for the StatefulSet is over, and late that its pod was not ready
+	// within its time.
+	finished, late bool
+}
+
+// startedReplacement is a replacement that this process wrote: the hash of the template that it wrote, and until when it
+// counts.
+type startedReplacement struct {
+	hash  string
+	until time.Time
+}
+
+// replacementGate is the memory of the process about the replacements for a change of the operator's own. It is kept only
+// for what the cluster cannot say yet: started holds the replacements that the cache may not show yet, by the key of the
+// StatefulSet, until it shows the template that was written, and waiting the Treebinds whose change waits, in the order in
+// which they began to wait, to wake them when a replacement is over. A new process starts with none: every Treebind is
+// reconciled when the operator starts, and its cache has every StatefulSet as the API server has it then.
+type replacementGate struct {
+	mu      sync.Mutex
+	started map[types.NamespacedName]startedReplacement
+	waiting []types.NamespacedName
+}
+
+// decideReplacement says what a pass does with the template of the StatefulSet of the Treebind, which is there and differs
+// from the template that the spec and the settings give, whose hash is wanted. It writes it at once when the operator has no
+// limit, when the spec changed since the last pass that went through (the generation of the Treebind is not the one that
+// its status has observed), and when the sync pod is not ready, because replacing it then takes no sync away. Otherwise the
+// change is the operator's own, and it is written when fewer than the limit of other sync pods are being replaced for
+// one, and waits otherwise. A StatefulSet that a release before this one made has no annotation of this file, and its
+// template is taken for one of the spec that its status has observed, which is what that release wrote.
+func (r *TreebindReconciler) decideReplacement(
+	ctx context.Context, treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet, wanted string,
+) (replacementPlan, error) {
+	if r.AgentMaxUnavailable <= 0 || treebind.Generation != treebind.Status.ObservedGeneration || !syncPodReady(statefulSet) {
+		return replacementPlan{write: true}, nil
+	}
+	now := r.clock()
+	until := now.Add(replacementWait + syncInterval(treebind))
+	return r.gate.reserve(ctx, r.Client, client.ObjectKeyFromObject(treebind), client.ObjectKeyFromObject(statefulSet), wanted,
+		r.AgentMaxUnavailable, now, until)
+}
+
+// syncInterval is the interval of the sync of the Treebind, or the default of the CRD.
+func syncInterval(treebind *treebindv1alpha1.Treebind) time.Duration {
+	if interval := treebind.Spec.Sync.Interval; interval != nil && interval.Duration > 0 {
+		return interval.Duration
+	}
+	return agentconfig.DefaultSyncInterval
+}
+
+// syncPodReady says whether the StatefulSet has a ready pod, by a status that the StatefulSet controller wrote for its
+// current generation.
+func syncPodReady(statefulSet *appsv1.StatefulSet) bool {
+	return statefulSet.Status.ObservedGeneration >= statefulSet.Generation && statefulSet.Status.ReadyReplicas >= 1
+}
+
+// replacementDone says whether the StatefulSet has replaced its pod by one of its template that is ready. The StatefulSet
+// controller makes the revision of the template the current one only once every pod of it is ready, and the revision is
+// only of this template once the controller has observed its generation.
+func replacementDone(statefulSet *appsv1.StatefulSet) bool {
+	status := statefulSet.Status
+	return status.ObservedGeneration >= statefulSet.Generation && status.UpdateRevision != "" &&
+		status.CurrentRevision == status.UpdateRevision && status.ReadyReplicas >= 1
+}
+
+// replacingUntil is the time of replacingUntilAnnotation of the StatefulSet, and whether it has one that can be read. One
+// that cannot be read was not written by the operator, and does not count.
+func replacingUntil(statefulSet *appsv1.StatefulSet) (time.Time, bool) {
+	value, found := statefulSet.Annotations[replacingUntilAnnotation]
+	if !found {
+		return time.Time{}, false
+	}
+	until, err := time.Parse(time.RFC3339, value)
+	return until, err == nil
+}
+
+// replacementCounts says whether the replacement of the StatefulSet counts against the limit at now: it has the time of
+// one, the time is not past, and the replacement is not done.
+func replacementCounts(statefulSet *appsv1.StatefulSet, now time.Time) (time.Time, bool) {
+	until, found := replacingUntil(statefulSet)
+	if !found || !now.Before(until) || replacementDone(statefulSet) {
+		return time.Time{}, false
+	}
+	return until, true
+}
+
+// reserve counts the sync pods but the one of the StatefulSet own that are being replaced for a change of the operator's
+// own, and plans the write of the template whose hash is wanted when they are fewer than limit, or the wait otherwise. A
+// write is counted from here on, before the cache shows it, so that the next pass does not take the same place, and
+// release takes it back when the write fails. The count and the reservation are one step, so that two passes at once
+// cannot both take the last place.
+func (g *replacementGate) reserve(
+	ctx context.Context, reader client.Reader, treebind, own types.NamespacedName, wanted string, limit int,
+	now, until time.Time,
+) (replacementPlan, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	underway, next, err := g.underway(ctx, reader, own, now)
+	if err != nil {
+		return replacementPlan{}, err
+	}
+	if underway >= limit {
+		if !slices.Contains(g.waiting, treebind) {
+			g.waiting = append(g.waiting, treebind)
+		}
+		return replacementPlan{wait: true, next: next}, nil
+	}
+	if g.started == nil {
+		g.started = make(map[types.NamespacedName]startedReplacement)
+	}
+	g.started[own] = startedReplacement{hash: wanted, until: until}
+	g.waiting = slices.DeleteFunc(g.waiting, func(key types.NamespacedName) bool { return key == treebind })
+	return replacementPlan{write: true, staggered: true, until: until}, nil
+}
+
+// underway counts the replacements for a change of the operator's own that count at now, but the one of the StatefulSet
+// own, and returns when the first of them stops counting. It reads the StatefulSets of the operator from the cache, without
+// copying them, and takes a replacement that this process started for one that counts until the cache shows the template
+// that it wrote. The caller holds the lock.
+func (g *replacementGate) underway(
+	ctx context.Context, reader client.Reader, own types.NamespacedName, now time.Time,
+) (int, time.Time, error) {
+	statefulSets := &appsv1.StatefulSetList{}
+	if err := reader.List(ctx, statefulSets, client.MatchingLabels{managedByLabel: managedByOperator},
+		client.UnsafeDisableDeepCopy); err != nil {
+		return 0, time.Time{}, fmt.Errorf("list the StatefulSets of the sync pods: %w", err)
+	}
+	count, next := 0, time.Time{}
+	counted := func(until time.Time) {
+		count++
+		if next.IsZero() || until.Before(next) {
+			next = until
+		}
+	}
+	seen := make(map[types.NamespacedName]bool, len(g.started))
+	for i := range statefulSets.Items {
+		statefulSet := &statefulSets.Items[i]
+		key := client.ObjectKeyFromObject(statefulSet)
+		seen[key] = true
+		if key == own {
+			continue
+		}
+		if started, ok := g.started[key]; ok {
+			if statefulSet.Annotations[templateHashAnnotation] != started.hash {
+				// The cache has not caught up with the write.
+				if now.Before(started.until) {
+					counted(started.until)
+				}
+				continue
+			}
+			delete(g.started, key)
+		}
+		if until, ok := replacementCounts(statefulSet, now); ok {
+			counted(until)
+		}
+	}
+	// A StatefulSet that the cache does not have any more was deleted, and its replacement is over.
+	for key := range g.started {
+		if !seen[key] {
+			delete(g.started, key)
+		}
+	}
+	return count, next, nil
+}
+
+// release forgets the replacement of the StatefulSet that this process started, when the write of it failed, or when a
+// write of another template, for a change of the spec, has taken its place.
+func (g *replacementGate) release(statefulSet types.NamespacedName) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.started, statefulSet)
+}
+
+// stopWaiting takes the Treebind out of the ones that wait, when its change no longer does.
+func (g *replacementGate) stopWaiting(treebind types.NamespacedName) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.waiting = slices.DeleteFunc(g.waiting, func(key types.NamespacedName) bool { return key == treebind })
+}
+
+// firstWaiting returns the requests of the first n Treebinds whose change waits, in the order in which they began to wait.
+func (g *replacementGate) firstWaiting(n int) []reconcile.Request {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	requests := make([]reconcile.Request, 0, min(n, len(g.waiting)))
+	for _, key := range g.waiting[:min(n, len(g.waiting))] {
+		requests = append(requests, reconcile.Request{NamespacedName: key})
+	}
+	return requests
+}
+
+// wakeWaiting asks for a pass of the first Treebinds whose change waits, as many as the limit, when a replacement for a
+// change of the operator's own is over: the StatefulSet still has the time of it, and its pod of the new template is
+// ready. Every other change of a StatefulSet wakes none, and the reconcile of its own Treebind is asked for as always.
+func (r *TreebindReconciler) wakeWaiting(_ context.Context, object client.Object) []reconcile.Request {
+	statefulSet, ok := object.(*appsv1.StatefulSet)
+	if !ok || r.AgentMaxUnavailable <= 0 {
+		return nil
+	}
+	if _, underway := replacingUntil(statefulSet); !underway || !replacementDone(statefulSet) {
+		return nil
+	}
+	return r.gate.firstWaiting(r.AgentMaxUnavailable)
+}
+
+// applyReplacement writes into the StatefulSet what the plan says, with the template and the annotations of desired.
+// A template that is written takes the place of one that waited, and only a replacement for a change of the operator's
+// own has a time. A template that waits keeps the one that the StatefulSet has, and names the generation that it is of.
+func applyReplacement(statefulSet, desired *appsv1.StatefulSet, plan replacementPlan, generation int64) {
+	switch {
+	case plan.write:
+		statefulSet.Spec.Template = desired.Spec.Template
+		statefulSet.Annotations = mergeMap(statefulSet.Annotations, desired.Annotations)
+		delete(statefulSet.Annotations, heldForGenerationAnnotation)
+		if plan.staggered {
+			statefulSet.Annotations[replacingUntilAnnotation] = plan.until.UTC().Format(time.RFC3339)
+		} else {
+			delete(statefulSet.Annotations, replacingUntilAnnotation)
+		}
+	case plan.wait:
+		statefulSet.Annotations = mergeMap(statefulSet.Annotations,
+			map[string]string{heldForGenerationAnnotation: strconv.FormatInt(generation, 10)})
+	case plan.finished:
+		delete(statefulSet.Annotations, replacingUntilAnnotation)
+	}
+}
+
+// finishedReplacement plans the end of the replacement of a StatefulSet whose template is the one that the spec and the
+// settings give: when it counted and is done, or its time is past, the time is taken away, and late says that its pod
+// was not ready in time.
+func finishedReplacement(statefulSet *appsv1.StatefulSet, now time.Time) replacementPlan {
+	until, found := replacingUntil(statefulSet)
+	if _, present := statefulSet.Annotations[replacingUntilAnnotation]; !present {
+		return replacementPlan{}
+	}
+	done := replacementDone(statefulSet)
+	if found && !done && now.Before(until) {
+		return replacementPlan{}
+	}
+	return replacementPlan{finished: true, late: found && !done}
+}
+
+// recordReplacement records on the Treebind the event of what a pass that wrote the StatefulSet did with a replacement for
+// a change of the operator's own: that it began, or that its pod was not ready in time. limit is the most that are
+// replaced at a time.
+func (r *TreebindReconciler) recordReplacement(treebind *treebindv1alpha1.Treebind, plan replacementPlan) {
+	if r.Recorder == nil {
+		return
+	}
+	bound := replacementWait + syncInterval(treebind)
+	switch {
+	case plan.staggered:
+		r.Recorder.Eventf(treebind, nil, corev1.EventTypeNormal, ReasonSyncPodReplacementStarted, replaceAction,
+			"Replacing the sync pod for a change of the operator's own, such as a new agent image, with at most %d sync "+
+				"pods replaced at a time for such a change. The next ones wait until this one is ready, or for %s",
+			r.AgentMaxUnavailable, bound)
+	case plan.late:
+		r.Recorder.Eventf(treebind, nil, corev1.EventTypeWarning, ReasonSyncPodReplacementLate, replaceAction,
+			"The sync pod that replaced the one before for a change of the operator's own was not ready within %s, so "+
+				"the next sync pods are replaced without waiting for it. Ready and kubectl describe pod %s-0 say why",
+			bound, syncName(treebind))
+	}
+}
+
+// waitingMessage is what the message of Ready says of a Treebind whose change waits.
+func waitingMessage(limit int) string {
+	pods := "1 sync pod is"
+	if limit != 1 {
+		pods = strconv.Itoa(limit) + " sync pods are"
+	}
+	return "; a change of the operator's own, such as a new agent image, waits to replace it, because at most " + pods +
+		" replaced at a time for such a change"
+}
+
+// recheckAfter is how soon a pass should look again at a Treebind for its replacement: at the time of the first
+// replacement that holds back its change, or of its own replacement, and no later than replacementRecheck for a change
+// that waits. Zero says that nothing asks for a pass.
+func recheckAfter(plan replacementPlan, own time.Time, now time.Time) time.Duration {
+	var after time.Duration
+	at := func(when time.Time) {
+		if when.IsZero() {
+			return
+		}
+		// A second past the time, so that the pass finds it past.
+		wait := max(when.Sub(now)+time.Second, time.Second)
+		if after == 0 || wait < after {
+			after = wait
+		}
+	}
+	if plan.wait {
+		after = jittered(replacementRecheck)
+		at(plan.next)
+	}
+	at(own)
+	return after
+}
