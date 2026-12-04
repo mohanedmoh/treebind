@@ -87,8 +87,8 @@ same settings for `kubectl` and `kustomize`:
 | `manager.strategy` | rolling update, surge 1, unavailable 0 | The Deployment strategy. |
 | `manager.podDisruptionBudget.enabled` | `true` | Whether the chart installs the PodDisruptionBudget. |
 | `manager.podDisruptionBudget.maxUnavailable` | `1` | How many replicas a drain may evict at once. |
-| `manager.topologySpreadConstraints` | soft spread over nodes | Set it to `[]` to leave the placement to the scheduler, or to your own list. |
-| `manager.affinity` | none | For a required rule, a pod anti-affinity on `kubernetes.io/hostname`. Use it only on a cluster that always has at least two nodes, and set `manager.strategy` to `maxSurge: 0` and `maxUnavailable: 1`: with two nodes the extra pod of a rolling update would otherwise stay Pending. |
+| `manager.topologySpreadConstraints` | soft spread over nodes | Set it to `[]` to leave the placement to the scheduler, or to your own list, such as the required spread of [After a node was lost or drained](#after-a-node-was-lost-or-drained). |
+| `manager.affinity` | none | Your own affinity rules. For replicas that must not share a node, use the required spread of [After a node was lost or drained](#after-a-node-was-lost-or-drained), which keeps `manager.strategy` as it is. |
 
 ## After a node was lost or drained
 
@@ -105,8 +105,57 @@ kubectl -n treebind-system get pods -o wide
 kubectl -n treebind-system rollout restart deployment/treebind-controller-manager
 ```
 
-[Issue #302](https://github.com/mohanedmoh/treebind/issues/302) is about doing
-without this step.
+The column NODE of the first command names the node of each replica. The restart
+replaces them one at a time, as an update does, and the spread prefers different
+nodes for the new ones.
+
+On a cluster that always has two nodes or more for the operator, you can make the
+spread required instead, so that the scheduler does not place a replica on the node
+of the other one. This values file is the default spread of the chart with
+`whenUnsatisfiable: DoNotSchedule` in place of `ScheduleAnyway`:
+
+```yaml
+manager:
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: '{{ include "treebind.name" . }}'
+          control-plane: controller-manager
+      matchLabelKeys:
+        - pod-template-hash
+```
+
+Pass it to `helm upgrade --install` with `--values`. Helm replaces a list as a whole,
+so the file gives the whole constraint: a `--set` of the one field would leave out the
+rest. With it, the replica of a lost or drained node is not placed beside the other
+one. When no node without a replica can take it, it stays Pending until its node is
+back, and then starts there, so the replicas need no restart. An update still starts
+its extra pod first, on two nodes too, because the constraint counts only the pods of
+the new revision. What it costs:
+
+- A node counts even when the replicas cannot run on it: a node that is cordoned or
+  not ready, or that has a taint the operator does not tolerate, such as a
+  control-plane node. With one other node, the second replica stays Pending and the
+  operator runs as one replica. A node that `manager.nodeSelector`, or a required
+  node affinity in `manager.affinity`, leaves out does not count, and where only one
+  node counts, as on a cluster of a single node, both replicas run on it.
+- A drain of one of two nodes evicts its replica, because the PodDisruptionBudget lets
+  one replica be unavailable, and goes on. The new replica stays Pending until the
+  node is uncordoned, and until then the budget allows no disruption, so a drain of
+  the other node waits.
+- A node that is deleted no longer counts. When a node is deleted and a new one takes
+  its place, as a cluster autoscaler or a managed node group does, the replicas can
+  still end up on one node, and you replace them as above.
+
+The [descheduler](https://github.com/kubernetes-sigs/descheduler) can do the restart
+for you on a cluster that runs it. Its `RemoveDuplicates` plugin evicts the second pod
+of a ReplicaSet on one node, through the budget, and the spread prefers another node
+for the new one. Its `RemovePodsViolatingTopologySpreadConstraint` plugin does the
+same for the required spread, and for the default one only when its `constraints`
+argument names `ScheduleAnyway`, because it leaves soft constraints alone by default.
 
 ## Running one replica
 

@@ -157,8 +157,11 @@ func TestChartRolloutAndSpreadMatchConfig(t *testing.T) {
 		withoutName(config.Spec.Template.Spec.TopologySpreadConstraints), withoutName(values.Manager.TopologySpreadConstraints))
 }
 
-// The spread must stay soft: a required rule leaves the second replica Pending on a
-// cluster with one node, and the surge pod of an update Pending on one with two.
+// The default spread must stay soft. A required one leaves the second replica Pending
+// on a cluster where one node takes the operator's pods and another counts, such as a
+// worker beside a control-plane node with a taint, and the replica of a drained node
+// of two Pending until the node is back. docs/operator-replicas.md says how a cluster
+// that wants that makes the spread required.
 func TestSpreadConstraintsAreSoft(t *testing.T) {
 	tests := []struct {
 		name        string
