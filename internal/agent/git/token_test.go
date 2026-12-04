@@ -122,14 +122,16 @@ type gitServer struct {
 	host string
 
 	token atomic.Pointer[string]
+
+	// mu holds what a test sets while the server runs, and what the server records: the server answers in the goroutines
+	// of its HTTP server, and a test that sets a field after it started would race with them.
+	mu sync.Mutex
 	// redirect, when it is set, says where a request goes instead, and afterAuth whether it is sent there only once
 	// the request has passed the check of the token.
 	redirect  func(*http.Request) string
 	afterAuth bool
 	// forbid, when it is set and returns a text, answers 403 with it once the request has passed the check of the token.
 	forbid func(*http.Request) string
-
-	mu     sync.Mutex
 	logins []login
 }
 
@@ -154,9 +156,10 @@ func newGitServer(t *testing.T, host string, ca testCA, root string) *gitServer 
 		user, password, basic := req.BasicAuth()
 		s.mu.Lock()
 		s.logins = append(s.logins, login{path: req.URL.Path, user: user, password: password, basic: basic})
+		redirect, afterAuth, forbid := s.redirect, s.afterAuth, s.forbid
 		s.mu.Unlock()
-		if s.redirect != nil && !s.afterAuth {
-			if to := s.redirect(req); to != "" {
+		if redirect != nil && !afterAuth {
+			if to := redirect(req); to != "" {
 				http.Redirect(w, req, to, http.StatusFound)
 				return
 			}
@@ -166,14 +169,14 @@ func newGitServer(t *testing.T, host string, ca testCA, root string) *gitServer 
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if s.forbid != nil {
-			if text := s.forbid(req); text != "" {
+		if forbid != nil {
+			if text := forbid(req); text != "" {
 				http.Error(w, text, http.StatusForbidden)
 				return
 			}
 		}
-		if s.redirect != nil && s.afterAuth {
-			if to := s.redirect(req); to != "" {
+		if redirect != nil && afterAuth {
+			if to := redirect(req); to != "" {
 				http.Redirect(w, req, to, http.StatusFound)
 				return
 			}
@@ -195,6 +198,22 @@ func (s *gitServer) want(token string) {
 		return
 	}
 	s.token.Store(&token)
+}
+
+// redirectWith makes the server send a request where redirect says instead, before the check of the token, or with
+// afterAuth once the request has passed it.
+func (s *gitServer) redirectWith(redirect func(*http.Request) string, afterAuth bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.redirect, s.afterAuth = redirect, afterAuth
+}
+
+// forbidWith makes the server answer 403 with the text that forbid returns, once the request has passed the check of
+// the token.
+func (s *gitServer) forbidWith(forbid func(*http.Request) string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forbid = forbid
 }
 
 // origin is https://host:port of the server.
@@ -485,8 +504,7 @@ func TestTheTokenIsOnlyGivenToTheHostOfTheRepository(t *testing.T) {
 			if !c.public {
 				other.want(tokenRight)
 			}
-			f.server.afterAuth = c.afterAuth
-			f.server.redirect = func(req *http.Request) string { return other.origin() + req.URL.RequestURI() }
+			f.server.redirectWith(func(req *http.Request) string { return other.origin() + req.URL.RequestURI() }, c.afterAuth)
 			runner := f.runner()
 
 			err := f.run(runner, cmdLsRemote, "--", f.url())
@@ -519,12 +537,12 @@ func TestTheTokenIsOnlyGivenToTheHostOfTheRepository(t *testing.T) {
 func TestARedirectOnTheSameHostKeepsTheToken(t *testing.T) {
 	// A host that moved a repository, as GitHub and GitLab do for one that was renamed, redirects on the same origin.
 	f := newTokenFixture(t)
-	f.server.redirect = func(req *http.Request) string {
+	f.server.redirectWith(func(req *http.Request) string {
 		if rest, ok := strings.CutPrefix(req.URL.Path, "/old.git"); ok {
 			return "/r.git" + rest + "?" + req.URL.RawQuery
 		}
 		return ""
-	}
+	}, false)
 	runner := f.runner()
 	if err := f.run(runner, cmdLsRemote, "--", f.server.origin()+"/old.git"); err != nil {
 		t.Fatalf("a redirect on the same origin failed: %v", err)
@@ -717,14 +735,14 @@ func TestA403IsAnAuthenticationFailureOnlyForAPush(t *testing.T) {
 			return ""
 		}
 	}
-	f.server.afterAuth, f.server.forbid = true, forbidden(false)
+	f.server.forbidWith(forbidden(false))
 	err := f.run(runner, cmdLsRemote, "--", f.url())
 	wantGitFailure(t, err, "403")
 	if AuthenticationFailed(err) {
 		t.Errorf("a 403 of a fetch, which a rate limit or an allow list also gives, is an authentication failure: %v", err)
 	}
 
-	f.server.forbid = forbidden(true)
+	f.server.forbidWith(forbidden(true))
 	f.repo.write("d.txt", "d\n")
 	f.repo.plain(cmdAdd, "d.txt")
 	f.repo.plain(cmdCommit, "-q", "-m", "fourth")
