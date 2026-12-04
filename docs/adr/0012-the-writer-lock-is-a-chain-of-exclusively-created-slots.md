@@ -149,3 +149,19 @@ agreeing about the time.
   lock relies on with two clients.
 - The end-to-end tests of R-7, a deleted pod and a frozen pod, come with the
   agent that uses the lock.
+- Which updates of a branch are a compare-and-swap was tried on Git 2.34.1 and
+  2.56.1 (#106), and the tests of the push, the commit and the pull hold it.
+  The push is one: the host moves the branch only while it is still at the
+  commit that it told Git, and the agent never forces, so a holder that wakes
+  in the middle of a push does not write over what the next holder pushed.
+  `git commit` and the `git merge --ff-only` of a pull are too: Git locks the
+  branch and checks that it is still at the commit it read before it moves it.
+  Three updates give no old value and are left so, because each records what
+  the agent has already decided: the `git checkout -B` with which a resolution
+  moves the checkout to the tip of the repository (ADR 0034), the `update-ref`
+  that makes the branch of a checkout that is adopted (ADR 0017), and the move
+  of the tracking ref after a push (ADR 0033). A compare-and-swap of a ref does
+  not guard the work tree, because a merge writes the files before it checks
+  the branch. The files are guarded by the check of the lock before each step,
+  by steps that are short against the TTL, and by the journal of an update
+  that was cut off (ADR 0028).

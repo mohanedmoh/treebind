@@ -17,6 +17,7 @@ limitations under the License.
 package gittest
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -149,9 +150,9 @@ func (h *Held) Kill() {
 	}
 }
 
-// HeldMerge is a stand-in for the git binary that holds the merge of an update, or the checkout of a resolution, in the
-// middle of its writes, and that a test kills there. It runs the real Git, with a filter or a hook added to the merge
-// that waits at the point that the test names. A Runner that is given Binary as its git runs it as it
+// HeldMerge is a stand-in for the git binary that holds the merge of an update, the checkout of a resolution or a commit in
+// the middle of its writes, and that a test kills there or lets go on. It runs the real Git, with a filter or a hook added to
+// the command that waits at the point that the test names. A Runner that is given Binary as its git runs it as it
 // runs any other, and what is added comes after the settings that take filters and hooks out.
 type HeldMerge struct {
 	t *testing.T
@@ -159,6 +160,7 @@ type HeldMerge struct {
 	Binary string
 	flag   string
 	pidOf  string
+	fifo   string
 }
 
 // HoldMerge returns a stand-in that holds every merge it runs in the middle of the files that it writes:
@@ -215,12 +217,24 @@ exit 0`)
 	return f.holdMerge("merge", dir, ref, "core.hooksPath", filepath.Join(dir, "hooks"))
 }
 
+// HoldCommit returns a stand-in that holds every commit it runs at its commit-msg hook: Git has read the commit that the branch
+// is at, which the new commit is made on, and has not moved the branch yet.
+func (f *Fixture) HoldCommit() *HeldMerge {
+	f.T.Helper()
+	dir := filepath.Join(f.root, "hold-commit")
+	f.script(filepath.Join(dir, "hooks", "commit-msg"), `echo waiting > "$HOLD_FLAG"
+read nothing < "$HOLD_FIFO"
+exit 0`)
+	return f.holdMerge("commit", dir, "", "core.hooksPath", filepath.Join(dir, "hooks"))
+}
+
 // holdMerge makes the stand-in for the subcommand. The arguments of the command are rewritten, with what a shell has built in:
 // the setting that takes something away, which is named, is given the file that has what is to be held, and
 // what follows it is put in front of the arguments.
 func (f *Fixture) holdMerge(subcommand, dir, name, setting, value string, more ...string) *HeldMerge {
 	h := &HeldMerge{t: f.T, Binary: filepath.Join(dir, "git"), flag: filepath.Join(dir, "flag"), pidOf: filepath.Join(dir, "pid")}
 	fifo := filepath.Join(dir, "fifo")
+	h.fifo = fifo
 	_ = os.Remove(fifo)
 	_ = os.Remove(h.flag)
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
@@ -250,16 +264,95 @@ exec '`+f.git+`'`+extra.String()+` "$@"`)
 	return h
 }
 
-// WaitHeld waits until a merge is held.
+// WaitHeld waits until the command is held.
 func (h *HeldMerge) WaitHeld() {
 	h.t.Helper()
+	waitHeld(h.t, h.flag, "no command was held")
+}
+
+// Release lets the held command go on from where it waits, as if it had never been held.
+func (h *HeldMerge) Release() {
+	h.t.Helper()
+	release(h.t, h.fifo)
+}
+
+// HeldPush is a push that the repository holds in its pre-receive hook: it has the objects of the push and has told the
+// pusher where its branches are, and it has not moved them yet. Every other push goes through.
+type HeldPush struct {
+	t          *testing.T
+	flag, fifo string
+}
+
+// HoldPush makes the repository hold the push that sends the commit, until the test releases it. It is a hook of the
+// repository, as a host runs one, which the settings of the pusher's Runner do not reach.
+func (f *Fixture) HoldPush(commit string) *HeldPush {
+	f.T.Helper()
+	dir := filepath.Join(f.root, "hold-push")
+	h := &HeldPush{t: f.T, flag: filepath.Join(dir, "flag"), fifo: filepath.Join(dir, "fifo")}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		f.T.Fatal(err)
+	}
+	_ = os.Remove(h.fifo)
+	_ = os.Remove(h.flag)
+	if err := syscall.Mkfifo(h.fifo, 0o600); err != nil {
+		f.T.Fatal(err)
+	}
+	f.script(filepath.Join(f.Bare, "hooks", "pre-receive"), `while read old new ref; do
+  if [ "$new" = '`+commit+`' ]; then
+    echo waiting > '`+h.flag+`'
+    read nothing < '`+h.fifo+`'
+  fi
+done
+exit 0`)
+	return h
+}
+
+// WaitHeld waits until the push is held.
+func (h *HeldPush) WaitHeld() {
+	h.t.Helper()
+	waitHeld(h.t, h.flag, "no push was held")
+}
+
+// Release lets the repository go on with the push.
+func (h *HeldPush) Release() {
+	h.t.Helper()
+	release(h.t, h.fifo)
+}
+
+// waitHeld waits until the flag of a held command is there.
+func waitHeld(t *testing.T, flag, failure string) {
+	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		if _, err := os.Stat(h.flag); err == nil {
+		if _, err := os.Stat(flag); err == nil {
 			return
 		}
 		if time.Now().After(deadline) {
-			h.t.Fatal("no merge was held")
+			t.Fatal(failure)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// release writes the line that a held command waits to read from the pipe. The pipe is opened without waiting, which fails
+// while nothing has it open to read, so that a command that ended before it read is a failed test and not one that hangs.
+func release(t *testing.T, fifo string) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		pipe, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			_, err = pipe.WriteString("go\n")
+			if closed := pipe.Close(); err == nil {
+				err = closed
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if !errors.Is(err, syscall.ENXIO) || time.Now().After(deadline) {
+			t.Fatalf("the held command cannot be let go on: %v", err)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
