@@ -204,6 +204,11 @@ func severalNodes() {
 			followTheApplication(target, workers, written)
 		})
 	})
+
+	// It comes last, because it pauses the first worker, so that no other spec runs on a node that came back from a pause.
+	Context("on a claim that many nodes mount, when the node of the sync pod that holds the writer lock goes away", func() {
+		holderNodeGoes(&workers)
+	})
 }
 
 // syncFromAnotherNode checks that the sync pod of a Treebind without appSelector, on a claim of ReadWriteMany, has no affinity and
@@ -601,14 +606,20 @@ spec:
 // worker, and the pod of the application on the first.
 func manyNodesManifest(t syncTarget, w nodesWorkers) string {
 	return nodesClaimAndTreebind(t, "ReadWriteMany", "  agent:", "    nodeSelector: {kubernetes.io/hostname: "+w.second+"}") +
-		`---
+		nodesAppPodManifest(t, w.first)
+}
+
+// nodesAppPodManifest is the pod of the application of the target on a node, which mounts its claim with the subPath of the
+// Treebind.
+func nodesAppPodManifest(t syncTarget, node string) string {
+	return `---
 apiVersion: v1
 kind: Pod
 metadata:
   name: ` + t.appPod + `
   namespace: ` + t.namespace + `
 spec:
-  nodeSelector: {kubernetes.io/hostname: ` + w.first + `}
+  nodeSelector: {kubernetes.io/hostname: ` + node + `}
   terminationGracePeriodSeconds: 1
   containers:
   - name: app
