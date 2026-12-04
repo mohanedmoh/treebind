@@ -143,6 +143,11 @@
         },
         "arbitraryUserID": {
           "enum": [true, false, "true", "false", "", null]
+        },
+        "maxUnavailable": {
+          "type": ["integer", "string", "null"],
+          "pattern": "^([1-9][0-9]*)?$",
+          "minimum": 1
         }
       }
     },

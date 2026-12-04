@@ -348,6 +348,7 @@ func documentedFlags() map[string][]string {
 		"namespaces (rbac.md)":               set("rbac.namespaced=true", "rbac.namespaces={apps,tools}"),
 		"the volume role (rbac.md)":          set("rbac.volumeRead.enabled=true"),
 		"any user ID (pod-security.md)":      set("agent.arbitraryUserID=true"),
+		"sync pods replaced at a time (agent-status.md, test-upgrade.sh)": set("agent.maxUnavailable=2"),
 		"the table of the README of the chart": set("crd.keep=false", "metrics.secure=false", "metrics.port=8080",
 			"prometheus.enabled=true", "networkPolicy.enabled=true"),
 		"the helper roles": set("rbac.helpers.enabled=true"),
@@ -399,7 +400,7 @@ func TestRealHelmTakesTheValuesThatTheTemplatesAllow(t *testing.T) {
 nameOverride: ""
 fullnameOverride: ""
 manager: {image: {tag: "", pullPolicy: ""}, priorityClassName: "", replicas: "", terminationGracePeriodSeconds: ""}
-agent: {image: {tag: ""}}
+agent: {image: {tag: ""}, maxUnavailable: ""}
 serviceAccount: {name: ""}
 rbac: {namespaced: true, namespaces: ""}`,
 		"nulls": `
@@ -427,7 +428,7 @@ manager:
   pod: null
   extraVolumes: null
   extraVolumeMounts: null
-agent: {image: {tag: null}, arbitraryUserID: null}
+agent: {image: {tag: null}, arbitraryUserID: null, maxUnavailable: null}
 rbac: {namespaced: null, namespaces: null}
 serviceAccount: {name: null, annotations: null, labels: null}
 crd: {enabled: null, keep: null}

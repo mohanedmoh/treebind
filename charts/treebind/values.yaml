@@ -166,6 +166,15 @@ agent:
   ##
   arbitraryUserID: false
 
+  ## The most sync pods that the operator replaces at a time for a change that no
+  ## Treebind's spec made: a new agent image, as at an upgrade, or a setting of the
+  ## operator, such as arbitraryUserID. The next ones are replaced when those are
+  ## ready, or when one is not ready after 5 minutes and its sync interval. A change
+  ## of the spec of a Treebind replaces its sync pod at once
+  ## (docs/agent-status.md#upgrading-the-operator).
+  ##
+  maxUnavailable: 1
+
 ## RBAC configuration
 ##
 rbac:

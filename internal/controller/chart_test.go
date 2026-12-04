@@ -91,6 +91,7 @@ type chartValues struct {
 			Repository string `json:"repository"`
 		} `json:"image"`
 		ArbitraryUserID *bool `json:"arbitraryUserID"`
+		MaxUnavailable  *int  `json:"maxUnavailable"`
 	} `json:"agent"`
 }
 
