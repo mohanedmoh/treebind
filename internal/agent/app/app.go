@@ -200,6 +200,9 @@ type agent struct {
 	// background waits for the keeper to end.
 	lost       chan error
 	background sync.WaitGroup
+	// done is closed when Run returns, so that a keeper of the lock that still waits for the work, which Run left
+	// behind, ends its heartbeat too.
+	done chan struct{}
 	// idle is closed once what the agent writes with, the checkout and the pulls, has stopped. The
 	// writer lock is given up after that and not before: a lock that is given up while Git is still
 	// being stopped lets the next agent write beside it (NFR-1).
@@ -231,7 +234,8 @@ type checked struct {
 // It returns an error when the endpoint cannot be served, and ErrLockLost when the writer lock was lost, also
 // when the agent was told to stop as well: a lost lock is never reported as a clean stop (docs/adr/0023).
 func Run(ctx context.Context, options Options) error {
-	a := &agent{Options: options, lost: make(chan error, 1), idle: make(chan struct{})}
+	a := &agent{Options: options, lost: make(chan error, 1), idle: make(chan struct{}), done: make(chan struct{})}
+	defer close(a.done)
 	a.fillDefaults()
 	a.startedAt = a.Now()
 	a.refuse = &rateLimit{every: refusedLogEvery, now: a.Now}
@@ -284,12 +288,25 @@ func Run(ctx context.Context, options Options) error {
 		a.background.Wait()
 		close(finished)
 	}()
-	timer := time.NewTimer(a.WorkGrace)
+	// A lock that is lost already ends the wait early: the work must not go on writing beside the agent that took the
+	// lock, so it gets only the time of the requests, and the exit of the agent ends what is left of it, Git with it
+	// (docs/adr/0023). A loss while the work is stopping ends the wait at once, for the same reason.
+	grace := a.WorkGrace
+	if lostErr != nil {
+		grace = a.ShutdownGrace
+	}
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
 	case <-finished:
+	case err := <-a.lost:
+		if lostErr == nil {
+			a.logLost(err)
+			lostErr = err
+		}
 	case <-timer.C:
-		a.Logger.Warn("a volume check or a pull did not stop in time and was left behind", "waited", a.WorkGrace)
+		a.Logger.Warn("the work of the agent did not stop in time and was left behind: a volume check, the checkout, a "+
+			"pull, a commit or a push, or the release of the writer lock", "waited", grace)
 	}
 
 	// The keeper gives the lock up once the work has stopped, and finds there that another agent holds it, which

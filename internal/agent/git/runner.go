@@ -731,7 +731,7 @@ func (r *Runner) command(ctx context.Context, args []string) *exec.Cmd {
 	}
 	// Wait gives up on the output of the command, and kills the first process of it, only when the
 	// group has had its chance to end and to be killed.
-	cmd.WaitDelay = termGrace + killGrace
+	cmd.WaitDelay = StopGrace
 	return cmd
 }
 

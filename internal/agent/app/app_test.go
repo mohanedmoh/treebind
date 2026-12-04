@@ -414,9 +414,10 @@ func TestLongRefusalReasonsAreCutShort(t *testing.T) {
 // that, all inside the 30 seconds that Kubernetes gives the sync pod: the operator sets no termination grace period of its
 // own (docs/adr/0028).
 func TestTheStopWaitsForTheDrainInsideTheGraceOfThePod(t *testing.T) {
-	if DefaultWorkGrace < pull.DefaultDrain+git.StopGrace {
-		t.Errorf("the work gets %s once the agent is told to stop, less than the drain of a merge (%s) and the stop of Git (%s)",
-			DefaultWorkGrace, pull.DefaultDrain, git.StopGrace)
+	// The lock is given up after the merge has drained and Git has stopped, and that takes a moment of its own.
+	if slack := DefaultWorkGrace - pull.DefaultDrain - git.StopGrace; slack < 2*time.Second {
+		t.Errorf("the work gets %s once the agent is told to stop, which leaves %s after the drain of a merge (%s) and the "+
+			"stop of Git (%s) for the lock to be given up, less than 2s", DefaultWorkGrace, slack, pull.DefaultDrain, git.StopGrace)
 	}
 	const podGrace = 30 * time.Second
 	if stop := DefaultShutdownGrace + DefaultWorkGrace; stop >= podGrace {
