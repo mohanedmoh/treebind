@@ -13,6 +13,9 @@ name: e2e
 # checkout and checks that nothing is lost (`make test-upgrade`). With conformance: true it installs the chart and runs the storage
 # conformance suite against the class that kind has, local-path (`make test-conformance`), and uploads its report. With nfs: true as
 # well, the cluster has three nodes and the suite runs in ReadWriteMany against an NFS server in it (`make test-conformance-nfs`).
+# With nodes: true it runs the specs that need several nodes (the label nodes, `make test-e2e-nodes`) and not the others, on a
+# cluster of three nodes that share a directory of the runner (hack/nodes/kind.yaml): where the sync pod runs, and how it follows
+# the application to another node.
 on:
   workflow_call:
     inputs:
@@ -48,13 +51,17 @@ on:
         description: With conformance, run it in ReadWriteMany against an in-cluster NFS server on three nodes (make test-conformance-nfs)
         type: boolean
         default: false
+      nodes:
+        description: Run the specs that need several nodes (make test-e2e-nodes) and not the others, on three nodes
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   e2e:
-    name: ${{ inputs.quickstart && 'quickstart' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || '') }} (kubernetes ${{ inputs.kubernetes }})
+    name: ${{ inputs.quickstart && 'quickstart' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || inputs.nodes && ' nodes' || '') }} (kubernetes ${{ inputs.kubernetes }})
     runs-on: ubuntu-latest
     # The suite has its own timeouts (30 minutes, and 60 for the failures); this one is for a job that hangs outside it. The
     # install of the chart, the quickstart and the upgrade have none of their own, and take a few minutes and about ten, so their
@@ -94,12 +101,18 @@ jobs:
           sudo modprobe -a nfsd nfsv4
           sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
 
+      # Three nodes on one machine need more inotify instances and watches than the runner gives: the kubelet and systemd of each
+      # node take some, and a node that runs out cannot start the containers of its pods.
+      - name: Give three nodes enough inotify instances
+        if: inputs.nodes
+        run: sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
+
       # The Makefile reuses a cluster that already exists, so creating it here
       # with the requested node image is enough.
       - name: Create the kind cluster
         env:
           NODE_IMAGE: ${{ inputs.node-image }}
-          KIND_CONFIG: ${{ inputs.nfs && 'hack/nfs/kind.yaml' || '' }}
+          KIND_CONFIG: ${{ inputs.nfs && 'hack/nfs/kind.yaml' || inputs.nodes && 'hack/nodes/kind.yaml' || '' }}
         run: kind create cluster --name "$KIND_CLUSTER" --image "$NODE_IMAGE" ${KIND_CONFIG:+--config "$KIND_CONFIG"} --wait 120s
 
       # setup-go pins the toolchain that go.mod names and sets GOTOOLCHAIN=local, and a release of the ko that the suite
@@ -114,7 +127,7 @@ jobs:
 
       - name: Run the end-to-end suite, the install of the chart, the quickstart, the upgrade or the conformance suite
         env:
-          TARGET: ${{ inputs.quickstart && 'test-quickstart' || inputs.upgrade && 'test-upgrade' || inputs.nfs && 'test-conformance-nfs' || inputs.conformance && 'test-conformance' || inputs.chart && 'test-chart' || inputs.failures && 'test-e2e-failures' || 'test-e2e' }}
+          TARGET: ${{ inputs.quickstart && 'test-quickstart' || inputs.upgrade && 'test-upgrade' || inputs.nfs && 'test-conformance-nfs' || inputs.conformance && 'test-conformance' || inputs.chart && 'test-chart' || inputs.failures && 'test-e2e-failures' || inputs.nodes && 'test-e2e-nodes' || 'test-e2e' }}
         run: make "$TARGET"
 
       # The report is what the run is for, so it is kept whatever the result: a run that failed has the one that says why.
@@ -139,7 +152,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}${{ inputs.nfs && '-nfs' || '' }}
+          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}${{ inputs.nfs && '-nfs' || '' }}${{ inputs.nodes && '-nodes' || '' }}
           path: kind-logs
           retention-days: 7
 

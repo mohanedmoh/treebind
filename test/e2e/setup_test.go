@@ -35,9 +35,15 @@ import (
 
 // failureLabel is the Ginkgo label of the specs that cause a failure on purpose: they kill the agent, take the remote away or fill
 // a volume. They take longer than the others and need more of the cluster, so `make test-e2e` leaves them out
-// (-ginkgo.label-filter='!failure') and `make test-e2e-failures` runs only them (-ginkgo.label-filter=failure), each on a kind
-// cluster of its own. A spec or a Context that causes a failure is declared with Label(failureLabel).
+// (-ginkgo.label-filter='!failure && !nodes') and `make test-e2e-failures` runs only them (-ginkgo.label-filter=failure), each on a
+// kind cluster of its own. A spec or a Context that causes a failure is declared with Label(failureLabel).
 const failureLabel = "failure"
+
+// nodesLabel is the Ginkgo label of the specs that need a cluster of several nodes: they check on which node the scheduler puts the
+// sync pod, and move the application from one node to another (nodes_test.go). `make test-e2e` and `make test-e2e-failures` leave
+// them out, and `make test-e2e-nodes` runs only them (-ginkgo.label-filter=nodes), on a kind cluster of three nodes of its own
+// (hack/nodes/kind.yaml).
+const nodesLabel = "nodes"
 
 // installAgentImage builds the sync agent image with ko into the cluster, sets it as AGENT_IMAGE on the deployment of the operator
 // and waits for the operator to roll out with it and for all of its pods to be ready. It needs the operator to be deployed, which
@@ -194,20 +200,22 @@ type syncPodState struct {
 	// restarts is how many times the kubelet started its container again, and started when the container that runs now started.
 	restarts int
 	started  time.Time
+	// node is the node that the scheduler gave it, and is empty while it has none.
+	node string
 }
 
 // syncPod reads the pod of the sync once, so that what it says is of the same pod and the same container.
 func (t syncTarget) syncPod(g Gomega) syncPodState {
 	output, err := utils.Run(exec.Command("kubectl", "get", "pod", t.syncPodName(), "-n", t.namespace, "--ignore-not-found",
 		"-o", "jsonpath={.metadata.uid}|{.status.containerStatuses[0].ready}|{.metadata.deletionTimestamp}|"+
-			"{.status.containerStatuses[0].restartCount}|{.status.containerStatuses[0].state.running.startedAt}"))
+			"{.status.containerStatuses[0].restartCount}|{.status.containerStatuses[0].state.running.startedAt}|{.spec.nodeName}"))
 	g.Expect(err).NotTo(HaveOccurred(), "Failed to read the pod of the sync")
 	fields := strings.Split(strings.TrimSpace(output), "|")
-	if len(fields) < 5 {
+	if len(fields) < 6 {
 		// There is no such pod, and kubectl printed nothing.
 		return syncPodState{}
 	}
-	state := syncPodState{uid: fields[0], ready: fields[1] == "true", terminating: fields[2] != ""}
+	state := syncPodState{uid: fields[0], ready: fields[1] == "true", terminating: fields[2] != "", node: fields[5]}
 	if fields[3] != "" {
 		state.restarts, err = strconv.Atoi(fields[3])
 		g.Expect(err).NotTo(HaveOccurred(), "the restart count is %q", fields[3])

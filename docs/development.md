@@ -143,9 +143,10 @@ the network for what the cluster pulls (the image of the remote, `busybox` for t
 pod of the remote runs when it starts. To run only the definition of done against a cluster that is there, give the focus
 `Definition of done` to the `go test` command that the target runs.
 
-The specs that cause a failure on purpose carry the Ginkgo label `failure`. `make test-e2e` leaves them out, and
-`make test-e2e-failures` runs only them, on a kind cluster that it creates and removes as `make test-e2e` does, with a timeout of
-an hour. They need more of the cluster than the other specs do. The agent is the first process of its container, which no process
+The specs that cause a failure on purpose carry the Ginkgo label `failure`, and those that need several nodes the label `nodes`
+([below](#the-end-to-end-specs-on-three-nodes)). `make test-e2e` leaves both out, and `make test-e2e-failures` runs only the
+first, on a kind cluster that it creates and removes as `make test-e2e` does, with a timeout of an hour. They need more of the
+cluster than the other specs do. The agent is the first process of its container, which no process
 of the container can kill or stop, so they kill and freeze it from its node, through a privileged pod with `hostPID` that runs
 `busybox`: the cluster has to admit such a pod, as kind does, and the node has to use cgroup v2, whose freezer they use, as
 GitHub's runners and current Linux distributions do. The specs remove that pod when they end. The first of them kills the agent
@@ -187,6 +188,43 @@ kills it only when they still hold once it is frozen. `kill-git-at` does the sam
 container, and the agent runs on. `tmpfs-mount <node> <name> <mebibytes>` mounts a tmpfs on a node for a static PersistentVolume of type
 `local` to point at, `tmpfs-fill <node> <name> <bytes-left>` fills it with zeros until that many bytes are free, and `tmpfs-free`,
 `tmpfs-df` and `tmpfs-unmount` take the filler away, say how much is free and unmount it.
+
+## The end-to-end specs on three nodes
+
+`make test-e2e-nodes` runs the specs of `test/e2e` that carry the Ginkgo label `nodes`, and no other, on a kind cluster of a control
+plane and two workers that it creates and removes (`hack/nodes/kind.yaml`). They check, with a real scheduler, [where the sync pod
+runs](storage-support.md#access-modes-and-where-the-sync-pod-runs) and that it follows the application:
+
+- on a `ReadWriteMany` claim without `appSelector`, the sync pod has no affinity, runs on the other worker than the application,
+  which `spec.agent.nodeSelector` names, and syncs in both directions;
+- on a `ReadWriteOnce` claim with `appSelector`, the sync pod is `Pending`, and `Ready` is `False` with `SyncPodUnschedulable`,
+  until the application has a pod with a node; the scheduler then puts it on that node, through the required pod affinity that the
+  operator gives it, and the operator never sets its `nodeName`;
+- `kubectl drain` of the node of the application and the sync pod brings both back on the other worker, a file written and a commit
+  pushed just before the drain each reach the other side, nothing written before is lost, and the Treebind is `Synced` again;
+- when a rollout moves the application to the other worker, which still takes pods, the operator deletes the sync pod with the
+  event `SyncPodFollowsApplication`, the scheduler puts the new one beside the application
+  ([when the application moves](storage-support.md#when-the-application-moves)), and again nothing is lost on either side.
+
+A volume of kind's class `standard` is a directory on the disk of one node, with that node in its affinity, so that a pod that uses
+it can never run on another node. Every node of `hack/nodes/kind.yaml` mounts the directory `/tmp/treebind-e2e-nodes` of the
+machine, and the specs add the class `shared`, whose volumes kind's provisioner makes there (`sharedFileSystemPath`): they have no
+node affinity and hold the same files on every node. Nothing is attached to a node for such a volume, and Kubernetes lets pods on
+two nodes mount it whatever the access modes of the claim, so the specs check where the scheduler and the operator put the pods,
+and not that a second node is refused the volume, nor the detach and attach of a disk that one node mounts at a time, which kind
+does not have.
+
+A cluster named `KIND_CLUSTER` that is already there is used as it is, so remove one of a single node first: the specs stop when
+they do not find two workers. Three nodes on one machine need more inotify instances and watches than many systems give, and CI
+raises them as `make test-conformance-nfs` asks; on a machine where a node does not become ready, run
+`sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`. The run takes about 17 minutes on a
+machine with a warm Go cache, of which the specs are four, nearly two of them the wait of the operator, which lets a sync pod run
+for 2 minutes before it moves it; most of the rest is the cluster of three nodes and the two image builds. CI runs the specs as the
+job `e2e-nodes` for a pull request that changes code.
+
+A run that fails keeps the cluster. Delete the namespace `treebind-nodes-e2e` before `make cleanup-test-e2e`, so that the
+provisioner removes the directories of its volumes: what the pods wrote there belongs to root and to the user of the agent, and a
+cluster that is deleted first leaves it in `/tmp/treebind-e2e-nodes`.
 
 ## The Helm chart
 
@@ -323,8 +361,9 @@ until the machine restarts.
 | `make lint` | golangci-lint (`make lint-config` checks its configuration) | Available |
 | `make dev-ssh` | Starts an ssh Git remote in the dev cluster with a deploy key and known hosts, and prints a Treebind for it | Available |
 | `make generate manifests` | Regenerates deepcopy code, CRDs, the chart's copy of the CRD and RBAC from the Go types | Available |
-| `make test-e2e` | End-to-end suite on a kind cluster, created if missing, without the specs that cause a failure | Available |
+| `make test-e2e` | End-to-end suite on a kind cluster, created if missing, without the specs that cause a failure or need several nodes | Available |
 | `make test-e2e-failures` | Only the end-to-end specs that cause a failure (label `failure`), on a kind cluster, created if missing | Available |
+| `make test-e2e-nodes` | Only the end-to-end specs that need several nodes (label `nodes`), on a kind cluster of three nodes, created if missing ([above](#the-end-to-end-specs-on-three-nodes)) | Available |
 | `make test-chart` | Installs the Helm chart on a kind cluster, created if missing and deleted after, and syncs a Treebind through it (`hack/test-chart.sh`) | Available |
 | `make test-quickstart` | Runs the commands of the quickstart and of the worked examples on a kind cluster, created if missing and deleted after, with the chart and images of the checkout, or of the release with `RELEASED=1` (`hack/test-quickstart.sh`) | Available |
 | `make test-upgrade` | Installs the newest release (or `FROM_VERSION`) on a kind cluster, created if missing and deleted after, syncs a Treebind, upgrades to the checkout and checks that nothing is lost (`hack/test-upgrade.sh`) | Available |

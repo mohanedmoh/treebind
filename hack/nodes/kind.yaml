@@ -1,0 +1,24 @@
+# The kind cluster of `make test-e2e-nodes`, for the end-to-end specs that need several nodes (the label nodes,
+# test/e2e/nodes_test.go). The control plane takes none of their pods, so there are two workers for the application and the sync pod
+# to move between.
+#
+# A volume of kind's class standard is a directory on the disk of one node, with that node in its affinity, so a pod that uses it
+# can never run on another node, and an application with it could not move. Every node mounts the directory /tmp/treebind-e2e-nodes
+# of the machine at /var/local-path-shared, and the specs add a class whose volumes kind's provisioner makes there: such a volume has
+# no node affinity, and holds the same files on every node. The provisioner removes the directory of a volume when its claim is
+# deleted, so a run that ends leaves the directory of the machine empty. Docker makes it, as root, when it is not there.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: /tmp/treebind-e2e-nodes
+        containerPath: /var/local-path-shared
+  - role: worker
+    extraMounts:
+      - hostPath: /tmp/treebind-e2e-nodes
+        containerPath: /var/local-path-shared
+  - role: worker
+    extraMounts:
+      - hostPath: /tmp/treebind-e2e-nodes
+        containerPath: /var/local-path-shared
