@@ -804,6 +804,10 @@ var _ = Describe("Manager", Ordered, func() {
 	// The specs that cause a failure come after it, because they need the agent image too, and carry the label failure, so that
 	// make test-e2e leaves them out and make test-e2e-failures runs only them (test/e2e/setup_test.go).
 	Context("Failure injection", Label(failureLabel), failureInjection)
+
+	// The specs that need several nodes need the agent image as well, and carry the label nodes, so that make test-e2e-nodes runs
+	// only them, on a cluster of three nodes, and the other targets leave them out (test/e2e/setup_test.go).
+	Context("Several nodes", Label(nodesLabel), severalNodes)
 })
 
 // throwawayPrivateKey returns a PEM encoded private key that is generated for one
