@@ -6,6 +6,11 @@
 - Extended by: [0051](0051-the-agent-asks-for-room-on-the-volume-before-it-writes-and-keeps-the-lock-on-a-full-one.md), which gives a full volume the reason `InsufficientSpace` in place of `WriteFailed`
 - Extended by: [0057](0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md), which makes these reasons those of `VolumeReady`, adds
   `ObjectStoreVolume` to the mount check and a `POSIX` check with `NoExclusiveCreate` and `NoAtomicRename`
+- Corrected by: #344, on 2026-12-04, which acts on the last consequence below. The file of `Writable` is named after the sync
+  pod, as the directory of the probe of 0057 is, and the check first removes the regular files of that name that a check of the
+  pod that was killed left, and no other. The filter of the scan leaves out a file with the prefix at the top of the synced
+  directory when the whole claim is synced, so that the agent that writes never commits one that another agent of the claim
+  has there for a moment or left
 
 ## Context
 

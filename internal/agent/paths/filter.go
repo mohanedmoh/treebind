@@ -36,7 +36,8 @@ const (
 	GitPath Reason = "GitPath"
 	// NestedRepository is a directory that is a repository of its own.
 	NestedRepository Reason = "NestedRepository"
-	// StateDirectory is a file in the agent's own state directory.
+	// StateDirectory is a file of the agent's own at the top of the synced directory: one in its state directory, or the
+	// file of its check of the volume (PreflightFilePrefix).
 	StateDirectory Reason = "StateDirectory"
 	// Transient is a temporary, swap or lock file of an editor (#35).
 	Transient Reason = "Transient"
@@ -57,6 +58,13 @@ const (
 	LiveDatabase    Reason = "LiveDatabase"
 	DatabaseSidecar Reason = "DatabaseSidecar"
 )
+
+// PreflightFilePrefix starts the name of the hidden file that the writable check of the volume creates, writes to and
+// removes at the root of the claim, which is the top of the synced directory when the whole claim is synced. The prefix is
+// reserved for it (docs/adr/0009). A file of the check is there for a moment while an agent of the claim starts, and stays
+// when that agent is killed before it removes it, so the filter leaves it out as it does the state directory: the scan of
+// the agent that writes would otherwise commit it.
+const PreflightFilePrefix = ".treebind-preflight-"
 
 // Filter says which files of the synced directory are synced: the rules that hold
 // whatever the spec says, then the include and exclude patterns of spec.paths. It does
@@ -118,6 +126,8 @@ func (f *Filter) Reason(path string) Reason {
 		return GitPath
 	case foldASCII(segments[0]) == f.stateDir:
 		return StateDirectory
+	case f.preflightFile(segments):
+		return StateDirectory
 	case transient.IsTransient(path):
 		return Transient
 	case controlName(segments[0]):
@@ -144,6 +154,14 @@ func (f *Filter) SkipsDir(dir string) bool {
 		f.stateDir != "" && foldASCII(segments[0]) == f.stateDir ||
 		controlName(segments[0]) ||
 		slices.ContainsFunc(segments, secretName)
+}
+
+// preflightFile reports whether the segments of a path are those of a file of the writable check of the volume: a name at the
+// top of the synced directory that starts with PreflightFilePrefix, when the synced directory is the whole claim, at whose root
+// the check writes. That is when stateDir is set. With a sub path the check writes beside the synced directory, and a file of
+// that name in it is the application's. The case is not folded: the agent writes the name, and Git lists it as it is.
+func (f *Filter) preflightFile(segments []string) bool {
+	return f.stateDir != "" && len(segments) == 1 && strings.HasPrefix(segments[0], PreflightFilePrefix)
 }
 
 func matchesAny(patterns []*Pattern, path string) bool {

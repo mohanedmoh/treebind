@@ -33,7 +33,9 @@ kubectl describe treebind <name>
   saves, is not done. Each file settles on its own, so a log that is written all the time does not hold back the
   other files.
 - **It leaves some files out, whatever the spec says.** The files of `.git`, a repository inside yours, the
-  agent's own `.treebind` directory, editor swap and lock files, and files that are secrets by their names:
+  agent's own `.treebind` directory and, when the whole claim is synced, the hidden `.treebind-preflight-*` files at
+  the top of it that [the check of the volume](pod-security.md#what-the-agent-checks-of-the-volume) writes, editor
+  swap and lock files, and files that are secrets by their names:
   `.env` (not `.env.example`, `.env.sample` or `.env.template`), `.netrc`, `.pgpass`, `.git-credentials`, private
   ssh keys, and names that end with `.key`, `.p12`, `.pfx`, `.jks` or `.keystore`. At the top of your directory it
   also leaves out what tells the Git host or a clone what to run or to fetch (`RepositoryControl`): `.gitmodules`,

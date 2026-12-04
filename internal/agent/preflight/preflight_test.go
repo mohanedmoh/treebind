@@ -18,6 +18,7 @@ package preflight
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,6 +43,21 @@ func TestVolume(t *testing.T) {
 		wantResult(t, results[2], CheckGitDir, Passed, "")
 		wantResult(t, results[3], CheckPOSIX, Passed, "")
 		wantNoProbeLeft(t, dir)
+	})
+
+	t.Run("the writable check removes what a check of the same pod that was killed left at the root of the claim", func(t *testing.T) {
+		dir := tempDir(t)
+		left := filepath.Join(dir, testFileBase(probePod)+"_1")
+		if err := os.WriteFile(left, []byte(leftContent), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		results := volume(context.Background(), dir, "", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+
+		wantResult(t, results[1], CheckWritable, Passed, "")
+		if _, err := os.Lstat(left); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the file that a killed check left is still there: %v", err)
+		}
 	})
 
 	t.Run("an object store refuses the volume before anything is written to it", func(t *testing.T) {
