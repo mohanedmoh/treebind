@@ -456,7 +456,7 @@ metrics: {enabled: false, port: null}
 certManager: null`,
 		"an account of the user":                         `serviceAccount: {enabled: false, name: default}`,
 		"no spread (operator-replicas.md)":               `manager: {topologySpreadConstraints: []}`,
-		"a strict spread (operator-replicas.md)":         `manager: {strategy: {rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}, affinity: {podAntiAffinity: {}}}`,
+		"a required spread (operator-replicas.md)":       requiredSpreadOnPage(t),
 		"the global values of Helm":                      `global: {imageRegistry: example.com, anything: [1, {a: b}]}`,
 		"the switch of a chart that depends on this one": `enabled: true`,
 	} {

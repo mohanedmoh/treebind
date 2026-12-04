@@ -42,6 +42,7 @@ const (
 	helmCommand     = "template"
 	watchFlagPrefix = "--watch-namespaces="
 	managerKey      = "manager"
+	kindDeployment  = "Deployment"
 )
 
 // helmBinary is the Helm that the tests run, or a skip of the test when there is none.
@@ -213,7 +214,7 @@ func managerArguments(t *testing.T, output string) []string {
 				} `json:"template"`
 			} `json:"spec"`
 		}
-		if err := yaml.Unmarshal([]byte(document), &object); err != nil || object.Kind != "Deployment" {
+		if err := yaml.Unmarshal([]byte(document), &object); err != nil || object.Kind != kindDeployment {
 			continue
 		}
 		for _, container := range object.Spec.Template.Spec.Containers {
@@ -300,7 +301,7 @@ func managerEnv(t *testing.T, output, name string) string {
 				} `json:"template"`
 			} `json:"spec"`
 		}
-		if err := yaml.Unmarshal([]byte(document), &object); err != nil || object.Kind != "Deployment" {
+		if err := yaml.Unmarshal([]byte(document), &object); err != nil || object.Kind != kindDeployment {
 			continue
 		}
 		for _, container := range object.Spec.Template.Spec.Containers {
