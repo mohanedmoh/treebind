@@ -323,6 +323,27 @@ func TestTheStateDirectoryInTheWorkTreeIsNotWalked(t *testing.T) {
 	}
 }
 
+func TestAFileThatTheWritableCheckLeftIsNeverListed(t *testing.T) {
+	// The writable check of the volume writes a file at the root of the claim, and an agent that is killed before it removes it
+	// leaves it there. When the whole claim is synced, that is the top of the synced directory, where the agent that writes
+	// would commit it. A file of that name deeper down, or at the top of a sub path, is the application's.
+	left := paths.PreflightFilePrefix + "grafana-sync-0_2984712503"
+	deeper := "data/" + left
+
+	whole := newWorld(t, "", base)
+	whole.write(left, "treebind preflight\n")
+	whole.write(deeper, "x\n")
+	got := whole.scan()
+	wantKinds(t, got, map[string]Kind{deeper: Added})
+	if len(got.Left) != 0 {
+		t.Errorf("left out = %v, want nothing: the file is not listed", got.Left)
+	}
+
+	sub := newWorld(t, "data", base)
+	sub.write(left, "x\n")
+	wantKinds(t, sub.scan(), map[string]Kind{left: Added})
+}
+
 func TestPathsAreRelativeToTheSyncedDirectory(t *testing.T) {
 	w := newWorld(t, "data", base)
 	w.write(fileNew, "x\n")

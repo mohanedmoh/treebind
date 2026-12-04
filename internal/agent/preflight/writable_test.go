@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -42,22 +43,105 @@ func wantResult(t *testing.T, got Result, check string, outcome Outcome, reason 
 	}
 }
 
+// leftContent is what a file that a check left holds.
+const leftContent = "treebind preflight\n"
+
+// writeFiles writes the files, relative to the directory, with the content.
+func writeFiles(t *testing.T, dir, content string, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// wantEntries fails the test unless the directory holds exactly the entries.
+func wantEntries(t *testing.T, dir string, want ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Errorf("the directory holds %q, want %q", names, want)
+	}
+}
+
 func TestCheckWritable(t *testing.T) {
 	t.Run("a writable directory passes and keeps nothing behind", func(t *testing.T) {
 		dir := t.TempDir()
 
-		result := checkWritable(dir)
+		result := checkWritable(dir, probePod)
 
 		wantResult(t, result, CheckWritable, Passed, "")
 		if want := fmt.Sprintf("uid %d", os.Geteuid()); !strings.Contains(result.Message, want) {
 			t.Errorf("the message does not name the user (%s): %s", want, result.Message)
 		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
+		wantEntries(t, dir)
+	})
+
+	t.Run("removes the files that checks of the pod that were killed left", func(t *testing.T) {
+		dir := t.TempDir()
+		base := testFileBase(probePod)
+		writeFiles(t, dir, leftContent, base+"_1", base+"_2984712503")
+
+		wantResult(t, checkWritable(dir, probePod), CheckWritable, Passed, "")
+		wantEntries(t, dir)
+	})
+
+	t.Run("removes nothing but the files of the pod's own check", func(t *testing.T) {
+		dir := t.TempDir()
+		base := testFileBase(probePod)
+		kept := []string{
+			// Another pod's, which may be checking now, also one whose name starts with this pod's.
+			testFilePrefix + "other-sync-0_1",
+			base + "-1_1",
+			// Not a name that the check of the pod makes.
+			base,
+			testFilePrefix + "2984712503",
+			strings.ToUpper(testFilePrefix) + probePod + "_1",
+			"x" + base + "_1",
+			probePod + "_1",
 		}
-		if len(entries) != 0 {
-			t.Errorf("the check left %d entries in the directory", len(entries))
+		writeFiles(t, dir, "the application's", kept...)
+		writeFiles(t, dir, "the application's", filepath.Join("data", base+"_1"))
+
+		wantResult(t, checkWritable(dir, probePod), CheckWritable, Passed, "")
+		wantEntries(t, dir, slices.Concat(kept, []string{"data"})...)
+		wantEntries(t, filepath.Join(dir, "data"), base+"_1")
+	})
+
+	t.Run("leaves a link and a directory with the name of a file of the pod, and what the link points at", func(t *testing.T) {
+		dir, elsewhere := t.TempDir(), t.TempDir()
+		base := testFileBase(probePod)
+		writeFiles(t, elsewhere, "kept", "target")
+		writeFiles(t, dir, "kept", filepath.Join(base+"_dir", "inside"), "inside-target")
+		for link, target := range map[string]string{
+			base + "_out": filepath.Join(elsewhere, "target"),
+			base + "_in":  "inside-target",
+		} {
+			if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		wantResult(t, checkWritable(dir, probePod), CheckWritable, Passed, "")
+		wantEntries(t, dir, base+"_dir", base+"_in", base+"_out", "inside-target")
+		wantEntries(t, filepath.Join(dir, base+"_dir"), "inside")
+		for _, target := range []string{filepath.Join(elsewhere, "target"), filepath.Join(dir, "inside-target")} {
+			if content, err := os.ReadFile(target); err != nil || string(content) != "kept" {
+				t.Errorf("%s, which a link points at, was changed: %q, %v", target, content, err)
+			}
 		}
 	})
 
@@ -70,7 +154,7 @@ func TestCheckWritable(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		result := checkWritable(dir)
+		result := checkWritable(dir, probePod)
 
 		wantResult(t, result, CheckWritable, Failed, ReasonNotWritable)
 		for _, want := range []string{
@@ -87,7 +171,7 @@ func TestCheckWritable(t *testing.T) {
 	})
 
 	t.Run("a directory that is missing fails with the system's error", func(t *testing.T) {
-		result := checkWritable(filepath.Join(t.TempDir(), "missing"))
+		result := checkWritable(filepath.Join(t.TempDir(), "missing"), probePod)
 
 		wantResult(t, result, CheckWritable, Failed, ReasonWriteFailed)
 		if !strings.Contains(result.Message, "no such file or directory") {

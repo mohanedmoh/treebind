@@ -169,11 +169,14 @@ var statusArgs = []string{"status", "--porcelain=v2", "-z", "--untracked-files=a
 // arguments returns the arguments of git for a scan of the layout. When the state directory is in the
 // work tree, which it is when the whole claim is synced, Git would list every file of the Git directory
 // as an untracked file at every scan, thousands of lines that the filter then leaves out, so the
-// directory is excluded from the walk.
+// directory is excluded from the walk. So is a file of the writable check of the volume at the top,
+// which the filter leaves out too: one that an agent of the claim left when it was killed would
+// otherwise be counted as left out at every scan. The glob does not match a '/', so a file of that
+// name deeper in the directory is listed.
 func arguments(l layout.Layout) []string {
 	args := slices.Clone(statusArgs)
 	if state := l.NeverSynced(); state != "" {
-		args = append(args, "--", ":(exclude,top,literal)"+state)
+		args = append(args, "--", ":(exclude,top,literal)"+state, ":(exclude,top,glob)"+paths.PreflightFilePrefix+"*")
 	}
 	return args
 }
