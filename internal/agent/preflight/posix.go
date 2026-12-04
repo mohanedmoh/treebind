@@ -50,13 +50,18 @@ var (
 	renameIn = func(dir *os.Root, from, to string) error { return dir.Rename(from, to) }
 )
 
-// probeDirName is the name of the directory of the probe of the pod, in the state directory. A name that is not one
-// name of a directory, which no pod has, is replaced.
+// probeDirName is the name of the directory of the probe of the pod, in the state directory.
 func probeDirName(pod string) string {
+	return probeDirPrefix + podInName(pod)
+}
+
+// podInName is the name of the pod as the checks put it in the names of their own files. A name that is not one name of a
+// directory, which no pod has, is replaced.
+func podInName(pod string) string {
 	if pod == "" || pod == "." || pod == ".." || strings.ContainsAny(pod, "/\x00") {
-		pod = "agent"
+		return "agent"
 	}
-	return probeDirPrefix + pod
+	return pod
 }
 
 // probeRuns numbers the runs of the probe in this process, so that a run has a directory of its own. A run that is given up
