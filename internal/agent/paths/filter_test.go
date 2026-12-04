@@ -185,6 +185,30 @@ func TestFilterStateDirectory(t *testing.T) {
 	}
 }
 
+// The file of the writable check of the volume is at the root of the claim, which is the top of the synced directory only when
+// the whole claim is synced, as the state directory is. A file of the name anywhere else, or in another case, is the
+// application's.
+func TestFilterPreflightFile(t *testing.T) {
+	const left = PreflightFilePrefix + "grafana-sync-0_2984712503"
+	for _, tt := range []struct {
+		stateDir string
+		want     Reason
+	}{{"", Synced}, {stateDir, StateDirectory}} {
+		f, err := NewFilter([]string{"**"}, nil, tt.stateDir, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runFilterTests(t, f, []filterTest{
+			{left, tt.want},
+			{PreflightFilePrefix + "2984712503", tt.want},
+			{"data/" + left, Synced},
+			{strings.ToUpper(PreflightFilePrefix) + "x", Synced},
+			{"x" + left, Synced},
+			{strings.TrimSuffix(PreflightFilePrefix, "-"), Synced},
+		})
+	}
+}
+
 func TestFilterIncludesAndExcludes(t *testing.T) {
 	f := newTestFilter(t, []string{"dashboards/", "*.json"}, []string{patternBak, "secret.json"}, Options{})
 	runFilterTests(t, f, []filterTest{

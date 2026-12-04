@@ -137,12 +137,13 @@ func AnyFailed(results []Result) bool {
 // Volume runs the checks on the directory where the agent writes, in order, and
 // returns one result for each. subPath is the directory of the claim that is synced,
 // or empty for the whole claim, and pod is the name of the sync pod, which names the
-// directory of the probe of the POSIX check. A check is skipped when one before it
-// failed, because a directory that is not usable cannot be tested, and the result says
-// which failure caused it. The checks share Timeout, whatever the context allows, but
-// for the take-back of a state directory that a walk for an fsGroup opened, which comes
-// before the GitDir check, is waited for and has a Timeout of its own after it
-// (docs/adr/0045).
+// file of the writable check and the directory of the probe of the POSIX check, so
+// that the next start of the pod finds what a run that was killed left of them. A
+// check is skipped when one before it failed, because a directory that is not usable
+// cannot be tested, and the result says which failure caused it. The checks share
+// Timeout, whatever the context allows, but for the take-back of a state directory that
+// a walk for an fsGroup opened, which comes before the GitDir check, is waited for and
+// has a Timeout of its own after it (docs/adr/0045).
 func Volume(ctx context.Context, path, subPath, pod string) []Result {
 	return volume(ctx, path, subPath, pod, procMountInfo)
 }
@@ -159,7 +160,7 @@ func volume(parent context.Context, path, subPath, pod, mountInfo string) []Resu
 	if mount.Outcome == Failed {
 		return []Result{mount, notTried(CheckWritable, mount), notTried(CheckGitDir, mount), notTried(CheckPOSIX, mount)}
 	}
-	writable := run(ctx, CheckWritable, func() Result { return checkWritable(path) })
+	writable := run(ctx, CheckWritable, func() Result { return checkWritable(path, pod) })
 	if writable.Outcome == Failed {
 		return []Result{mount, writable, notTried(CheckGitDir, writable), notTried(CheckPOSIX, writable)}
 	}

@@ -6,6 +6,10 @@
 - Extended by: [0053](0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md), which adds the rule `RepositoryControl` and checks every commit of a push against the filter
 - Extended by: [0052](0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md), which also leaves out a SQLite database
   that is in use and the files beside a SQLite database
+- Corrected by: #344, on 2026-12-04, which gives `StateDirectory` also to a path of one segment that starts with
+  `.treebind-preflight-`, when the state directory is in the work tree: the file of the check `Writable`
+  ([0009](0009-volume-preflight-checks-and-their-reasons.md)), which is at the root of the claim. The scan leaves it out of
+  `git status` too, as it does the state directory
 
 ## Context
 
