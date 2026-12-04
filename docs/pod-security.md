@@ -249,6 +249,14 @@ carries on once you put the volume right. The operator shows a failed check in t
 condition `Synced` ([the conditions](agent-status.md#synced), [the checks of the
 report](agent-status.md#what-the-report-holds)).
 
+The hidden file is named `.treebind-preflight-`, then the name of the sync pod, an
+underscore and a random number. A sync pod that is killed between the create and the
+remove leaves it behind, and the next start of a pod of the same name removes it before
+it checks. It removes only such files of its own name, and only regular files: not those
+of another pod, which may be checking at that moment, and not a link or a directory.
+Without a `subPath` the file is in the synced directory, and the agent never commits a
+file whose name starts with `.treebind-preflight-` at the top of it.
+
 Git's refusal of a directory that another user owns does not stop the agent: every
 Git command of the agent sets `safe.directory` to the work tree of the checkout,
 and to nothing else

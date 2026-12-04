@@ -20,26 +20,39 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"syscall"
 
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
+	"github.com/mohanedmoh/treebind/internal/agent/paths"
 )
 
 const (
 	// testFilePrefix starts the name of the hidden file the writable check
-	// creates. Nothing else uses the prefix, so a file that a crash left behind
-	// can be ignored or removed.
-	testFilePrefix = ".treebind-preflight-"
+	// creates. Nothing else uses the prefix: the scan leaves a file with it out when
+	// the whole claim is synced, and the next check of the pod removes the one that a
+	// check that was killed left.
+	testFilePrefix = paths.PreflightFilePrefix
 
 	// docsURL is where a user finds what a volume has to allow.
 	docsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/pod-security.md"
 )
 
+// testFileBase is the start of the name of a file of the writable check of the pod, which an underscore and a random number
+// follow. A pod name has no underscore, so the base of one pod and its underscore never start the name of another pod's file.
+func testFileBase(pod string) string {
+	return testFilePrefix + podInName(pod)
+}
+
 // checkWritable creates, writes to and removes a hidden file in the directory as
-// the agent's own user, the way the agent will write the checkout. The file has a
-// random name, so agents that start together do not meet on one file.
-func checkWritable(dir string) Result {
-	file, err := os.CreateTemp(dir, testFilePrefix+"*")
+// the agent's own user, the way the agent will write the checkout. It removes first
+// what an earlier check of the pod left, as the probe does with its directory. The
+// file has the name of the pod and a random number, so agents that start together
+// do not meet on one file, and none removes the file of another while it checks.
+func checkWritable(dir, pod string) Result {
+	base := testFileBase(pod)
+	removeTestFileLeftovers(dir, base)
+	file, err := os.CreateTemp(dir, base+"_*")
 	if err != nil {
 		return writeFailure(CheckWritable, dir, "create a file in", err)
 	}
@@ -49,6 +62,54 @@ func checkWritable(dir string) Result {
 	closeErr := file.Close()
 	removeErr := os.Remove(name)
 	return writeOutcome(dir, writeErr, closeErr, removeErr)
+}
+
+// leftoverBatch is how many names of the directory are read at a time while leftovers are looked for, so that a claim with
+// many files at its root is not read into memory at once.
+const leftoverBatch = 1024
+
+// removeTestFileLeftovers removes the files that earlier checks of the pod left in the directory, the root of the claim, when
+// the agent was killed between the create and the remove. When the whole claim is synced, the root is the synced directory,
+// and with a sub path such a file would stay beside it for good. Those of other pods stay: one of them may be checking now.
+//
+// The directory holds the application's files, so only what the check itself makes is removed: an entry whose name starts
+// with exactly the base of the pod and an underscore, and that is a regular file. The names are those of the entries of the
+// directory and the removal goes through a root of it, so nothing outside the directory is reached. A link of such a name
+// stays, and so does what it points at, and so does a directory. Lstat and Remove do not follow a link, so an entry that is
+// replaced between the two is at most a link or an empty directory that goes, never what a link points at.
+//
+// The removal fails nothing: a leftover that cannot be removed, or a directory that cannot be listed, does not stop the agent
+// from writing, which is what the check is about, and the scan leaves such a file out.
+func removeTestFileLeftovers(dir, base string) {
+	claim, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer func() { _ = claim.Close() }()
+	listing, err := claim.Open(".")
+	if err != nil {
+		return
+	}
+	defer func() { _ = listing.Close() }()
+	// The names are gathered first and removed after the directory was read, as a removal while it is read can make a
+	// network file system skip or repeat entries.
+	var left []string
+	for {
+		names, err := listing.Readdirnames(leftoverBatch)
+		for _, name := range names {
+			if strings.HasPrefix(name, base+"_") {
+				left = append(left, name)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	for _, name := range left {
+		if info, err := claim.Lstat(name); err == nil && info.Mode().IsRegular() {
+			_ = claim.Remove(name)
+		}
+	}
 }
 
 // writeOutcome turns the errors of the steps after the file was created into a
