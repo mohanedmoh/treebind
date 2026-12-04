@@ -241,7 +241,7 @@ does so when all of these hold, and looks about every 30 seconds:
   followed.
 - **The sync pod has run for 2 minutes.** So it is replaced at most once in 2 minutes for this reason.
 - **The sync pod is not terminating**, and its node is not known to be not ready (`SyncPodNodeNotReady`): the operator
-  never forces a delete.
+  never forces a delete ([a node that is lost](node-loss-and-drain.md#a-node-that-is-lost) says what a person does).
 
 The delete is the gentle one, with the grace period of the pod and the pod's UID, so a newer pod is never deleted
 instead. The agent is told to stop and finishes the update that it applies, and what was not committed or pushed yet is
@@ -261,13 +261,22 @@ sync pod follows the new one. A StatefulSet ends its pod before it makes the new
 What it does not do:
 
 - A selected pod that is stuck terminating on the node of the sync pod, as on a node that is lost, keeps the sync pod
-  there.
+  there ([a node that is lost](node-loss-and-drain.md#a-node-that-is-lost)).
 - A selector that also selects pods that do not mount the claim, on other nodes, can move the sync pod away from the
   application, at most once in 2 minutes. Name only pods that mount the claim.
 - While `Ready` is `False` with `ReconcileFailed`, `UnsupportedRepositoryScheme` or `UnsupportedAgentUser`, the operator
   does not look, and the sync pod stays where it is until that is put right. Delete it by hand to move it sooner.
 - The waits are measured with the clock of the operator against the times on the pods, so they are as exact as the
   clocks of the cluster agree.
+
+### When a node is drained or lost
+
+A drain stops the sync pod gently, and the StatefulSet makes it again where the claim lets it run: on any node for a
+`ReadWriteMany` claim, beside the application for a `ReadWriteOnce` claim with `appSelector`, once a disk that one node
+attaches has moved there, and only on its own node for a local volume. A node that is lost keeps its sync pod until the node is
+back, or until a person confirms that it is down and gives it the out-of-service taint.
+[When the node of a sync pod is drained or lost](node-loss-and-drain.md) says what to check and do in each case, and how
+long the sync stops on each kind of storage.
 
 ### ReadWriteOncePod
 

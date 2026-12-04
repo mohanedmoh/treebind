@@ -109,6 +109,11 @@ The column NODE of the first command names the node of each replica. The restart
 replaces them one at a time, as an update does, and the spread prefers different
 nodes for the new ones.
 
+A sync pod on a node that is lost is not replaced as a replica is, because it is the
+one pod of a StatefulSet:
+[when the node of a sync pod is drained or lost](node-loss-and-drain.md) says what to
+do for the sync pods.
+
 On a cluster that always has two nodes or more for the operator, you can make the
 spread required instead, so that the scheduler does not place a replica on the node
 of the other one. This values file is the default spread of the chart with
