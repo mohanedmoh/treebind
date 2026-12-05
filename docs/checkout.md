@@ -146,12 +146,15 @@ beginning: Git keeps nothing of a fetch that was cut off. What you see depends o
 
 - **Only Git is killed** (cgroup v1, or a kubelet with `singleProcessOOMKill: true`). The agent goes on, and the `Checkout`
   check, or the `Pull` check, fails with `FetchFailed` or the reason of its step, and a message that says that the kernel
-  killed Git, or a process that it started, for using more than the memory limit of the container, and what to do. Git's own
-  words, such as `fetch-pack: invalid index-pack output`, say nothing of memory. The pod does not restart, `Ready` says
-  `SyncPodNotReady` until a pull has passed, and `Synced` names the check. The agent tries again as after any failure of the
-  step.
+  killed Git, or a process that it started, for memory, with the memory limit of the container, and what to do. It says
+  that the limit was exceeded only when the container's cgroup counts that its own limit ran out (`oom` in
+  `memory.events`). Where it does not, as in a pod of one container whose own limit runs out first, on a node that runs
+  short of memory, or on cgroup v1, it names both remedies, the limit and the request. Git's own words, such as
+  `fetch-pack: invalid index-pack output`, say nothing of memory. The pod does not restart, `Ready` says `SyncPodNotReady`
+  until a pull has passed, and `Synced` names the check. The agent tries again as after any failure of the step.
 
-Either way, raise `spec.agent.resources.limits.memory` as above.
+Either way, raise `spec.agent.resources.limits.memory` as above, and set the request to it, so that the sync pod runs on a
+node that has the memory.
 
 ### Room on the claim
 

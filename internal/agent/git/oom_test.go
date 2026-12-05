@@ -31,8 +31,11 @@ import (
 const (
 	eventsV2       = "low 0\nhigh 0\nmax 12\noom 0\noom_kill 0\n"
 	eventsV2Killed = "low 0\nhigh 0\nmax 40\noom 1\noom_kill 1\n"
-	oomControlV1   = "oom_kill_disable 0\nunder_oom 0\noom_kill 2\n"
-	limit128Mi     = "134217728\n"
+	// eventsV2KilledFromAbove are those after a kill when something above the container ran out of memory, as the node or the
+	// pod: the kill is counted, and no running out of the container's own limit.
+	eventsV2KilledFromAbove = "low 0\nhigh 0\nmax 40\noom 0\noom_kill 1\n"
+	oomControlV1            = "oom_kill_disable 0\nunder_oom 0\noom_kill 2\n"
+	limit128Mi              = "134217728\n"
 	// invalidIndexPack is all that a fetch whose index-pack the kernel killed for memory writes, on Git 2.56.1.
 	invalidIndexPack = "fatal: fetch-pack: invalid index-pack output"
 	wantKilled128Mi  = "after the kernel killed a process that it started for using more than the memory limit of the " +
@@ -95,8 +98,8 @@ func TestTheKillsForMemoryAndTheLimitAreReadFromTheCgroup(t *testing.T) {
 			for name, content := range tc.files {
 				cgroupFile(t, filepath.Join(dir, name), content)
 			}
-			if kills, counted := cgroup(dir).oomKills(); kills != tc.kills || counted != tc.counted {
-				t.Errorf("oomKills() = %d, %v, want %d, %v", kills, counted, tc.kills, tc.counted)
+			if counts, counted := cgroup(dir).oomCounts(); counts.kills != tc.kills || counted != tc.counted {
+				t.Errorf("oomCounts() = %+v, %v, want %d kills, %v", counts, counted, tc.kills, tc.counted)
 			}
 			if got := cgroup(dir).memoryLimit(); got != tc.wantLimit {
 				t.Errorf("memoryLimit() = %d, want %d", got, tc.wantLimit)
@@ -105,8 +108,8 @@ func TestTheKillsForMemoryAndTheLimitAreReadFromTheCgroup(t *testing.T) {
 	}
 
 	t.Run("a Runner that is given no cgroup reads none", func(t *testing.T) {
-		if kills, counted := cgroup("").oomKills(); kills != 0 || counted {
-			t.Errorf("oomKills() = %d, %v, want nothing counted", kills, counted)
+		if counts, counted := cgroup("").oomCounts(); counts != (oomCounts{}) || counted {
+			t.Errorf("oomCounts() = %+v, %v, want nothing counted", counts, counted)
 		}
 		if got := cgroup("").memoryLimit(); got != 0 {
 			t.Errorf("memoryLimit() = %d, want none", got)
@@ -114,6 +117,45 @@ func TestTheKillsForMemoryAndTheLimitAreReadFromTheCgroup(t *testing.T) {
 		r, err := New(Options{GitDir: stateGitDir, WorkTree: fakeWorkDir, Git: gitPath})
 		if err != nil || r.cgroup != "" {
 			t.Errorf("a Runner without the option has the cgroup %q, %v, want none", r.cgroup, err)
+		}
+	})
+}
+
+// Only the count "oom" of the container's own cgroup says that the container ran out of its own limit. A kill by a limit
+// above it, as that of the pod, or by the node, counts only the kill, and the message does not claim more than that. Tried
+// on Linux 5.15: in a cgroup below one with the same limit, beside another, the one above ran out first, and the one below
+// counted the kill and no "oom".
+func TestAKillThatTheContainersOwnLimitDoesNotExplainIsNotBlamedOnIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, events, limit, want string
+	}{
+		{name: "a kill from above", events: eventsV2KilledFromAbove, limit: limit128Mi,
+			want: "after the kernel killed a process that it started for memory (the memory limit of the container is 128 MiB)"},
+		{name: "a kill from above of a container without a limit", events: eventsV2KilledFromAbove, limit: "max\n",
+			want: "after the kernel killed a process that it started for memory"},
+		{name: "a running out of the container's limit", events: eventsV2Killed, limit: limit128Mi,
+			want: "after the kernel killed a process that it started for using more than the memory limit of the container, 128 MiB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, events := fakeCgroup(t, eventsV2, tc.limit)
+			body := fmt.Sprintf("printf '%s' > '%s'\nexit 128", strings.ReplaceAll(tc.events, "\n", "\\n"), events)
+			_, err := fakeGit(t, tempDir(t), body, inCgroup(dir)).Run(context.Background(), cmdFetch, "--", exampleURL)
+			if !KilledForMemory(err) || err.Error() != "git fetch failed with exit status 128 "+tc.want {
+				t.Errorf("the error says\n%v\nwant it to end with\n%s", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("cgroup v1 counts no running out of the limit that tells", func(t *testing.T) {
+		dir := tempDir(t)
+		events := filepath.Join(dir, "memory", "memory.oom_control")
+		cgroupFile(t, events, "oom_kill_disable 0\nunder_oom 0\noom_kill 0\n")
+		cgroupFile(t, filepath.Join(dir, "memory", "memory.limit_in_bytes"), limit128Mi)
+		_, err := fakeGit(t, tempDir(t), fmt.Sprintf("echo 'oom_kill 1' > '%s'\nexit 1", events), inCgroup(dir)).
+			Run(context.Background(), cmdFetch, "--", exampleURL)
+		if !KilledForMemory(err) || strings.Contains(err.Error(), "using more than") ||
+			!strings.HasSuffix(err.Error(), "for memory (the memory limit of the container is 128 MiB)") {
+			t.Errorf("got %v, want a kill for memory that blames no limit", err)
 		}
 	})
 }

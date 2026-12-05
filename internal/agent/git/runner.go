@@ -695,7 +695,7 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	// Stdin is nil, which is the null device: nothing can be asked.
 
 	// The kills for memory in the container so far, so that a command that one ended is told from one that failed by itself.
-	kills, counted := r.cgroup.oomKills()
+	before, counted := r.cgroup.oomCounts()
 	err := cmd.Run()
 	result := Result{Stderr: Redact(stderr.String())}
 	if stdout.each == nil {
@@ -707,8 +707,8 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	if e, ok := errors.AsType[*Error](failure); ok && e.ExitCode != 0 {
 		e.HostKey = refusedHostKey(sshHostName(args), result.Stderr)
 		e.Replied = asksRepository[sub] && len(result.Stdout) > 0
-		if after, ok := r.cgroup.oomKills(); counted && ok && after > kills {
-			e.OOMKilled, e.MemoryLimit = true, r.cgroup.memoryLimit()
+		if after, ok := r.cgroup.oomCounts(); counted && ok && after.kills > before.kills {
+			e.OOMKilled, e.OverLimit, e.MemoryLimit = true, after.overLimit > before.overLimit, r.cgroup.memoryLimit()
 		}
 	}
 	if r.asked != nil && asksRepository[sub] {

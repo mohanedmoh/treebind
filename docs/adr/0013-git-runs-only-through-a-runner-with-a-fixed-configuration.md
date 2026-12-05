@@ -23,9 +23,10 @@
 - Extended by: #50, on 2026-12-05, which adds `pack.threads=1` and `pack.windowMemory=32m` to the fixed settings, so that
   index-pack resolves the deltas of a fetch in one thread and not in half the processors of the node, each with a cache of
   its own, and a push searches for deltas within 32 MiB as the repack does. Nothing that is fetched changes. The Runner also
-  reads the count of the kills for memory of the container's cgroup (`oom_kill` of `memory.events`, or of
-  `memory.oom_control` on cgroup v1) before and after each command, and the `Error` of a command that failed while it rose
-  says so, with the memory limit. The measurements are in [the checkout](../checkout.md#memory-and-room-for-a-large-repository)
+  reads, from the cgroup directory that it is given (`Options.Cgroup`, none unless the agent gives it `/sys/fs/cgroup`), the
+  count of the kills for memory (`oom_kill` of `memory.events`, or of `memory.oom_control` on cgroup v1) before and after
+  each command, and the `Error` of a command that failed while it rose says so, with the memory limit, and blames the limit
+  only when the count `oom` of `memory.events` rose too. The measurements are in [the checkout](../checkout.md#memory-and-room-for-a-large-repository)
 
 ## Context
 

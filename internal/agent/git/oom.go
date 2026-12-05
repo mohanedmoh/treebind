@@ -51,13 +51,26 @@ func (c cgroup) read(files []string) (string, bool) {
 	return "", false
 }
 
-// oomKills returns how many processes of the container the kernel has killed for memory so far, and false when no file says.
-func (c cgroup) oomKills() (uint64, bool) {
+// oomCounts are the counts of a cgroup that tell a kill for memory, and what ran out.
+type oomCounts struct {
+	// kills is how many processes of the container the kernel has killed for memory, whatever ran out of it: the container's
+	// own limit, one above it, as that of the pod, or the node.
+	kills uint64
+	// overLimit is how many times the container's own limit left it no memory to go on with, the line "oom" of memory.events.
+	// cgroup v1 has no such count, and it stays zero there. It rises only for the container's own limit, and in a pod whose
+	// limit is the sum of those of its containers the pod's can run out first, which only the pod counts.
+	overLimit uint64
+}
+
+// oomCounts returns the counts so far, and false when no file says how many processes were killed.
+func (c cgroup) oomCounts() (oomCounts, bool) {
 	data, ok := c.read(oomEventFiles)
 	if !ok {
-		return 0, false
+		return oomCounts{}, false
 	}
-	return count(data, "oom_kill")
+	kills, ok := count(data, "oom_kill")
+	overLimit, _ := count(data, "oom")
+	return oomCounts{kills: kills, overLimit: overLimit}, ok
 }
 
 // count returns the number of the line "<name> <number>" of a file of a cgroup, and false when it has none.
@@ -89,15 +102,27 @@ func (c cgroup) memoryLimit() int64 {
 	return n
 }
 
-// memoryText is a memory limit for a message, in MiB as Kubernetes writes 128Mi, or the words for one that is not known.
-func memoryText(limit int64) string {
+// memoryText says why a process was killed for memory, with the memory limit of the container in MiB, as Kubernetes writes
+// 128Mi, when it is known. Only a kill that the container's own count says its limit left no memory for is blamed on the
+// limit: the node, or a limit above the container's, kills a process of a container that is within its own too.
+func memoryText(overLimit bool, limit int64) string {
+	size := ""
 	switch {
 	case limit <= 0:
-		return "for memory"
 	case limit%(1<<20) == 0:
-		return fmt.Sprintf("for using more than the memory limit of the container, %d MiB", limit>>20)
+		size = fmt.Sprintf("%d MiB", limit>>20)
+	default:
+		size = fmt.Sprintf("%.1f MiB", float64(limit)/(1<<20))
 	}
-	return fmt.Sprintf("for using more than the memory limit of the container, %.1f MiB", float64(limit)/(1<<20))
+	switch {
+	case overLimit && size != "":
+		return "for using more than the memory limit of the container, " + size
+	case overLimit:
+		return "for using more than the memory limit of the container"
+	case size != "":
+		return "for memory (the memory limit of the container is " + size + ")"
+	}
+	return "for memory"
 }
 
 // KilledForMemory reports whether err is the Error of a command that failed after the kernel killed a process of the container
@@ -106,7 +131,8 @@ func memoryText(limit int64) string {
 // and nothing else runs in the sync container, so a kill while the command ran is a kill of the command. It is only seen where
 // the kernel kills the largest process of the container, Git, and the agent goes on: on cgroup v1, or where the kubelet has
 // singleProcessOOMKill set. Without it the kubelet has the kernel kill every process of the container at once on cgroup v2,
-// from Kubernetes 1.28, so the agent is killed with Git and the operator says SyncPodOOMKilled (docs/adr/0039).
+// from Kubernetes 1.28, so the agent is killed with Git and the operator says SyncPodOOMKilled (docs/adr/0039). What ran
+// out of memory is in Error.OverLimit, as far as the cgroup of the container can tell.
 func KilledForMemory(err error) bool {
 	e, ok := errors.AsType[*Error](err)
 	return ok && e.OOMKilled

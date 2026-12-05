@@ -53,13 +53,27 @@ const DefaultFetchTimeout = 30 * time.Minute
 // right one that the agent refuses.
 const gitDirDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/git-directory.md"
 
-// MemoryHint is what the message of a step adds when the kernel killed Git, or a process that it started, for memory while
-// the step ran (git.KilledForMemory). Every try needs the memory again, from the start for a first checkout, whose fetch
-// keeps nothing of a try that was cut off, so it fails the same way until the sync container has more. The pull takes it
-// from here.
-const MemoryHint = "; a first checkout or an update of a large repository, or of a large file, can need more memory than " +
-	"the sync container has, and every try needs it again: give the container more with spec.agent.resources.limits.memory, " +
-	"as https://github.com/mohanedmoh/treebind/blob/main/docs/checkout.md#memory-and-room-for-a-large-repository says"
+// memoryDocsURL is where a user finds how much memory and room a large repository needs, and how a kill for memory looks.
+const memoryDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/checkout.md#memory-and-room-for-a-large-repository"
+
+// MemoryHint is what the message of a step adds to the error of a Git command when the kernel killed Git, or a process that
+// it started, for memory while it ran (git.KilledForMemory), and is empty for any other error. Every try needs the memory
+// again, from the start for a first checkout, whose fetch keeps no progress of a try that was cut off. What to do depends on
+// what ran out (git.Error.OverLimit): the container's own limit, or, where that cannot be told, the node or a limit above the
+// container's as well. The pull and the push take it from here.
+func MemoryHint(err error) string {
+	failure, ok := errors.AsType[*git.Error](err)
+	if !ok || !failure.OOMKilled {
+		return ""
+	}
+	if failure.OverLimit {
+		return "; a large repository or a large file can need more memory than the sync container has, and every try needs it " +
+			"again: give the container more with spec.agent.resources.limits.memory, as " + memoryDocsURL + " says"
+	}
+	return "; a large repository or a large file can need more memory than the sync container has, or the node ran short of " +
+		"memory, and every try needs it again: give the container more with spec.agent.resources.limits.memory, and set " +
+		"spec.agent.resources.requests.memory to what it needs, so that it runs on a node that has it, as " + memoryDocsURL + " says"
+}
 
 // Outcome says what Open did.
 type Outcome string
@@ -640,8 +654,8 @@ func fail(reason, format string, args ...any) *Error {
 		return refusal
 	}
 	// What Git wrote after the kill says nothing of why, and a fetch that it ended is no host that cannot be reached.
-	if git.KilledForMemory(e.Err) {
-		e.Message += MemoryHint
+	if hint := MemoryHint(e.Err); hint != "" {
+		e.Message += hint
 		return e
 	}
 	// A write that a full volume refused is neither a host that cannot be reached nor a checkout that is wrong.

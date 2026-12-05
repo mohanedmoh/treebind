@@ -45,7 +45,7 @@ func TestAPullThatTheKernelKilledForMemorySaysWhatToDo(t *testing.T) {
 	p := &Puller{o: Options{Branch: branchMain}}
 	for _, got := range []*Error{p.fetchFailed(killed), p.fail(ReasonPullFailed, "the checkout was not updated: %v", killed)} {
 		if got.Reason == ReasonInsufficientSpace || got.Reason == ReasonAuthenticationFailed ||
-			!strings.Contains(got.Message, "128 MiB") || !strings.HasSuffix(got.Message, checkout.MemoryHint) {
+			!strings.Contains(got.Message, "128 MiB") || !strings.HasSuffix(got.Message, checkout.MemoryHint(killed)) {
 			t.Errorf("fail = %+v, want the reason of the step, the limit and the hint", got)
 		}
 	}

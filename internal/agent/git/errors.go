@@ -73,7 +73,10 @@ type Error struct {
 	Replied bool
 	// OOMKilled is set when a command failed after the kernel killed a process of the container for memory while it ran,
 	// and MemoryLimit is then the memory limit of the container in bytes, or zero when it is not known (see KilledForMemory).
+	// OverLimit is set when the container's own count says that its limit left it no memory: otherwise the node, or a limit
+	// above the container's, may have run out.
 	OOMKilled   bool
+	OverLimit   bool
 	MemoryLimit int64
 	// Stderr is the last lines of the standard error, on one line, with the
 	// credentials of any URL removed.
@@ -106,11 +109,11 @@ func (e *Error) Error() string {
 		// A command that a signal ended has no exit status.
 		text = fmt.Sprintf("git %s was killed (signal %d)", e.Subcommand, e.signal())
 		if e.OOMKilled {
-			text += " by the kernel " + memoryText(e.MemoryLimit)
+			text += " by the kernel " + memoryText(e.OverLimit, e.MemoryLimit)
 		}
 	case e.ExitCode != 0 && e.OOMKilled:
 		text = fmt.Sprintf("git %s failed with exit status %d after the kernel killed a process that it started %s",
-			e.Subcommand, e.ExitCode, memoryText(e.MemoryLimit))
+			e.Subcommand, e.ExitCode, memoryText(e.OverLimit, e.MemoryLimit))
 	case e.ExitCode != 0:
 		text = fmt.Sprintf("git %s failed with exit status %d", e.Subcommand, e.ExitCode)
 	default:
