@@ -143,13 +143,16 @@ the network for what the cluster pulls (the image of the remote, `busybox` for t
 pod of the remote runs when it starts. To run only the definition of done against a cluster that is there, give the focus
 `Definition of done` to the `go test` command that the target runs.
 
-The suite runs the same on an arm64 Linux host as on an amd64 one. The operator image and the agent image are built for the
-architecture of the machine (`go env GOARCH`), and the kind node images, the images that the cluster pulls and cert-manager are
-published for both, so install the kind of your architecture and nothing else changes. The scripts that install the chart
-(`make test-chart`, `make test-quickstart`, `make test-upgrade`, `make test-conformance`) download the Helm that `release.yml` pins
-for linux/amd64 or linux/arm64, each checked against its own SHA-256. CI runs the suite as the job `e2e` on GitHub's amd64 runner
-and as the job `e2e-arm64` on its arm64 runner (`ubuntu-24.04-arm`), both on every pull request that changes code, and the nightly
-workflow runs both on each Kubernetes version of the support window. The other kind jobs of CI and of the nightly run on amd64.
+The suite runs the same on an arm64 Linux host as on an amd64 one. It builds the operator image with `make docker-build`, from the
+`Dockerfile`, for the platform of Docker, and the agent image with ko for the architecture of Go (`go env GOARCH`); on a host
+whose Docker and Go are of its own architecture, both are images of that architecture, so do not set `DOCKER_DEFAULT_PLATFORM` (or
+`GOARCH`) to another one. The kind node images, the images that the cluster pulls and cert-manager are published for both, so
+install the kind of your architecture and nothing else changes. The scripts that install the chart (`make test-chart`,
+`make test-quickstart`, `make test-upgrade`, `make test-conformance`) build both images with ko, and download the Helm that
+`release.yml` pins for linux/amd64 or linux/arm64, each checked against its own SHA-256. CI runs the suite as the job `e2e` on GitHub's amd64
+runner and as the job `e2e-arm64` on its arm64 runner (`ubuntu-24.04-arm`), both on every pull request that changes code, and the
+nightly workflow runs both on each Kubernetes version of the support window. The other kind jobs of CI and of the nightly run on
+amd64. Each job installs the kubectl of the version of its cluster when the one of the runner is more than one minor version away.
 
 The specs that cause a failure on purpose carry the Ginkgo label `failure`, and those that need several nodes the label `nodes`
 ([below](#the-end-to-end-specs-on-three-nodes)). `make test-e2e` leaves both out, and `make test-e2e-failures` runs only the

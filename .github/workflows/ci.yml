@@ -481,9 +481,9 @@ jobs:
       failures: true
 
   # The suite of the e2e job on GitHub's arm64 runner, with a kind cluster, an operator and an agent that are all arm64. The release
-  # publishes both images for amd64 and arm64, and the build and image jobs above only build them for arm64, so this is the job that
-  # runs them there. The arm64 runner has the cores and the memory of the amd64 one, and e2e-failures takes about twice as long as e2e, so the
-  # pull request should wait for this one no longer than before. The other kind jobs run on amd64 only.
+  # publishes both images for amd64 and arm64, and the build and image jobs above build the arm64 ones but never run them, so this is
+  # the job that runs them. The arm64 runner has the cores and the memory of the amd64 one, and e2e-failures takes about twice as
+  # long as e2e, so the pull request should wait for this one no longer than before. The other kind jobs run on amd64 only.
   e2e-arm64:
     name: e2e-arm64
     needs: changes

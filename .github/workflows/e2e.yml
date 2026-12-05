@@ -69,8 +69,9 @@ jobs:
   e2e:
     name: ${{ inputs.quickstart && 'quickstart' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || inputs.nodes && ' nodes' || '') }} (kubernetes ${{ inputs.kubernetes }}${{ inputs.arch != 'amd64' && format(', {0}', inputs.arch) || '' }})
     # ubuntu-latest is Ubuntu 24.04 on amd64 today, and ubuntu-24.04-arm the same release on arm64, which GitHub gives a public
-    # repository with the cores and the memory of the amd64 runner; when ubuntu-latest moves to a newer release, this label moves
-    # with it. An arch that is neither fails in the install of kind below.
+    # repository with the cores and the memory of the amd64 runner. The arm64 label names its release and does not follow
+    # ubuntu-latest: when ubuntu-latest moves to a newer release, change it to the arm64 label of that release, so that both jobs
+    # run on the same Ubuntu. An arch that is neither fails in the install of kind below.
     runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     # The suite has its own timeouts (30 minutes, and 60 for the failures); this one is for a job that hangs outside it. The
     # install of the chart, the quickstart and the upgrade have none of their own, and take a few minutes and about ten, so their
