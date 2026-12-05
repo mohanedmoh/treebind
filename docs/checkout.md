@@ -171,9 +171,10 @@ kills a container:
   `memory.events`). Where it does not, as in a pod of one container whose own limit runs out first, on a node that runs
   short of memory, or on cgroup v1, it names both remedies, the limit and the request. Git's own words, such as
   `fetch-pack: invalid index-pack output`, say nothing of memory. The pod does not restart, `Ready` says `SyncPodNotReady`
-  until a pull has passed, and `Synced` names the check. A checkout whose Git was killed after it asked the repository for
-  its objects waits longer before it tries again, up to ten minutes, as one that [lacked room](git-directory.md#room-on-the-claim)
-  for them does, because the next try fetches them again. A pull is tried again as after any failed pull, with a wait that
+  until a pull has passed, and `Synced` names the check. A checkout whose Git was killed in its fetch, or a first checkout
+  killed after it, waits longer before it tries again, up to ten minutes, as one that
+  [lacked room](git-directory.md#room-on-the-claim) for the objects does, because the next try fetches them again. A checkout
+  that is opened again and was killed after its fetch keeps the objects, and tries again with the usual wait. A pull is tried again as after any failed pull, with a wait that
   grows to ten minutes.
 
 Either way, raise `spec.agent.resources.limits.memory` as above, and set the request to it, so that the sync pod runs on a

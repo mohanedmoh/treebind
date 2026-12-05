@@ -151,7 +151,8 @@ func (c *checkout) fetch(ctx context.Context, remoteTip string, compare bool) (s
 		}
 		projection, err := c.projector.Project(ctx)
 		if err != nil {
-			return "", fetched(projected(err, c.branch))
+			// What was fetched is kept: a kill for memory here is no fetch for nothing, as a full volume is.
+			return "", afterFetch(projected(err, c.branch))
 		}
 		return projection.Snapshot, nil
 	}
@@ -162,10 +163,18 @@ func (c *checkout) fetch(ctx context.Context, remoteTip string, compare bool) (s
 	return strings.TrimSpace(string(out.Stdout)), nil
 }
 
-// fetched marks the failure of a fetch, or of what comes right after it, that a full volume refused, or whose Git the kernel
-// killed for memory: what was asked of the repository is asked again.
+// fetched marks the failure of a fetch that a full volume refused, or whose Git the kernel killed for memory: what was asked
+// of the repository is asked again.
 func fetched(e *Error) *Error {
 	e.Fetched = e.Reason == ReasonInsufficientSpace || git.KilledForMemory(e.Err)
+	return e
+}
+
+// afterFetch marks the failure of what comes right after a fetch that finished when a full volume refused it, whose room the
+// objects that were fetched hold. One whose Git was killed for memory keeps them for the next try, which fetches next to
+// nothing; a first checkout, whose next try fetches them again, marks it itself.
+func afterFetch(e *Error) *Error {
+	e.Fetched = e.Reason == ReasonInsufficientSpace
 	return e
 }
 

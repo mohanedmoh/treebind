@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
@@ -74,6 +75,47 @@ func TestACheckoutThatFetchedAndWasKilledForMemoryIsMarkedAsFetchedForNothing(t 
 			entries, err := os.ReadDir(l.GitDir)
 			if err != nil || (len(entries) == 0) != c.taken {
 				t.Errorf("the Git directory holds %d entries, %v, want it taken back: %t", len(entries), err, c.taken)
+			}
+		})
+	}
+}
+
+// A kill in the snapshot of the directory that comes after a fetch that finished keeps what was fetched where the next try finds
+// it, as a checkout that is opened again does: that try fetches next to nothing, and is no fetch for nothing. A first checkout,
+// whose next try starts from an empty Git directory (ADR 0017), fetches everything again, and is one.
+func TestASnapshotThatWasKilledAfterTheFetchIsAFetchForNothingOnlyWhereTheNextTryFetchesAgain(t *testing.T) {
+	const branch, dir = "main", "dashboards"
+	for name, born := range map[string]bool{"a checkout that is opened": true, "a first checkout": false} {
+		t.Run(name, func(t *testing.T) {
+			f := gittest.New(t)
+			f.Publish(branch, map[string]string{dir + "/a.json": "a\n"})
+			l := f.Layout("files")
+			o := f.CheckoutOptions(l, branch)
+			o.Path = dir
+			if born {
+				if _, err := checkout.Open(context.Background(), o); err != nil {
+					t.Fatal(err)
+				}
+				f.Publish(branch, map[string]string{dir + "/a.json": "b\n"})
+			}
+			o.Git.Git, o.Git.Cgroup = gittest.KilledForMemoryAt(t, "commit-tree", "", "")
+
+			_, err := checkout.Open(context.Background(), o)
+
+			var failure *checkout.Error
+			if !errors.As(err, &failure) || !git.KilledForMemory(err) {
+				t.Fatalf("error = %v, want one of a Git that was killed for memory", err)
+			}
+			if failure.Fetched == born {
+				t.Errorf("fetched = %t, want %t: %s", failure.Fetched, !born, failure.Message)
+			}
+			if !born {
+				return
+			}
+			// What was fetched is still there, so the next try asks the repository for nothing more.
+			tip := strings.TrimSpace(f.Plain(f.Bare, "rev-parse", "refs/heads/"+branch))
+			if _, err := f.PlainErr(l.WorkTree, []string{"GIT_DIR=" + l.GitDir}, "cat-file", "-e", tip+"^{commit}"); err != nil {
+				t.Errorf("the fetched commit %s is gone: %v", tip, err)
 			}
 		})
 	}
