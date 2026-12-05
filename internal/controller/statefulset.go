@@ -671,6 +671,8 @@ func (r *TreebindReconciler) ensureStatefulSet(
 				return err
 			}
 		}
+		// A pass that kept the affinity has not written what the spec says of the placement.
+		plan.unmarked = plan.unmarked || readErr != nil
 		applyReplacement(statefulSet, desired, plan, treebind.Generation)
 		return controllerutil.SetControllerReference(treebind, statefulSet, r.Scheme)
 	})

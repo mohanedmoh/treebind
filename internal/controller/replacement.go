@@ -114,10 +114,12 @@ type replacementPlan struct {
 	// finished says that the replacement that counted for the StatefulSet is over, and late that its pod was not ready
 	// within its time.
 	finished, late bool
-	// unproven says that the template that waits is of a release before this one, and is taken for one of the current spec
-	// only by the generation that the status has observed, which that release wrote also after a write that failed. It
-	// is then not said to be of the current spec (applyReplacement).
-	unproven bool
+	// unmarked says that the template that the StatefulSet has after the pass is not known to be of the current spec, so
+	// that templateGenerationAnnotation is left as it is (applyReplacement): a template of a release before this one that
+	// waits and is taken for one of the spec only by the generation that the status has observed, which that release
+	// wrote also after a write that failed, and a template of a pass that could not read the claim and kept the affinity
+	// that the StatefulSet had, whose change of the placement is not written yet (ensureStatefulSet).
+	unmarked bool
 }
 
 // startedReplacement is a replacement that this process wrote: the hash of the template that it wrote, and until when it
@@ -161,7 +163,7 @@ func (r *TreebindReconciler) decideReplacement(
 	until := now.Add(replacementBound(treebind))
 	plan, err := r.gate.reserve(ctx, r.Client, client.ObjectKeyFromObject(treebind), client.ObjectKeyFromObject(statefulSet),
 		wanted, r.AgentMaxUnavailable, now, until)
-	plan.unproven = plan.wait && !proven
+	plan.unmarked = plan.wait && !proven
 	return plan, err
 }
 
@@ -518,7 +520,7 @@ func applyReplacement(statefulSet, desired *appsv1.StatefulSet, plan replacement
 	case plan.finished:
 		delete(statefulSet.Annotations, replacingUntilAnnotation)
 	}
-	if plan.unproven {
+	if plan.unmarked {
 		return
 	}
 	statefulSet.Annotations = mergeMap(statefulSet.Annotations,

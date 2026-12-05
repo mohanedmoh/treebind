@@ -33,6 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -565,6 +566,55 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		Expect(statefulSet(unchanged).Annotations).To(HaveKeyWithValue(templateGenerationAnnotation,
 			strconv.FormatInt(get(unchanged).Generation, 10)))
 		Expect(pollOf(unchanged)).To(HaveField("Reason", treebindv1alpha1.ReasonInSync))
+	})
+
+	It("does not take a change of the placement for the operator's own when the claim could not be read in its pass", func() {
+		claim := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: testClaimName, Namespace: namespace},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, claim))).To(Succeed()) })
+		all := names(2)
+		running(all)
+		placed, busy := all[0], all[1]
+		upgrade := operator(upgradedImage, 1)
+		upgrade.APIReader = k8sClient
+		pass(upgrade, busy)
+		Expect(replacing(all)).To(ConsistOf(busy))
+
+		By("a change of the placement, in a pass that cannot read the claim")
+		edited := get(placed)
+		edited.Spec.Placement.AppSelector = &metav1.LabelSelector{MatchLabels: map[string]string{appLabelKey: "grafana"}}
+		Expect(k8sClient.Update(ctx, edited)).To(Succeed())
+		watching, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		upgrade.APIReader = interceptor.NewClient(watching, interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, object client.Object,
+				opts ...client.GetOption) error {
+				if _, ok := object.(*corev1.PersistentVolumeClaim); ok {
+					return apierrors.NewTimeoutError("the API server did not answer", 1)
+				}
+				return c.Get(ctx, key, object, opts...)
+			},
+		})
+		_, err = upgrade.Reconcile(ctx, reconcile.Request{NamespacedName: key(placed)})
+		Expect(err).To(HaveOccurred())
+		Expect(statefulSet(placed).Spec.Template.Spec.Affinity).To(BeNil(), "the pass that could not read the claim set it")
+		// The claim can stay unreadable for longer than the new pod takes to be ready.
+		pod(placed, true)
+
+		By("the next pass reads the claim, and applies the placement at once")
+		upgrade.APIReader = k8sClient
+		pass(upgrade, placed)
+		Expect(statefulSet(placed).Spec.Template.Spec.Affinity).NotTo(BeNil(), "the change of the placement waits for its turn")
+		Expect(ready(placed).Message).NotTo(ContainSubstring("waits"))
+		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(ConsistOf(key(busy)))
 	})
 
 	It("keeps counting a replacement under way when a change of the spec writes the template again", func() {
