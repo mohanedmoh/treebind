@@ -605,11 +605,11 @@ func (r *TreebindReconciler) ensureService(ctx context.Context, treebind *treebi
 }
 
 // replacementOutcome is what a pass did about a change of the pod template that is the operator's own (replacement.go):
-// waits says that the change waits for other sync pods to be replaced, and recheck is how soon a pass should look again
-// for it, zero when nothing asks for one.
+// waits says that the change waits for other sync pods to be replaced, staggered that the pass took a place and wrote it,
+// and recheck is how soon a pass should look again for it, zero when nothing asks for one.
 type replacementOutcome struct {
-	waits   bool
-	recheck time.Duration
+	waits, staggered bool
+	recheck          time.Duration
 }
 
 // ensureStatefulSet creates the sync StatefulSet or brings it back to the
@@ -693,7 +693,7 @@ func (r *TreebindReconciler) ensureStatefulSet(
 	r.recordReplacement(treebind, plan)
 	now := r.clock()
 	own, _ := replacementCounts(statefulSet, now)
-	outcome = replacementOutcome{waits: plan.wait, recheck: recheckAfter(plan, own, now)}
+	outcome = replacementOutcome{waits: plan.wait, staggered: plan.staggered, recheck: recheckAfter(plan, own, now)}
 	if onlyAPersonCures(readErr) {
 		return statefulSet, outcome, nil, readErr
 	}

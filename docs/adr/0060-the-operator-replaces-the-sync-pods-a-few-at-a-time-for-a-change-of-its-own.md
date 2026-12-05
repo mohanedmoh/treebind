@@ -84,9 +84,12 @@ that fails gives back only the place that it took: a pass can come before the ca
 and its own write then fails on the conflict. And the Treebinds that wait, in the order in which they began to wait, so that
 the end of a replacement (its pod of the new template is ready, its time is taken away, or its StatefulSet is deleted with
 its Treebind) wakes as many of them as N at once. The pass of a Treebind whose replacement is late takes its time away at
-that time, which is such an end too. A Treebind that waits is otherwise looked at again about every 5 minutes, as every
-Treebind is for the keys of the cluster: if each looked again when the first replacement that holds it back reaches its
-time, they would all come at once, each with a read of its claim.
+that time, which is such an end too. A Treebind in line whose pass failed keeps its place, and the wake-ups pass it over
+until a pass of it goes through, so that one whose spec the API server refuses does not take every wake-up; and a woken
+Treebind that does not take the place, as one whose sync pod is not ready and is written at once, wakes the next ones. A
+Treebind that waits is otherwise looked at again about every 5 minutes, as every Treebind is for the keys of the cluster: if
+each looked again when the first replacement that holds it back reaches its time, they would all come at once, each with a
+read of its claim.
 
 **A Treebind that waits says so, and its reports count.** `Ready` keeps what the pod says, and its message adds that a
 change of the operator's own waits to replace it, with N, and no count that changes while it waits, so that the status is

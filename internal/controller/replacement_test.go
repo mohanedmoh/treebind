@@ -754,13 +754,74 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		two := int32(2)
 		scaled.Spec.Replicas = &two
 		Expect(k8sClient.Update(ctx, scaled)).To(Succeed())
+		// Its sync pod is ready still, by a status of the StatefulSet controller of the new generation.
+		pod(waiting, true)
 		failingWrites(upgrade)
 		_, err := upgrade.Reconcile(ctx, reconcile.Request{NamespacedName: key(waiting)})
 		Expect(err).To(HaveOccurred())
 		upgrade.Client = k8sClient
 
-		Expect(upgrade.gate.firstWaiting(5)).To(ConsistOf(reconcile.Request{NamespacedName: key(waiting)}),
-			"the Treebind lost its place in line for a write that failed")
+		Expect(upgrade.gate.waiting).To(ConsistOf(key(waiting)), "the Treebind lost its place in line for a write that failed")
+		Expect(upgrade.gate.firstWaiting(5)).To(BeEmpty(), "a Treebind whose pass failed is woken")
+
+		By("a pass that goes through, and still waits, makes it one to wake again")
+		pass(upgrade, waiting)
+		Expect(upgrade.gate.firstWaiting(5)).To(ConsistOf(reconcile.Request{NamespacedName: key(waiting)}))
+	})
+
+	// inLine makes three Treebinds and upgrades the operator with a limit of 1: the first is being replaced, and the other two
+	// wait in the order of their names.
+	inLine := func() (*TreebindReconciler, []string) {
+		GinkgoHelper()
+		all := names(3)
+		running(all)
+		upgrade := operator(upgradedImage, 1)
+		passAll(upgrade, all)
+		Expect(replacing(all)).To(ConsistOf(all[0]))
+		Expect(upgrade.gate.firstWaiting(5)).To(Equal([]reconcile.Request{
+			{NamespacedName: key(all[1])}, {NamespacedName: key(all[2])},
+		}))
+		return upgrade, all
+	}
+
+	It("wakes the next Treebind that waits when the first one's passes fail", func() {
+		upgrade, all := inLine()
+		busy, failing, next := all[0], all[1], all[2]
+		scaled := statefulSet(failing)
+		two := int32(2)
+		scaled.Spec.Replicas = &two
+		Expect(k8sClient.Update(ctx, scaled)).To(Succeed())
+		failingWrites(upgrade)
+		_, err := upgrade.Reconcile(ctx, reconcile.Request{NamespacedName: key(failing)})
+		Expect(err).To(HaveOccurred())
+		upgrade.Client = k8sClient
+
+		before := statefulSet(busy)
+		pod(busy, true)
+		queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
+		defer queue.ShutDown()
+		upgrade.wakeWaiting().Update(ctx, event.UpdateEvent{ObjectOld: before, ObjectNew: statefulSet(busy)}, queue)
+		Expect(queue.Len()).To(Equal(1))
+		woken, _ := queue.Get()
+		Expect(woken.NamespacedName).To(Equal(key(next)), "the wake-up went to the Treebind whose passes fail")
+	})
+
+	It("wakes the next Treebind that waits when a woken one does not take the place", func() {
+		upgrade, all := inLine()
+		upgrade.wakeups = make(chan event.GenericEvent, 10)
+		busy, woken, next := all[0], all[1], all[2]
+		pod(busy, true)
+		// The sync pod of the Treebind that is woken is not ready by then, so its template is written at once.
+		pod(woken, false)
+		pass(upgrade, woken)
+		Expect(imageOf(woken)).To(Equal(upgradedImage))
+		Expect(statefulSet(woken).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+
+		var asked []string
+		for len(upgrade.wakeups) > 0 {
+			asked = append(asked, (<-upgrade.wakeups).Object.GetName())
+		}
+		Expect(asked).To(ContainElement(next), "the place that the woken Treebind did not take went to nobody")
 	})
 
 	It("replaces every sync pod at once without a limit, as the operators before did", func() {

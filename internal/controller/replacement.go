@@ -142,6 +142,10 @@ type replacementGate struct {
 	// inLine holds the keys of waiting, so that a pass of a Treebind that does not wait, as every pass of every Treebind
 	// that does not, finds that out without going through the line.
 	inLine map[types.NamespacedName]bool
+	// failing holds the Treebinds in line whose last pass failed, as on a spec.agent that the API server refuses. They keep
+	// their place, and the wake-ups pass them over until a pass of theirs goes through, so that one of them at the head of
+	// the line does not take every wake-up.
+	failing map[types.NamespacedName]bool
 	// replaced holds, for a reservation whose write has not ended yet, the replacement of the same StatefulSet that it took
 	// the place of, nil for none. A pass can come before the cache shows the write of the pass before it, and a write of
 	// such a pass fails on the conflict: release then puts back what the write before holds, and not nothing.
@@ -476,26 +480,76 @@ func (g *replacementGate) written(statefulSet types.NamespacedName) {
 	delete(g.replaced, statefulSet)
 }
 
-// stopWaiting takes the Treebind out of the ones that wait, when its change no longer does.
-func (g *replacementGate) stopWaiting(treebind types.NamespacedName) {
+// stopWaiting takes the Treebind out of the ones that wait, when its change no longer does, and says whether it was in
+// line.
+func (g *replacementGate) stopWaiting(treebind types.NamespacedName) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.inLine[treebind] {
-		return
+		return false
 	}
 	delete(g.inLine, treebind)
+	delete(g.failing, treebind)
 	g.waiting = slices.DeleteFunc(g.waiting, func(key types.NamespacedName) bool { return key == treebind })
+	return true
 }
 
-// firstWaiting returns the requests of the first n Treebinds whose change waits, in the order in which they began to wait.
+// failed says that a pass of the Treebind failed, so that the wake-ups pass it over while it is in line, and says whether
+// it is.
+func (g *replacementGate) failed(treebind types.NamespacedName) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.inLine[treebind] {
+		return false
+	}
+	if g.failing == nil {
+		g.failing = make(map[types.NamespacedName]bool)
+	}
+	g.failing[treebind] = true
+	return true
+}
+
+// passed says that a pass of the Treebind went through and its change waits still, so that the wake-ups come to it again.
+func (g *replacementGate) passed(treebind types.NamespacedName) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.failing, treebind)
+}
+
+// firstWaiting returns the requests of the first n Treebinds whose change waits, in the order in which they began to wait,
+// but the ones whose last pass failed.
 func (g *replacementGate) firstWaiting(n int) []reconcile.Request {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	requests := make([]reconcile.Request, 0, min(n, len(g.waiting)))
-	for _, key := range g.waiting[:min(n, len(g.waiting))] {
-		requests = append(requests, reconcile.Request{NamespacedName: key})
+	for _, key := range g.waiting {
+		if len(requests) == n {
+			break
+		}
+		if !g.failing[key] {
+			requests = append(requests, reconcile.Request{NamespacedName: key})
+		}
 	}
 	return requests
+}
+
+// wakeupBuffer is how many wake-ups the channel of the reconciler holds. A wake-up that does not fit is left out: the
+// Treebind is woken by the next one, or looks again after replacementRecheck.
+const wakeupBuffer = 256
+
+// wakeNext asks for a pass of the first Treebinds whose change waits, as many as the limit, through the channel of the
+// reconciler, without waiting for room in it.
+func (r *TreebindReconciler) wakeNext() {
+	if r.wakeups == nil || r.AgentMaxUnavailable <= 0 {
+		return
+	}
+	for _, request := range r.gate.firstWaiting(r.AgentMaxUnavailable) {
+		treebind := &treebindv1alpha1.Treebind{ObjectMeta: metav1.ObjectMeta{Namespace: request.Namespace, Name: request.Name}}
+		select {
+		case r.wakeups <- event.GenericEvent{Object: treebind}:
+		default:
+		}
+	}
 }
 
 // wakeWaiting asks for a pass of the first Treebinds whose change waits, as many as the limit, when a change of a
