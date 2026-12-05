@@ -144,9 +144,10 @@ beginning: Git keeps nothing of a fetch that was cut off. What you see depends o
   kubectl get pod <name>-sync-0 -o jsonpath='{.status.containerStatuses[?(@.name=="agent")].lastState.terminated.reason}'
   ```
 
-- **Only Git is killed** (cgroup v1, or a kubelet with `singleProcessOOMKill: true`). The agent goes on, and the `Checkout`
-  check, or the `Pull` check, fails with `FetchFailed` or the reason of its step, and a message that says that the kernel
-  killed Git, or a process that it started, for memory, with the memory limit of the container, and what to do. It says
+- **Only Git is killed** (cgroup v1, or a kubelet with `singleProcessOOMKill: true`). The agent goes on, and the check of
+  the step that ran Git, `Checkout`, `Pull`, `Commit` or `Push`, fails with the reason of the step, such as `FetchFailed` or
+  `PushFailed`, and a message that says that the kernel killed Git, or a process that it started, for memory, with the
+  memory limit of the container, and what to do. A push whose Git was killed is not taken for a refusal of the host. It says
   that the limit was exceeded only when the container's cgroup counts that its own limit ran out (`oom` in
   `memory.events`). Where it does not, as in a pod of one container whose own limit runs out first, on a node that runs
   short of memory, or on cgroup v1, it names both remedies, the limit and the request. Git's own words, such as

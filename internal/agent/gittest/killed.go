@@ -54,3 +54,36 @@ exit $rc
 	}
 	return binary
 }
+
+// KilledForMemoryAt is a stand-in for git, for the Git option of a Runner, and the directory of a fake cgroup of a container
+// with a memory limit of 128 MiB, for its Cgroup option. It runs what it is asked, but not the command that has the
+// subcommand among its arguments: for that one it counts, in the cgroup, a running out of the limit and a kill for memory,
+// as of a process that the command started, writes stdout and stderr to its standard output and standard error, and fails
+// with the status 1. Neither text holds a single quote. It uses what a shell has built in and Git, because the tests run in
+// the image of the agent too.
+func KilledForMemoryAt(t *testing.T, subcommand, stdout, stderr string) (binary, cgroup string) {
+	t.Helper()
+	cgroup = TempDir(t)
+	events := filepath.Join(cgroup, "memory.events")
+	for path, content := range map[string]string{events: "oom 0\noom_kill 0\n", filepath.Join(cgroup, "memory.max"): "134217728\n"} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binary = filepath.Join(TempDir(t), "git")
+	script := fmt.Sprintf(`#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = '%s' ]; then
+    { echo 'oom 1'; echo 'oom_kill 1'; } > '%s'
+    printf '%%s' '%s'
+    printf '%%s' '%s' >&2
+    exit 1
+  fi
+done
+exec '%s' "$@"
+`, subcommand, events, stdout, stderr, Binary(t))
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binary, cgroup
+}

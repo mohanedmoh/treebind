@@ -492,10 +492,15 @@ func (m *Maintainer) held(ctx context.Context, since time.Time) (Result, error) 
 	return res, err
 }
 
-// killedByAnother reports whether a repack that failed, or the pack-objects that it started, was killed with SIGKILL by
-// something other than the agent, as the out-of-memory killer of the container does. The agent kills a command only when its
-// context ended, which the Runner says as a cancellation or a timeout, and not as the exit of the command.
+// killedByAnother reports whether a repack that failed, or what it started, was killed by something other than the agent: for
+// memory, as the cgroup of the container counts it (git.KilledForMemory), or with SIGKILL of the repack or of the
+// pack-objects that it started, as the out-of-memory killer sends it, which is how a kill that nothing counted is told. The
+// agent kills a command only when its context ended, which the Runner says as a cancellation or a timeout, and not as the exit
+// of the command.
 func killedByAnother(err error) bool {
+	if git.KilledForMemory(err) {
+		return true
+	}
 	failure, ok := errors.AsType[*git.Error](err)
 	if !ok {
 		return false

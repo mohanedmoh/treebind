@@ -292,7 +292,9 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 	out, err := p.git.RunTimeout(ctx, p.o.Timeout, "push", "--porcelain", "--no-verify", "--", p.o.URL, refspec)
 	status := parsePorcelain(string(out.Stdout), headsPrefix+branch)
 	switch {
-	case status.found && status.flag == '!':
+	// A push whose pack-objects the kernel killed for memory sends a part of a pack, and the repository answers that it cannot
+	// unpack it, which reads as its refusal and is none.
+	case status.found && status.flag == '!' && !git.KilledForMemory(err):
 		reason, message := rejection(status, out.Stderr, branch)
 		return Result{}, &Error{Reason: reason, Message: message, Err: err}
 	case err != nil:
@@ -418,6 +420,9 @@ func pushedFlag(flag byte) bool { return strings.ContainsRune("* =", rune(flag))
 func (p *Pusher) fail(err error, format string, args ...any) *Error {
 	if refusal, ok := checkout.Refusal(err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
+	}
+	if hint := checkout.MemoryHint(err); hint != "" {
+		return &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf(format, args...) + hint, Err: err}
 	}
 	if reason, hint, refused := checkout.RefusedHostKey(err); refused {
 		return &Error{Reason: reason, Message: fmt.Sprintf(format, args...) + hint, Err: err}
