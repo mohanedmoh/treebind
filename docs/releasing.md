@@ -208,4 +208,5 @@ checksum together in `release.yml`, and run the release against a throwaway
 pre-release tag first. Helm has a second checksum there, `HELM_SHA256_ARM64`,
 of the linux/arm64 download of the same version, which the release does not use
 and `hack/pinned-helm.sh` does on an arm64 machine: change it with the version.
-The chart job of CI fails when it is not the checksum of that download.
+The chart job of CI fails, in the pull request that changes the pin, when it is
+not the checksum of that download.

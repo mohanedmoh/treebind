@@ -31,7 +31,8 @@ jobs:
 
   # Decides whether the slow end-to-end suite is needed. A pull request that
   # touches only documentation and repository metadata skips it, unless it
-  # touches the pages whose commands the quickstart job runs.
+  # touches the pages whose commands the quickstart job runs. It also says
+  # whether a line of the Helm pin of release.yml changed, for the chart job.
   changes:
     name: changes
     needs: approve
@@ -39,6 +40,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       quickstart: ${{ steps.filter.outputs.quickstart }}
+      helm-pin: ${{ steps.filter.outputs.helm-pin }}
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,9 +57,17 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "quickstart=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "code=true"
+              echo "quickstart=true"
+              echo "helm-pin=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if git diff -U0 "$BASE...$HEAD" -- .github/workflows/release.yml | grep -qE '^[-+] *HELM_(VERSION|SHA256|SHA256_ARM64):'; then
+            echo "helm-pin=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "helm-pin=false" >> "$GITHUB_OUTPUT"
           fi
           if git diff --name-only "$BASE...$HEAD" \
             | grep -qvE '^(docs/|.*\.md$|LICENSE$|NOTICE$|\.github/(ISSUE_TEMPLATE/|CODEOWNERS$|pull_request_template\.md$))'; then
@@ -324,8 +334,10 @@ jobs:
 
       # release.yml also pins the SHA-256 of the linux/arm64 download of its Helm, for hack/pinned-helm.sh on an arm64 machine. No
       # job runs that script on arm64, so a checksum left at an older version would fail only there: the download of the version
-      # of the pin is checked against it here.
+      # of the pin is checked against it here. It runs when a line of the pin changes and on main, so that a pull request that
+      # leaves the pin alone does not download a second Helm.
       - name: The arm64 Helm of the release pin has its checksum
+        if: needs.changes.outputs.helm-pin == 'true'
         run: |
           set -euo pipefail
           sha="$(sed -n 's/^ *HELM_SHA256_ARM64: *//p' .github/workflows/release.yml | head -n 1)"
