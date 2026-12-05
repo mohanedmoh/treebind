@@ -75,38 +75,49 @@ what Git holds at once small, whatever the node:
 
 - a file larger than 16 MiB is streamed and not held whole (`core.bigFileThreshold=16m`);
 - the caches of deltas hold at most 16 MiB each (`core.deltaBaseCacheLimit=16m`, `pack.deltaCacheSize=16m`);
-- the deltas of a fetch are resolved in one thread (`pack.threads=1`). Git would start half the processors of the node, up
-  to 20, each with a cache of its own and the file that it builds, which a sync container does not get more memory for;
-- the search for deltas of a push holds at most 32 MiB (`pack.windowMemory=32m`).
+- the deltas of a fetch are resolved, and a push is packed, in as many threads as the container has memory for
+  (`pack.threads`): one at the default limit of 128 MiB, and one more for each 256 MiB of the limit above it, so two from
+  384 MiB, three from 640 MiB and four from 896 MiB, up to the processors that the container may use and to 20. Git by
+  itself would start half the processors of the node, up to 20, whatever the container has;
+- the search for deltas of a push holds at most 32 MiB in each thread (`pack.windowMemory=32m`).
 
 What they cannot bound is what Git keeps for every object of the history while it indexes what it fetched and checks that
 the history is complete, about 100 bytes an object, and a large file that the Git host sends as a delta of another version
-of it, which Git builds whole in memory ([large files](agent-status.md#large-files)).
+of it, which Git builds whole in memory ([large files](agent-status.md#large-files)), in each thread that works on one.
 
-What the first checkout held at most, measured, in MiB of memory that the kernel could not reclaim:
+What the first checkout held at most with these settings, measured, in MiB of memory that the kernel could not reclaim, by
+the number of threads, and with none of the settings:
 
-| Repository | Objects | Pack | Files | Now | Before, 4 threads | Before, 8 threads | Git's defaults, 4 threads |
-| :-- | --: | --: | --: | --: | --: | --: | --: |
-| `git/git`, branch `master` | 414,012 | 314 MiB | 4,876 | 57 | 64 | 86 | 149 |
-| Generated: 150,000 commits that each change 2 of 20,000 text files | 919,435 | 157 MiB | 20,000 | 92 | 92 | 92 | 175 |
-| Generated: 8 files of 24 MiB in 3 versions, sent as deltas, and 200 small files | 234 | 193 MiB | 208 | 73 | 235 | 410 | 291 |
-| Generated: 300,000 files of about 80 bytes in one commit | 300,302 | 36 MiB | 300,000 | 42 | 42 | 42 | 42 |
+| Repository | Objects | Pack | Files | 1 thread | 2 threads | 4 threads | 8 threads | Git's defaults (4 threads) |
+| :-- | --: | --: | --: | --: | --: | --: | --: | --: |
+| `git/git`, branch `master` | 414,012 | 314 MiB | 4,876 | 56 | 57 | 64 | 84 | 149 |
+| Generated: 150,000 commits that each change 2 of 20,000 text files | 919,435 | 157 MiB | 20,000 | 92 | 92 | 92 | 92 | 175 |
+| Generated: 8 files of 24 MiB in 3 versions, sent as deltas, and 200 small files | 234 | 193 MiB | 208 | 73 | 146 | 263 | 399 | 291 |
+| Generated: 300,000 files of about 80 bytes in one commit | 300,302 | 36 MiB | 300,000 | 42 | 42 | 42 | 42 | 42 |
 
-"Before" is the settings of the releases before these, with the caches of 16 MiB and Git's own number of threads. Under a
-limit of 128 MiB the first three finished with the settings of now, and the third was killed with the ones before. The
-smallest limit under which `git/git` finished, in steps of 8 MiB, was 61 MiB now, 69 before, 85 with 8 threads and 153 with
-Git's defaults, which agrees with what it held.
+The releases before these settings had the caches of 16 MiB and Git's own number of threads: with 4 of them the 24 MiB files
+took 235 MiB, so that the sync container was killed under its limit of 128 MiB, and with 8, 410 MiB. With one thread the
+first three finished under a limit of 128 MiB. The smallest limit under which `git/git` finished, in steps of 8 MiB, was
+61 MiB with one thread, 69 with 4, 85 with 8 and 153 with Git's defaults, which agrees with what it held.
 
 How it was measured: Git 2.56.1 of `cgr.dev/chainguard/git`, the image that the agent's is built on, ran the commands of the
-first checkout with the settings, in a container without swap, and fetched from `git daemon` on the same machine. The machine
-has 8 processors, so Git's defaults take 4 threads, and 8 threads is what they take on a node of 16 processors; Linux 5.15,
-cgroup v2. The memory was sampled every 2 milliseconds from the cgroup of the container, and the limits were set on it. The
-agent itself held 8.5 MiB while it tried a checkout again, and needs more once it scans and commits. With one thread the fetch
-of `git/git` took 33 to 45 seconds, where it took 18 to 22 with 4.
+first checkout with the settings, in a container without swap, and fetched from `git daemon` on the same machine, which has
+8 processors; Linux 5.15, cgroup v2. The memory was sampled every 2 milliseconds from the cgroup of the container, and the
+limits were set on it. Between runs the figures of the large files vary by some tens of MiB. The agent itself held 8.5 MiB
+while it tried a checkout again, and needs more once it scans and commits. A fetch of `git/git` took 32 seconds with 1
+thread, 22 with 2, 17 with 4 and 15 with 8, and one of the long history 26, 21, 19 and 21; in other runs with 1 thread
+`git/git` took up to 45 seconds.
+
+A thread beyond the first added at most 73 MiB on these repositories, which is the cache of 16 MiB and a file of 24 MiB
+with the version that is built from it. A step of 256 MiB for each thread holds one that works on files of up to about
+100 MiB.
 
 So the default limit takes a history of up to about 900,000 objects of files of a usual size. For a larger repository, give
-the sync container about 100 bytes for each object of the history of the branch and 32 MiB beside, and about three times the
-largest file that has more than one version in it. Count the objects and the size of the pack in a fresh clone of the branch:
+the sync container about 100 bytes for each object of the history of the branch and 32 MiB beside, and, for each thread that
+the limit gives, about three times the largest file that has more than one version in it. For example, a history of 2,000,000
+objects whose largest such file is 40 MiB needs about 345 MiB with one thread, and a limit of 512 MiB, which gives two
+threads and needs about 465 MiB with them, holds it. Count the objects and the size of the pack in a fresh clone of the
+branch:
 
 ```sh
 git clone --bare --single-branch --branch main <url> repo.git
@@ -121,8 +132,8 @@ of 32 MiB:
 spec:
   agent:
     resources:
-      requests: {memory: 256Mi}
-      limits: {memory: 256Mi}
+      requests: {memory: 512Mi}
+      limits: {memory: 512Mi}
 ```
 
 A change of `spec.agent.resources` replaces the sync pod, whose first checkout starts again from the beginning.
@@ -139,8 +150,9 @@ kills a container:
 
 - **The container is killed** (cgroup v2, which the kubelet of Kubernetes 1.35 needs by default, unless it has
   `singleProcessOOMKill: true`). The kernel kills every process of the container, the agent with Git, and the kubelet starts
-  it again with a wait that grows to 5 minutes. `Ready` is `False` with the reason `SyncPodOOMKilled` and a message that
-  names the limit ([what you see](agent-status.md#the-probes)), and the pod shows the kill:
+  it again with a wait that grows to 5 minutes, which is then the only wait between two tries. `Ready` is `False` with the
+  reason `SyncPodOOMKilled` and a message that names the limit ([what you see](agent-status.md#the-probes)), and the pod
+  shows the kill:
 
   ```
   kubectl describe pod <name>-sync-0
@@ -183,8 +195,10 @@ what the Git directory grows by as the sync runs: about 30 MiB for the objects t
 gains ([room on the claim](git-directory.md#room-on-the-claim)). A fetch that is killed holds room for its temporary pack until
 the agent removes it, which your application, which shares the claim, cannot use meanwhile.
 
-The first fetch and the checkout may each take 30 minutes. A fetch that takes longer is stopped, and the next try starts it
-again from the beginning; the message says `did not finish within 30m0s`.
+The first fetch and the checkout may each take 30 minutes, which no setting changes. A fetch that takes longer is stopped,
+and the next try starts it again from the beginning; the message says `did not finish within 30m0s`. A history that takes
+long to resolve is a large one, for which a larger memory limit gives Git more threads; a CPU limit on the sync container
+slows it whatever the number of threads.
 
 ## Things to know
 

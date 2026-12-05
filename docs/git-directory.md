@@ -338,11 +338,10 @@ removed the temporary object file that a Git command that failed left: objects/a
 It does the same when a fetch is not begun for want of room, after a pull, a commit or a checkout whose Git the kernel
 killed for memory, and, once it holds the writer lock, before it makes or opens the checkout, as it removes the lock files:
 a fetch that is killed leaves the pack that it was writing, which can be as large as the pack in the repository. It checks the
-writer lock first, as before it removes a lock file,
-and leaves them when the lock is lost; a volume that refuses a slot of the lock, because it has no file left, does not stop it. When the agent starts, before the volume
-checks, it removes the ones that have not changed for 31 minutes, longer than a Git command of an agent may run, and
-says so in its log: it does not hold the writer lock yet then, and another agent may be writing the newer ones. It
-removes only a regular file whose name is one that `git prune` takes for a temporary file, `tmp_obj_*` in the
+writer lock first, as before it removes a lock file, and leaves them when the lock is lost; a volume that refuses a slot of
+the lock, because it has no file left, does not stop it. When the agent starts, before the volume checks, it removes the ones
+that have not changed for 31 minutes, longer than a Git command of an agent may run, and says so in its log: it does not
+hold the writer lock yet then, and another agent may be writing the newer ones. It removes only a regular file whose name is one that `git prune` takes for a temporary file, `tmp_obj_*` in the
 directories of loose objects and `tmp_*` at the top of `objects` and in `objects/pack`, and what a repack or a fetch that was
 killed leaves in `objects/pack`: a `.tmp-*` file, and the `.pack`, `.rev`, `.bitmap` or `.mtimes` of a pack that has no `.idx`,
 which Git does not read. It follows no link, and leaves a `.keep` and a `.promisor`. It does the same behind the writer lock

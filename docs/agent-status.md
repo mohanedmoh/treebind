@@ -358,7 +358,8 @@ disk instead of holding it in memory, so a file that is new to the branch needs 
 syncs with the default limit. A file larger than 16 MiB is not stored as a delta, so every change to it is sent whole on a
 push. A change of a large file that a pull brings can need more memory: when the Git host sends the new version as a delta of
 the old one, Git builds it in memory from the old one, with about four times the size of the file in all, so with the default limit
-such a change works for a file of up to about 25 MB. When Git needs more than the limit, the container is killed, every restart
+such a change works for a file of up to about 25 MB. A larger limit gives Git [more threads](checkout.md#memory), each of which
+can be building such a file of its own. When Git needs more than the limit, the container is killed, every restart
 is killed again on the same pull, and `Ready` is `False` with the reason `SyncPodOOMKilled` and a message that names the limit.
 While no sync pod is ready the operator looks at the pod about every 30 seconds, so `Ready` says it within about half a minute
 of the kill, and it names a kill that ended at most 10 minutes before for a container that runs again and is not ready. A later
