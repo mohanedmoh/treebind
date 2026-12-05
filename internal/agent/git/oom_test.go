@@ -236,19 +236,26 @@ func TestAGitThatASignalEndedSaysWhichOne(t *testing.T) {
 	}
 }
 
-// A command that the kernel killed for memory failed on this side: a fetch is killed while Git works on what the host sent,
-// as index-pack does, so it says nothing against the host, and no probe of the host is due.
-func TestAHostIsNotDoubtedForACommandThatWasKilledForMemory(t *testing.T) {
-	for _, tc := range []struct{ name, end string }{
-		{name: "git index-pack killed", end: "echo '" + invalidIndexPack + "' >&2\nexit 128"},
-		{name: "git killed", end: "kill -9 $$"},
+// A command that the kernel killed for memory says nothing of the host by itself: the kill may come while Git still waits for a
+// host that does not answer, as when the node runs short of memory. Only what came back before the kill, as the refs that
+// ls-remote listed, says that the host answered, as for a command that failed for any other cause.
+func TestAKillForMemorySaysOfTheHostOnlyWhatCameBackBeforeIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, command, end string
+		want               HostAnswer
+	}{
+		{name: "a fetch whose index-pack was killed", command: cmdFetch,
+			end: "echo '" + invalidIndexPack + "' >&2\nexit 128", want: HostSaidNothing},
+		{name: "a fetch that was killed", command: cmdFetch, end: "kill -9 $$", want: HostSaidNothing},
+		{name: "a listing of refs that was killed after the host listed them", command: cmdLsRemote,
+			end: "echo '0123456789012345678901234567890123456789\tHEAD'\nkill -9 $$", want: HostAnswered},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, events := fakeCgroup(t, eventsV2, limit128Mi)
 			r := fakeGit(t, tempDir(t), fmt.Sprintf("{ echo 'oom 1'; echo 'oom_kill 1'; } > '%s'\n%s", events, tc.end), inCgroup(dir))
-			_, err := r.Run(context.Background(), cmdFetch, "--", exampleURL)
-			if got := AnswerOf(err); !KilledForMemory(err) || got != HostAnswered {
-				t.Errorf("AnswerOf(%v) = %v, want HostAnswered for a kill for memory", err, got)
+			_, err := r.Run(context.Background(), tc.command, "--", exampleURL)
+			if got := AnswerOf(err); !KilledForMemory(err) || got != tc.want {
+				t.Errorf("AnswerOf(%v) = %v, want %v", err, got, tc.want)
 			}
 		})
 	}
