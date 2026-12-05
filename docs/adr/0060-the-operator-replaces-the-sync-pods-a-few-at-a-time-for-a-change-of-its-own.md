@@ -39,18 +39,18 @@ what to do: say it in the upgrade notes, and write the file again with `UPDATE_G
 
 **A change of the operator's own replaces at most N sync pods at a time.** A change of the template is the operator's own
 when the StatefulSet is there, its pod is ready, and its template is of the current spec: the annotation
-`treebind.example.org/template-generation`, which every pass that goes through writes, names the generation of the
-Treebind. The generation that the status has observed would not do: the reconcile writes it also after a pass whose write
-failed, so a change of the spec that failed once would then wait for its turn, and the poller would take the reports of
-the pod of the spec before for reports of this one. That covers a new agent image, a new setting, the code of a new
-release, and a change of the access modes of the claim. Such a change is written when fewer than N other
-sync pods are being replaced for one, and waits otherwise. A change of the spec, the change of a Treebind whose sync pod
-is not ready, and a new Treebind are written at once and do not count: the person who changed the spec waits for it, a pod
-that is not ready takes no sync away when it is replaced, and a new Treebind has nothing to replace. Such a write over a
-replacement that is under way keeps its time, since the template that it writes carries the operator's change still and
-its pod is not ready: the replacement ends as any other does, when the pod is ready or the time is past. A new issuer or subject
-of the operator's token is written at once as well: the agent checks the token against the ones of its template, so a pod
-that waited would refuse the operator, and every Treebind that waits would be `AgentUnreachable` and its sync unseen.
+`treebind.example.org/template-generation`, which every pass that goes through writes, names the generation of the Treebind.
+The generation that the status has observed would not do: the reconcile writes it also after a pass whose write failed, so a
+change of the spec that failed once would then wait for its turn, and the poller would take the reports of the pod of the
+spec before for reports of this one. That covers a new agent image, a new setting, the code of a new release, and a change
+of the access modes of the claim. Such a change is written when fewer than N other sync pods are being replaced for one, and
+waits otherwise. A change of the spec, the change of a Treebind whose sync pod is not ready, and a new Treebind are written
+at once and do not count: the person who changed the spec waits for it, a pod that is not ready takes no sync away when it
+is replaced, and a new Treebind has nothing to replace. Such a write over a replacement that is under way keeps its time,
+since the template that it writes carries the operator's change still and its pod is not ready: the replacement ends as any
+other does, when the pod is ready or the time is past. A new issuer or subject of the operator's token is written at once as
+well: the agent checks the token against the ones of its template, so a pod that waited would refuse the operator, and every
+Treebind that waits would be `AgentUnreachable` and its sync unseen.
 
 N is `--agent-max-unavailable` (`AGENT_MAX_UNAVAILABLE`, the chart value `agent.maxUnavailable`), 1 by default, and 1 or
 more. One at a time is what a DaemonSet does by default, and it is what limits the harm of an agent image that does not
@@ -67,12 +67,14 @@ not hold back the others for ever. When the replacement begins, it records the `
 **The state is on the StatefulSets.** A replacement that counts has the annotation `treebind.example.org/replacing-until`
 with the time it counts until. The count is of the StatefulSets of the operator in the cache that have a time that is not
 past and whose replacement is not done, which an operator that restarts or another replica that takes the lead reads the
-same: only the leader reconciles, and the old leader has stopped before the new one starts (ADR 0014). The process keeps
-two things in memory, and loses nothing when it loses them. The replacements that it wrote count from the write on, until
-its cache shows the template that it wrote, so that the pass after a write does not take the same place. And the Treebinds
-that wait, in the order in which they began to wait, so that the end of a replacement (its pod of the new template is
-ready, its time is taken away, or its StatefulSet is deleted with its Treebind) wakes as many of them as N at once. A Treebind that waits is also looked at again within a minute, and
-at the time when the first replacement that holds it back stops counting.
+same: only the leader reconciles, and the old leader has stopped before the new one starts (ADR 0014). The process keeps two
+things in memory, and loses nothing when it loses them. The replacements that it wrote count from the write on, until its
+cache shows the template that it wrote, so that the pass after a write does not take the same place, and a write that fails
+gives back only the place that it took: a pass can come before the cache shows the write of the pass before it, and its own
+write then fails on the conflict. And the Treebinds that wait, in the order in which they began to wait, so that the end of
+a replacement (its pod of the new template is ready, its time is taken away, or its StatefulSet is deleted with its
+Treebind) wakes as many of them as N at once. A Treebind that waits is also looked at again within a minute, and at the time
+when the first replacement that holds it back stops counting.
 
 **A Treebind that waits says so, and its reports count.** `Ready` keeps what the pod says, and its message adds that a
 change of the operator's own waits to replace it, with N, and no count that changes while it waits, so that the status is
@@ -91,11 +93,11 @@ release wrote the generation after a failed pass as well.
 
 - The templates of alpha.6, alpha.7 and this change, for the three Treebinds of the test and with the same image, have the
   same hashes.
-- `hack/test-upgrade.sh` upgraded alpha.7 with 8 Treebinds and N set to 2, twice on kind, and sampled the sync pods every
-  second: at most 2 were not ready at a time, each for 10 to 25 seconds (they pull every 10 seconds), the next one began as
-  soon as one was ready, the last of the 8 was ready 75 and 96 seconds after the upgrade began, and every Treebind was
-  `Synced` at the tip of the remote afterwards. The same script with the one Treebind of before ran in 222 seconds and with the 8 in 281, so the 7 more add
-  about a minute (`docs/development.md`).
+- `hack/test-upgrade.sh` upgraded alpha.7 with 8 Treebinds and N set to 2, three times on kind, the last after the fixes of
+  the review, and sampled the sync pods every second: at most 2 were not ready at a time, each for 10 to 25 seconds (they
+  pull every 10 seconds), the next one began as soon as one was ready, the last of the 8 was ready 75, 96 and 84 seconds
+  after the upgrade began, and every Treebind was `Synced` at the tip of the remote afterwards. The same script with the one
+  Treebind of before ran in 222 seconds and with the 8 in 281, so the 7 more add about a minute (`docs/development.md`).
 
 ## Consequences
 
