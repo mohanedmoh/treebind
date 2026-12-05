@@ -169,6 +169,8 @@ var wantSettings = map[string]string{
 	"core.bigFileThreshold":     want16m,
 	"pack.deltaCacheSize":       want16m,
 	"core.deltaBaseCacheLimit":  want16m,
+	"pack.threads":              "1",
+	"pack.windowMemory":         "32m",
 	"safe.directory":            fakeWorkDir,
 }
 

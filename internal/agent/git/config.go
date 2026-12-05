@@ -100,11 +100,24 @@ var fixedSettings = []setting{
 		"Git's default of 256 MiB is twice the memory limit of the sync container (docs/adr/0043)"},
 	{"core.deltaBaseCacheLimit", deltaCacheSize, "the bases of deltas that Git keeps while it reads a pack, in a repack, a " +
 		"fetch and the commands that read objects: Git's default of 96 MiB is most of the memory of the sync container"},
+	{"pack.threads", "1", "the threads of index-pack, which resolves the deltas of what a fetch brings, and of pack-objects, in " +
+		"a push and a repack: Git starts one for each processor of the node, half of them up to 20 for index-pack, and each has " +
+		"a cache of delta bases (core.deltaBaseCacheLimit) or a window of the delta search (pack.windowMemory) of its own, and " +
+		"holds the base and the result of the delta it resolves, so the memory of a first fetch grew with the node and not with " +
+		"the sync container: one of eight files of 24 MiB that the host sent as deltas took 235 MiB with the 4 threads of 8 " +
+		"processors, 410 MiB with 8 and 73 MiB with one (#50)"},
+	{"pack.windowMemory", windowMemory, "the memory of the delta search of each thread of pack-objects, in a push and a repack: " +
+		"Git's default is no bound, for a window of up to ten blobs of up to core.bigFileThreshold each"},
 }
 
 // deltaCacheSize bounds the two caches of deltas, so that they take a small part of the 128 MiB of the sync container
 // (docs/adr/0043). A smaller cache makes Git compute again what it would have kept, which is slower and not wrong.
 const deltaCacheSize = "16m"
+
+// windowMemory bounds the window of the delta search of pack-objects, as the repack of the Git directory has bounded it from
+// the start (docs/adr/0043): what a push packs is searched within it too. A smaller window finds fewer deltas, which makes a
+// pack larger and is not wrong.
+const windowMemory = "32m"
 
 // allowedProtocols are the transports Git may use. GIT_ALLOW_PROTOCOL replaces
 // every protocol.<name>.allow in the configuration, so a repository config that
