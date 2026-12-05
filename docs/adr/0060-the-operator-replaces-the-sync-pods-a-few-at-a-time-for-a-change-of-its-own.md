@@ -117,8 +117,10 @@ spec before, and the poller says `AgentOutdated` for it until its template is wr
 - An upgrade takes longer, and the sync pods of one cluster run two agent images while it lasts. The operator reads the
   reports of both, as it did for the minute of an upgrade before.
 - An agent image that does not work still reaches every Treebind, one per 5 minutes and interval: the operator does not stop
-  the upgrade. The `SyncPodReplacementLate` events say it, and rolling the operator back puts the image before back, a few
-  at a time as well.
+  the upgrade. The `SyncPodReplacementLate` events say it. Rolling the operator back to a release with this gate puts the
+  image before back at once on the sync pods that the bad image left not ready, which take no sync away, a few at a time
+  on the ones that run it and are ready, and changes nothing for the ones that never got it. A release before this one has
+  no limit, and replaces every sync pod that has the new image at once.
 - A change of a setting of the operator, such as `AGENT_ARBITRARY_USER_ID`, is applied a few at a time too.
 - A spec change that the API server refused (`ReconcileFailed`) keeps the generation before on the StatefulSet, so when it
   is tried again during an upgrade it is still written at once.
