@@ -309,13 +309,17 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		pass(upgrade, waiting)
 		Expect(imageOf(waiting)).To(Equal(upgradedImage))
 
-		By("and the pass of its own Treebind takes the time away, and warns")
+		By("and the pass of its own Treebind takes the time away, and warns with the time that the StatefulSet had")
+		until := statefulSet(stuck[0]).Annotations[replacingUntilAnnotation]
+		Expect(until).NotTo(BeEmpty())
 		pass(upgrade, stuck[0])
 		Expect(statefulSet(stuck[0]).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
 		Expect(eventsOf(ReasonSyncPodReplacementLate)).To(ConsistOf(key(stuck[0])))
 		late := recorder.taken()[len(recorder.taken())-1]
 		Expect(late.eventType).To(Equal(corev1.EventTypeWarning))
 		Expect(late.note).To(ContainSubstring(stuck[0] + "-sync-0"))
+		// The time of the annotation, and not one made from the interval that the spec has now, which can be another.
+		Expect(late.note).To(ContainSubstring(until))
 	})
 
 	It("applies a change of the spec at once, to a Treebind whose change of the operator's own waits", func() {

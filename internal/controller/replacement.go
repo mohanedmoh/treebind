@@ -79,7 +79,8 @@ const (
 // replacementPlan is what a pass does with the pod template of a StatefulSet that is there (decideReplacement).
 type replacementPlan struct {
 	// write says to write the template that the spec and the settings give. staggered says that the write is one of a
-	// change of the operator's own, which counts against the limit until until.
+	// change of the operator's own, which counts against the limit until until. For a replacement that is finished, until
+	// is the time that the StatefulSet had for it.
 	write, staggered bool
 	until            time.Time
 	// wait says that the template that the spec and the settings give waits: as many sync pods as the limit allows are
@@ -325,28 +326,29 @@ func finishedReplacement(statefulSet *appsv1.StatefulSet, now time.Time) replace
 	if found && !done && now.Before(until) {
 		return replacementPlan{}
 	}
-	return replacementPlan{finished: true, late: found && !done}
+	return replacementPlan{finished: true, late: found && !done, until: until}
 }
 
 // recordReplacement records on the Treebind the event of what a pass that wrote the StatefulSet did with a replacement for
-// a change of the operator's own: that it began, or that its pod was not ready in time. limit is the most that are
-// replaced at a time.
+// a change of the operator's own: that it began, with how long the next ones wait for it at most, or that its pod was not
+// ready by the time that the StatefulSet had for it. That time was set when the replacement began, from the sync interval
+// of then, so the warning names it and not a bound made from the interval of now.
 func (r *TreebindReconciler) recordReplacement(treebind *treebindv1alpha1.Treebind, plan replacementPlan) {
 	if r.Recorder == nil {
 		return
 	}
-	bound := replacementWait + syncInterval(treebind)
 	switch {
 	case plan.staggered:
 		r.Recorder.Eventf(treebind, nil, corev1.EventTypeNormal, ReasonSyncPodReplacementStarted, replaceAction,
 			"Replacing the sync pod for a change of the operator's own, such as a new agent image, with at most %d sync "+
 				"pods replaced at a time for such a change. The next ones wait until this one is ready, or for %s",
-			r.AgentMaxUnavailable, bound)
+			r.AgentMaxUnavailable, replacementWait+syncInterval(treebind))
 	case plan.late:
 		r.Recorder.Eventf(treebind, nil, corev1.EventTypeWarning, ReasonSyncPodReplacementLate, replaceAction,
-			"The sync pod that replaced the one before for a change of the operator's own was not ready within %s, so "+
-				"the next sync pods are replaced without waiting for it. Ready and kubectl describe pod %s-0 say why",
-			bound, syncName(treebind))
+			"The sync pod that replaced the one before for a change of the operator's own was not ready by %s, %d minutes "+
+				"and the sync interval after it was made, so the next sync pods are replaced without waiting for it. Ready "+
+				"and kubectl describe pod %s-0 say why",
+			plan.until.UTC().Format(time.RFC3339), int(replacementWait/time.Minute), syncName(treebind))
 	}
 }
 
