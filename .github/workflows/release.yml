@@ -122,9 +122,19 @@ jobs:
       contents: read
     uses: ./.github/workflows/e2e.yml
 
+  # The images are published for arm64 as well, so the suite runs on GitHub's arm64 runner too before they are.
+  e2e-arm64:
+    name: e2e-arm64
+    needs: verify
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      arch: arm64
+
   publish:
     name: publish
-    needs: [verify, test, e2e]
+    needs: [verify, test, e2e, e2e-arm64]
     runs-on: ubuntu-latest
     environment: release
     permissions:

@@ -58,7 +58,8 @@ patch and say so in the notes of the bad release.
 1. Checks that the tag is `v` plus a semantic version, that its commit is on
    `main`, and that the quickstart installs this version (step 3 of the
    checklist).
-2. Runs lint, the tests and the end-to-end suite again on the tagged commit.
+2. Runs lint, the tests and the end-to-end suite again on the tagged commit,
+   the suite on amd64 and on arm64.
 3. Checks Chainguard's signature on the agent's base image, then builds the
    operator and agent images with [ko](https://ko.build) for
    `linux/amd64` and `linux/arm64`, and pushes them to
