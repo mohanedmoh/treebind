@@ -322,6 +322,23 @@ jobs:
             fi
           done
 
+      # release.yml also pins the SHA-256 of the linux/arm64 download of its Helm, for hack/pinned-helm.sh on an arm64 machine. No
+      # job runs that script on arm64, so a checksum left at an older version would fail only there: the download of the version
+      # of the pin is checked against it here.
+      - name: The arm64 Helm of the release pin has its checksum
+        run: |
+          set -euo pipefail
+          sha="$(sed -n 's/^ *HELM_SHA256_ARM64: *//p' .github/workflows/release.yml | head -n 1)"
+          if [ -z "$sha" ]; then
+            echo "::error::release.yml has no HELM_SHA256_ARM64."
+            exit 1
+          fi
+          curl --retry 3 --retry-all-errors -fsSLo "$RUNNER_TEMP/helm-arm64.tar.gz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-arm64.tar.gz"
+          if ! echo "${sha}  $RUNNER_TEMP/helm-arm64.tar.gz" | sha256sum -c -; then
+            echo "::error::HELM_SHA256_ARM64 in release.yml is not the SHA-256 of the linux/arm64 download of Helm ${HELM_VERSION}: change it with the version."
+            exit 1
+          fi
+
       - name: Lint the chart
         run: helm lint charts/treebind --strict
 

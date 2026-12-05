@@ -1,7 +1,8 @@
 # Sourced by the scripts that install the chart on a kind cluster (hack/test-chart.sh, hack/test-quickstart.sh), so that
 # they use the same Helm. install_helm sets HELM to the Helm that release.yml pins, by version and SHA-256, which is the Helm
 # that publishes the chart, and downloads it into HELM_DIR the first time. A HELM that is set already is kept. The download
-# is for linux/amd64 only: set HELM on another platform. ci.yml checks that the pin of its chart job is the same.
+# is for linux/amd64 and linux/arm64, whose checksums release.yml pins as HELM_SHA256 and HELM_SHA256_ARM64: set HELM on
+# another platform. ci.yml checks that the pin of its chart job is the same, and that the arm64 checksum is the one of the version.
 #
 # Environment:
 #   HELM      a Helm to use instead of the one this downloads
@@ -16,26 +17,30 @@ install_helm() {
   if [ -n "${HELM:-}" ]; then
     return
   fi
-  local version sha tmp dir
+  local version arch key sha tmp dir
   version="$(pin HELM_VERSION)"
-  sha="$(pin HELM_SHA256)"
+  case "$(uname -sm)" in
+    "Linux x86_64") arch=amd64 key=HELM_SHA256 ;;
+    "Linux aarch64") arch=arm64 key=HELM_SHA256_ARM64 ;;
+    *)
+      echo "FAIL: the pinned Helm is for linux/amd64 and linux/arm64: set HELM to a Helm $version" >&2
+      return 1
+      ;;
+  esac
+  sha="$(pin "$key")"
   if [ -z "$version" ] || [ -z "$sha" ]; then
-    echo "FAIL: release.yml has no HELM_VERSION and HELM_SHA256" >&2
-    return 1
-  fi
-  if [ "$(uname -sm)" != "Linux x86_64" ]; then
-    echo "FAIL: the pinned Helm is for linux/amd64: set HELM to a Helm $version" >&2
+    echo "FAIL: release.yml has no HELM_VERSION and $key" >&2
     return 1
   fi
   dir="${HELM_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin}"
   HELM="$dir/helm-$version/helm"
   if [ ! -x "$HELM" ]; then
     tmp="$(mktemp -d)"
-    curl --retry 3 --retry-all-errors -fsSLo "$tmp/helm.tar.gz" "https://get.helm.sh/helm-${version}-linux-amd64.tar.gz"
+    curl --retry 3 --retry-all-errors -fsSLo "$tmp/helm.tar.gz" "https://get.helm.sh/helm-${version}-linux-${arch}.tar.gz"
     echo "$sha  $tmp/helm.tar.gz" | sha256sum -c -
-    tar -xzf "$tmp/helm.tar.gz" -C "$tmp" linux-amd64/helm
+    tar -xzf "$tmp/helm.tar.gz" -C "$tmp" "linux-${arch}/helm"
     mkdir -p "$(dirname "$HELM")"
-    mv "$tmp/linux-amd64/helm" "$HELM"
+    mv "$tmp/linux-${arch}/helm" "$HELM"
     rm -rf "$tmp"
   fi
 }

@@ -204,4 +204,7 @@ of a release.
 The release workflow downloads ko, cosign and Helm at pinned versions and checks
 each download against a pinned SHA-256. To update one, change its version and
 checksum together in `release.yml`, and run the release against a throwaway
-pre-release tag first.
+pre-release tag first. Helm has a second checksum there, `HELM_SHA256_ARM64`,
+of the linux/arm64 download of the same version, which the release does not use
+and `hack/pinned-helm.sh` does on an arm64 machine: change it with the version.
+The chart job of CI fails when it is not the checksum of that download.
