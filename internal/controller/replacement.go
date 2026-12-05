@@ -576,26 +576,35 @@ func (r *TreebindReconciler) recordReplacement(treebind *treebindv1alpha1.Treebi
 	switch {
 	case plan.staggered:
 		r.Recorder.Eventf(treebind, nil, corev1.EventTypeNormal, ReasonSyncPodReplacementStarted, replaceAction,
-			"Replacing the sync pod for a change of the operator's own, such as a new agent image, with at most %d sync "+
-				"pods replaced at a time for such a change. The next ones wait until this one is ready, or for %s",
-			r.AgentMaxUnavailable, replacementBound(treebind))
+			"Replacing the sync pod for a change of the operator's own, such as a new agent image, with at most %s "+
+				"replaced at a time for such a change. The next ones wait until this one is ready, or for %s",
+			syncPods(r.AgentMaxUnavailable), replacementBound(treebind))
 	case plan.late:
 		r.Recorder.Eventf(treebind, nil, corev1.EventTypeWarning, ReasonSyncPodReplacementLate, replaceAction,
 			"The sync pod that replaced the one before for a change of the operator's own was not ready by %s, %d minutes "+
-				"and the sync interval after it was made, so the next sync pods are replaced without waiting for it. Ready "+
-				"and kubectl describe pod %s-0 say why",
-			plan.until.UTC().Format(time.RFC3339), int(replacementWait/time.Minute), syncName(treebind))
+				"and the sync interval, at most %d minutes of it, after it was made, so the next sync pods are replaced "+
+				"without waiting for it. Ready and kubectl describe pod %s-0 say why",
+			plan.until.UTC().Format(time.RFC3339), int(replacementWait/time.Minute),
+			int(longestIntervalWaitedFor/time.Minute), syncName(treebind))
 	}
 }
 
 // waitingMessage is what the message of Ready says of a Treebind whose change waits.
 func waitingMessage(limit int) string {
-	pods := "1 sync pod is"
-	if limit != 1 {
-		pods = strconv.Itoa(limit) + " sync pods are"
+	verb := " are"
+	if limit == 1 {
+		verb = " is"
 	}
-	return "; a change of the operator's own, such as a new agent image, waits to replace it, because at most " + pods +
-		" replaced at a time for such a change"
+	return "; a change of the operator's own, such as a new agent image, waits to replace it, because at most " +
+		syncPods(limit) + verb + " replaced at a time for such a change"
+}
+
+// syncPods is a number of sync pods in words: 1 sync pod, 2 sync pods.
+func syncPods(n int) string {
+	if n == 1 {
+		return "1 sync pod"
+	}
+	return strconv.Itoa(n) + " sync pods"
 }
 
 // recheckAfter is how soon a pass should look again at a Treebind for its replacement: at the time of its own replacement,

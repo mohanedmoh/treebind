@@ -1142,3 +1142,26 @@ func TestThePagesNameTheSettingTheAnnotationsAndTheEventsOfTheReplacements(t *te
 		t.Errorf("docs/%s does not say %s", metricsPage, minutes)
 	}
 }
+
+// The events say one sync pod for one and sync pods for more, as the message of Ready does, and the warning says that at
+// most longestIntervalWaitedFor of the interval counts, as the time that it names was set so.
+func TestTheEventsOfAReplacementSayWhatTheOperatorDoes(t *testing.T) {
+	treebind := newTreebind(testTreebindName)
+	treebind.Spec.Sync.Interval = &metav1.Duration{Duration: time.Hour}
+	until := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	for limit, want := range map[int]string{1: "at most 1 sync pod replaced at a time", 3: "at most 3 sync pods replaced at a time"} {
+		recorder := &capturedEvents{}
+		reconciler := &TreebindReconciler{AgentMaxUnavailable: limit, Recorder: recorder}
+		reconciler.recordReplacement(treebind, replacementPlan{write: true, staggered: true})
+		if events := recorder.taken(); len(events) != 1 || !strings.Contains(events[0].note, want) {
+			t.Errorf("with a limit of %d the event is %+v, want a note that says %q", limit, events, want)
+		}
+	}
+	recorder := &capturedEvents{}
+	(&TreebindReconciler{AgentMaxUnavailable: 1, Recorder: recorder}).recordReplacement(treebind,
+		replacementPlan{finished: true, late: true, until: until})
+	want := "5 minutes and the sync interval, at most 10 minutes of it,"
+	if events := recorder.taken(); len(events) != 1 || !strings.Contains(events[0].note, want) {
+		t.Errorf("the warning is %+v, want a note that says %q", events, want)
+	}
+}
