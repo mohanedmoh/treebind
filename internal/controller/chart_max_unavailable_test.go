@@ -28,6 +28,9 @@ const maxUnavailableVariable = "AGENT_MAX_UNAVAILABLE"
 // atMaxUnavailable is where Helm says that the schema refused the value.
 const atMaxUnavailable = "/agent/maxUnavailable"
 
+// maxUnavailableLimit is the largest number that the schema takes, far more than the Treebinds of a cluster.
+const maxUnavailableLimit = 1000000
+
 // The kustomize base, and so install.yaml, sets the variable to 1, where a user can see it and change it, and the chart
 // sets it from agent.maxUnavailable, which is 1 by default.
 func TestTheBaseAndTheChartReplaceOneSyncPodAtATimeAndTheChartTakesItFromItsValue(t *testing.T) {
@@ -60,7 +63,7 @@ func TestRealHelmGivesTheOperatorTheNumberOfSyncPodsToReplaceAtATime(t *testing.
 		"the default":         {nil, "1"},
 		"a number":            {maxUnavailableValue(3), "3"},
 		"a number as a word":  {maxUnavailableValue("12"), "12"},
-		"a large number":      {maxUnavailableValue(1000000), "1000000"},
+		"the largest number":  {maxUnavailableValue(maxUnavailableLimit), "1000000"},
 		"taken away":          {maxUnavailableValue(nil), "1"},
 		"an empty string too": {maxUnavailableValue(""), "1"},
 	} {
@@ -76,7 +79,9 @@ func TestRealHelmGivesTheOperatorTheNumberOfSyncPodsToReplaceAtATime(t *testing.
 	}
 }
 
-// The schema refuses what the operator would refuse at start, so that a typo fails the upgrade and not the operator.
+// The schema refuses what the operator would refuse at start, so that a typo fails the upgrade and not the operator. A
+// number above maxUnavailableLimit is refused too: Sprig's int turns a number that does not fit into 0 or a negative one,
+// which the operator refuses at start, after Helm has said that the upgrade went well.
 func TestRealHelmRefusesANumberOfSyncPodsToReplaceThatIsNotOneOrMore(t *testing.T) {
 	helmBinary(t)
 	const notAWholeNumber = "does not match pattern"
@@ -91,6 +96,10 @@ func TestRealHelmRefusesANumberOfSyncPodsToReplaceThatIsNotOneOrMore(t *testing.
 		{"25%", notAWholeNumber},
 		{1.5, "got number, want"},
 		{true, "got boolean, want"},
+		{maxUnavailableLimit + 1, "maximum: got"},
+		{"1000001", notAWholeNumber},
+		{"99999999999999999999", notAWholeNumber},
+		{1e20, "maximum: got"},
 	} {
 		_, said, err := helmTemplate(t, maxUnavailableValue(test.value))
 		refusedBySchema(t, said, err, atMaxUnavailable, test.says)
