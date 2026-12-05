@@ -662,5 +662,6 @@ func (c *Committer) fail(err error, format string, args ...any) *Error {
 	if diskspace.Exhausted(err) {
 		reason = ReasonInsufficientSpace
 	}
-	return &Error{Reason: reason, Message: fmt.Sprintf(format, args...), Err: err}
+	// What to do about a Git that was killed for memory, which says nothing for any other error.
+	return &Error{Reason: reason, Message: fmt.Sprintf(format, args...) + checkout.MemoryHint(err), Err: err}
 }

@@ -414,5 +414,7 @@ func (s *Scanner) fail(format string, args ...any) *Error {
 	if errors.Is(e.Err, git.ErrOutputLimit) {
 		e.Message = "the directory has so many changes that Treebind cannot list them at once"
 	}
+	// What to do about a Git that was killed for memory, which says nothing for any other error.
+	e.Message += checkout.MemoryHint(e.Err)
 	return e
 }

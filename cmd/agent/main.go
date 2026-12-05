@@ -173,6 +173,9 @@ func runCommand(args []string, stderr io.Writer) int {
 	return exitOK
 }
 
+// cgroupDir is where the cgroup of the container is mounted in the sync pod.
+const cgroupDir = "/sys/fs/cgroup"
+
 // agentOptions is what the agent runs with: its settings, the check of the operator's token,
 // the checkout that it makes once the volume is in order, the pulls that follow it, and the scans for
 // local changes, the commits of what they find settled and the pushes of the commits, that go on beside them
@@ -181,7 +184,7 @@ func agentOptions(settings config.Config, verifier status.Verifier, logger *slog
 	return app.Options{
 		Config: settings, Verifier: verifier, Logger: logger, AcquireLock: acquireLock, Checkout: openCheckout,
 		NewPuller: newPuller, NewScanner: newScanner, NewWatcher: newWatcher, NewCommitter: newCommitter,
-		NewPusher: newPusher, NewMaintainer: newMaintainer, Probe: reach.Probe,
+		NewPusher: newPusher, NewMaintainer: newMaintainer, Probe: reach.Probe, Cgroup: cgroupDir,
 	}
 }
 

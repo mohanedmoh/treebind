@@ -19,6 +19,7 @@ package git
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -70,6 +71,13 @@ type Error struct {
 	// does only once the repository has answered: the refs that ls-remote lists, the status of the refs of a push that
 	// the repository refused (see AnswerOf).
 	Replied bool
+	// OOMKilled is set when a command failed after the kernel killed a process of the container for memory while it ran,
+	// and MemoryLimit is then the memory limit of the container in bytes, or zero when it is not known (see KilledForMemory).
+	// OverLimit is set when the container's own count says that its limit left it no memory: otherwise the node, or a limit
+	// above the container's, may have run out.
+	OOMKilled   bool
+	OverLimit   bool
+	MemoryLimit int64
 	// Stderr is the last lines of the standard error, on one line, with the
 	// credentials of any URL removed.
 	Stderr string
@@ -97,6 +105,15 @@ func (e *Error) Error() string {
 		text = fmt.Sprintf("git %s was stopped because its caller gave up", e.Subcommand)
 	case errors.Is(e.Cause, ErrOutputLimit):
 		text = fmt.Sprintf("git %s wrote more than %d bytes to its output and was stopped", e.Subcommand, e.MaxOutput)
+	case e.signal() != 0:
+		// A command that a signal ended has no exit status.
+		text = fmt.Sprintf("git %s was killed (signal %d)", e.Subcommand, e.signal())
+		if e.OOMKilled {
+			text += " by the kernel " + memoryText(e.OverLimit, e.MemoryLimit)
+		}
+	case e.ExitCode != 0 && e.OOMKilled:
+		text = fmt.Sprintf("git %s failed with exit status %d after the kernel killed a process that it started %s",
+			e.Subcommand, e.ExitCode, memoryText(e.OverLimit, e.MemoryLimit))
 	case e.ExitCode != 0:
 		text = fmt.Sprintf("git %s failed with exit status %d", e.Subcommand, e.ExitCode)
 	default:
@@ -110,6 +127,16 @@ func (e *Error) Error() string {
 
 // Unwrap returns the cause.
 func (e *Error) Unwrap() error { return e.Cause }
+
+// signal returns the signal that ended Git, and zero when Git ended by itself or did not run.
+func (e *Error) signal() syscall.Signal {
+	if exit, ok := errors.AsType[*exec.ExitError](e.Cause); ok {
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return status.Signal()
+		}
+	}
+	return 0
+}
 
 // Is makes errors.Is(err, syscall.ENOSPC) true of a command that said the volume
 // was full, and the same for the other errors of volumeErrnos.

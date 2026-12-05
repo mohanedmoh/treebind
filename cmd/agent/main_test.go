@@ -225,6 +225,14 @@ func TestTheAgentRunsTheCheckoutOfThePackage(t *testing.T) {
 	}
 }
 
+// The Runners read the memory limit of the container, and the kills for memory, from the cgroup that the agent
+// is given: a test of any other package gives none, so that it reads nothing of the machine that it runs on.
+func TestTheAgentReadsTheCgroupOfItsContainer(t *testing.T) {
+	if got := agentOptions(config.Config{RepoURL: repoURL}, nil, nil).Cgroup; got != "/sys/fs/cgroup" {
+		t.Errorf("Cgroup = %q, want the one of the container", got)
+	}
+}
+
 func TestTheLossOfTheLockHasAnExitCodeOfItsOwn(t *testing.T) {
 	lost := fmt.Errorf("%w: %w", app.ErrLockLost, lock.ErrLost)
 
