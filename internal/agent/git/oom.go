@@ -85,9 +85,9 @@ func memoryText(limit int64) string {
 // for memory while it ran: Git, or a process that it started. Git words such an end in ways that do not say why: a fetch whose
 // index-pack was killed says "fetch-pack: invalid index-pack output". The agent runs one Git command at a time (docs/adr/0024)
 // and nothing else runs in the sync container, so a kill while the command ran is a kill of the command. It is only seen where
-// the kernel kills the largest process of the container, Git, and the agent goes on: where it kills every process of the
-// container at once, as the kubelet sets it up on cgroup v2 from Kubernetes 1.28, the agent is killed with Git and the operator
-// says SyncPodOOMKilled (docs/adr/0039).
+// the kernel kills the largest process of the container, Git, and the agent goes on: on cgroup v1, or where the kubelet has
+// singleProcessOOMKill set. Without it the kubelet has the kernel kill every process of the container at once on cgroup v2,
+// from Kubernetes 1.28, so the agent is killed with Git and the operator says SyncPodOOMKilled (docs/adr/0039).
 func KilledForMemory(err error) bool {
 	e, ok := errors.AsType[*Error](err)
 	return ok && e.OOMKilled
