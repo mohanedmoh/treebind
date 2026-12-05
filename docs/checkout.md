@@ -164,7 +164,7 @@ kills a container:
   ```
 
 - **Only Git is killed** (cgroup v1, or a kubelet with `singleProcessOOMKill: true`). The agent goes on, and the check of
-  the step that ran Git, `Checkout`, `Pull`, `Commit` or `Push`, fails with the reason of the step, such as `FetchFailed` or
+  the step that ran Git, `Checkout`, `Pull`, `Changes`, `Commit` or `Push`, fails with the reason of the step, such as `FetchFailed` or
   `PushFailed`, and a message that says that the kernel killed Git, or a process that it started, for memory, with the
   memory limit of the container, and what to do. A push whose Git was killed is not taken for a refusal of the host. It says
   that the limit was exceeded only when the container's cgroup counts that its own limit ran out (`oom` in
