@@ -141,9 +141,10 @@ what failed, and runs the checks again, after 5 seconds and then with a wait tha
 doubles up to a minute, until none fails. Then it stops checking: the checks are
 for before the first sync. It stops cleanly on SIGTERM, which is the only warning
 a pod that is being deleted gives (ADR 0006): the endpoint stops taking requests
-first, requests that are being answered finish, and a volume check that does not
-return in five seconds is left behind, so that a hung mount cannot hold the agent
-past the time its pod gives it.
+first, requests that are being answered finish in five seconds, and the work of
+the agent then has its own wait, of 17 seconds, in which the merge of an update
+drains (ADR 0028). A volume check that does not return in that time is left
+behind, so that a hung mount cannot hold the agent past the time its pod gives it.
 
 The probes are on the same port and need no token. `/healthz` says the loop of
 the agent is not stuck: it answers `503` when the loop has been silent for longer

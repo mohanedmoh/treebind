@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -784,5 +785,140 @@ func TestGivesTheLockUpOnlyOnceAPullThatIsStoppingHasEnded(t *testing.T) {
 	}
 	if !lastSlotReleased(t, lockDir) {
 		t.Error("the lock was not given up once the pull had ended")
+	}
+}
+
+// topSlot is the number of the highest slot of the lock. Each heartbeat of the holder makes the next slot and removes
+// the ones before it, but for the first of its tenure, so the number goes up with every heartbeat.
+func topSlot(t *testing.T, lockDir string) uint64 {
+	t.Helper()
+	entries, err := os.ReadDir(lockDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top uint64
+	for _, e := range entries {
+		digits := strings.TrimLeftFunc(e.Name(), func(r rune) bool { return r < '0' || r > '9' })
+		n, err := strconv.ParseUint(digits, 10, 64)
+		if err != nil {
+			t.Fatalf("the slot %q has no number", e.Name())
+		}
+		top = max(top, n)
+	}
+	return top
+}
+
+// The merge of an update drains for up to WorkGrace after the stop, and writes under the lock while it does, so the
+// heartbeat goes on until it has ended: another agent that waits for the lock sees it renewed, and does not take it
+// beside the merge (docs/adr/0028).
+func TestKeepsTheHeartbeatOfTheLockWhileAPullThatIsStoppingHasNotEnded(t *testing.T) {
+	root, lockDir := claimWithState(t)
+	s := &slowToStop{began: make(chan struct{}), stopping: make(chan struct{}), finish: make(chan struct{})}
+	change, _ := withPuller(newFakePuller(), &loopClock{})
+	r := start(t, func(o *Options) {
+		takesTheLock(root, cloned)(o)
+		change(o)
+		o.NewPuller = func(pull.Options) (Puller, error) { return s, nil }
+	})
+	<-s.began
+
+	r.cancel()
+	<-s.stopping
+	before := topSlot(t, lockDir)
+	// Three TTLs: a holder whose heartbeat had stopped at the stop would have been taken over by now.
+	time.Sleep(3 * lockTTL)
+	after := topSlot(t, lockDir)
+
+	if after < before+2 {
+		t.Errorf("the highest slot of the lock was %d when the pull began to stop and %d three TTLs later: the heartbeat "+
+			"stopped while the pull was still stopping, and another agent could take the lock beside it", before, after)
+	}
+	if lastSlotReleased(t, lockDir) {
+		t.Error("the lock was given up while the pull was still stopping")
+	}
+	close(s.finish)
+	if err := r.waitStopped(t); err != nil {
+		t.Fatal(err)
+	}
+	if !lastSlotReleased(t, lockDir) {
+		t.Error("the lock was not given up once the pull had ended")
+	}
+}
+
+// A lock that another agent takes while a pull is stopping ends the wait for it at once: the merge must not go on
+// writing beside the agent that took the lock, and the exit of the agent ends it (docs/adr/0023).
+func TestStopsAtOnceWhenTheLockIsLostWhileAPullIsStopping(t *testing.T) {
+	root, lockDir := claimWithState(t)
+	clock := newFakeClock()
+	s := &slowToStop{began: make(chan struct{}), stopping: make(chan struct{}), finish: make(chan struct{})}
+	t.Cleanup(func() { close(s.finish) })
+	change, _ := withPuller(newFakePuller(), &loopClock{})
+	r := start(t, func(o *Options) {
+		takesTheLock(root, cloned)(o)
+		change(o)
+		o.NewPuller = func(pull.Options) (Puller, error) { return s, nil }
+		o.LockClock = clock
+		o.WorkGrace = time.Minute
+	})
+	<-s.began
+	r.cancel()
+	<-s.stopping
+
+	// The clock of this agent does not move, so it makes no heartbeat, and another agent, with the clock of the
+	// system, sees the lock unchanged for a whole TTL and takes it over. Then the agent looks, and finds it gone.
+	thief, err := lock.Acquire(context.Background(), lock.Config{Dir: lockDir, Holder: lockOther, TTL: lockTTL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = thief.Release() })
+	lost := time.Now()
+	clock.Advance(lockTTL)
+
+	err = r.waitStopped(t)
+
+	if !errors.Is(err, ErrLockLost) {
+		t.Errorf("Run returned %v, want ErrLockLost", err)
+	}
+	if waited := time.Since(lost); waited > 5*time.Second {
+		t.Errorf("Run waited %s for the pull after the lock was lost, with a minute for the work", waited)
+	}
+	if n := r.logs.count("the writer lock was lost to another agent"); n != 1 {
+		t.Errorf("the loss was logged %d times, want once\n%s", n, r.logs.String())
+	}
+}
+
+// A lock that was lost before the stop gives the work only the time of the requests, and not the time of a merge
+// that drains: the merge must not drain beside the agent that took the lock.
+func TestGivesTheWorkOnlyTheTimeOfTheRequestsWhenTheLockWasLostFirst(t *testing.T) {
+	root, lockDir := claimWithState(t)
+	clock := newFakeClock()
+	s := &slowToStop{began: make(chan struct{}), stopping: make(chan struct{}), finish: make(chan struct{})}
+	t.Cleanup(func() { close(s.finish) })
+	change, _ := withPuller(newFakePuller(), &loopClock{})
+	r := start(t, func(o *Options) {
+		takesTheLock(root, cloned)(o)
+		change(o)
+		o.NewPuller = func(pull.Options) (Puller, error) { return s, nil }
+		o.LockClock = clock
+		o.ShutdownGrace = 200 * time.Millisecond
+		o.WorkGrace = time.Minute
+	})
+	<-s.began
+
+	thief, err := lock.Acquire(context.Background(), lock.Config{Dir: lockDir, Holder: lockOther, TTL: lockTTL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = thief.Release() })
+	lost := time.Now()
+	clock.Advance(lockTTL)
+
+	err = r.waitStopped(t)
+
+	if !errors.Is(err, ErrLockLost) {
+		t.Errorf("Run returned %v, want ErrLockLost", err)
+	}
+	if waited := time.Since(lost); waited > 5*time.Second {
+		t.Errorf("Run waited %s for the pull after the lock was lost, with a minute for the work", waited)
 	}
 }

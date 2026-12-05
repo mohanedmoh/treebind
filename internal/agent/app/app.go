@@ -74,9 +74,17 @@ const (
 	refusedLogEvery = 30 * time.Second
 
 	// DefaultShutdownGrace is how long the requests that are being answered get when
-	// the agent is told to stop, and then how long a volume check that is running
-	// gets: each has the whole period.
+	// the agent is told to stop.
 	DefaultShutdownGrace = 5 * time.Second
+
+	// DefaultWorkGrace is how long the work of the agent gets once the requests are
+	// done: a volume check that is running, and the merge of an update, which has
+	// pull.DefaultDrain to finish and then git.StopGrace to stop (docs/adr/0028), with
+	// two seconds for the writer lock to be given up after it. The lock is given up only
+	// once the work has ended, so a shorter wait would cut the merge off, kill Git in the
+	// middle of the files and leave the lock to run out. With DefaultShutdownGrace the
+	// stop takes at most 22 seconds, inside the 30 that Kubernetes gives the pod.
+	DefaultWorkGrace = pull.DefaultDrain + git.StopGrace + 2*time.Second
 
 	// maxReasonLog bounds the reason of a refusal that is logged.
 	maxReasonLog = 200
@@ -152,8 +160,8 @@ type Options struct {
 	Logger *slog.Logger
 	// Listener, when set, is served instead of listening on Config.StatusAddr.
 	Listener net.Listener
-	// RetryMin, RetryMax and ShutdownGrace default to the constants above.
-	RetryMin, RetryMax, ShutdownGrace time.Duration
+	// RetryMin, RetryMax, ShutdownGrace and WorkGrace default to the constants above.
+	RetryMin, RetryMax, ShutdownGrace, WorkGrace time.Duration
 	// Now defaults to time.Now.
 	Now func() time.Time
 	// Free says what the volume has free, which the wait after a checkout that fetched for nothing, for want of room, asks to end
@@ -192,6 +200,9 @@ type agent struct {
 	// background waits for the keeper to end.
 	lost       chan error
 	background sync.WaitGroup
+	// done is closed when Run returns, so that a keeper of the lock that still waits for the work, which Run left
+	// behind, ends its heartbeat too.
+	done chan struct{}
 	// idle is closed once what the agent writes with, the checkout and the pulls, has stopped. The
 	// writer lock is given up after that and not before: a lock that is given up while Git is still
 	// being stopped lets the next agent write beside it (NFR-1).
@@ -223,7 +234,8 @@ type checked struct {
 // It returns an error when the endpoint cannot be served, and ErrLockLost when the writer lock was lost, also
 // when the agent was told to stop as well: a lost lock is never reported as a clean stop (docs/adr/0023).
 func Run(ctx context.Context, options Options) error {
-	a := &agent{Options: options, lost: make(chan error, 1), idle: make(chan struct{})}
+	a := &agent{Options: options, lost: make(chan error, 1), idle: make(chan struct{}), done: make(chan struct{})}
+	defer close(a.done)
 	a.fillDefaults()
 	a.startedAt = a.Now()
 	a.refuse = &rateLimit{every: refusedLogEvery, now: a.Now}
@@ -259,9 +271,10 @@ func Run(ctx context.Context, options Options) error {
 
 	serveErr, lostErr := a.waitToStop(ctx, served)
 
-	// The endpoint stops taking requests first. A volume check that does not return
-	// is given the rest of the grace period and then left behind, so that a hung
-	// mount cannot hold the agent past the time its pod gives it.
+	// The endpoint stops taking requests first. The work of the agent then has
+	// WorkGrace: the merge of an update finishes in it, and the lock is given up after
+	// it. A volume check or a pull that does not return is left behind after it, so
+	// that a hung mount cannot hold the agent past the time its pod gives it.
 	stopChecking()
 	serving, cancelServing := context.WithTimeout(context.Background(), a.ShutdownGrace)
 	defer cancelServing()
@@ -275,12 +288,25 @@ func Run(ctx context.Context, options Options) error {
 		a.background.Wait()
 		close(finished)
 	}()
-	timer := time.NewTimer(a.ShutdownGrace)
+	// A lock that is lost already ends the wait early: the work must not go on writing beside the agent that took the
+	// lock, so it gets only the time of the requests, and the exit of the agent ends what is left of it, Git with it
+	// (docs/adr/0023). A loss while the work is stopping ends the wait at once, for the same reason.
+	grace := a.WorkGrace
+	if lostErr != nil {
+		grace = a.ShutdownGrace
+	}
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
 	case <-finished:
+	case err := <-a.lost:
+		if lostErr == nil {
+			a.logLost(err)
+			lostErr = err
+		}
 	case <-timer.C:
-		a.Logger.Warn("a volume check did not stop in time and was left behind")
+		a.Logger.Warn("the work of the agent did not stop in time and was left behind: a volume check, the checkout, a "+
+			"pull, a commit or a push, or the release of the writer lock", "waited", grace)
 	}
 
 	// The keeper gives the lock up once the work has stopped, and finds there that another agent holds it, which
@@ -361,6 +387,9 @@ func (a *agent) fillDefaults() {
 	}
 	if a.ShutdownGrace <= 0 {
 		a.ShutdownGrace = DefaultShutdownGrace
+	}
+	if a.WorkGrace <= 0 {
+		a.WorkGrace = DefaultWorkGrace
 	}
 	if a.Now == nil {
 		a.Now = time.Now
