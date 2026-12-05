@@ -27,6 +27,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -315,16 +316,41 @@ func setByTheOperator(until, now time.Time) bool {
 	return !until.After(now.Add(replacementWait + longestIntervalWaitedFor + clockSkew))
 }
 
-// controlledByATreebind says whether a Treebind is the controller of the StatefulSet, as of every StatefulSet that the
-// operator makes. Only those count, and only those wake the Treebinds that wait: the label of the operator and the
-// annotations are on any StatefulSet that someone who may write one in a watched namespace makes.
+// controlledByATreebind says whether a Treebind is the controller of the StatefulSet and the StatefulSet is its <name>-sync,
+// as every StatefulSet that the operator makes. Only those count, and only those wake the Treebinds that wait: the label of
+// the operator and the annotations are on any StatefulSet that someone who may write one in a watched namespace makes.
 func controlledByATreebind(statefulSet *appsv1.StatefulSet) bool {
+	return treebindOf(statefulSet) != nil
+}
+
+// treebindOf is the controller reference of the StatefulSet when it is a Treebind whose <name>-sync the StatefulSet is, and
+// nil otherwise.
+func treebindOf(statefulSet *appsv1.StatefulSet) *metav1.OwnerReference {
 	owner := metav1.GetControllerOf(statefulSet)
-	if owner == nil || owner.Kind != treebindKind {
+	if owner == nil || owner.Kind != treebindKind || owner.Name+"-sync" != statefulSet.Name {
+		return nil
+	}
+	if version, err := schema.ParseGroupVersion(owner.APIVersion); err != nil ||
+		version.Group != treebindv1alpha1.GroupVersion.Group {
+		return nil
+	}
+	return owner
+}
+
+// ofItsTreebind says whether the Treebind that the controller reference of the StatefulSet names is there with the UID that
+// it names, by the reader, which is the cache of the operator. A reference can be written to any StatefulSet; the UID of
+// a Treebind that is there cannot. A read that fails for another cause than a Treebind that is not there counts as one that
+// is, so that the limit holds while the cache does not answer.
+func ofItsTreebind(ctx context.Context, reader client.Reader, statefulSet *appsv1.StatefulSet) bool {
+	owner := treebindOf(statefulSet)
+	if owner == nil {
 		return false
 	}
-	version, err := schema.ParseGroupVersion(owner.APIVersion)
-	return err == nil && version.Group == treebindv1alpha1.GroupVersion.Group
+	treebind := &treebindv1alpha1.Treebind{}
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: statefulSet.Namespace, Name: owner.Name}, treebind); err != nil {
+		return !apierrors.IsNotFound(err)
+	}
+	return treebind.UID == owner.UID
 }
 
 // reserve counts the sync pods but the one of the StatefulSet own that are being replaced for a change of the operator's
@@ -397,7 +423,7 @@ func (g *replacementGate) underway(
 			}
 			delete(g.started, key)
 		}
-		if _, ok := replacementCounts(statefulSet, now); ok {
+		if _, ok := replacementCounts(statefulSet, now); ok && ofItsTreebind(ctx, reader, statefulSet) {
 			count++
 		}
 	}

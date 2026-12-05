@@ -36,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -899,6 +900,24 @@ func TestTheBoundOfAReplacementDoesNotFollowALongInterval(t *testing.T) {
 type staleReader struct {
 	client.Reader
 	items []appsv1.StatefulSet
+	// treebinds are the UIDs of the Treebinds that it has. Without them it has every Treebind, with its name for its UID.
+	treebinds map[types.NamespacedName]types.UID
+}
+
+func (s *staleReader) Get(_ context.Context, key client.ObjectKey, object client.Object, _ ...client.GetOption) error {
+	treebind, ok := object.(*treebindv1alpha1.Treebind)
+	if !ok {
+		return apierrors.NewNotFound(schema.GroupResource{}, key.Name)
+	}
+	uid, found := types.UID(key.Name), true
+	if s.treebinds != nil {
+		uid, found = s.treebinds[key]
+	}
+	if !found {
+		return apierrors.NewNotFound(schema.GroupResource{Group: treebindv1alpha1.GroupVersion.Group, Resource: "treebinds"}, key.Name)
+	}
+	treebind.Namespace, treebind.Name, treebind.UID = key.Namespace, key.Name, uid
+	return nil
 }
 
 func (s *staleReader) List(_ context.Context, list client.ObjectList, _ ...client.ListOption) error {
@@ -914,7 +933,7 @@ func TestAReplacementCountsBeforeTheCacheShowsIt(t *testing.T) {
 	first, second := gateStatefulSets()
 	old := func(name types.NamespacedName) appsv1.StatefulSet {
 		return appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
-			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(name.Name),
+			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(strings.TrimSuffix(name.Name, "-sync")),
 			Annotations: map[string]string{templateHashAnnotation: oldTemplate},
 		}}
 	}
@@ -967,7 +986,7 @@ func TestAFailedWriteGivesBackOnlyThePlaceThatItTook(t *testing.T) {
 	first, second := gateStatefulSets()
 	stale := func(name types.NamespacedName) appsv1.StatefulSet {
 		return appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
-			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(name.Name),
+			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(strings.TrimSuffix(name.Name, "-sync")),
 			Annotations: map[string]string{templateHashAnnotation: oldTemplate},
 		}}
 	}
@@ -1005,7 +1024,7 @@ func TestAWriteAtOnceKeepsAReplacementWithTheTemplateThatItWrote(t *testing.T) {
 	const specChanged = "template-after-the-spec-changed"
 	at := func(name types.NamespacedName, hash string, done bool) appsv1.StatefulSet {
 		s := appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
-			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(name.Name),
+			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(strings.TrimSuffix(name.Name, "-sync")),
 			Annotations: map[string]string{templateHashAnnotation: hash},
 		}}
 		if hash != oldTemplate {
@@ -1190,6 +1209,43 @@ func TestThePagesNameTheSettingTheAnnotationsAndTheEventsOfTheReplacements(t *te
 	}
 	if !strings.Contains(events, minutes) {
 		t.Errorf("docs/%s does not say %s", metricsPage, minutes)
+	}
+}
+
+// A replacement counts only on the StatefulSet <name>-sync of the Treebind that controls it, and only while that Treebind is
+// there with the UID that the controller reference names: someone who may write StatefulSets can make one that names a
+// Treebind as its controller, but not one that the Treebind of that name and UID has.
+func TestAReplacementCountsOnlyOnTheStatefulSetOfItsTreebind(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	until := now.Add(time.Minute).Format(time.RFC3339)
+	first, second := gateStatefulSets()
+	counting := func(name types.NamespacedName, owner string) appsv1.StatefulSet {
+		return appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(owner),
+			Annotations: map[string]string{replacingUntilAnnotation: until, templateHashAnnotation: newTemplate},
+		}}
+	}
+	b := types.NamespacedName{Namespace: gateNamespace, Name: "b"}
+	for name, test := range map[string]struct {
+		statefulSet appsv1.StatefulSet
+		treebinds   map[types.NamespacedName]types.UID
+		counts      bool
+	}{
+		"of its Treebind":                 {counting(first, "a"), nil, true},
+		"named for another Treebind":      {counting(first, "c"), nil, false},
+		"of a Treebind that is not there": {counting(first, "a"), map[types.NamespacedName]types.UID{}, false},
+		"of another Treebind of the name": {counting(first, "a"), map[types.NamespacedName]types.UID{
+			{Namespace: gateNamespace, Name: "a"}: "another",
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader := &staleReader{items: []appsv1.StatefulSet{test.statefulSet}, treebinds: test.treebinds}
+			var gate replacementGate
+			plan, err := gate.reserve(context.Background(), reader, b, second, newTemplate, 1, now, now.Add(time.Hour))
+			if err != nil || plan.wait != test.counts {
+				t.Errorf("b waits: %v (%v), want %v", plan.wait, err, test.counts)
+			}
+		})
 	}
 }
 

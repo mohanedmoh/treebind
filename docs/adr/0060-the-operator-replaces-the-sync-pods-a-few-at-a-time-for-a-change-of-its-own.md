@@ -70,21 +70,23 @@ not answer does not hold back the others for ever. When the replacement begins, 
 seconds later by the poll.
 
 **The state is on the StatefulSets.** A replacement that counts has the annotation `treebind.example.org/replacing-until`
-with the time it counts until. Only a StatefulSet that a Treebind controls counts, and only a time that the operator can
-have set, no later than its longest bound and a minute for the clocks of two replicas from now: anyone who may write a
-StatefulSet in a watched namespace can put the label of the operator and the annotation on it, and would otherwise hold a
-place for as long as they like. The count is of the StatefulSets of the operator in the cache that have a time that is not
-past and whose replacement is not done, which an operator that restarts or another replica that takes the lead reads the
-same: only the leader reconciles, and the old leader has stopped before the new one starts (ADR 0014). The process keeps two
-things in memory, and loses nothing when it loses them. The replacements that it wrote count from the write on, until its
-cache shows the template that it wrote, so that the pass after a write does not take the same place, and a write that fails
-gives back only the place that it took: a pass can come before the cache shows the write of the pass before it, and its own
-write then fails on the conflict. And the Treebinds that wait, in the order in which they began to wait, so that the end of
-a replacement (its pod of the new template is ready, its time is taken away, or its StatefulSet is deleted with its
-Treebind) wakes as many of them as N at once. The pass of a Treebind whose replacement is late takes its time away at that
-time, which is such an end too. A Treebind that waits is otherwise looked at again about every 5 minutes, as every Treebind
-is for the keys of the cluster: if each looked again when the first replacement that holds it back reaches its time, they
-would all come at once, each with a read of its claim.
+with the time it counts until. Only the StatefulSet <name>-sync of a Treebind that controls it counts, while that Treebind
+is there with the UID that the reference names, and only a time that the operator can have set, no later than its longest
+bound and a minute for the clocks of two replicas from now: anyone who may write a StatefulSet in a watched namespace can
+put the label of the operator and the annotation on it, and would otherwise hold a place for as long as they like. Someone
+who may write the StatefulSet of a Treebind of their own can still hold one place by writing the time again before it
+passes, for as long as they keep doing it. The count is of the StatefulSets of the operator in the cache that have a time
+that is not past and whose replacement is not done, which an operator that restarts or another replica that takes the lead
+reads the same: only the leader reconciles, and the old leader has stopped before the new one starts (ADR 0014). The process
+keeps two things in memory, and loses nothing when it loses them. The replacements that it wrote count from the write on,
+until its cache shows the template that it wrote, so that the pass after a write does not take the same place, and a write
+that fails gives back only the place that it took: a pass can come before the cache shows the write of the pass before it,
+and its own write then fails on the conflict. And the Treebinds that wait, in the order in which they began to wait, so that
+the end of a replacement (its pod of the new template is ready, its time is taken away, or its StatefulSet is deleted with
+its Treebind) wakes as many of them as N at once. The pass of a Treebind whose replacement is late takes its time away at
+that time, which is such an end too. A Treebind that waits is otherwise looked at again about every 5 minutes, as every
+Treebind is for the keys of the cluster: if each looked again when the first replacement that holds it back reaches its
+time, they would all come at once, each with a read of its claim.
 
 **A Treebind that waits says so, and its reports count.** `Ready` keeps what the pod says, and its message adds that a
 change of the operator's own waits to replace it, with N, and no count that changes while it waits, so that the status is
