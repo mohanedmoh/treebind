@@ -53,6 +53,14 @@ const DefaultFetchTimeout = 30 * time.Minute
 // right one that the agent refuses.
 const gitDirDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/git-directory.md"
 
+// MemoryHint is what the message of a step adds when the kernel killed Git, or a process that it started, for memory while
+// the step ran (git.KilledForMemory). Every try needs the memory again, from the start for a first checkout, whose fetch
+// keeps nothing of a try that was cut off, so it fails the same way until the sync container has more. The pull takes it
+// from here.
+const MemoryHint = "; a first checkout or an update of a large repository, or of a large file, can need more memory than " +
+	"the sync container has, and every try needs it again: give the container more with spec.agent.resources.limits.memory, " +
+	"as https://github.com/mohanedmoh/treebind/blob/main/docs/checkout.md#memory-and-room-for-a-large-repository says"
+
 // Outcome says what Open did.
 type Outcome string
 
@@ -630,6 +638,11 @@ func fail(reason, format string, args ...any) *Error {
 	}
 	if refusal, ok := Refusal(e.Err); ok {
 		return refusal
+	}
+	// What Git wrote after the kill says nothing of why, and a fetch that it ended is no host that cannot be reached.
+	if git.KilledForMemory(e.Err) {
+		e.Message += MemoryHint
+		return e
 	}
 	// A write that a full volume refused is neither a host that cannot be reached nor a checkout that is wrong.
 	if (reason == ReasonFetchFailed || reason == ReasonCheckoutFailed) && diskspace.Exhausted(e.Err) {

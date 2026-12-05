@@ -871,6 +871,11 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 	if refusal, ok := checkout.Refusal(e.Err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
 	}
+	// What Git wrote after the kill says nothing of why, and a fetch that it ended is no host that cannot be reached.
+	if git.KilledForMemory(e.Err) {
+		e.Message += checkout.MemoryHint
+		return e
+	}
 	if (reason == ReasonPullFailed || reason == ReasonFetchFailed || reason == ReasonRefused) && diskspace.Exhausted(e.Err) {
 		e.Reason = ReasonInsufficientSpace
 	}
