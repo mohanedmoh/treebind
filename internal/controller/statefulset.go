@@ -681,7 +681,10 @@ func (r *TreebindReconciler) ensureStatefulSet(
 		}
 		return nil, outcome, nil, fmt.Errorf("ensure StatefulSet %s/%s: %w", desired.Namespace, desired.Name, err)
 	}
-	if plan.write && !plan.staggered {
+	switch {
+	case plan.staggered:
+		r.gate.written(key)
+	case plan.write:
 		r.gate.release(key)
 	}
 	logResult(ctx, "StatefulSet", key.String(), result)

@@ -107,7 +107,11 @@ type startedReplacement struct {
 type replacementGate struct {
 	mu      sync.Mutex
 	started map[types.NamespacedName]startedReplacement
-	waiting []types.NamespacedName
+	// replaced holds, for a reservation whose write has not ended yet, the replacement of the same StatefulSet that it took
+	// the place of, nil for none. A pass can come before the cache shows the write of the pass before it, and a write of
+	// such a pass fails on the conflict: release then puts back what the write before holds, and not nothing.
+	replaced map[types.NamespacedName]*startedReplacement
+	waiting  []types.NamespacedName
 }
 
 // decideReplacement says what a pass does with the template of the StatefulSet of the Treebind, which is there and differs
@@ -196,6 +200,11 @@ func (g *replacementGate) reserve(
 	}
 	if g.started == nil {
 		g.started = make(map[types.NamespacedName]startedReplacement)
+		g.replaced = make(map[types.NamespacedName]*startedReplacement)
+	}
+	g.replaced[own] = nil
+	if before, held := g.started[own]; held {
+		g.replaced[own] = &before
 	}
 	g.started[own] = startedReplacement{hash: wanted, until: until}
 	g.waiting = slices.DeleteFunc(g.waiting, func(key types.NamespacedName) bool { return key == treebind })
@@ -252,12 +261,27 @@ func (g *replacementGate) underway(
 	return count, next, nil
 }
 
-// release forgets the replacement of the StatefulSet that this process started, when the write of it failed, or when a
-// write of another template, for a change of the spec, has taken its place.
+// release gives back what the reservation of the StatefulSet took when its write failed: the replacement that the
+// reservation took the place of, or none. Without a reservation, as after a write of another template for a change of the
+// spec, it forgets the replacement that this process started.
 func (g *replacementGate) release(statefulSet types.NamespacedName) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	before, reserved := g.replaced[statefulSet]
+	delete(g.replaced, statefulSet)
+	if reserved && before != nil {
+		g.started[statefulSet] = *before
+		return
+	}
 	delete(g.started, statefulSet)
+}
+
+// written says that the write of the reservation of the StatefulSet went through, so that a later failure does not give
+// back what it took the place of.
+func (g *replacementGate) written(statefulSet types.NamespacedName) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.replaced, statefulSet)
 }
 
 // stopWaiting takes the Treebind out of the ones that wait, when its change no longer does.

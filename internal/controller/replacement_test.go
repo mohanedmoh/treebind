@@ -560,6 +560,43 @@ func TestAReplacementCountsBeforeTheCacheShowsIt(t *testing.T) {
 	}
 }
 
+// A pass of a Treebind can come before the cache shows the write of the pass before it, write the same template on the
+// copy that the cache has, and fail on the conflict. Its failure gives back only what it took: the place that the write
+// before holds stays taken until the cache shows it. Otherwise another sync pod would be replaced beside it, above the
+// limit.
+func TestAFailedWriteGivesBackOnlyThePlaceThatItTook(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	until := now.Add(time.Minute)
+	first, second := types.NamespacedName{Namespace: gateNamespace, Name: "a-sync"},
+		types.NamespacedName{Namespace: gateNamespace, Name: "b-sync"}
+	stale := func(name types.NamespacedName) appsv1.StatefulSet {
+		return appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+			Namespace: name.Namespace, Name: name.Name, Annotations: map[string]string{templateHashAnnotation: oldTemplate},
+		}}
+	}
+	reader := &staleReader{items: []appsv1.StatefulSet{stale(first), stale(second)}}
+	var gate replacementGate
+	ctx := context.Background()
+	a, b := types.NamespacedName{Namespace: gateNamespace, Name: "a"}, types.NamespacedName{Namespace: gateNamespace, Name: "b"}
+
+	// The first pass of a writes the new template, and the cache does not show it yet.
+	if plan, err := gate.reserve(ctx, reader, a, first, newTemplate, 1, now, until); err != nil || !plan.staggered {
+		t.Fatalf("the first write of a was not planned: %+v, %v", plan, err)
+	}
+	// The next pass of a plans the same write on the copy of the cache, and fails on the conflict.
+	later := now.Add(10 * time.Second)
+	if plan, err := gate.reserve(ctx, reader, a, first, newTemplate, 1, later, later.Add(time.Minute)); err != nil ||
+		!plan.staggered {
+		t.Fatalf("the second write of a was not planned: %+v, %v", plan, err)
+	}
+	gate.release(first)
+
+	plan, err := gate.reserve(ctx, reader, b, second, newTemplate, 1, later, later.Add(time.Minute))
+	if err != nil || plan.write || !plan.wait {
+		t.Fatalf("b was replaced beside a, whose first write the cache does not show yet: %+v, %v", plan, err)
+	}
+}
+
 // Treebinds are woken in the order in which they began to wait, as many as the limit.
 func TestTheTreebindsThatWaitAreWokenInTheOrderInWhichTheyBeganToWait(t *testing.T) {
 	var gate replacementGate
