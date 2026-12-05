@@ -617,6 +617,14 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(ConsistOf(key(busy)))
 	})
 
+	It("takes the reports of a template of an older release of the spec before the reconcile has marked it", func() {
+		all := names(1)
+		running(all)
+		legacy(all[0])
+		// The poller of the new operator comes before the reconcile of the spec has been through this Treebind.
+		Expect(pollOf(all[0])).To(HaveField("Reason", treebindv1alpha1.ReasonInSync))
+	})
+
 	It("keeps counting a replacement under way when a change of the spec writes the template again", func() {
 		all := names(2)
 		running(all)

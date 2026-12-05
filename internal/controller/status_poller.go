@@ -347,14 +347,26 @@ func (r *StatusPollerReconciler) expectedTemplateHash(
 		}
 		return specHash
 	}
-	if !metav1.IsControlledBy(statefulSet, treebind) ||
-		statefulSet.Annotations[templateGenerationAnnotation] != strconv.FormatInt(treebind.Generation, 10) {
+	if !metav1.IsControlledBy(statefulSet, treebind) || !reportsOfTheSpec(treebind, statefulSet) {
 		return specHash
 	}
 	if held := templateHashOf(statefulSet.Spec.Template); held == report.TemplateHash {
 		return held
 	}
 	return specHash
+}
+
+// reportsOfTheSpec says whether the reports of the pod of the template that the StatefulSet has are of the current spec:
+// templateGenerationAnnotation says that its template is of the spec, or, on a StatefulSet of a release before this one
+// that the reconcile of the spec has not marked yet, as at the start of an upgrade, the status has observed the spec and
+// the template is the one that this release makes of it with the settings that it shows (renderedWithItsSettings). The
+// affinity is no part of what the agent reports, so it is not looked at.
+func reportsOfTheSpec(treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet) bool {
+	if generation, found := statefulSet.Annotations[templateGenerationAnnotation]; found {
+		return generation == strconv.FormatInt(treebind.Generation, 10)
+	}
+	return treebind.Status.ObservedGeneration == treebind.Generation &&
+		renderedWithItsSettings(treebind, statefulSet.Spec.Template)
 }
 
 // templateHashOf is the value of the variable that gives the agent of the template the hash of its template, empty when
