@@ -27,7 +27,10 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
@@ -68,8 +71,9 @@ const (
 	// waiting for it, so that one Treebind whose repository does not answer does not hold back the others for ever.
 	replacementWait = 5 * time.Minute
 	// replacementRecheck is about how often a Treebind whose change waits is looked at again when no replacement ends
-	// sooner. The end of a replacement wakes the Treebinds that wait at once (wakeWaiting), so this only covers what no
-	// event says, such as a StatefulSet that was deleted.
+	// sooner. The end of a replacement wakes the Treebinds that wait at once (wakeWaiting), and the time of a replacement
+	// that passes is looked at when it does (recheckAfter), so this only covers a wake that was lost, as one of a pass
+	// that failed.
 	replacementRecheck = time.Minute
 
 	// ReasonSyncPodReplacementStarted is the reason of the event that the operator records on a Treebind when it replaces
@@ -367,18 +371,49 @@ func (g *replacementGate) firstWaiting(n int) []reconcile.Request {
 	return requests
 }
 
-// wakeWaiting asks for a pass of the first Treebinds whose change waits, as many as the limit, when a replacement for a
-// change of the operator's own is over: the StatefulSet still has the time of it, and its pod of the new template is
-// ready. Every other change of a StatefulSet wakes none, and the reconcile of its own Treebind is asked for as always.
-func (r *TreebindReconciler) wakeWaiting(_ context.Context, object client.Object) []reconcile.Request {
-	statefulSet, ok := object.(*appsv1.StatefulSet)
-	if !ok || r.AgentMaxUnavailable <= 0 {
-		return nil
+// wakeWaiting asks for a pass of the first Treebinds whose change waits, as many as the limit, when a change of a
+// StatefulSet, from before to after, ends a replacement for a change of the operator's own (replacementEnded). Every other
+// change of a StatefulSet wakes none, and the reconcile of its own Treebind is asked for as always.
+func (r *TreebindReconciler) wakeWaiting() handler.Funcs {
+	wake := func(before, after client.Object, queue workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+		if r.AgentMaxUnavailable <= 0 {
+			return
+		}
+		was, _ := before.(*appsv1.StatefulSet)
+		is, _ := after.(*appsv1.StatefulSet)
+		if !replacementEnded(was, is, r.clock()) {
+			return
+		}
+		for _, request := range r.gate.firstWaiting(r.AgentMaxUnavailable) {
+			queue.Add(request)
+		}
 	}
-	if _, underway := replacingUntil(statefulSet); !underway || !replacementDone(statefulSet) {
-		return nil
+	return handler.Funcs{
+		UpdateFunc: func(_ context.Context, e event.UpdateEvent, queue workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			wake(e.ObjectOld, e.ObjectNew, queue)
+		},
+		DeleteFunc: func(_ context.Context, e event.DeleteEvent, queue workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			wake(e.Object, nil, queue)
+		},
 	}
-	return r.gate.firstWaiting(r.AgentMaxUnavailable)
+}
+
+// replacementEnded says whether a change of a StatefulSet, from before to after, nil when it was deleted, ends a replacement
+// for a change of the operator's own: it counted before and does not after, because its pod of the new template is ready,
+// its time was taken away, or it was deleted with its Treebind. A replacement whose time passes changes nothing on the
+// StatefulSet, and a Treebind that waits looks again at that time (recheckAfter).
+func replacementEnded(before, after *appsv1.StatefulSet, now time.Time) bool {
+	if before == nil {
+		return false
+	}
+	if _, counted := replacementCounts(before, now); !counted {
+		return false
+	}
+	if after == nil {
+		return true
+	}
+	_, counts := replacementCounts(after, now)
+	return !counts
 }
 
 // applyReplacement writes into the StatefulSet what the plan says, with the template and the annotations of desired, and

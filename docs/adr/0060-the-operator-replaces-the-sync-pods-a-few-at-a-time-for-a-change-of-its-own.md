@@ -70,8 +70,8 @@ past and whose replacement is not done, which an operator that restarts or anoth
 same: only the leader reconciles, and the old leader has stopped before the new one starts (ADR 0014). The process keeps
 two things in memory, and loses nothing when it loses them. The replacements that it wrote count from the write on, until
 its cache shows the template that it wrote, so that the pass after a write does not take the same place. And the Treebinds
-that wait, in the order in which they began to wait, so that the end of a replacement (a StatefulSet with the annotation
-whose pod is ready) wakes as many of them as N at once. A Treebind that waits is also looked at again within a minute, and
+that wait, in the order in which they began to wait, so that the end of a replacement (its pod of the new template is
+ready, its time is taken away, or its StatefulSet is deleted with its Treebind) wakes as many of them as N at once. A Treebind that waits is also looked at again within a minute, and
 at the time when the first replacement that holds it back stops counting.
 
 **A Treebind that waits says so, and its reports count.** `Ready` keeps what the pod says, and its message adds that a

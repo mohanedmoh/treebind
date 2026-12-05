@@ -33,7 +33,6 @@ import (
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
@@ -723,7 +722,7 @@ func (r *TreebindReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&treebindv1alpha1.Treebind{}).
 		Owns(&appsv1.StatefulSet{}).
 		// The end of a replacement for a change of the operator's own wakes the Treebinds whose change waits for it.
-		Watches(&appsv1.StatefulSet{}, handler.EnqueueRequestsFromMapFunc(r.wakeWaiting)).
+		Watches(&appsv1.StatefulSet{}, r.wakeWaiting()).
 		Owns(&corev1.Service{}).
 		Named("treebind").
 		Complete(r)

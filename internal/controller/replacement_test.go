@@ -36,8 +36,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
@@ -251,7 +253,7 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 
 		By("one is ready: the first that waits is woken, and takes its place")
 		pod(started[0], true)
-		woken := upgrade.wakeWaiting(ctx, statefulSet(started[0]))
+		woken := upgrade.gate.firstWaiting(limit)
 		Expect(woken).To(HaveLen(limit))
 		for _, request := range woken {
 			Expect(request.Namespace).To(Equal(namespace))
@@ -611,6 +613,12 @@ func TestAReplacementCountsUntilItIsDoneOrLate(t *testing.T) {
 	}
 }
 
+// gateStatefulSets are the keys of the StatefulSets of two Treebinds, a and b, in the tests of the gate alone.
+func gateStatefulSets() (first, second types.NamespacedName) {
+	return types.NamespacedName{Namespace: gateNamespace, Name: "a-sync"},
+		types.NamespacedName{Namespace: gateNamespace, Name: "b-sync"}
+}
+
 // staleReader lists the StatefulSets that it is given, as a cache that has not caught up does.
 type staleReader struct {
 	client.Reader
@@ -627,7 +635,7 @@ func (s *staleReader) List(_ context.Context, list client.ObjectList, _ ...clien
 func TestAReplacementCountsBeforeTheCacheShowsIt(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	until := now.Add(time.Minute)
-	first, second := types.NamespacedName{Namespace: gateNamespace, Name: "a-sync"}, types.NamespacedName{Namespace: gateNamespace, Name: "b-sync"}
+	first, second := gateStatefulSets()
 	old := func(name types.NamespacedName) appsv1.StatefulSet {
 		return appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
 			Namespace: name.Namespace, Name: name.Name, Annotations: map[string]string{templateHashAnnotation: oldTemplate},
@@ -678,8 +686,7 @@ func TestAReplacementCountsBeforeTheCacheShowsIt(t *testing.T) {
 func TestAFailedWriteGivesBackOnlyThePlaceThatItTook(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	until := now.Add(time.Minute)
-	first, second := types.NamespacedName{Namespace: gateNamespace, Name: "a-sync"},
-		types.NamespacedName{Namespace: gateNamespace, Name: "b-sync"}
+	first, second := gateStatefulSets()
 	stale := func(name types.NamespacedName) appsv1.StatefulSet {
 		return appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
 			Namespace: name.Namespace, Name: name.Name, Annotations: map[string]string{templateHashAnnotation: oldTemplate},
@@ -714,8 +721,7 @@ func TestAFailedWriteGivesBackOnlyThePlaceThatItTook(t *testing.T) {
 func TestAWriteAtOnceKeepsAReplacementWithTheTemplateThatItWrote(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	until := now.Add(time.Minute)
-	first, second := types.NamespacedName{Namespace: gateNamespace, Name: "a-sync"},
-		types.NamespacedName{Namespace: gateNamespace, Name: "b-sync"}
+	first, second := gateStatefulSets()
 	a, b := types.NamespacedName{Namespace: gateNamespace, Name: "a"}, types.NamespacedName{Namespace: gateNamespace, Name: "b"}
 	const specChanged = "template-after-the-spec-changed"
 	at := func(name types.NamespacedName, hash string, done bool) appsv1.StatefulSet {
@@ -744,6 +750,55 @@ func TestAWriteAtOnceKeepsAReplacementWithTheTemplateThatItWrote(t *testing.T) {
 	plan, err := gate.reserve(ctx, reader, b, second, newTemplate, 1, now, until)
 	if err != nil || !plan.write {
 		t.Fatalf("b waits for a replacement that the StatefulSet says is done: %+v, %v", plan, err)
+	}
+}
+
+// The Treebinds that wait are woken when a change of a StatefulSet ends a replacement that counted: its pod of the new
+// template is ready, its time is taken away, or it is deleted with its Treebind. Every other change wakes none.
+func TestTheEndOfAReplacementWakesTheTreebindsThatWait(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	stamp := now.Add(time.Minute).Format(time.RFC3339)
+	statefulSet := func(annotated, done bool) *appsv1.StatefulSet {
+		first, _ := gateStatefulSets()
+		s := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: first.Namespace, Name: first.Name, Generation: 2}}
+		if annotated {
+			s.Annotations = map[string]string{replacingUntilAnnotation: stamp}
+		}
+		s.Status = appsv1.StatefulSetStatus{ObservedGeneration: 2, UpdateRevision: newTemplate, CurrentRevision: oldTemplate}
+		if done {
+			s.Status.CurrentRevision, s.Status.ReadyReplicas = newTemplate, 1
+		}
+		return s
+	}
+	underway := statefulSet(true, false)
+	reconciler := &TreebindReconciler{AgentMaxUnavailable: 1, now: func() time.Time { return now }}
+	waiting := types.NamespacedName{Namespace: gateNamespace, Name: "b"}
+	reconciler.gate.waiting = []types.NamespacedName{waiting}
+
+	for name, test := range map[string]struct {
+		before, after *appsv1.StatefulSet
+		wakes         bool
+	}{
+		"its pod of the new template is ready":   {underway, statefulSet(true, true), true},
+		"its time is taken away":                 {underway, statefulSet(false, false), true},
+		"it is deleted":                          {underway, nil, true},
+		"its status changes and it still counts": {underway, statefulSet(true, false), false},
+		"one that did not count":                 {statefulSet(false, false), statefulSet(false, true), false},
+		"one that was done already":              {statefulSet(true, true), statefulSet(false, true), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
+			defer queue.ShutDown()
+			funcs := reconciler.wakeWaiting()
+			if test.after == nil {
+				funcs.Delete(context.Background(), event.DeleteEvent{Object: test.before}, queue)
+			} else {
+				funcs.Update(context.Background(), event.UpdateEvent{ObjectOld: test.before, ObjectNew: test.after}, queue)
+			}
+			if woke := queue.Len() == 1; woke != test.wakes {
+				t.Errorf("woke the Treebind that waits: %v, want %v", woke, test.wakes)
+			}
+		})
 	}
 }
 
