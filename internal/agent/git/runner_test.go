@@ -54,6 +54,7 @@ func TestNew(t *testing.T) {
 		{"a space in the key path", func(o *Options) { o.SSH.IdentityFile = "/keys/my key" }, "SSH.IdentityFile"},
 		{"a quote in the known hosts path", func(o *Options) { o.SSH.KnownHostsFile = "/k/'x" }, "SSH.KnownHostsFile"},
 		{"a shell character in the CA path", func(o *Options) { o.CABundle = "/ca;rm" }, "CABundle"},
+		{"a relative cgroup", func(o *Options) { o.Cgroup = "sys/fs/cgroup" }, "Cgroup"},
 		{"the git dir inside the work tree", func(o *Options) { o.GitDir = "/work/.git" }, "inside WorkTree"},
 		{"the git dir at the work tree", func(o *Options) { o.GitDir = fakeWorkDir }, "inside WorkTree"},
 		{"the git dir inside the work tree, allowed", func(o *Options) {
@@ -169,6 +170,8 @@ var wantSettings = map[string]string{
 	"core.bigFileThreshold":     want16m,
 	"pack.deltaCacheSize":       want16m,
 	"core.deltaBaseCacheLimit":  want16m,
+	"pack.threads":              "1",
+	"pack.windowMemory":         "32m",
 	"safe.directory":            fakeWorkDir,
 }
 

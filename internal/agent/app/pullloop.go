@@ -206,10 +206,10 @@ func (l *pulls) once(ctx context.Context) bool {
 	// What the calls of the pull said of the Git host goes into the report with the result of the pull.
 	l.a.lookAtHost(ctx, l.p)
 	var tidied string
-	if err != nil && (git.VolumeRefused(err) || noRoomFor(err)) && ctx.Err() == nil {
+	if err != nil && (git.VolumeRefused(err) || noRoomFor(err) || git.KilledForMemory(err)) && ctx.Err() == nil {
 		// What the command that the volume refused had written keeps the volume full, and so does what a Git
-		// that was stopped left, which a pull that was not run for want of room would never come to. No command
-		// runs now.
+		// that was stopped left, which a pull that was not run for want of room would never come to. A fetch that
+		// was killed for memory leaves the pack that it was writing, one at each try. No command runs now.
 		tidied = tempNote(clearTempObjects(ctx, l.options.Layout.GitDir, l.a.fence))
 	}
 	failed := l.report(ctx, result, err, clearedNote(cleared), tidied, l.recovered(ctx, err))

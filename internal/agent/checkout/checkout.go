@@ -53,6 +53,28 @@ const DefaultFetchTimeout = 30 * time.Minute
 // right one that the agent refuses.
 const gitDirDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/git-directory.md"
 
+// memoryDocsURL is where a user finds how much memory and room a large repository needs, and how a kill for memory looks.
+const memoryDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/checkout.md#memory-and-room-for-a-large-repository"
+
+// MemoryHint is what the message of a step adds to the error of a Git command when the kernel killed Git, or a process that
+// it started, for memory while it ran (git.KilledForMemory), and is empty for any other error. Every try needs the memory
+// again, from the start for a first checkout, whose fetch keeps no progress of a try that was cut off. What to do depends on
+// what ran out (git.Error.OverLimit): the container's own limit, or, where that cannot be told, the node or a limit above the
+// container's as well. The pull and the push take it from here.
+func MemoryHint(err error) string {
+	failure, ok := errors.AsType[*git.Error](err)
+	if !ok || !failure.OOMKilled {
+		return ""
+	}
+	if failure.OverLimit {
+		return "; a large repository or a large file can need more memory than the sync container has, and every try needs it " +
+			"again: give the container more with spec.agent.resources.limits.memory, as " + memoryDocsURL + " says"
+	}
+	return "; a large repository or a large file can need more memory than the sync container has, or the node ran short of " +
+		"memory, and every try needs it again: give the container more with spec.agent.resources.limits.memory, and set " +
+		"spec.agent.resources.requests.memory to what it needs, so that it runs on a node that has it, as " + memoryDocsURL + " says"
+}
+
 // Outcome says what Open did.
 type Outcome string
 
@@ -125,8 +147,9 @@ type Error struct {
 	Message string
 	// Err is the error underneath, if any.
 	Err error
-	// Fetched is set on an InsufficientSpace of a try that asked the repository for objects, which the next try asks for again,
-	// so that the caller waits longer for it (docs/adr/0051).
+	// Fetched is set on the failure of a try that asked the repository for objects, which the next try asks for again, when the
+	// room on the volume was lacking (ReasonInsufficientSpace) or Git was killed for memory (git.KilledForMemory), so that the
+	// caller waits longer for it (docs/adr/0051).
 	Fetched bool
 }
 
@@ -416,9 +439,11 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 		if refusal, ok := errors.AsType[*Error](err); ok && refusal.Reason == ReasonPathNotFound {
 			return Result{}, c.refuse(refusal)
 		}
-		// So is a fetch that a full volume cut off, whose objects and packs the next try, which has no marker to resume, fetches again:
-		// their room is given back now.
-		if short, ok := errors.AsType[*Error](err); ok && short.Reason == ReasonInsufficientSpace && short.Fetched {
+		// So is a fetch that a full volume cut off, or one whose Git, or the snapshot of the directory after it, was killed for
+		// memory, whose objects and packs the next try, which has no marker to resume, fetches again: their room is given back now,
+		// and not after the longer wait.
+		if short, ok := errors.AsType[*Error](err); ok && (short.Fetched || git.KilledForMemory(short.Err)) {
+			short.Fetched = true
 			return Result{}, c.refuse(short)
 		}
 		return Result{}, err
@@ -438,7 +463,7 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 	} else {
 		result, err = c.adopt(ctx, tip)
 	}
-	if short, ok := errors.AsType[*Error](err); ok && short.Reason == ReasonInsufficientSpace {
+	if short, ok := errors.AsType[*Error](err); ok && (short.Reason == ReasonInsufficientSpace || git.KilledForMemory(short.Err)) {
 		if _, marked := c.readMarker(); !marked {
 			// A first checkout with no marker is made again from the start, with the fetch, by the next try: the room of what was
 			// fetched is given back now, and the next try waits as long as one that had no room for the files.
@@ -630,6 +655,11 @@ func fail(reason, format string, args ...any) *Error {
 	}
 	if refusal, ok := Refusal(e.Err); ok {
 		return refusal
+	}
+	// What Git wrote after the kill says nothing of why, and a fetch that it ended is no host that cannot be reached.
+	if hint := MemoryHint(e.Err); hint != "" {
+		e.Message += hint
+		return e
 	}
 	// A write that a full volume refused is neither a host that cannot be reached nor a checkout that is wrong.
 	if (reason == ReasonFetchFailed || reason == ReasonCheckoutFailed) && diskspace.Exhausted(e.Err) {

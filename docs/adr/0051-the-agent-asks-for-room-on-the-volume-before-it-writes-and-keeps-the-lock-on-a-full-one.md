@@ -11,6 +11,10 @@
 - Superseded in part by: [0052](0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md), which
   bounds the files and bytes of one commit: room is still asked for all that has settled, and with room for all of it the
   changes can be several commits
+- Extended by: #50, on 2026-12-05, which gives the longer wait of a checkout that fetched for nothing to one whose fetch the
+  kernel killed for memory, too, and to a first checkout whose Git was killed after its fetch, whose next try fetches again from
+  an empty Git directory, and takes such a first checkout back. A checkout that is opened again and is killed after a fetch that
+  finished keeps what it fetched and has the usual wait. No room that the claim gains ends the longer wait early
 
 
 ## Context

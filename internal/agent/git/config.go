@@ -17,6 +17,7 @@ limitations under the License.
 package git
 
 import (
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -100,11 +101,45 @@ var fixedSettings = []setting{
 		"Git's default of 256 MiB is twice the memory limit of the sync container (docs/adr/0043)"},
 	{"core.deltaBaseCacheLimit", deltaCacheSize, "the bases of deltas that Git keeps while it reads a pack, in a repack, a " +
 		"fetch and the commands that read objects: Git's default of 96 MiB is most of the memory of the sync container"},
+	{"pack.windowMemory", windowMemory, "the memory of the delta search of each thread of pack-objects, in a push and a repack: " +
+		"Git's default is no bound, for a window of up to ten blobs of up to core.bigFileThreshold each"},
 }
 
 // deltaCacheSize bounds the two caches of deltas, so that they take a small part of the 128 MiB of the sync container
 // (docs/adr/0043). A smaller cache makes Git compute again what it would have kept, which is slower and not wrong.
 const deltaCacheSize = "16m"
+
+// windowMemory bounds the window of the delta search of pack-objects, as the repack of the Git directory has bounded it from
+// the start (docs/adr/0043): what a push packs is searched within it too. A smaller window finds fewer deltas, which makes a
+// pack larger and is not wrong.
+const windowMemory = "32m"
+
+// The threads of index-pack, which resolves the deltas of what a fetch brings, and of pack-objects, in a push, are set with
+// pack.threads, because Git would start one for each processor of the node, and index-pack half of them up to 20: each thread
+// has a cache of delta bases (core.deltaBaseCacheLimit) or a window of the delta search (pack.windowMemory) of its own, and
+// holds the base and the result of the delta it resolves, so the memory of a first fetch grew with the node and not with
+// the sync container (#50). A container gets one thread, and one more for each threadMemory of its memory limit above
+// baseMemory, so that one that is given the memory for a large repository resolves it faster too, within the 30 minutes
+// that a fetch has.
+const (
+	// baseMemory is the memory limit that the operator gives the sync container unless the Treebind sets another.
+	baseMemory = 128 << 20
+	// threadMemory is the memory that a thread beyond the first is given for. Measured on Git 2.56.1 with eight files of
+	// 24 MiB that the host sent as deltas, a fetch held at most 73 MiB with one thread, 146 with two, 212 with three and 263
+	// with four, up to 73 MiB more for each: a cache of 16 MiB, and the base and the result of a delta. A step of 256 MiB
+	// holds such a thread for files of up to about 100 MiB, and leaves what else a larger limit gives to what grows with the
+	// repository.
+	threadMemory = 256 << 20
+	// maxThreads is the most threads that index-pack takes by itself: its source says that more do not help.
+	maxThreads = 20
+)
+
+// packThreads is the pack.threads of a container with the memory limit, in bytes, whose processes may use so many
+// processors. A limit that is zero, which is one that is not known or none, gives one thread.
+func packThreads(limit int64, processors int) int {
+	threads := 1 + max(0, limit-baseMemory)/threadMemory
+	return max(1, min(int(threads), processors, maxThreads))
+}
 
 // allowedProtocols are the transports Git may use. GIT_ALLOW_PROTOCOL replaces
 // every protocol.<name>.allow in the configuration, so a repository config that
@@ -113,7 +148,7 @@ const allowedProtocols = "ssh:https"
 
 // configArgs returns the -c options of every command.
 func (r *Runner) configArgs() []string {
-	args := make([]string, 0, 2*(len(fixedSettings)+1))
+	args := make([]string, 0, 2*(len(fixedSettings)+3))
 	for _, s := range fixedSettings {
 		args = append(args, "-c", s.key+"="+s.value)
 	}
@@ -123,6 +158,9 @@ func (r *Runner) configArgs() []string {
 		// helper has only the characters of safePath, and nothing else is in the command.
 		args = append(args, "-c", "credential.helper="+r.token.Helper+" "+CredentialCommand)
 	}
+	// The processors that the container may use are those that the Go runtime takes: the ones of the node that the agent may
+	// run on, and no more than a CPU limit of the container allows, rounded up to at least two.
+	args = append(args, "-c", "pack.threads="+strconv.Itoa(packThreads(r.cgroup.memoryLimit(), runtime.GOMAXPROCS(0))))
 	// Git skips its ownership check when GIT_DIR is set, which the Runner always
 	// does, so this value is only reached by a command that finds its repository
 	// by walking up from the current directory. It names the work tree and never

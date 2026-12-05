@@ -20,6 +20,16 @@
   git-credential` after the empty one, two variables that name the token's file and origin, and `http.followRedirects=initial`
   among the fixed settings
 - Extended by: [0058](0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md), which adds the hook `Asked`, told of the end of each call to the repository
+- Extended by: #50, on 2026-12-05, which adds `pack.windowMemory=32m` to the fixed settings, so that a push searches for
+  deltas within 32 MiB as the repack does, and a `pack.threads` of each Runner's own, so that index-pack does not resolve the
+  deltas of a fetch in half the processors of the node, each with a cache of its own and the file that it builds: one thread
+  at the default memory limit of 128 MiB, and one more for each 256 MiB of the container's limit above it, up to the
+  processors that the container may use and to 20. Nothing that is fetched changes. The measurements are in
+  [the checkout](../checkout.md#memory-and-room-for-a-large-repository). The Runner also reads, from the cgroup directory
+  that it is given (`Options.Cgroup`, none unless the agent gives it `/sys/fs/cgroup`), the memory limit, and the count of
+  the kills for memory (`oom_kill` of `memory.events`, or of `memory.oom_control` on cgroup v1) before and after each
+  command, and the `Error` of a command that failed while it rose says so, with the memory limit, and blames the limit
+  only when the count `oom` of `memory.events` rose too
 
 ## Context
 

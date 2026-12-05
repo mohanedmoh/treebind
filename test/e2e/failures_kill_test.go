@@ -75,9 +75,9 @@ var (
 	// before it applied it again.
 	updateUndone = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg=pull check=Pull outcome=Passed .*the update from \S+ to \S+ ` +
 		`was cut off, and was undone, and the next pull applies it again: \d+ file\(s\) put back, (\d+) removed`)
-	// commitFailedInAdd is the line in which the commit step says that its git add failed.
+	// commitFailedInAdd is the line in which the commit step says that its git add was killed.
 	commitFailedInAdd = regexp.MustCompile(`(?m)^time=\S+ level=WARN msg=commit check=Commit outcome=Failed reason=CommitFailed ` +
-		`.*git add failed`)
+		`.*git add was killed \(signal 9\)`)
 	// stepRemovedIndexLock is the line in which a pull or a commit says that it removed the lock of the index first.
 	stepRemovedIndexLock = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg=(pull|commit) check=(Pull|Commit) outcome=Passed ` +
 		`.*removed the lock file that a Git command that was stopped left: index\.lock`)

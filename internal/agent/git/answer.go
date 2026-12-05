@@ -33,7 +33,9 @@ type HostAnswer int
 
 const (
 	// HostSaidNothing means that the end says nothing of the host: the command was stopped because its caller gave
-	// up, it could not start, or the volume refused a write, which is the volume's and not the host's.
+	// up, it could not start, the volume refused a write, which is the volume's and not the host's, or the kernel killed it
+	// for memory (KilledForMemory) before anything came back that says the host answered: a kill can come while Git waits
+	// for a host that does not answer, as when the node runs short of memory, and it is no sign against the host either.
 	HostSaidNothing HostAnswer = iota
 	// HostAnswered means that the host answered: the command succeeded, wrote more than its limit, failed after the
 	// repository's answer, as a push that it refused, or failed because the host did not let it in or because ssh did not
@@ -67,7 +69,7 @@ func AnswerOf(err error) HostAnswer {
 		return HostSaidNothing
 	case e.Auth, e.HostKey != nil, e.Replied:
 		return HostAnswered
-	case e.Errno != 0:
+	case e.Errno != 0, e.OOMKilled:
 		return HostSaidNothing
 	}
 	return HostUnexplained

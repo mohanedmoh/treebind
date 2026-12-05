@@ -35,3 +35,18 @@ func TestAPullThatTheHostDidNotLetInIsAnAuthenticationFailure(t *testing.T) {
 		t.Errorf("a host that cannot be reached gave %s, want FetchFailed", got.Reason)
 	}
 }
+
+// killedCommand is the subcommand of the error of a fetch that was killed.
+const killedCommand = "fetch"
+
+func TestAPullThatTheKernelKilledForMemorySaysWhatToDo(t *testing.T) {
+	killed := &git.Error{Subcommand: killedCommand, ExitCode: 128, OOMKilled: true, MemoryLimit: 128 << 20,
+		Stderr: "fatal: fetch-pack: invalid index-pack output"}
+	p := &Puller{o: Options{Branch: branchMain}}
+	for _, got := range []*Error{p.fetchFailed(killed), p.fail(ReasonPullFailed, "the checkout was not updated: %v", killed)} {
+		if got.Reason == ReasonInsufficientSpace || got.Reason == ReasonAuthenticationFailed ||
+			!strings.Contains(got.Message, "128 MiB") || !strings.HasSuffix(got.Message, checkout.MemoryHint(killed)) {
+			t.Errorf("fail = %+v, want the reason of the step, the limit and the hint", got)
+		}
+	}
+}

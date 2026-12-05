@@ -43,9 +43,9 @@ var (
 	// refusedToken is a call that the host did not let in.
 	refusedToken = &git.Error{Subcommand: lsRemote, ExitCode: 128, Auth: true, Stderr: "Permission denied (publickey)."}
 	// fullVolume is a call that the volume refused a write of.
-	fullVolume = &git.Error{Subcommand: "fetch", ExitCode: 128, Errno: syscall.ENOSPC, Stderr: "No space left on device"}
+	fullVolume = &git.Error{Subcommand: fetchCommand, ExitCode: 128, Errno: syscall.ENOSPC, Stderr: "No space left on device"}
 	// stopped is a call whose caller gave up.
-	stopped = &git.Error{Subcommand: "fetch", Cause: git.ErrCanceled}
+	stopped = &git.Error{Subcommand: fetchCommand, Cause: git.ErrCanceled}
 )
 
 // lsRemote is the subcommand that the calls of the tests are of.
@@ -477,9 +477,13 @@ func TestEveryRunnerOfTheAgentTellsItOfItsCalls(t *testing.T) {
 	a := &agent{}
 	withRepository(cloned)(&a.Options)
 	a.Config.MountPath = "/work"
+	a.Cgroup = "/sys/fs/cgroup/agent"
 	options, err := a.checkoutOptions()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if options.Git.Cgroup != a.Cgroup {
+		t.Errorf("the Runners are given the cgroup %q, want %q", options.Git.Cgroup, a.Cgroup)
 	}
 	if options.Git.Asked == nil {
 		t.Fatal("the options of the Runners have no hook for the calls to the repository")
