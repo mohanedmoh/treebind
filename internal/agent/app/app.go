@@ -651,11 +651,11 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 	}
 }
 
-// waitCheckout waits for the wait after a checkout that failed, and is false when the agent is told to stop first. After one that
-// fetched for nothing for want of room, whose wait grows to ten times that of the others, it looks at the volume at every RetryMin
-// and ends early once the volume has what the checkout lacked, or, for a write that the volume refused, the reserve more than it
-// had after it: a claim that a person makes larger goes on within seconds, and one that stays full is not asked for the objects
-// again.
+// waitCheckout waits for the wait after a checkout that failed, and is false when the agent is told to stop first. The wait after
+// one that fetched for nothing (checkout.Error.Fetched) grows to ten times that of the others. After one that did for want of
+// room it looks at the volume at every RetryMin and ends early once the volume has what the checkout lacked, or, for a write
+// that the volume refused, the reserve more than it had after it: a claim that a person makes larger goes on within seconds,
+// and one that stays full is not asked for the objects again.
 func (a *agent) waitCheckout(ctx context.Context, wait time.Duration, dir string, fetched *checkout.Error) bool {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -681,9 +681,9 @@ func (a *agent) waitCheckout(ctx context.Context, wait time.Duration, dir string
 }
 
 // roomAgain says whether the volume has the room that the checkout lacked, and is nil when there is nothing to look for: a checkout
-// that did not fetch for want of room, or a volume that cannot be asked.
+// that did not fetch for want of room, as one that fetched and was killed for memory, or a volume that cannot be asked.
 func (a *agent) roomAgain(dir string, fetched *checkout.Error) func() bool {
-	if fetched == nil {
+	if fetched == nil || fetched.Reason != checkout.ReasonInsufficientSpace {
 		return nil
 	}
 	probe := a.Free
@@ -706,16 +706,16 @@ func (a *agent) roomAgain(dir string, fetched *checkout.Error) func() bool {
 	}
 }
 
-// spaceWaitFactor is how many times longer the wait may grow after a checkout that asked the Git host for objects and lacked the
-// room for them or for their files than after any other failure: one that is tried again every minute for ever asks the host for the
-// same objects every minute (R-19, docs/adr/0051).
-const spaceWaitFactor = 10
+// fetchedWaitFactor is how many times longer the wait may grow after a checkout that asked the Git host for objects and failed
+// for want of room for them or for their files, or because Git was killed for memory, than after any other failure: one that is
+// tried again every minute for ever asks the host for the same objects every minute (R-19, R-22, docs/adr/0051).
+const fetchedWaitFactor = 10
 
 // nextCheckoutWait is the wait after a checkout that failed, which doubles up to the limit. fetched says that the try fetched for
-// nothing, for want of room (checkout.Error.Fetched).
+// nothing (checkout.Error.Fetched).
 func nextCheckoutWait(wait time.Duration, fetched bool, limit time.Duration) time.Duration {
 	if fetched {
-		limit *= spaceWaitFactor
+		limit *= fetchedWaitFactor
 	}
 	return min(wait*2, limit)
 }
@@ -762,7 +762,7 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 }
 
 // runCheckout runs the checkout once and turns what came of it into a result of the check, and
-// returns what it made, and the failure when it failed after it had fetched for nothing, for want of room.
+// returns what it made, and the failure when it failed after it had fetched for nothing (checkout.Error.Fetched).
 func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (preflight.Result, checkout.Result, *checkout.Error) {
 	// A take-back of a state directory that a walk for an fsGroup opened closed it in the volume check, and copies its
 	// files now, when the writer lock is held and no other agent writes there, and before any Git runs (docs/adr/0045).

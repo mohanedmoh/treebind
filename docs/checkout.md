@@ -42,7 +42,9 @@ directories do not count, and `.treebind` is not counted when the whole claim is
 ## When it does not work
 
 The agent stays up, says why in the `Checkout` check, and tries again with a longer wait, up to a
-minute. It carries on once the cause is put right, with no restart.
+minute, or up to ten minutes after a try that fetched for nothing: for want of [room](git-directory.md#room-on-the-claim),
+or because [Git was killed for memory](#when-git-is-killed-for-memory). It carries on once the cause is put right, with no
+restart.
 
 | Reason | What it means | What to do |
 | :-- | :-- | :-- |
@@ -157,7 +159,10 @@ kills a container:
   `memory.events`). Where it does not, as in a pod of one container whose own limit runs out first, on a node that runs
   short of memory, or on cgroup v1, it names both remedies, the limit and the request. Git's own words, such as
   `fetch-pack: invalid index-pack output`, say nothing of memory. The pod does not restart, `Ready` says `SyncPodNotReady`
-  until a pull has passed, and `Synced` names the check. The agent tries again as after any failure of the step.
+  until a pull has passed, and `Synced` names the check. A checkout whose Git was killed after it asked the repository for
+  its objects waits longer before it tries again, up to ten minutes, as one that [lacked room](git-directory.md#room-on-the-claim)
+  for them does, because the next try fetches them again. A pull is tried again as after any failed pull, with a wait that
+  grows to ten minutes.
 
 Either way, raise `spec.agent.resources.limits.memory` as above, and set the request to it, so that the sync pod runs on a
 node that has the memory.

@@ -26,6 +26,7 @@ import (
 
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/commit"
+	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
 	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
@@ -114,5 +115,33 @@ func TestACommitThatWasKilledForMemoryRemovesWhatItLeft(t *testing.T) {
 
 	if got := s.p.commit; got.Reason != commit.ReasonCommitFailed || !strings.Contains(got.Message, tempLeft) || gittest.Exists(left) {
 		t.Errorf("commit = %+v, want CommitFailed, with the temporary file removed and said", got)
+	}
+}
+
+// A checkout that fetched for nothing because Git was killed for memory downloads the history again at each try, so its wait
+// grows to ten times that of other failures, and no room that the claim gains ends it early.
+func TestACheckoutThatFetchedAndWasKilledForMemoryWaitsLonger(t *testing.T) {
+	a := memoryAgent()
+	a.RetryMin = time.Millisecond
+	a.Free = func(string) (diskspace.Free, error) { return diskspace.Free{Bytes: 1 << 40}, nil }
+	a.Checkout = func(context.Context, checkout.Options) (checkout.Result, error) {
+		return checkout.Result{}, &checkout.Error{Reason: checkout.ReasonFetchFailed, Message: "x", Err: killedFetch, Fetched: true}
+	}
+	gitDir := t.TempDir()
+
+	_, _, fetched := a.runCheckout(context.Background(), checkout.Options{Layout: layout.Layout{GitDir: gitDir}})
+
+	if fetched == nil {
+		t.Fatal("the failure is not one that fetched for nothing")
+	}
+	if enough := a.roomAgain(gitDir, fetched); enough != nil {
+		t.Error("a claim with room would end the wait of a checkout that was killed for memory")
+	}
+	wait := 5 * time.Second
+	for range 12 {
+		wait = nextCheckoutWait(wait, fetched != nil, time.Minute)
+	}
+	if wait != 10*time.Minute {
+		t.Errorf("the wait grows to %v, want 10m", wait)
 	}
 }

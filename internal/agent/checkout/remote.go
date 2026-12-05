@@ -162,10 +162,10 @@ func (c *checkout) fetch(ctx context.Context, remoteTip string, compare bool) (s
 	return strings.TrimSpace(string(out.Stdout)), nil
 }
 
-// fetched marks the failure of a fetch, or of what comes right after it, that a full volume refused: what was asked of the
-// repository is asked again.
+// fetched marks the failure of a fetch, or of what comes right after it, that a full volume refused, or whose Git the kernel
+// killed for memory: what was asked of the repository is asked again.
 func fetched(e *Error) *Error {
-	e.Fetched = e.Reason == ReasonInsufficientSpace
+	e.Fetched = e.Reason == ReasonInsufficientSpace || git.KilledForMemory(e.Err)
 	return e
 }
 
