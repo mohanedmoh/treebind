@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -30,11 +31,13 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
@@ -365,6 +368,41 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		pass(upgrade, "tb-new")
 		Expect(imageOf("tb-new")).To(Equal(upgradedImage))
 		Expect(statefulSet("tb-new").Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+	})
+
+	It("keeps the place in line of a Treebind whose pass failed while its change waits", func() {
+		all := names(2)
+		running(all)
+		upgrade := operator(upgradedImage, 1)
+		passAll(upgrade, all)
+		Expect(replacing(all)).To(HaveLen(1))
+		waiting := all[0]
+		if replacing(all)[0] == waiting {
+			waiting = all[1]
+		}
+		Expect(upgrade.gate.firstWaiting(5)).To(ConsistOf(reconcile.Request{NamespacedName: key(waiting)}))
+
+		By("a pass that has to write the StatefulSet, and whose write fails")
+		scaled := statefulSet(waiting)
+		two := int32(2)
+		scaled.Spec.Replicas = &two
+		Expect(k8sClient.Update(ctx, scaled)).To(Succeed())
+		watching, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		upgrade.Client = interceptor.NewClient(watching, interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.UpdateOption) error {
+				if _, ok := object.(*appsv1.StatefulSet); ok {
+					return apierrors.NewInternalError(errors.New("the API server failed"))
+				}
+				return c.Update(ctx, object, opts...)
+			},
+		})
+		_, err = upgrade.Reconcile(ctx, reconcile.Request{NamespacedName: key(waiting)})
+		Expect(err).To(HaveOccurred())
+		upgrade.Client = k8sClient
+
+		Expect(upgrade.gate.firstWaiting(5)).To(ConsistOf(reconcile.Request{NamespacedName: key(waiting)}),
+			"the Treebind lost its place in line for a write that failed")
 	})
 
 	It("replaces every sync pod at once without a limit, as the operators before did", func() {

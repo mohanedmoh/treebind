@@ -201,8 +201,9 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	claim := r.readClaim(ctx, treebind)
 	objects := r.applySyncObjects(ctx, treebind, claim, plainHTTP || rootUser)
 	statefulSet, claimErr, ensureErr := objects.statefulSet, objects.claimErr, objects.ensureErr
-	// A Treebind whose change of the template did not wait in this pass is not one to wake when a replacement is over.
-	if !objects.replacement.waits {
+	// A Treebind whose change of the template did not wait in a pass that went through is not one to wake when a
+	// replacement is over. One whose pass failed keeps its place in line: the pass did not say whether it still waits.
+	if objects.ensureErr == nil && !objects.replacement.waits {
 		r.gate.stopWaiting(req.NamespacedName)
 	}
 	if ensureErr != nil && resolvesOnRetry(ctx, ensureErr) {
