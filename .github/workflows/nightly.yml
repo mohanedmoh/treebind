@@ -1,8 +1,8 @@
 name: Nightly
 
 # Runs the end-to-end suite, the install of the Helm chart, the upgrade from the newest release and the quickstart against
-# every Kubernetes version in the support window (1.35 to 1.37), every night at 03:17 UTC, and on
-# demand from the Actions tab with "Run workflow". A scheduled run starts without the owner's
+# every Kubernetes version in the support window (1.35 to 1.37), and the end-to-end suite on arm64 too, every night at
+# 03:17 UTC, and on demand from the Actions tab with "Run workflow". A scheduled run starts without the owner's
 # approval, unlike the runs of CI: it runs what is on main and writes nothing but an issue, when it
 # fails (the job report). Scheduled runs happen on the default branch only.
 on:
@@ -36,6 +36,28 @@ jobs:
     with:
       kubernetes: ${{ matrix.kubernetes }}
       node-image: ${{ matrix.node-image }}
+
+  # The same suite on GitHub's arm64 runner, on each version too, with an arm64 cluster, operator and agent. The node images are the
+  # ones above: each digest is of an index that has the image for amd64 and for arm64. The other jobs run on amd64 only.
+  e2e-arm64:
+    name: e2e arm64 (kubernetes ${{ matrix.kubernetes }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kubernetes: "1.35"
+            node-image: kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          - kubernetes: "1.36"
+            node-image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          - kubernetes: "1.37"
+            node-image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      kubernetes: ${{ matrix.kubernetes }}
+      node-image: ${{ matrix.node-image }}
+      arch: arm64
 
   # The specs that cause a failure on purpose, on each version too.
   e2e-failures:
@@ -125,7 +147,7 @@ jobs:
   # of a new one every night.
   report:
     name: report failure
-    needs: [e2e, e2e-failures, chart-install, upgrade, quickstart]
+    needs: [e2e, e2e-arm64, e2e-failures, chart-install, upgrade, quickstart]
     if: failure()
     runs-on: ubuntu-latest
     permissions:
