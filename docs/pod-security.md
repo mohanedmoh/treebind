@@ -100,7 +100,7 @@ replaced once when you set or change one.
 
 | Field | What it does |
 | :-- | :-- |
-| `resources` | The requests and limits of the sync container. Each one takes the place of the default of its resource (requests of `10m` CPU and `32Mi` memory, a limit of `128Mi` memory). A default limit below a request that you set is raised to it, and a default request above a limit that you set is lowered to it. A request above a limit, both set, is refused by the API server. `claims` is not applied |
+| `resources` | The requests and limits of the sync container. Each one takes the place of the default of its resource (requests of `10m` CPU and `32Mi` memory, a limit of `128Mi` memory). A default limit below a request that you set is raised to it, and a default request above a limit that you set is lowered to it. A request above a limit, both set, is refused by the API server. `claims` is not applied. A large repository needs more memory for its first checkout: [how much](checkout.md#memory-and-room-for-a-large-repository) |
 | `nodeSelector`, `tolerations`, `priorityClassName`, `imagePullSecrets` | Those of the pod, as set |
 | `labels`, `annotations` | Added to the pod. A key that the operator sets keeps the operator's value. The annotations of the deprecated security fields, `container.apparmor.security.beta.kubernetes.io/*`, `seccomp.security.alpha.kubernetes.io/*` and `container.seccomp.security.alpha.kubernetes.io/*`, are left out, so that they cannot loosen the profile of the pod |
 | `runAsUser`, `runAsGroup` | The user and the group of the pod, the init container's too. `0` is refused, and a user without a group gets group 65532 (below) |

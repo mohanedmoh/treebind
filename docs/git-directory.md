@@ -303,9 +303,10 @@ while another Treebind changes the same repository every other minute, on ext4:
 | The Git directory, packed by the agent | 25 MiB, 5,500 files | 25 MiB, 750 files; between 18 and 51 MiB in the days around it | at most about 75 MiB, extrapolated from 9 days (45 MiB at day 9) |
 | Without the packing (releases before it), for comparison | 53 MiB, 13,000 files | 372 MiB, 90,600 files | about 745 MiB, extrapolated |
 
-So give the claim, besides the files and the history of the repository as you have it, about 30 MiB for the objects that wait to
-be packed, and about 20 MiB a week, about 3 MiB a day, at that rate of changes: what the history grows by, which the repository on
-the host grows by too, and the logs of the refs. A Treebind that commits more, with a higher `commit.maxPerHour`, needs that much
+So give the claim, besides the files and the history of the repository as you have it ([how much the first checkout
+takes](checkout.md#memory-and-room-for-a-large-repository)), about 30 MiB for the objects that wait to be packed, and about
+20 MiB a week, about 3 MiB a day, at that rate of changes: what the history grows by, which the repository on the host grows by
+too, and the logs of the refs. A Treebind that commits more, with a higher `commit.maxPerHour`, needs that much
 more for each week. The numbers and how they were measured are in
 [ADR 0043](adr/0043-the-agent-packs-the-objects-of-its-git-directory-with-a-repack-under-the-writer-lock.md).
 
@@ -334,11 +335,13 @@ refused, the agent removes them and names them in the check:
 removed the temporary object file that a Git command that failed left: objects/ab/tmp_obj_Xy12Ab
 ```
 
-It does the same when a fetch is not begun for want of room. It checks the writer lock first, as before it removes a lock file,
-and leaves them when the lock is lost; a volume that refuses a slot of the lock, because it has no file left, does not stop it. When the agent starts, before the volume
-checks, it removes the ones that have not changed for 31 minutes, longer than a Git command of an agent may run, and
-says so in its log: it does not hold the writer lock yet then, and another agent may be writing the newer ones. It
-removes only a regular file whose name is one that `git prune` takes for a temporary file, `tmp_obj_*` in the
+It does the same when a fetch is not begun for want of room, after a pull, a commit or a checkout whose Git the kernel
+killed for memory, and, once it holds the writer lock, before it makes or opens the checkout, as it removes the lock files:
+a fetch that is killed leaves the pack that it was writing, which can be as large as the pack in the repository. It checks the
+writer lock first, as before it removes a lock file, and leaves them when the lock is lost; a volume that refuses a slot of
+the lock, because it has no file left, does not stop it. When the agent starts, before the volume checks, it removes the ones
+that have not changed for 31 minutes, longer than a Git command of an agent may run, and says so in its log: it does not
+hold the writer lock yet then, and another agent may be writing the newer ones. It removes only a regular file whose name is one that `git prune` takes for a temporary file, `tmp_obj_*` in the
 directories of loose objects and `tmp_*` at the top of `objects` and in `objects/pack`, and what a repack or a fetch that was
 killed leaves in `objects/pack`: a `.tmp-*` file, and the `.pack`, `.rev`, `.bitmap` or `.mtimes` of a pack that has no `.idx`,
 which Git does not read. It follows no link, and leaves a `.keep` and a `.promisor`. It does the same behind the writer lock

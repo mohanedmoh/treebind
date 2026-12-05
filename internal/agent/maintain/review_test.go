@@ -148,6 +148,26 @@ func TestARepackThatIsKilledByAnotherIsHeldForADay(t *testing.T) {
 	}
 }
 
+// A kill for memory is counted by the kernel, whatever Git then says of it: a repack that failed while it rose was killed.
+func TestARepackThatTheKernelKilledForMemoryIsHeldForADay(t *testing.T) {
+	r := newRepository(t)
+	now := time.Unix(1_800_000_000, 0)
+	binary, cgroup := gittest.KilledForMemoryAt(t, "repack", "", "fatal: pack-objects failed\n")
+	killed := r.maintainer(func(o *Options) {
+		o.Git.Git, o.Git.Cgroup = binary, cgroup
+		o.Now = func() time.Time { return now }
+	})
+	if _, err := killed.Maintain(context.Background()); err == nil {
+		t.Fatal("the maintenance passed, want the killed repack to fail it")
+	}
+
+	got, err := r.maintainer(func(o *Options) { o.Now = func() time.Time { return now.Add(time.Hour) } }).Maintain(context.Background())
+
+	if err != nil || got.Outcome != Held || !got.Since.Equal(now) {
+		t.Errorf("the next maintenance = %+v, %v, want it held since the kill", got, err)
+	}
+}
+
 // The marker is the agent's own write, and is removed only behind the fence: an agent that has lost its lock leaves it, and one
 // whose fence fails at the next maintenance does not remove an old one.
 func TestTheMarkerIsRemovedOnlyBehindTheFence(t *testing.T) {

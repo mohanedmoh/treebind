@@ -164,6 +164,10 @@ type Options struct {
 	RetryMin, RetryMax, ShutdownGrace, WorkGrace time.Duration
 	// Now defaults to time.Now.
 	Now func() time.Time
+	// Cgroup is the directory of the cgroup of the container, from which the Runners read its memory limit and the processes
+	// that the kernel killed for memory (git.Options.Cgroup). It defaults to none, so that nothing is read: the agent starts
+	// with /sys/fs/cgroup.
+	Cgroup string
 	// Free says what the volume has free, which the wait after a checkout that fetched for nothing, for want of room, asks to end
 	// early once there is room. diskspace.Of when nil.
 	Free diskspace.Probe
@@ -647,11 +651,11 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 	}
 }
 
-// waitCheckout waits for the wait after a checkout that failed, and is false when the agent is told to stop first. After one that
-// fetched for nothing for want of room, whose wait grows to ten times that of the others, it looks at the volume at every RetryMin
-// and ends early once the volume has what the checkout lacked, or, for a write that the volume refused, the reserve more than it
-// had after it: a claim that a person makes larger goes on within seconds, and one that stays full is not asked for the objects
-// again.
+// waitCheckout waits for the wait after a checkout that failed, and is false when the agent is told to stop first. The wait after
+// one that fetched for nothing (checkout.Error.Fetched) grows to ten times that of the others. After one that did for want of
+// room it looks at the volume at every RetryMin and ends early once the volume has what the checkout lacked, or, for a write
+// that the volume refused, the reserve more than it had after it: a claim that a person makes larger goes on within seconds,
+// and one that stays full is not asked for the objects again.
 func (a *agent) waitCheckout(ctx context.Context, wait time.Duration, dir string, fetched *checkout.Error) bool {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -677,9 +681,9 @@ func (a *agent) waitCheckout(ctx context.Context, wait time.Duration, dir string
 }
 
 // roomAgain says whether the volume has the room that the checkout lacked, and is nil when there is nothing to look for: a checkout
-// that did not fetch for want of room, or a volume that cannot be asked.
+// that did not fetch for want of room, as one that fetched and was killed for memory, or a volume that cannot be asked.
 func (a *agent) roomAgain(dir string, fetched *checkout.Error) func() bool {
-	if fetched == nil {
+	if fetched == nil || fetched.Reason != checkout.ReasonInsufficientSpace {
 		return nil
 	}
 	probe := a.Free
@@ -702,16 +706,16 @@ func (a *agent) roomAgain(dir string, fetched *checkout.Error) func() bool {
 	}
 }
 
-// spaceWaitFactor is how many times longer the wait may grow after a checkout that asked the Git host for objects and lacked the
-// room for them or for their files than after any other failure: one that is tried again every minute for ever asks the host for the
-// same objects every minute (R-19, docs/adr/0051).
-const spaceWaitFactor = 10
+// fetchedWaitFactor is how many times longer the wait may grow after a checkout that asked the Git host for objects and failed
+// for want of room for them or for their files, or because Git was killed for memory, than after any other failure: one that is
+// tried again every minute for ever asks the host for the same objects every minute (R-19, R-22, docs/adr/0051).
+const fetchedWaitFactor = 10
 
 // nextCheckoutWait is the wait after a checkout that failed, which doubles up to the limit. fetched says that the try fetched for
-// nothing, for want of room (checkout.Error.Fetched).
+// nothing (checkout.Error.Fetched).
 func nextCheckoutWait(wait time.Duration, fetched bool, limit time.Duration) time.Duration {
 	if fetched {
-		limit *= spaceWaitFactor
+		limit *= fetchedWaitFactor
 	}
 	return min(wait*2, limit)
 }
@@ -749,6 +753,7 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 				KnownHostsFile: a.Config.KnownHostsFile,
 			},
 			Token:   token,
+			Cgroup:  a.Cgroup,
 			Running: a.running,
 			// Every Runner tells the agent how its calls to the repository ended (docs/adr/0058).
 			Asked: a.calls.asked,
@@ -757,7 +762,7 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 }
 
 // runCheckout runs the checkout once and turns what came of it into a result of the check, and
-// returns what it made, and the failure when it failed after it had fetched for nothing, for want of room.
+// returns what it made, and the failure when it failed after it had fetched for nothing (checkout.Error.Fetched).
 func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (preflight.Result, checkout.Result, *checkout.Error) {
 	// A take-back of a state directory that a walk for an fsGroup opened closed it in the volume check, and copies its
 	// files now, when the writer lock is held and no other agent writes there, and before any Git runs (docs/adr/0045).
@@ -790,10 +795,18 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 		}
 		return failed, checkout.Result{}, nil
 	}
+	// A Git that was killed in the middle of a fetch leaves the pack that it was writing, which takes room on the claim, and a
+	// checkout that is opened again keeps one for each try that was killed. The writer lock is held and no command runs, so what
+	// is there is stale, as a lock file is (docs/adr/0028).
+	removed, unremoved := clearTempObjects(ctx, options.Layout.GitDir, a.fence)
 	made, err := a.Checkout(ctx, options)
 	if err != nil {
 		failed := failedCheckout(err)
-		if failed.Reason == checkout.ReasonInsufficientSpace {
+		if note := tempNote(removed, unremoved); note != "" {
+			failed.Message = shortened(failed.Message + "; " + note)
+		}
+		// What the try left is removed after it, unless the removal before it failed, which would fail again the same way.
+		if unremoved == nil && (failed.Reason == checkout.ReasonInsufficientSpace || git.KilledForMemory(err)) {
 			failed.Message = tidied(ctx, options.Layout.GitDir, a.fence, failed.Message)
 		}
 		if refused, ok := errors.AsType[*checkout.Error](err); ok && refused.Fetched {
@@ -812,8 +825,16 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	default:
 		message = fmt.Sprintf("reopened the checkout of the branch %s (%s) in %s", made.Branch, short, options.Layout.WorkTree)
 	}
-	if note := clearedNote(cleared); note != "" {
-		message += "; " + note
+	// A check that passed says what was done, and a removal that failed is said in the log: an error is no part of a check that
+	// passed.
+	for _, note := range []string{clearedNote(cleared), tempNote(removed, nil)} {
+		if note != "" {
+			message += "; " + note
+		}
+	}
+	if unremoved != nil && a.Logger != nil {
+		a.Logger.Warn("the temporary object files that a Git command that was killed left were not all removed before the checkout",
+			"error", unremoved)
 	}
 	if made.Warning != "" {
 		message += "; " + made.Warning

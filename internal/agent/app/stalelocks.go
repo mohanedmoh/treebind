@@ -105,8 +105,9 @@ const tempObjectsAge = pull.DefaultFetchTimeout + time.Minute
 
 // clearTempObjects removes the temporary object files that a Git command that failed left in the Git directory, and returns
 // their names. A fetch that fails because the volume is full leaves what it had written, which keeps the volume full: the
-// heartbeat of the writer lock cannot be written then, and the agent stops after a TTL. It runs after a pull that the volume
-// refused, when no command runs.
+// heartbeat of the writer lock cannot be written then, and the agent stops after a TTL. A fetch that is killed leaves the pack
+// that it was writing. It runs before the checkout, and after a step that the volume refused or whose Git was killed for memory,
+// when no command runs.
 //
 // As for the lock files, the fence is called first, and only when there is something to remove, and nothing is removed when it
 // says that the lock is lost: another agent may run Git in the directory then. A fence that the volume refused does not stop
@@ -132,9 +133,9 @@ func clearTempObjects(ctx context.Context, gitDir string, fence func(context.Con
 	return removed, nil
 }
 
-// tidied is the message of a step that failed for want of room, with what the removal of the temporary object files that a Git
-// command that was stopped left says. They can be what keeps the volume full, and no other step would come to remove them. No
-// command runs when it is called.
+// tidied is the message of a step that failed for want of room, or whose Git was killed for memory, with what the removal of
+// the temporary object files that a Git command that was stopped left says. They can be what keeps the volume full, and no
+// other step would come to remove them. No command runs when it is called.
 func tidied(ctx context.Context, gitDir string, fence func(context.Context) error, message string) string {
 	if ctx.Err() != nil {
 		return message

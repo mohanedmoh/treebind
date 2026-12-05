@@ -29,6 +29,10 @@
   2026-11-27, which removes with the temporary files of the object store what a killed repack leaves among the packs: a
   `.tmp-*` file, and the files of a pack without its index. The last consequence below no longer holds: the agent packs its
   objects
+- Extended by: #50, on 2026-12-05, which removes them also once the agent holds the writer lock, before it makes or opens the
+  checkout, whatever their age, as it removes the lock files, and after a pull, a commit or a checkout whose Git the kernel
+  killed for memory. A fetch that is killed leaves the pack that it was writing, and a checkout that was opened and fetched
+  again kept one more at each try, until one was 31 minutes old at a start
 
 ## Context
 
