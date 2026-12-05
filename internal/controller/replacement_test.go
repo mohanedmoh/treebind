@@ -590,7 +590,7 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 
 		By("a change of the placement, in a pass that cannot read the claim")
 		edited := get(placed)
-		edited.Spec.Placement.AppSelector = &metav1.LabelSelector{MatchLabels: map[string]string{appLabelKey: "grafana"}}
+		edited.Spec.Placement.AppSelector = appSelector()
 		Expect(k8sClient.Update(ctx, edited)).To(Succeed())
 		watching, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
 		Expect(err).NotTo(HaveOccurred())
