@@ -795,10 +795,17 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 		}
 		return failed, checkout.Result{}, nil
 	}
+	// A Git that was killed in the middle of a fetch leaves the pack that it was writing, which takes room on the claim, and a
+	// checkout that is opened again keeps one for each try that was killed. The writer lock is held and no command runs, so what
+	// is there is stale, as a lock file is (docs/adr/0028).
+	left := tempNote(clearTempObjects(ctx, options.Layout.GitDir, a.fence))
 	made, err := a.Checkout(ctx, options)
 	if err != nil {
 		failed := failedCheckout(err)
-		if failed.Reason == checkout.ReasonInsufficientSpace {
+		if left != "" {
+			failed.Message = shortened(failed.Message + "; " + left)
+		}
+		if failed.Reason == checkout.ReasonInsufficientSpace || git.KilledForMemory(err) {
 			failed.Message = tidied(ctx, options.Layout.GitDir, a.fence, failed.Message)
 		}
 		if refused, ok := errors.AsType[*checkout.Error](err); ok && refused.Fetched {
@@ -817,8 +824,10 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	default:
 		message = fmt.Sprintf("reopened the checkout of the branch %s (%s) in %s", made.Branch, short, options.Layout.WorkTree)
 	}
-	if note := clearedNote(cleared); note != "" {
-		message += "; " + note
+	for _, note := range []string{clearedNote(cleared), left} {
+		if note != "" {
+			message += "; " + note
+		}
 	}
 	if made.Warning != "" {
 		message += "; " + made.Warning

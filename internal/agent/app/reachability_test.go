@@ -43,9 +43,9 @@ var (
 	// refusedToken is a call that the host did not let in.
 	refusedToken = &git.Error{Subcommand: lsRemote, ExitCode: 128, Auth: true, Stderr: "Permission denied (publickey)."}
 	// fullVolume is a call that the volume refused a write of.
-	fullVolume = &git.Error{Subcommand: "fetch", ExitCode: 128, Errno: syscall.ENOSPC, Stderr: "No space left on device"}
+	fullVolume = &git.Error{Subcommand: fetchCommand, ExitCode: 128, Errno: syscall.ENOSPC, Stderr: "No space left on device"}
 	// stopped is a call whose caller gave up.
-	stopped = &git.Error{Subcommand: "fetch", Cause: git.ErrCanceled}
+	stopped = &git.Error{Subcommand: fetchCommand, Cause: git.ErrCanceled}
 )
 
 // lsRemote is the subcommand that the calls of the tests are of.

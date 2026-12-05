@@ -335,7 +335,10 @@ refused, the agent removes them and names them in the check:
 removed the temporary object file that a Git command that failed left: objects/ab/tmp_obj_Xy12Ab
 ```
 
-It does the same when a fetch is not begun for want of room. It checks the writer lock first, as before it removes a lock file,
+It does the same when a fetch is not begun for want of room, after a pull, a commit or a checkout whose Git the kernel
+killed for memory, and, once it holds the writer lock, before it makes or opens the checkout, as it removes the lock files:
+a fetch that is killed leaves the pack that it was writing, which can be as large as the pack in the repository. It checks the
+writer lock first, as before it removes a lock file,
 and leaves them when the lock is lost; a volume that refuses a slot of the lock, because it has no file left, does not stop it. When the agent starts, before the volume
 checks, it removes the ones that have not changed for 31 minutes, longer than a Git command of an agent may run, and
 says so in its log: it does not hold the writer lock yet then, and another agent may be writing the newer ones. It

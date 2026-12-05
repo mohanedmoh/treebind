@@ -128,7 +128,12 @@ A change of `spec.agent.resources` replaces the sync pod, whose first checkout s
 ### When Git is killed for memory
 
 The first checkout of a repository that needs more than the limit is killed at every try, and every try fetches from the
-beginning: Git keeps nothing of a fetch that was cut off. What you see depends on how the node kills a container:
+beginning: Git cannot resume a fetch that was cut off. A Git that is killed in the middle of one leaves the temporary file of
+the pack that it was writing in `.treebind/git/objects/pack`, which can be as large as the pack in the repository. The agent
+removes it right after the try when only Git was killed, and, once it holds the writer lock, before it makes or opens the
+checkout after a restart, so that tries do not add up on the claim
+([when Git was stopped](git-directory.md#when-git-was-stopped-in-the-middle-of-a-write)). What you see depends on how the node
+kills a container:
 
 - **The container is killed** (cgroup v2, which the kubelet of Kubernetes 1.35 needs by default, unless it has
   `singleProcessOOMKill: true`). The kernel kills every process of the container, the agent with Git, and the kubelet starts
@@ -170,7 +175,8 @@ Before the fetch the agent asks the claim only for its reserve of 4 MiB and 256 
 known before it, and before it writes the files for the room they take ([room on the claim](git-directory.md#room-on-the-claim)).
 A claim that the fetch fills says `InsufficientSpace`. So give the claim the size of the pack, the files of the branch, and
 what the Git directory grows by as the sync runs: about 30 MiB for the objects that wait to be packed and what the history
-gains ([room on the claim](git-directory.md#room-on-the-claim)).
+gains ([room on the claim](git-directory.md#room-on-the-claim)). A fetch that is killed holds room for its temporary pack until
+the agent removes it, which your application, which shares the claim, cannot use meanwhile.
 
 The first fetch and the checkout may each take 30 minutes. A fetch that takes longer is stopped, and the next try starts it
 again from the beginning; the message says `did not finish within 30m0s`.

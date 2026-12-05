@@ -1,0 +1,118 @@
+/*
+Copyright The Treebind Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package app
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/checkout"
+	"github.com/mohanedmoh/treebind/internal/agent/commit"
+	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
+	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/mohanedmoh/treebind/internal/agent/preflight"
+	"github.com/mohanedmoh/treebind/internal/agent/pull"
+	"github.com/mohanedmoh/treebind/internal/agent/scan"
+)
+
+// packLeft is the temporary file of the pack that an index-pack that was killed in the middle of a fetch leaves.
+const packLeft = "objects/pack/tmp_pack_Qw34Er"
+
+// removedPack is what a check says of the removal of it.
+const removedPack = "removed the temporary object file that a Git command that failed left: " + packLeft
+
+// fetchCommand is the subcommand of the errors of fetches.
+const fetchCommand = "fetch"
+
+// killedFetch is the error of a Git command that the kernel killed for memory.
+var killedFetch = &git.Error{Subcommand: fetchCommand, ExitCode: 128, OOMKilled: true, MemoryLimit: 128 << 20,
+	Stderr: "fatal: fetch-pack: invalid index-pack output"}
+
+// memoryAgent is an agent with no writer lock, which there is then nothing for the fence to check.
+func memoryAgent() *agent {
+	return &agent{beats: heartbeat.New(nil), Options: Options{Now: time.Now, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
+}
+
+// A fetch that was killed leaves up to a pack of garbage on the claim, and a checkout that is opened, or fetched again, keeps
+// what the tries before left: what is there is removed once the writer lock is held, before Git runs.
+func TestTheCheckoutRemovesWhatAKilledGitLeftBeforeItBegins(t *testing.T) {
+	gitDir := t.TempDir()
+	left := plantLock(t, gitDir, packLeft)
+	a := memoryAgent()
+	a.Checkout = func(context.Context, checkout.Options) (checkout.Result, error) {
+		if gittest.Exists(left) {
+			t.Error("the temporary file was still there when the checkout began")
+		}
+		return checkout.Result{Outcome: checkout.Reopened, Branch: testBranch}, nil
+	}
+
+	result, _, _ := a.runCheckout(context.Background(), checkout.Options{Layout: layout.Layout{GitDir: gitDir}})
+
+	if result.Outcome != preflight.Passed || !strings.Contains(result.Message, removedPack) || gittest.Exists(left) {
+		t.Errorf("checkout = %+v, want it passed, with the temporary file removed and said", result)
+	}
+}
+
+func TestACheckoutThatWasKilledForMemoryRemovesWhatItLeft(t *testing.T) {
+	gitDir := t.TempDir()
+	a := memoryAgent()
+	var left string
+	a.Checkout = func(context.Context, checkout.Options) (checkout.Result, error) {
+		left = plantLock(t, gitDir, packLeft)
+		return checkout.Result{}, &checkout.Error{Reason: checkout.ReasonFetchFailed, Message: "the branch main cannot be fetched",
+			Err: killedFetch}
+	}
+
+	result, _, _ := a.runCheckout(context.Background(), checkout.Options{Layout: layout.Layout{GitDir: gitDir}})
+
+	if result.Reason != checkout.ReasonFetchFailed || !strings.Contains(result.Message, removedPack) || gittest.Exists(left) {
+		t.Errorf("checkout = %+v, want FetchFailed, with the temporary file removed and said", result)
+	}
+}
+
+func TestAPullThatWasKilledForMemoryRemovesWhatItLeft(t *testing.T) {
+	gitDir := t.TempDir()
+	left := plantLock(t, gitDir, packLeft)
+	killed := &pull.Error{Reason: pull.ReasonFetchFailed, Message: "the branch main cannot be fetched", Err: killedFetch}
+	l := &pulls{a: memoryAgent(), p: &progress{pulling: notTried(CheckPull, "waiting")},
+		options: pull.Options{Layout: layout.Layout{GitDir: gitDir}}, puller: answeringPuller{killed}}
+
+	l.once(context.Background())
+
+	if got := l.p.pulling; got.Reason != pull.ReasonFetchFailed || !strings.Contains(got.Message, removedPack) || gittest.Exists(left) {
+		t.Errorf("pull = %+v, want FetchFailed, with the temporary file removed and said", got)
+	}
+}
+
+func TestACommitThatWasKilledForMemoryRemovesWhatItLeft(t *testing.T) {
+	gitDir := t.TempDir()
+	left := plantLock(t, gitDir, tempLeft)
+	killed := &commit.Error{Reason: commit.ReasonCommitFailed, Message: "the changes cannot be committed", Err: killedFetch}
+	s := &scans{a: memoryAgent(), p: &progress{}, committer: refusedCommitter{killed}, layout: layout.Layout{GitDir: gitDir}}
+
+	s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
+
+	if got := s.p.commit; got.Reason != commit.ReasonCommitFailed || !strings.Contains(got.Message, tempLeft) || gittest.Exists(left) {
+		t.Errorf("commit = %+v, want CommitFailed, with the temporary file removed and said", got)
+	}
+}
