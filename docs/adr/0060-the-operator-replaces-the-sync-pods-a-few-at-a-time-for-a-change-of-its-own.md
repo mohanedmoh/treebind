@@ -63,10 +63,11 @@ controller makes the revision of the new template the current one once its pod i
 pull, up to one interval after it started. At most 10 minutes of the interval count: the CRD does not bound it, so one
 Treebind that pulls once a day would hold back the others for a day, and an interval near the largest duration would make
 the time overflow into the past and not count at all. 10 minutes is more than the intervals of the Treebinds that sync, and
-the pod of one that pulls less often is ready later. When the pod is not ready in that time, the operator records the `Warning` event
-`SyncPodReplacementLate` on the Treebind and stops counting it, so that one Treebind whose repository does not answer does
-not hold back the others for ever. When the replacement begins, it records the `Normal` event `SyncPodReplacementStarted`.
-`Synced` turning `True` again is not waited for: it comes from the same first pull, up to 30 seconds later by the poll.
+the pod of one that pulls less often is ready later. When the pod is not ready in that time, the operator records the
+`Warning` event `SyncPodReplacementLate` on the Treebind and stops counting it, so that one Treebind whose repository does
+not answer does not hold back the others for ever. When the replacement begins, it records the `Normal` event
+`SyncPodReplacementStarted`. `Synced` turning `True` again is not waited for: it comes from the same first pull, up to 30
+seconds later by the poll.
 
 **The state is on the StatefulSets.** A replacement that counts has the annotation `treebind.example.org/replacing-until`
 with the time it counts until. Only a StatefulSet that a Treebind controls counts, and only a time that the operator can
@@ -80,8 +81,10 @@ cache shows the template that it wrote, so that the pass after a write does not 
 gives back only the place that it took: a pass can come before the cache shows the write of the pass before it, and its own
 write then fails on the conflict. And the Treebinds that wait, in the order in which they began to wait, so that the end of
 a replacement (its pod of the new template is ready, its time is taken away, or its StatefulSet is deleted with its
-Treebind) wakes as many of them as N at once. A Treebind that waits is also looked at again within a minute, and at the time
-when the first replacement that holds it back stops counting.
+Treebind) wakes as many of them as N at once. The pass of a Treebind whose replacement is late takes its time away at that
+time, which is such an end too. A Treebind that waits is otherwise looked at again about every 5 minutes, as every Treebind
+is for the keys of the cluster: if each looked again when the first replacement that holds it back reaches its time, they
+would all come at once, each with a read of its claim.
 
 **A Treebind that waits says so, and its reports count.** `Ready` keeps what the pod says, and its message adds that a
 change of the operator's own waits to replace it, with N, and no count that changes while it waits, so that the status is
