@@ -35,7 +35,7 @@ const (
 	limit128Mi     = "134217728\n"
 	// invalidIndexPack is all that a fetch whose index-pack the kernel killed for memory writes, on Git 2.56.1.
 	invalidIndexPack = "fatal: fetch-pack: invalid index-pack output"
-	wantKilled128Mi  = "after the kernel killed it, or a process that it started, for using more than the memory limit of the " +
+	wantKilled128Mi  = "after the kernel killed a process that it started for using more than the memory limit of the " +
 		"container, 128 MiB: " + invalidIndexPack
 )
 
@@ -140,7 +140,7 @@ func TestACommandThatTheKernelKilledForMemorySaysSo(t *testing.T) {
 		dir, events := fakeCgroup(t, eventsV2, "")
 		r := fakeGit(t, tempDir(t), fmt.Sprintf("echo 'oom_kill 1' > '%s'\nexit 1", events), inCgroup(dir))
 		_, err := r.Run(context.Background(), cmdCheckout, "main")
-		if !KilledForMemory(err) || !strings.HasSuffix(err.Error(), "a process that it started, for memory") {
+		if !KilledForMemory(err) || !strings.HasSuffix(err.Error(), "a process that it started for memory") {
 			t.Errorf("got %v, want a kill for memory without a limit", err)
 		}
 	})
@@ -175,4 +175,20 @@ func TestACommandThatTheKernelKilledForMemorySaysSo(t *testing.T) {
 			t.Errorf("got %v, want no error", err)
 		}
 	})
+}
+
+// A Git that a signal ended has no exit status, and the message says which signal it was and not "exit status -1".
+func TestAGitThatASignalEndedSaysWhichOne(t *testing.T) {
+	_, err := fakeGit(t, tempDir(t), "kill -9 $$").Run(context.Background(), cmdFetch, "--", exampleURL)
+	if err == nil || err.Error() != "git fetch was killed (signal 9)" {
+		t.Errorf("got %v, want the signal named", err)
+	}
+
+	dir, events := fakeCgroup(t, eventsV2, limit128Mi)
+	r := fakeGit(t, tempDir(t), fmt.Sprintf("{ echo 'oom 1'; echo 'oom_kill 1'; } > '%s'\nkill -9 $$", events), inCgroup(dir))
+	_, err = r.Run(context.Background(), cmdFetch, "--", exampleURL)
+	want := "git fetch was killed (signal 9) by the kernel for using more than the memory limit of the container, 128 MiB"
+	if !KilledForMemory(err) || err.Error() != want {
+		t.Errorf("the error says\n%v\nwant\n%s", err, want)
+	}
 }

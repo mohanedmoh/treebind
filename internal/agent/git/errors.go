@@ -19,6 +19,7 @@ package git
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -101,8 +102,14 @@ func (e *Error) Error() string {
 		text = fmt.Sprintf("git %s was stopped because its caller gave up", e.Subcommand)
 	case errors.Is(e.Cause, ErrOutputLimit):
 		text = fmt.Sprintf("git %s wrote more than %d bytes to its output and was stopped", e.Subcommand, e.MaxOutput)
+	case e.signal() != 0:
+		// A command that a signal ended has no exit status.
+		text = fmt.Sprintf("git %s was killed (signal %d)", e.Subcommand, e.signal())
+		if e.OOMKilled {
+			text += " by the kernel " + memoryText(e.MemoryLimit)
+		}
 	case e.ExitCode != 0 && e.OOMKilled:
-		text = fmt.Sprintf("git %s failed with exit status %d after the kernel killed it, or a process that it started, %s",
+		text = fmt.Sprintf("git %s failed with exit status %d after the kernel killed a process that it started %s",
 			e.Subcommand, e.ExitCode, memoryText(e.MemoryLimit))
 	case e.ExitCode != 0:
 		text = fmt.Sprintf("git %s failed with exit status %d", e.Subcommand, e.ExitCode)
@@ -117,6 +124,16 @@ func (e *Error) Error() string {
 
 // Unwrap returns the cause.
 func (e *Error) Unwrap() error { return e.Cause }
+
+// signal returns the signal that ended Git, and zero when Git ended by itself or did not run.
+func (e *Error) signal() syscall.Signal {
+	if exit, ok := errors.AsType[*exec.ExitError](e.Cause); ok {
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return status.Signal()
+		}
+	}
+	return 0
+}
 
 // Is makes errors.Is(err, syscall.ENOSPC) true of a command that said the volume
 // was full, and the same for the other errors of volumeErrnos.
