@@ -856,7 +856,7 @@ func TestAReplacementCountsBeforeTheCacheShowsIt(t *testing.T) {
 		t.Fatalf("the first change was not written: %+v, %v", plan, err)
 	}
 	plan, err = gate.reserve(ctx, reader, types.NamespacedName{Name: "b"}, second, newTemplate, 1, now, until)
-	if err != nil || plan.write || !plan.wait || !plan.next.Equal(until) {
+	if err != nil || plan.write || !plan.wait {
 		t.Fatalf("the second change took the place that the first one has in a cache that is behind: %+v, %v", plan, err)
 	}
 
@@ -984,9 +984,12 @@ func TestTheEndOfAReplacementWakesTheTreebindsThatWait(t *testing.T) {
 	underway := statefulSet(true, false)
 	foreign := statefulSet(true, false)
 	foreign.OwnerReferences = nil
+	late := statefulSet(true, false)
+	late.Annotations[replacingUntilAnnotation] = now.Add(-time.Second).Format(time.RFC3339)
 	reconciler := &TreebindReconciler{AgentMaxUnavailable: 1, now: func() time.Time { return now }}
 	waiting := types.NamespacedName{Namespace: gateNamespace, Name: "b"}
 	reconciler.gate.waiting = []types.NamespacedName{waiting}
+	reconciler.gate.inLine = map[types.NamespacedName]bool{waiting: true}
 
 	for name, test := range map[string]struct {
 		before, after *appsv1.StatefulSet
@@ -999,6 +1002,7 @@ func TestTheEndOfAReplacementWakesTheTreebindsThatWait(t *testing.T) {
 		"one that did not count":                 {statefulSet(false, false), statefulSet(false, true), false},
 		"one that was done already":              {statefulSet(true, true), statefulSet(false, true), false},
 		"one that no Treebind controls":          {foreign, nil, false},
+		"its time, past, is taken away":          {late, statefulSet(false, false), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
@@ -1045,6 +1049,21 @@ func TestATreebindWhoseWriteFailedKeepsItsPlaceInLine(t *testing.T) {
 
 	if got := gate.firstWaiting(1); len(got) != 1 || got[0].NamespacedName != a {
 		t.Errorf("first in line after the failed write of a: %v, want a", got)
+	}
+}
+
+// A Treebind that waits is woken when a replacement ends, and is otherwise looked at again only after replacementRecheck: if
+// every Treebind that waits looked again when the first replacement that holds it back reaches its time, they would all
+// come at once, each with a read of its claim. The pass of the Treebind whose replacement is late takes its time away at
+// that moment, which wakes the first of them (replacementEnded).
+func TestATreebindThatWaitsIsLookedAtAgainOnlyAfterTheRecheck(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	// About as often as every Treebind is looked at again for the keys of the cluster, so that a wait costs no more.
+	if after := recheckAfter(replacementPlan{wait: true}, time.Time{}, now); after < 4*time.Minute {
+		t.Errorf("a Treebind that waits is looked at again after %s", after)
+	}
+	if after := recheckAfter(replacementPlan{}, now.Add(time.Minute), now); after > time.Minute+time.Second {
+		t.Errorf("a Treebind whose own replacement counts until a minute from now is looked at again after %s", after)
 	}
 }
 

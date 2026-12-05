@@ -84,11 +84,12 @@ const (
 	// clockSkew is how far the clocks of two replicas of the operator may be apart, which a time that the leader before
 	// wrote may be ahead of the clock of the one now.
 	clockSkew = time.Minute
-	// replacementRecheck is about how often a Treebind whose change waits is looked at again when no replacement ends
-	// sooner. The end of a replacement wakes the Treebinds that wait at once (wakeWaiting), and the time of a replacement
-	// that passes is looked at when it does (recheckAfter), so this only covers a wake that was lost, as one of a pass
-	// that failed.
-	replacementRecheck = time.Minute
+	// replacementRecheck is about how often a Treebind whose change waits is looked at again when it is not woken. The end
+	// of a replacement wakes the first ones that wait (wakeWaiting): its pod is ready, or the pass of its own Treebind
+	// takes its time away when it is past (recheckAfter), so this only covers a wake that was lost, as one of a pass that
+	// failed. It is about as long as the time after which every Treebind is looked at again for the keys of the cluster,
+	// so that the Treebinds that wait cost no more passes, each with a read of its claim, than the ones that do not.
+	replacementRecheck = 5 * time.Minute
 
 	// ReasonSyncPodReplacementStarted is the reason of the event that the operator records on a Treebind when it replaces
 	// its sync pod for a change of its own, and ReasonSyncPodReplacementLate the one when that pod was not ready in time.
@@ -108,9 +109,8 @@ type replacementPlan struct {
 	write, staggered, keep bool
 	until                  time.Time
 	// wait says that the template that the spec and the settings give waits: as many sync pods as the limit allows are
-	// being replaced for such a change. next is when the first of them stops counting, zero when none has a time.
+	// being replaced for such a change.
 	wait bool
-	next time.Time
 	// finished says that the replacement that counted for the StatefulSet is over, and late that its pod was not ready
 	// within its time.
 	finished, late bool
@@ -137,6 +137,9 @@ type startedReplacement struct {
 type replacementGate struct {
 	mu      sync.Mutex
 	started map[types.NamespacedName]startedReplacement
+	// inLine holds the keys of waiting, so that a pass of a Treebind that does not wait, as every pass of every Treebind
+	// that does not, finds that out without going through the line.
+	inLine map[types.NamespacedName]bool
 	// replaced holds, for a reservation whose write has not ended yet, the replacement of the same StatefulSet that it took
 	// the place of, nil for none. A pass can come before the cache shows the write of the pass before it, and a write of
 	// such a pass fails on the conflict: release then puts back what the write before holds, and not nothing.
@@ -326,15 +329,19 @@ func (g *replacementGate) reserve(
 ) (replacementPlan, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	underway, next, err := g.underway(ctx, reader, own, now)
+	underway, err := g.underway(ctx, reader, own, now)
 	if err != nil {
 		return replacementPlan{}, err
 	}
 	if underway >= limit {
-		if !slices.Contains(g.waiting, treebind) {
+		if !g.inLine[treebind] {
+			if g.inLine == nil {
+				g.inLine = make(map[types.NamespacedName]bool)
+			}
+			g.inLine[treebind] = true
 			g.waiting = append(g.waiting, treebind)
 		}
-		return replacementPlan{wait: true, next: next}, nil
+		return replacementPlan{wait: true}, nil
 	}
 	if g.started == nil {
 		g.started = make(map[types.NamespacedName]startedReplacement)
@@ -351,24 +358,18 @@ func (g *replacementGate) reserve(
 }
 
 // underway counts the replacements for a change of the operator's own that count at now, but the one of the StatefulSet
-// own, and returns when the first of them stops counting. It reads the StatefulSets of the operator from the cache, without
+// own. It reads the StatefulSets of the operator from the cache, without
 // copying them, and takes a replacement that this process started for one that counts until the cache shows the template
 // that it wrote. The caller holds the lock.
 func (g *replacementGate) underway(
 	ctx context.Context, reader client.Reader, own types.NamespacedName, now time.Time,
-) (int, time.Time, error) {
+) (int, error) {
 	statefulSets := &appsv1.StatefulSetList{}
 	if err := reader.List(ctx, statefulSets, client.MatchingLabels{managedByLabel: managedByOperator},
 		client.UnsafeDisableDeepCopy); err != nil {
-		return 0, time.Time{}, fmt.Errorf("list the StatefulSets of the sync pods: %w", err)
+		return 0, fmt.Errorf("list the StatefulSets of the sync pods: %w", err)
 	}
-	count, next := 0, time.Time{}
-	counted := func(until time.Time) {
-		count++
-		if next.IsZero() || until.Before(next) {
-			next = until
-		}
-	}
+	count := 0
 	seen := make(map[types.NamespacedName]bool, len(g.started))
 	for i := range statefulSets.Items {
 		statefulSet := &statefulSets.Items[i]
@@ -381,14 +382,14 @@ func (g *replacementGate) underway(
 			if statefulSet.Annotations[templateHashAnnotation] != started.hash {
 				// The cache has not caught up with the write.
 				if now.Before(started.until) {
-					counted(started.until)
+					count++
 				}
 				continue
 			}
 			delete(g.started, key)
 		}
-		if until, ok := replacementCounts(statefulSet, now); ok {
-			counted(until)
+		if _, ok := replacementCounts(statefulSet, now); ok {
+			count++
 		}
 	}
 	// A StatefulSet that the cache does not have any more was deleted, and its replacement is over.
@@ -397,7 +398,7 @@ func (g *replacementGate) underway(
 			delete(g.started, key)
 		}
 	}
-	return count, next, nil
+	return count, nil
 }
 
 // rewritten says that a write that is not staggered went through, with the template whose hash is written: a replacement
@@ -444,6 +445,10 @@ func (g *replacementGate) written(statefulSet types.NamespacedName) {
 func (g *replacementGate) stopWaiting(treebind types.NamespacedName) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if !g.inLine[treebind] {
+		return
+	}
+	delete(g.inLine, treebind)
 	g.waiting = slices.DeleteFunc(g.waiting, func(key types.NamespacedName) bool { return key == treebind })
 }
 
@@ -486,21 +491,24 @@ func (r *TreebindReconciler) wakeWaiting() handler.Funcs {
 }
 
 // replacementEnded says whether a change of a StatefulSet, from before to after, nil when it was deleted, ends a replacement
-// for a change of the operator's own: it counted before and does not after, because its pod of the new template is ready,
-// its time was taken away, or it was deleted with its Treebind. A replacement whose time passes changes nothing on the
-// StatefulSet, and a Treebind that waits looks again at that time (recheckAfter).
+// for a change of the operator's own: before, a Treebind controlled it and it had a time that the operator can have set
+// and a pod that was not ready yet, and after, its pod of the new template is ready, its time was taken away or it was
+// deleted with its Treebind. The pass of its Treebind takes the time away also when it is past (recheckAfter), so a
+// replacement that is late wakes the Treebinds that wait too, and they need not look at its time themselves.
 func replacementEnded(before, after *appsv1.StatefulSet, now time.Time) bool {
-	if before == nil || !controlledByATreebind(before) {
+	if before == nil || !controlledByATreebind(before) || replacementDone(before) {
 		return false
 	}
-	if _, counted := replacementCounts(before, now); !counted {
+	if until, found := replacingUntil(before); !found || !setByTheOperator(until, now) {
 		return false
 	}
 	if after == nil {
 		return true
 	}
-	_, counts := replacementCounts(after, now)
-	return !counts
+	if _, timed := after.Annotations[replacingUntilAnnotation]; !timed {
+		return true
+	}
+	return replacementDone(after)
 }
 
 // applyReplacement writes into the StatefulSet what the plan says, with the template and the annotations of desired, and
@@ -590,8 +598,8 @@ func waitingMessage(limit int) string {
 		" replaced at a time for such a change"
 }
 
-// recheckAfter is how soon a pass should look again at a Treebind for its replacement: at the time of the first
-// replacement that holds back its change, or of its own replacement, and no later than replacementRecheck for a change
+// recheckAfter is how soon a pass should look again at a Treebind for its replacement: at the time of its own replacement,
+// so that the pass takes it away when it is past and wakes the ones that wait, and about replacementRecheck for a change
 // that waits. Zero says that nothing asks for a pass.
 func recheckAfter(plan replacementPlan, own time.Time, now time.Time) time.Duration {
 	var after time.Duration
@@ -607,7 +615,6 @@ func recheckAfter(plan replacementPlan, own time.Time, now time.Time) time.Durat
 	}
 	if plan.wait {
 		after = jittered(replacementRecheck)
-		at(plan.next)
 	}
 	at(own)
 	return after
