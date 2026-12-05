@@ -59,7 +59,10 @@ Treebinds take an hour or two, and a cluster of many raises N.
 
 **A replacement counts until its pod is ready, or for 5 minutes and the sync interval of its Treebind.** The StatefulSet
 controller makes the revision of the new template the current one once its pod is ready, which the agent is after its first
-pull, up to one interval after it started. When the pod is not ready in that time, the operator records the `Warning` event
+pull, up to one interval after it started. At most 10 minutes of the interval count: the CRD does not bound it, so one
+Treebind that pulls once a day would hold back the others for a day, and an interval near the largest duration would make
+the time overflow into the past and not count at all. 10 minutes is more than the intervals of the Treebinds that sync, and
+the pod of one that pulls less often is ready later. When the pod is not ready in that time, the operator records the `Warning` event
 `SyncPodReplacementLate` on the Treebind and stops counting it, so that one Treebind whose repository does not answer does
 not hold back the others for ever. When the replacement begins, it records the `Normal` event `SyncPodReplacementStarted`.
 `Synced` turning `True` again is not waited for: it comes from the same first pull, up to 30 seconds later by the poll.

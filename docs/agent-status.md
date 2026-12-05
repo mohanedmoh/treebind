@@ -219,7 +219,8 @@ its notes say so: a test holds the templates of a few Treebinds byte for byte.
 setting of the operator, replaces at most 1 sync pod at a time, or the number that `agent.maxUnavailable` of the chart sets
 (`--agent-max-unavailable`, or `AGENT_MAX_UNAVAILABLE`, of the operator). The next one is replaced when the new pod is ready,
 which is after its first pull ([the probes](#the-probes)), or when it is not ready 5 minutes and its sync interval after it
-was made: then the operator records the `Warning` event `SyncPodReplacementLate` on its Treebind and goes on without it, so
+was made, counting at most 10 minutes of the interval, so that a Treebind that pulls once a day does not hold back the
+others for a day: then the operator records the `Warning` event `SyncPodReplacementLate` on its Treebind and goes on without it, so
 that one Treebind whose repository does not answer does not hold back the others. Each replacement is the `Normal` event
 `SyncPodReplacementStarted` ([events](metrics-and-events.md#the-events-of-a-sync-pod-that-the-operator-replaces-for-a-change-of-its-own)).
 A sync pod takes about its sync interval and a minute to be replaced, so with the default of 1 an upgrade of 100 Treebinds

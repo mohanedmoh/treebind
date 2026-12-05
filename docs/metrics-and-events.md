@@ -91,7 +91,7 @@ and the operator records on the Treebind when it replaces its sync pod for one, 
 | Type | Reason | Action | Message |
 | :-- | :-- | :-- | :-- |
 | `Normal` | `SyncPodReplacementStarted` | `ReplaceSyncPod` | That the sync pod is replaced for a change of the operator's own, how many are replaced at a time, and how long the next ones wait for it at most |
-| `Warning` | `SyncPodReplacementLate` | `ReplaceSyncPod` | That the new sync pod was not ready within 5 minutes and its sync interval, so the next ones are replaced without waiting for it, and the pod to describe |
+| `Warning` | `SyncPodReplacementLate` | `ReplaceSyncPod` | That the new sync pod was not ready within 5 minutes and its sync interval (at most 10 minutes of it), so the next ones are replaced without waiting for it, and the pod to describe |
 
 A change of the spec replaces the sync pod at once and records neither.
 

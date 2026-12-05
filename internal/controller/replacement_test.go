@@ -287,6 +287,43 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(HaveLen(len(all)))
 	})
 
+	// withInterval gives the Treebind another sync interval with the operator before the upgrade, and its pod of the new
+	// template is ready.
+	withInterval := func(name, interval string) {
+		GinkgoHelper()
+		duration, err := time.ParseDuration(interval)
+		Expect(err).NotTo(HaveOccurred())
+		edited := get(name)
+		edited.Spec.Sync.Interval = &metav1.Duration{Duration: duration}
+		Expect(k8sClient.Update(ctx, edited)).To(Succeed())
+		pass(operator(testImage, 0), name)
+		pod(name, true)
+		pass(operator(testImage, 0), name)
+	}
+
+	It("bounds how long a replacement counts whatever the sync interval, and never past the largest one", func() {
+		all := names(3)
+		running(all)
+		withInterval(all[0], "8760h")
+		withInterval(all[1], "2562047h47m")
+		upgrade := operator(upgradedImage, 1)
+
+		By("a Treebind that pulls once a year holds its place for the bound, and not for a year")
+		pass(upgrade, all[0])
+		Expect(imageOf(all[0])).To(Equal(upgradedImage))
+		until, err := time.Parse(time.RFC3339, statefulSet(all[0]).Annotations[replacingUntilAnnotation])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(until.Sub(clock)).To(BeNumerically("<=", replacementWait+longestIntervalWaitedFor))
+
+		By("one whose interval is near the largest duration takes its turn, and its time is not in the past")
+		clock = until
+		pass(upgrade, all[1])
+		Expect(imageOf(all[1])).To(Equal(upgradedImage))
+		pod(all[1], false)
+		pass(upgrade, all[2])
+		Expect(imageOf(all[2])).To(Equal(testImage), "a replacement whose time overflowed into the past did not count")
+	})
+
 	It("does not hold the others back for ever behind a sync pod that does not become ready", func() {
 		all := names(3)
 		running(all)
@@ -304,7 +341,7 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 
 		By("a Treebind that waits is looked at again when the replacement stops counting")
 		result := pass(upgrade, waiting)
-		bound := replacementWait + syncInterval(get(stuck[0]))
+		bound := replacementBound(get(stuck[0]))
 		Expect(result.RequeueAfter).To(BeNumerically("<=", replacementRecheck*6/5))
 		Expect(imageOf(waiting)).To(Equal(testImage))
 
@@ -617,6 +654,20 @@ func TestAReplacementCountsUntilItIsDoneOrLate(t *testing.T) {
 func gateStatefulSets() (first, second types.NamespacedName) {
 	return types.NamespacedName{Namespace: gateNamespace, Name: "a-sync"},
 		types.NamespacedName{Namespace: gateNamespace, Name: "b-sync"}
+}
+
+// A replacement counts for at most replacementWait and longestIntervalWaitedFor, whatever the interval, and its time is never
+// in the past, also for an interval near the largest duration.
+func TestTheBoundOfAReplacementDoesNotFollowALongInterval(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	for _, interval := range []time.Duration{time.Second, 30 * time.Second, time.Hour, 8760 * time.Hour, 1<<63 - 1} {
+		treebind := newTreebind(testTreebindName)
+		treebind.Spec.Sync.Interval = &metav1.Duration{Duration: interval}
+		bound := replacementBound(treebind)
+		if until := now.Add(bound); !until.After(now) || bound > replacementWait+longestIntervalWaitedFor {
+			t.Errorf("an interval of %s gives a bound of %s, until %s", interval, bound, until)
+		}
+	}
 }
 
 // staleReader lists the StatefulSets that it is given, as a cache that has not caught up does.

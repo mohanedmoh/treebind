@@ -70,6 +70,13 @@ const (
 	// the image and the writer lock take a minute or two at most. After that the next sync pods are replaced without
 	// waiting for it, so that one Treebind whose repository does not answer does not hold back the others for ever.
 	replacementWait = 5 * time.Minute
+	// longestIntervalWaitedFor is the most of the sync interval of a Treebind that its replacement counts for beyond
+	// replacementWait. The CRD does not bound the interval, and the first pull, which makes the new pod ready, comes up to
+	// one interval after it starts: one Treebind that pulls once a day would hold back every other one for a day, and one
+	// near the largest duration would make the time overflow into the past and not count at all. 10 minutes is more than
+	// the intervals that a Treebind that syncs is given; the pod of one that pulls less often is ready later, and the
+	// warning that it is late says so then.
+	longestIntervalWaitedFor = 10 * time.Minute
 	// replacementRecheck is about how often a Treebind whose change waits is looked at again when no replacement ends
 	// sooner. The end of a replacement wakes the Treebinds that wait at once (wakeWaiting), and the time of a replacement
 	// that passes is looked at when it does (recheckAfter), so this only covers a wake that was lost, as one of a pass
@@ -139,7 +146,7 @@ func (r *TreebindReconciler) decideReplacement(
 		!checksTheOperatorsToken(statefulSet.Spec.Template, desired) {
 		return atOnce(statefulSet, now), nil
 	}
-	until := now.Add(replacementWait + syncInterval(treebind))
+	until := now.Add(replacementBound(treebind))
 	return r.gate.reserve(ctx, r.Client, client.ObjectKeyFromObject(treebind), client.ObjectKeyFromObject(statefulSet), wanted,
 		r.AgentMaxUnavailable, now, until)
 }
@@ -183,6 +190,12 @@ func agentEnv(template corev1.PodTemplateSpec, name string) string {
 		}
 	}
 	return ""
+}
+
+// replacementBound is how long a replacement of the sync pod of the Treebind counts at most: replacementWait, and its sync
+// interval up to longestIntervalWaitedFor. Both are small, so the sum does not overflow.
+func replacementBound(treebind *treebindv1alpha1.Treebind) time.Duration {
+	return replacementWait + min(syncInterval(treebind), longestIntervalWaitedFor)
 }
 
 // syncInterval is the interval of the sync of the Treebind, or the default of the CRD.
@@ -478,7 +491,7 @@ func (r *TreebindReconciler) recordReplacement(treebind *treebindv1alpha1.Treebi
 		r.Recorder.Eventf(treebind, nil, corev1.EventTypeNormal, ReasonSyncPodReplacementStarted, replaceAction,
 			"Replacing the sync pod for a change of the operator's own, such as a new agent image, with at most %d sync "+
 				"pods replaced at a time for such a change. The next ones wait until this one is ready, or for %s",
-			r.AgentMaxUnavailable, replacementWait+syncInterval(treebind))
+			r.AgentMaxUnavailable, replacementBound(treebind))
 	case plan.late:
 		r.Recorder.Eventf(treebind, nil, corev1.EventTypeWarning, ReasonSyncPodReplacementLate, replaceAction,
 			"The sync pod that replaced the one before for a change of the operator's own was not ready by %s, %d minutes "+
