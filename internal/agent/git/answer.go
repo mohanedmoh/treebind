@@ -37,7 +37,9 @@ const (
 	HostSaidNothing HostAnswer = iota
 	// HostAnswered means that the host answered: the command succeeded, wrote more than its limit, failed after the
 	// repository's answer, as a push that it refused, or failed because the host did not let it in or because ssh did not
-	// accept the key that the host offered. Each of those is a connection that was made.
+	// accept the key that the host offered. Each of those is a connection that was made. So is a command that the kernel
+	// killed for memory (KilledForMemory): Git needs the memory for what a fetch brings, or for what a push packs after the
+	// host has listed its refs, and the kill says nothing against the host.
 	HostAnswered
 	// HostUnexplained means that the command failed, by its exit status or at its timeout, for a cause that the agent
 	// does not tell from the words of Git: the host may not have been reached, or it may have said no, as for a
@@ -65,7 +67,7 @@ func AnswerOf(err error) HostAnswer {
 	case e.ExitCode == 0:
 		// Stopped by its caller, not allowed, refused for the Git directory, or not started at all.
 		return HostSaidNothing
-	case e.Auth, e.HostKey != nil, e.Replied:
+	case e.Auth, e.HostKey != nil, e.Replied, e.OOMKilled:
 		return HostAnswered
 	case e.Errno != 0:
 		return HostSaidNothing

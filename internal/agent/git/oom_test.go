@@ -234,3 +234,21 @@ func TestAGitThatASignalEndedSaysWhichOne(t *testing.T) {
 		t.Errorf("the error says\n%v\nwant\n%s", err, want)
 	}
 }
+
+// A command that the kernel killed for memory failed on this side: a fetch is killed while Git works on what the host sent,
+// as index-pack does, so it says nothing against the host, and no probe of the host is due.
+func TestAHostIsNotDoubtedForACommandThatWasKilledForMemory(t *testing.T) {
+	for _, tc := range []struct{ name, end string }{
+		{name: "git index-pack killed", end: "echo '" + invalidIndexPack + "' >&2\nexit 128"},
+		{name: "git killed", end: "kill -9 $$"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, events := fakeCgroup(t, eventsV2, limit128Mi)
+			r := fakeGit(t, tempDir(t), fmt.Sprintf("{ echo 'oom 1'; echo 'oom_kill 1'; } > '%s'\n%s", events, tc.end), inCgroup(dir))
+			_, err := r.Run(context.Background(), cmdFetch, "--", exampleURL)
+			if got := AnswerOf(err); !KilledForMemory(err) || got != HostAnswered {
+				t.Errorf("AnswerOf(%v) = %v, want HostAnswered for a kill for memory", err, got)
+			}
+		})
+	}
+}
