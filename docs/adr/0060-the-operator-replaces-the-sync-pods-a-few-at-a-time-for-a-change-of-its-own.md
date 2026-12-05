@@ -68,7 +68,10 @@ not hold back the others for ever. When the replacement begins, it records the `
 `Synced` turning `True` again is not waited for: it comes from the same first pull, up to 30 seconds later by the poll.
 
 **The state is on the StatefulSets.** A replacement that counts has the annotation `treebind.example.org/replacing-until`
-with the time it counts until. The count is of the StatefulSets of the operator in the cache that have a time that is not
+with the time it counts until. Only a StatefulSet that a Treebind controls counts, and only a time that the operator can
+have set, no later than its longest bound and a minute for the clocks of two replicas from now: anyone who may write a
+StatefulSet in a watched namespace can put the label of the operator and the annotation on it, and would otherwise hold a
+place for as long as they like. The count is of the StatefulSets of the operator in the cache that have a time that is not
 past and whose replacement is not done, which an operator that restarts or another replica that takes the lead reads the
 same: only the leader reconciles, and the old leader has stopped before the new one starts (ADR 0014). The process keeps two
 things in memory, and loses nothing when it loses them. The replacements that it wrote count from the write on, until its

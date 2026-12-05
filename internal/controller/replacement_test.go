@@ -324,6 +324,34 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		Expect(imageOf(all[2])).To(Equal(testImage), "a replacement whose time overflowed into the past did not count")
 	})
 
+	It("counts no StatefulSet that a Treebind does not control, whatever its labels and annotations say", func() {
+		const intruderName = "intruder"
+		all := names(1)
+		running(all)
+		labels := map[string]string{appLabelKey: intruderName}
+		none := int32(0)
+		intruder := &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: intruderName, Namespace: namespace,
+				Labels:      map[string]string{managedByLabel: managedByOperator},
+				Annotations: map[string]string{replacingUntilAnnotation: "2999-01-01T00:00:00Z"},
+			},
+			Spec: appsv1.StatefulSetSpec{
+				Replicas: &none,
+				Selector: &metav1.LabelSelector{MatchLabels: labels},
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: labels},
+					Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: intruderName, Image: testImage}}},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, intruder)).To(Succeed())
+
+		upgrade := operator(upgradedImage, 1)
+		pass(upgrade, all[0])
+		Expect(imageOf(all[0])).To(Equal(upgradedImage), "a StatefulSet that no Treebind controls took the place")
+	})
+
 	It("does not hold the others back for ever behind a sync pod that does not become ready", func() {
 		all := names(3)
 		running(all)
@@ -609,7 +637,7 @@ func TestAReplacementCountsUntilItIsDoneOrLate(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	until := now.Add(time.Minute)
 	statefulSet := func(annotation string, done bool) *appsv1.StatefulSet {
-		s := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Generation: 3}}
+		s := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Generation: 3, OwnerReferences: ofATreebind("a")}}
 		if annotation != "" {
 			s.Annotations = map[string]string{replacingUntilAnnotation: annotation}
 		}
@@ -642,12 +670,30 @@ func TestAReplacementCountsUntilItIsDoneOrLate(t *testing.T) {
 		})
 	}
 
+	// A time later than the operator ever sets, as one that someone else wrote, does not count.
+	if _, counts := replacementCounts(statefulSet("2999-01-01T00:00:00Z", false), now); counts {
+		t.Error("a replacement counts until 2999")
+	}
+	if _, counts := replacementCounts(statefulSet(now.Add(replacementWait+longestIntervalWaitedFor).Format(time.RFC3339),
+		false), now); !counts {
+		t.Error("a replacement of the longest time that the operator sets does not count")
+	}
+
 	// A status that the StatefulSet controller wrote before it saw the template is of the template before.
 	behind := statefulSet(stamp, true)
 	behind.Generation = 4
 	if replacementDone(behind) {
 		t.Error("a replacement is done by a status of the generation before")
 	}
+}
+
+// ofATreebind is the controller reference that every StatefulSet of the operator has, to the Treebind of the name.
+func ofATreebind(name string) []metav1.OwnerReference {
+	controller := true
+	return []metav1.OwnerReference{{
+		APIVersion: treebindv1alpha1.GroupVersion.String(), Kind: treebindKind, Name: name, UID: types.UID(name),
+		Controller: &controller,
+	}}
 }
 
 // gateStatefulSets are the keys of the StatefulSets of two Treebinds, a and b, in the tests of the gate alone.
@@ -689,7 +735,8 @@ func TestAReplacementCountsBeforeTheCacheShowsIt(t *testing.T) {
 	first, second := gateStatefulSets()
 	old := func(name types.NamespacedName) appsv1.StatefulSet {
 		return appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
-			Namespace: name.Namespace, Name: name.Name, Annotations: map[string]string{templateHashAnnotation: oldTemplate},
+			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(name.Name),
+			Annotations: map[string]string{templateHashAnnotation: oldTemplate},
 		}}
 	}
 	reader := &staleReader{items: []appsv1.StatefulSet{old(first), old(second)}}
@@ -740,7 +787,8 @@ func TestAFailedWriteGivesBackOnlyThePlaceThatItTook(t *testing.T) {
 	first, second := gateStatefulSets()
 	stale := func(name types.NamespacedName) appsv1.StatefulSet {
 		return appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
-			Namespace: name.Namespace, Name: name.Name, Annotations: map[string]string{templateHashAnnotation: oldTemplate},
+			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(name.Name),
+			Annotations: map[string]string{templateHashAnnotation: oldTemplate},
 		}}
 	}
 	reader := &staleReader{items: []appsv1.StatefulSet{stale(first), stale(second)}}
@@ -777,7 +825,8 @@ func TestAWriteAtOnceKeepsAReplacementWithTheTemplateThatItWrote(t *testing.T) {
 	const specChanged = "template-after-the-spec-changed"
 	at := func(name types.NamespacedName, hash string, done bool) appsv1.StatefulSet {
 		s := appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
-			Namespace: name.Namespace, Name: name.Name, Annotations: map[string]string{templateHashAnnotation: hash},
+			Namespace: name.Namespace, Name: name.Name, OwnerReferences: ofATreebind(name.Name),
+			Annotations: map[string]string{templateHashAnnotation: hash},
 		}}
 		if hash != oldTemplate {
 			s.Annotations[replacingUntilAnnotation] = until.Format(time.RFC3339)
@@ -811,7 +860,9 @@ func TestTheEndOfAReplacementWakesTheTreebindsThatWait(t *testing.T) {
 	stamp := now.Add(time.Minute).Format(time.RFC3339)
 	statefulSet := func(annotated, done bool) *appsv1.StatefulSet {
 		first, _ := gateStatefulSets()
-		s := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: first.Namespace, Name: first.Name, Generation: 2}}
+		s := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+			Namespace: first.Namespace, Name: first.Name, Generation: 2, OwnerReferences: ofATreebind("a"),
+		}}
 		if annotated {
 			s.Annotations = map[string]string{replacingUntilAnnotation: stamp}
 		}
@@ -822,6 +873,8 @@ func TestTheEndOfAReplacementWakesTheTreebindsThatWait(t *testing.T) {
 		return s
 	}
 	underway := statefulSet(true, false)
+	foreign := statefulSet(true, false)
+	foreign.OwnerReferences = nil
 	reconciler := &TreebindReconciler{AgentMaxUnavailable: 1, now: func() time.Time { return now }}
 	waiting := types.NamespacedName{Namespace: gateNamespace, Name: "b"}
 	reconciler.gate.waiting = []types.NamespacedName{waiting}
@@ -836,6 +889,7 @@ func TestTheEndOfAReplacementWakesTheTreebindsThatWait(t *testing.T) {
 		"its status changes and it still counts": {underway, statefulSet(true, false), false},
 		"one that did not count":                 {statefulSet(false, false), statefulSet(false, true), false},
 		"one that was done already":              {statefulSet(true, true), statefulSet(false, true), false},
+		"one that no Treebind controls":          {foreign, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
@@ -857,9 +911,10 @@ func TestTheEndOfAReplacementWakesTheTreebindsThatWait(t *testing.T) {
 func TestTheTreebindsThatWaitAreWokenInTheOrderInWhichTheyBeganToWait(t *testing.T) {
 	var gate replacementGate
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	underway := appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: gateNamespace, Name: "busy-sync", Annotations: map[string]string{
-		replacingUntilAnnotation: now.Add(time.Minute).Format(time.RFC3339),
-	}}}
+	underway := appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: gateNamespace, Name: "busy-sync",
+		OwnerReferences: ofATreebind("busy"), Annotations: map[string]string{
+			replacingUntilAnnotation: now.Add(time.Minute).Format(time.RFC3339),
+		}}}
 	reader := &staleReader{items: []appsv1.StatefulSet{underway}}
 	for _, name := range []string{"c", "a", "b", "a"} {
 		if _, err := gate.reserve(context.Background(), reader, types.NamespacedName{Namespace: gateNamespace, Name: name},

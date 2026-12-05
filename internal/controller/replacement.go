@@ -26,6 +26,8 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -77,6 +79,11 @@ const (
 	// the intervals that a Treebind that syncs is given; the pod of one that pulls less often is ready later, and the
 	// warning that it is late says so then.
 	longestIntervalWaitedFor = 10 * time.Minute
+	// treebindKind is the kind of the controller of a StatefulSet that the operator makes.
+	treebindKind = "Treebind"
+	// clockSkew is how far the clocks of two replicas of the operator may be apart, which a time that the leader before
+	// wrote may be ahead of the clock of the one now.
+	clockSkew = time.Minute
 	// replacementRecheck is about how often a Treebind whose change waits is looked at again when no replacement ends
 	// sooner. The end of a replacement wakes the Treebinds that wait at once (wakeWaiting), and the time of a replacement
 	// that passes is looked at when it does (recheckAfter), so this only covers a wake that was lost, as one of a pass
@@ -233,13 +240,32 @@ func replacingUntil(statefulSet *appsv1.StatefulSet) (time.Time, bool) {
 }
 
 // replacementCounts says whether the replacement of the StatefulSet counts against the limit at now: it has the time of
-// one, the time is not past, and the replacement is not done.
+// one that the operator can have set (setByTheOperator), the time is not past, and the replacement is not done.
 func replacementCounts(statefulSet *appsv1.StatefulSet, now time.Time) (time.Time, bool) {
 	until, found := replacingUntil(statefulSet)
-	if !found || !now.Before(until) || replacementDone(statefulSet) {
+	if !found || !setByTheOperator(until, now) || !now.Before(until) || replacementDone(statefulSet) {
 		return time.Time{}, false
 	}
 	return until, true
+}
+
+// setByTheOperator says whether a time of a replacement is one that the operator can have set by now: no later than the
+// longest bound from now, and the skew of the clocks of its replicas. A later one was written by someone else, who may write
+// StatefulSets in the namespace, and would otherwise hold a place for as long as they like.
+func setByTheOperator(until, now time.Time) bool {
+	return !until.After(now.Add(replacementWait + longestIntervalWaitedFor + clockSkew))
+}
+
+// controlledByATreebind says whether a Treebind is the controller of the StatefulSet, as of every StatefulSet that the
+// operator makes. Only those count, and only those wake the Treebinds that wait: the label of the operator and the
+// annotations are on any StatefulSet that someone who may write one in a watched namespace makes.
+func controlledByATreebind(statefulSet *appsv1.StatefulSet) bool {
+	owner := metav1.GetControllerOf(statefulSet)
+	if owner == nil || owner.Kind != treebindKind {
+		return false
+	}
+	version, err := schema.ParseGroupVersion(owner.APIVersion)
+	return err == nil && version.Group == treebindv1alpha1.GroupVersion.Group
 }
 
 // reserve counts the sync pods but the one of the StatefulSet own that are being replaced for a change of the operator's
@@ -300,7 +326,7 @@ func (g *replacementGate) underway(
 		statefulSet := &statefulSets.Items[i]
 		key := client.ObjectKeyFromObject(statefulSet)
 		seen[key] = true
-		if key == own {
+		if key == own || !controlledByATreebind(statefulSet) {
 			continue
 		}
 		if started, ok := g.started[key]; ok {
@@ -416,7 +442,7 @@ func (r *TreebindReconciler) wakeWaiting() handler.Funcs {
 // its time was taken away, or it was deleted with its Treebind. A replacement whose time passes changes nothing on the
 // StatefulSet, and a Treebind that waits looks again at that time (recheckAfter).
 func replacementEnded(before, after *appsv1.StatefulSet, now time.Time) bool {
-	if before == nil {
+	if before == nil || !controlledByATreebind(before) {
 		return false
 	}
 	if _, counted := replacementCounts(before, now); !counted {
@@ -468,6 +494,8 @@ func atOnce(statefulSet *appsv1.StatefulSet, now time.Time) replacementPlan {
 // was not ready in time.
 func finishedReplacement(statefulSet *appsv1.StatefulSet, now time.Time) replacementPlan {
 	until, found := replacingUntil(statefulSet)
+	// A time that the operator cannot have set is taken away like one that cannot be read, and is not a late replacement.
+	found = found && setByTheOperator(until, now)
 	if _, present := statefulSet.Annotations[replacingUntilAnnotation]; !present {
 		return replacementPlan{}
 	}
