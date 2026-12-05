@@ -157,6 +157,11 @@ for the new one. Its `RemovePodsViolatingTopologySpreadConstraint` plugin does t
 same for the required spread, and for the default one only when its `constraints`
 argument names `ScheduleAnyway`, because it leaves soft constraints alone by default.
 
+A sync pod on a node that is lost is not replaced as a replica is, because it is the
+one pod of a StatefulSet:
+[when the node of a sync pod is drained or lost](node-loss-and-drain.md) says what to
+do for the sync pods.
+
 ## Running one replica
 
 One replica is enough to develop on, and the operator still works with it: it holds

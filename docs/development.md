@@ -241,7 +241,10 @@ stopped because a node that is stopped and started again comes back without the 
 and the new sync pod sees the same in both cases, a heartbeat that stops. The agent is frozen between two steps, once it has synced
 what was written before: a holder that is frozen in the middle of a step finishes it when it wakes up, which ADR 0012 gives as the
 limit of the lock and which the compare-and-swap of the push, the commit and the fast-forward is for. The specs pause the node and
-look at its containers with `docker`, so they need kind on Docker, as the image build of the suite does.
+look at its containers with `docker`, so they need kind on Docker, as the image build of the suite does. The times that they
+measure are quoted as the measured ones of
+[the runbook for a drained or lost node](node-loss-and-drain.md#recovery-time-per-storage-type), so a change that changes them
+changes that page too.
 
 A volume of kind's class `standard` is a directory on the disk of one node, with that node in its affinity, so that a pod that uses
 it can never run on another node. Every node of `hack/nodes/kind.yaml` mounts the directory `/tmp/treebind-e2e-nodes` of the
