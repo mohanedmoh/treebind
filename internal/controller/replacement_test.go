@@ -419,6 +419,29 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		Expect(ready(changed).Message).NotTo(ContainSubstring("waits"))
 	})
 
+	It("replaces every sync pod at once for a new issuer or subject of the operator's token, which a pod that waits refuses", func() {
+		all := names(2)
+		running(all)
+		renamed := operator(testImage, 1)
+		renamed.StatusSubject = "system:serviceaccount:treebind-system:treebind-renamed"
+		passAll(renamed, all)
+		for _, name := range all {
+			Expect(envOf(name, agentconfig.EnvStatusSubject)).To(Equal(renamed.StatusSubject),
+				"the sync pod of %s waits, and refuses the token of the operator until its turn", name)
+			Expect(ready(name).Message).NotTo(ContainSubstring("waits"))
+		}
+		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(BeEmpty())
+
+		By("and for a new issuer")
+		reissued := operator(testImage, 1)
+		reissued.StatusSubject = renamed.StatusSubject
+		reissued.StatusIssuer = "https://issuer.example.com"
+		passAll(reissued, all)
+		for _, name := range all {
+			Expect(envOf(name, agentconfig.EnvStatusIssuer)).To(Equal(reissued.StatusIssuer))
+		}
+	})
+
 	It("leaves no mark of a wait once the operator's own change is taken back", func() {
 		all := names(2)
 		running(all)

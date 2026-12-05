@@ -360,17 +360,7 @@ func (r *StatusPollerReconciler) expectedTemplateHash(
 // templateHashOf is the value of the variable that gives the agent of the template the hash of its template, empty when
 // it has none, as in a template of a release that did not give it.
 func templateHashOf(template corev1.PodTemplateSpec) string {
-	for _, container := range template.Spec.Containers {
-		if container.Name != agentContainerName {
-			continue
-		}
-		for _, variable := range container.Env {
-			if variable.Name == agentconfig.EnvTemplateHash {
-				return variable.Value
-			}
-		}
-	}
-	return ""
+	return agentEnv(template, agentconfig.EnvTemplateHash)
 }
 
 // countsAsFailing says whether a failed poll is the agent failing to answer, which

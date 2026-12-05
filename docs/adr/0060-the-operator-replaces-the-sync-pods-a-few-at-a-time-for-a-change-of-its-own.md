@@ -46,7 +46,9 @@ the pod of the spec before for reports of this one. That covers a new agent imag
 release, and a change of the access modes of the claim. Such a change is written when fewer than N other
 sync pods are being replaced for one, and waits otherwise. A change of the spec, the change of a Treebind whose sync pod
 is not ready, and a new Treebind are written at once and do not count: the person who changed the spec waits for it, a pod
-that is not ready takes no sync away when it is replaced, and a new Treebind has nothing to replace.
+that is not ready takes no sync away when it is replaced, and a new Treebind has nothing to replace. A new issuer or subject
+of the operator's token is written at once as well: the agent checks the token against the ones of its template, so a pod
+that waited would refuse the operator, and every Treebind that waits would be `AgentUnreachable` and its sync unseen.
 
 N is `--agent-max-unavailable` (`AGENT_MAX_UNAVAILABLE`, the chart value `agent.maxUnavailable`), 1 by default, and 1 or
 more. One at a time is what a DaemonSet does by default, and it is what limits the harm of an agent image that does not

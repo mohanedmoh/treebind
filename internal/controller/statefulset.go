@@ -667,7 +667,7 @@ func (r *TreebindReconciler) ensureStatefulSet(
 			plan = replacementPlan{write: true}
 		default:
 			var err error
-			if plan, err = r.decideReplacement(ctx, treebind, statefulSet, wanted); err != nil {
+			if plan, err = r.decideReplacement(ctx, treebind, statefulSet, desired.Spec.Template, wanted); err != nil {
 				return err
 			}
 		}

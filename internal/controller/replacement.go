@@ -119,14 +119,17 @@ type replacementGate struct {
 }
 
 // decideReplacement says what a pass does with the template of the StatefulSet of the Treebind, which is there and differs
-// from the template that the spec and the settings give, whose hash is wanted. It writes it at once when the operator has no
-// limit, when the template is not of the current spec (templateOfTheSpec), and when the sync pod is not ready, because
-// replacing it then takes no sync away. Otherwise the change is the operator's own, and it is written when fewer than the
-// limit of other sync pods are being replaced for one, and waits otherwise.
+// from the template that the spec and the settings give, desired, whose hash is wanted. It writes it at once when the
+// operator has no limit, when the template is not of the current spec (templateOfTheSpec), when the sync pod is not ready,
+// because replacing it then takes no sync away, and when its agent would refuse the operator's token
+// (checksTheOperatorsToken). Otherwise the change is the operator's own, and it is written when fewer than the limit of
+// other sync pods are being replaced for one, and waits otherwise.
 func (r *TreebindReconciler) decideReplacement(
-	ctx context.Context, treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet, wanted string,
+	ctx context.Context, treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet, desired corev1.PodTemplateSpec,
+	wanted string,
 ) (replacementPlan, error) {
-	if r.AgentMaxUnavailable <= 0 || !templateOfTheSpec(treebind, statefulSet) || !syncPodReady(statefulSet) {
+	if r.AgentMaxUnavailable <= 0 || !templateOfTheSpec(treebind, statefulSet) || !syncPodReady(statefulSet) ||
+		!checksTheOperatorsToken(statefulSet.Spec.Template, desired) {
 		return replacementPlan{write: true}, nil
 	}
 	now := r.clock()
@@ -145,6 +148,35 @@ func templateOfTheSpec(treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.
 		return generation == strconv.FormatInt(treebind.Generation, 10)
 	}
 	return treebind.Status.ObservedGeneration == treebind.Generation
+}
+
+// checksTheOperatorsToken says whether the agent of the template that the StatefulSet has checks the operator's token as
+// the one of the template that the settings give does: with the same issuer and the same subject (docs/adr/0011). A new
+// service account of the operator, as when the chart gives it another name, or a new issuer of the cluster's tokens, makes
+// every agent that waits for its turn refuse the operator's token, and every Treebind that waits AgentUnreachable for as
+// long as it waits. The sync goes on without the operator, but nobody sees it, so such a change is written at once.
+func checksTheOperatorsToken(live, desired corev1.PodTemplateSpec) bool {
+	for _, name := range []string{agentconfig.EnvStatusIssuer, agentconfig.EnvStatusSubject} {
+		if agentEnv(live, name) != agentEnv(desired, name) {
+			return false
+		}
+	}
+	return true
+}
+
+// agentEnv is the value of the variable of the sync container of the template, empty when it has none.
+func agentEnv(template corev1.PodTemplateSpec, name string) string {
+	for _, container := range template.Spec.Containers {
+		if container.Name != agentContainerName {
+			continue
+		}
+		for _, variable := range container.Env {
+			if variable.Name == name {
+				return variable.Value
+			}
+		}
+	}
+	return ""
 }
 
 // syncInterval is the interval of the sync of the Treebind, or the default of the CRD.

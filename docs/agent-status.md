@@ -237,6 +237,10 @@ While a Treebind waits, its sync pod runs on with the agent image and the settin
 - A change of its spec is applied at once, with the new image, and so is the change of a Treebind whose sync pod is not
   ready, which takes no sync away. A new Treebind gets its sync pod at once. None of them counts.
 
+A new issuer or service account of the operator's token (`--status-issuer`, `--status-subject`, or another name of the
+chart's service account) replaces every sync pod at once: an agent checks the token against the ones of its template, so a
+pod that waited for its turn would refuse the operator, and its Treebind would say `AgentUnreachable` until then.
+
 The operator keeps what it replaces on the StatefulSets (the annotation `treebind.example.org/replacing-until`), so an
 operator that restarts, or another replica that takes the lead, goes on where the one before stopped. To see which sync
 pods are being replaced:
