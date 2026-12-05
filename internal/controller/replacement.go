@@ -345,7 +345,8 @@ func (g *replacementGate) reserve(
 		g.replaced[own] = &before
 	}
 	g.started[own] = startedReplacement{hash: wanted, until: until}
-	g.waiting = slices.DeleteFunc(g.waiting, func(key types.NamespacedName) bool { return key == treebind })
+	// The Treebind stays in line until its pass went through (TreebindReconciler.Reconcile): when its write fails, the
+	// pass is tried again and takes the place again before those that began to wait after it.
 	return replacementPlan{write: true, staggered: true, until: until}, nil
 }
 

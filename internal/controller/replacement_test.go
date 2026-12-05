@@ -872,8 +872,9 @@ func TestAReplacementCountsBeforeTheCacheShowsIt(t *testing.T) {
 	if _, kept := gate.started[first]; kept {
 		t.Error("the gate keeps a replacement that the cache shows")
 	}
-	if requests := gate.firstWaiting(5); len(requests) != 0 {
-		t.Errorf("a Treebind whose change was written still waits: %v", requests)
+	// It leaves the line with the pass that wrote it, and not before, so that a write that fails keeps its place.
+	if requests := gate.firstWaiting(5); len(requests) != 1 {
+		t.Errorf("a Treebind whose write is planned left the line before its pass went through: %v", requests)
 	}
 
 	// A write that failed gives the place back.
@@ -1012,6 +1013,38 @@ func TestTheEndOfAReplacementWakesTheTreebindsThatWait(t *testing.T) {
 				t.Errorf("woke the Treebind that waits: %v, want %v", woke, test.wakes)
 			}
 		})
+	}
+}
+
+// A Treebind whose turn came and whose write failed keeps its place in line, ahead of the ones that began to wait after it:
+// the pass that fails is retried, and takes the place again.
+func TestATreebindWhoseWriteFailedKeepsItsPlaceInLine(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	until := now.Add(time.Minute)
+	busy := appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: gateNamespace, Name: "busy-sync",
+		OwnerReferences: ofATreebind("busy"), Annotations: map[string]string{
+			replacingUntilAnnotation: until.Format(time.RFC3339), templateHashAnnotation: newTemplate,
+		}}}
+	reader := &staleReader{items: []appsv1.StatefulSet{busy}}
+	var gate replacementGate
+	ctx := context.Background()
+	first, second := gateStatefulSets()
+	a, b := types.NamespacedName{Namespace: gateNamespace, Name: "a"}, types.NamespacedName{Namespace: gateNamespace, Name: "b"}
+	for _, treebind := range []struct{ key, statefulSet types.NamespacedName }{{a, first}, {b, second}} {
+		if plan, err := gate.reserve(ctx, reader, treebind.key, treebind.statefulSet, newTemplate, 1, now, until); err != nil || !plan.wait {
+			t.Fatalf("%s did not wait: %+v, %v", treebind.key.Name, plan, err)
+		}
+	}
+
+	// The replacement is done, a takes the place, and its write fails.
+	reader.items[0].Status = appsv1.StatefulSetStatus{UpdateRevision: newTemplate, CurrentRevision: newTemplate, ReadyReplicas: 1}
+	if plan, err := gate.reserve(ctx, reader, a, first, newTemplate, 1, now, until); err != nil || !plan.write {
+		t.Fatalf("a did not take the place: %+v, %v", plan, err)
+	}
+	gate.release(first)
+
+	if got := gate.firstWaiting(1); len(got) != 1 || got[0].NamespacedName != a {
+		t.Errorf("first in line after the failed write of a: %v, want a", got)
 	}
 }
 
