@@ -36,6 +36,7 @@ const (
 	eventsV2KilledFromAbove = "low 0\nhigh 0\nmax 40\noom 0\noom_kill 1\n"
 	oomControlV1            = "oom_kill_disable 0\nunder_oom 0\noom_kill 2\n"
 	limit128Mi              = "134217728\n"
+	noMemoryLimit           = "max\n"
 	// invalidIndexPack is all that a fetch whose index-pack the kernel killed for memory writes, on Git 2.56.1.
 	invalidIndexPack = "fatal: fetch-pack: invalid index-pack output"
 	wantKilled128Mi  = "after the kernel killed a process that it started for using more than the memory limit of the " +
@@ -84,7 +85,7 @@ func TestTheKillsForMemoryAndTheLimitAreReadFromTheCgroup(t *testing.T) {
 	}{
 		{name: "cgroup v2", files: map[string]string{v2Events: eventsV2Killed, v2Limit: limit128Mi}, kills: 1, counted: true,
 			wantLimit: 128 << 20},
-		{name: "cgroup v2 without a limit", files: map[string]string{v2Events: eventsV2, v2Limit: "max\n"}, counted: true},
+		{name: "cgroup v2 without a limit", files: map[string]string{v2Events: eventsV2, v2Limit: noMemoryLimit}, counted: true},
 		{name: "cgroup v1", files: map[string]string{v1Events: oomControlV1, v1Limit: "268435456\n"}, kills: 2, counted: true,
 			wantLimit: 256 << 20},
 		{name: "cgroup v1 without a limit", files: map[string]string{v1Events: oomControlV1, v1Limit: "9223372036854771712\n"},
@@ -131,7 +132,7 @@ func TestAKillThatTheContainersOwnLimitDoesNotExplainIsNotBlamedOnIt(t *testing.
 	}{
 		{name: "a kill from above", events: eventsV2KilledFromAbove, limit: limit128Mi,
 			want: "after the kernel killed a process that it started for memory (the memory limit of the container is 128 MiB)"},
-		{name: "a kill from above of a container without a limit", events: eventsV2KilledFromAbove, limit: "max\n",
+		{name: "a kill from above of a container without a limit", events: eventsV2KilledFromAbove, limit: noMemoryLimit,
 			want: "after the kernel killed a process that it started for memory"},
 		{name: "a running out of the container's limit", events: eventsV2Killed, limit: limit128Mi,
 			want: "after the kernel killed a process that it started for using more than the memory limit of the container, 128 MiB"},
