@@ -20,6 +20,12 @@
   git-credential` after the empty one, two variables that name the token's file and origin, and `http.followRedirects=initial`
   among the fixed settings
 - Extended by: [0058](0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md), which adds the hook `Asked`, told of the end of each call to the repository
+- Extended by: #50, on 2026-12-05, which adds `pack.threads=1` and `pack.windowMemory=32m` to the fixed settings, so that
+  index-pack resolves the deltas of a fetch in one thread and not in half the processors of the node, each with a cache of
+  its own, and a push searches for deltas within 32 MiB as the repack does. Nothing that is fetched changes. The Runner also
+  reads the count of the kills for memory of the container's cgroup (`oom_kill` of `memory.events`, or of
+  `memory.oom_control` on cgroup v1) before and after each command, and the `Error` of a command that failed while it rose
+  says so, with the memory limit. The measurements are in [the checkout](../checkout.md#memory-and-room-for-a-large-repository)
 
 ## Context
 

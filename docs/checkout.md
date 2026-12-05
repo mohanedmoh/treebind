@@ -52,12 +52,124 @@ minute. It carries on once the cause is put right, with no restart.
 | `PathNotFound` | The branch has no directory at `spec.repository.path`, or has something there that is not one. Nothing was written | Check the name, or make the directory in the repository first, as [the page about the directory](repository-path.md) says |
 | `PathMismatch` | The checkout was made for another directory of the repository, or for the whole repository, and the Treebind names another now. Every file was left where it is | Remove or set back `spec.repository.path` to keep what is there, or empty the synced directory and `.treebind/git` to start again with the new one: see [the page about the directory](repository-path.md) |
 | `ReservedPath` | The branch has a file named `.treebind` at its root, where the agent keeps its state when the whole claim is synced | Use a `subPath`, or rename the file |
-| `FetchFailed` | The repository cannot be reached, or the known hosts revoke the key of the host | The message has what Git said. Check the address and the known hosts. `Could not resolve hostname` and `Connection timed out` can be a network policy that blocks the sync pod ([network policies](network-policies.md#the-sync-agents-egress)) |
+| `FetchFailed` | The repository cannot be reached, or the known hosts revoke the key of the host. Or the kernel killed Git for memory, which the message says | The message has what Git said. Check the address and the known hosts. `Could not resolve hostname` and `Connection timed out` can be a network policy that blocks the sync pod ([network policies](network-policies.md#the-sync-agents-egress)). For a kill, see [memory and room](#memory-and-room-for-a-large-repository) |
 | `HostKeyMismatch`, `HostKeyUnknown` | The known hosts do not have the key that the Git host offered: they list other keys for it, or none | [Host keys](host-keys.md) |
 | `AuthenticationFailed` | The host refused the token or the key, or asked for a credential that the Treebind does not give | Put a token or a key that the host takes in the Secret; the next try reads it ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)) |
 | `GitDirUnsafe` | The Git directory holds something the agent did not put there | See [the Git directory](git-directory.md) |
 | `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): the branch was not fetched or its files were not written, or a full volume or a quota refused a write. A first checkout that fetched and lacks the room for what comes after the fetch is taken back, and fetched again at the next try. That one, and a try whose fetch a full volume refused, wait longer each time, up to ten minutes | Make the claim larger, or free room on it ([room on the claim](git-directory.md#room-on-the-claim)) |
 | `CheckoutFailed` | The agent could not write to the volume, as to a read-only one, or its settings are wrong | The message says which |
+
+## Memory and room for a large repository
+
+The first checkout fetches the whole history of the branch, and Git needs memory and room on the claim for it that grow with
+the repository. The agent cannot know either before the fetch, so give the sync pod what the repository needs before you
+apply the Treebind. The agent has no shallow or partial clone: the whole history is fetched.
+
+### Memory
+
+The sync container has a memory limit of 128 MiB and a request of 32 MiB unless `spec.agent.resources` sets others
+([the overrides of the sync pod](pod-security.md#the-overrides-of-specagent)). The agent runs Git with settings that keep
+what Git holds at once small, whatever the node:
+
+- a file larger than 16 MiB is streamed and not held whole (`core.bigFileThreshold=16m`);
+- the caches of deltas hold at most 16 MiB each (`core.deltaBaseCacheLimit=16m`, `pack.deltaCacheSize=16m`);
+- the deltas of a fetch are resolved in one thread (`pack.threads=1`). Git would start half the processors of the node, up
+  to 20, each with a cache of its own and the file that it builds, which a sync container does not get more memory for;
+- the search for deltas of a push holds at most 32 MiB (`pack.windowMemory=32m`).
+
+What they cannot bound is what Git keeps for every object of the history while it indexes what it fetched and checks that
+the history is complete, about 100 bytes an object, and a large file that the Git host sends as a delta of another version
+of it, which Git builds whole in memory ([large files](agent-status.md#large-files)).
+
+What the first checkout held at most, measured, in MiB of memory that the kernel could not reclaim:
+
+| Repository | Objects | Pack | Files | Now | Before, 4 threads | Before, 8 threads | Git's defaults, 4 threads |
+| :-- | --: | --: | --: | --: | --: | --: | --: |
+| `git/git`, branch `master` | 414,012 | 314 MiB | 4,876 | 57 | 64 | 86 | 149 |
+| Generated: 150,000 commits that each change 2 of 20,000 text files | 919,435 | 157 MiB | 20,000 | 92 | 92 | 92 | 175 |
+| Generated: 8 files of 24 MiB in 3 versions, sent as deltas, and 200 small files | 234 | 193 MiB | 208 | 73 | 235 | 410 | 291 |
+| Generated: 300,000 files of about 80 bytes in one commit | 300,302 | 36 MiB | 300,000 | 42 | 42 | 42 | 42 |
+
+"Before" is the settings of the releases before these, with the caches of 16 MiB and Git's own number of threads. Under a
+limit of 128 MiB the first three finished with the settings of now, and the third was killed with the ones before. The
+smallest limit under which `git/git` finished, in steps of 8 MiB, was 61 MiB now, 69 before, 85 with 8 threads and 153 with
+Git's defaults, which agrees with what it held.
+
+How it was measured: Git 2.56.1 of `cgr.dev/chainguard/git`, the image that the agent's is built on, ran the commands of the
+first checkout with the settings, in a container without swap, and fetched from `git daemon` on the same machine. The machine
+has 8 processors, so Git's defaults take 4 threads, and 8 threads is what they take on a node of 16 processors; Linux 5.15,
+cgroup v2. The memory was sampled every 2 milliseconds from the cgroup of the container, and the limits were set on it. The
+agent itself held 8.5 MiB while it tried a checkout again, and needs more once it scans and commits. With one thread the fetch
+of `git/git` took 33 to 45 seconds, where it took 18 to 22 with 4.
+
+So the default limit takes a history of up to about 900,000 objects of files of a usual size. For a larger repository, give
+the sync container about 100 bytes for each object of the history of the branch and 32 MiB beside, and about three times the
+largest file that has more than one version in it. Count the objects and the size of the pack in a fresh clone of the branch:
+
+```sh
+git clone --bare --single-branch --branch main <url> repo.git
+git -C repo.git count-objects -vH   # in-pack is the objects, size-pack the pack
+```
+
+Set the request to the limit as well. A pod that uses more memory than it requests is among the first that the kubelet
+evicts when the node runs short of memory, and the first checkout of a large repository uses more than the default request
+of 32 MiB:
+
+```yaml
+spec:
+  agent:
+    resources:
+      requests: {memory: 256Mi}
+      limits: {memory: 256Mi}
+```
+
+A change of `spec.agent.resources` replaces the sync pod, whose first checkout starts again from the beginning.
+
+### When Git is killed for memory
+
+The first checkout of a repository that needs more than the limit is killed at every try, and every try fetches from the
+beginning: Git keeps nothing of a fetch that was cut off. What you see depends on how the node kills a container:
+
+- **The container is killed** (cgroup v2, which the kubelet of Kubernetes 1.35 needs by default, unless it has
+  `singleProcessOOMKill: true`). The kernel kills every process of the container, the agent with Git, and the kubelet starts
+  it again with a wait that grows to 5 minutes. `Ready` is `False` with the reason `SyncPodOOMKilled` and a message that
+  names the limit ([what you see](agent-status.md#the-probes)), and the pod shows the kill:
+
+  ```
+  kubectl describe pod <name>-sync-0
+  #   Last State:     Terminated
+  #     Reason:       OOMKilled
+  #     Exit Code:    137
+  #   Restart Count:  4
+  kubectl get pod <name>-sync-0 -o jsonpath='{.status.containerStatuses[?(@.name=="agent")].lastState.terminated.reason}'
+  ```
+
+- **Only Git is killed** (cgroup v1, or a kubelet with `singleProcessOOMKill: true`). The agent goes on, and the `Checkout`
+  check, or the `Pull` check, fails with `FetchFailed` or the reason of its step, and a message that says that the kernel
+  killed Git, or a process that it started, for using more than the memory limit of the container, and what to do. Git's own
+  words, such as `fetch-pack: invalid index-pack output`, say nothing of memory. The pod does not restart, `Ready` says
+  `SyncPodNotReady` until a pull has passed, and `Synced` names the check. The agent tries again as after any failure of the
+  step.
+
+Either way, raise `spec.agent.resources.limits.memory` as above.
+
+### Room on the claim
+
+The Git directory holds the history as the Git host sends it, about the size of the pack in a fresh clone of the branch:
+the Git directory took 316 MiB for the pack of 314 MiB of `git/git`, and 171 MiB for the pack of 157 MiB of the long
+generated history. The files of the checkout take their own room beside it, at least a block of the volume each: the 300,000
+files of about 80 bytes took 1,183 MiB on ext4. A branch of fewer than 100 objects is stored as one file for each object,
+with every version of a file whole, which can be several times the pack: the 8 files of 24 MiB in 3 versions, without the
+small files, took 577 MiB.
+
+Before the fetch the agent asks the claim only for its reserve of 4 MiB and 256 files, because what a fetch brings is not
+known before it, and before it writes the files for the room they take ([room on the claim](git-directory.md#room-on-the-claim)).
+A claim that the fetch fills says `InsufficientSpace`. So give the claim the size of the pack, the files of the branch, and
+what the Git directory grows by as the sync runs: about 30 MiB for the objects that wait to be packed and what the history
+gains ([room on the claim](git-directory.md#room-on-the-claim)).
+
+The first fetch and the checkout may each take 30 minutes. A fetch that takes longer is stopped, and the next try starts it
+again from the beginning; the message says `did not finish within 30m0s`.
 
 ## Things to know
 
@@ -73,4 +185,5 @@ minute. It carries on once the cause is put right, with no restart.
   checkout and refuses one that follows another branch or belongs to another repository.
 - **The repository has to answer at every start.** The agent checks that the checkout is of the same
   repository by comparing history with the branch it fetches. Your application does not depend on it.
-- **A crash in the middle of the first clone is finished on the next start.**
+- **A crash while the first clone writes its files is finished on the next start.** One in the middle of its fetch starts
+  the fetch again from the beginning.

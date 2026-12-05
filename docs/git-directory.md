@@ -303,9 +303,10 @@ while another Treebind changes the same repository every other minute, on ext4:
 | The Git directory, packed by the agent | 25 MiB, 5,500 files | 25 MiB, 750 files; between 18 and 51 MiB in the days around it | at most about 75 MiB, extrapolated from 9 days (45 MiB at day 9) |
 | Without the packing (releases before it), for comparison | 53 MiB, 13,000 files | 372 MiB, 90,600 files | about 745 MiB, extrapolated |
 
-So give the claim, besides the files and the history of the repository as you have it, about 30 MiB for the objects that wait to
-be packed, and about 20 MiB a week, about 3 MiB a day, at that rate of changes: what the history grows by, which the repository on
-the host grows by too, and the logs of the refs. A Treebind that commits more, with a higher `commit.maxPerHour`, needs that much
+So give the claim, besides the files and the history of the repository as you have it ([how much the first checkout
+takes](checkout.md#memory-and-room-for-a-large-repository)), about 30 MiB for the objects that wait to be packed, and about
+20 MiB a week, about 3 MiB a day, at that rate of changes: what the history grows by, which the repository on the host grows by
+too, and the logs of the refs. A Treebind that commits more, with a higher `commit.maxPerHour`, needs that much
 more for each week. The numbers and how they were measured are in
 [ADR 0043](adr/0043-the-agent-packs-the-objects-of-its-git-directory-with-a-repack-under-the-writer-lock.md).
 
