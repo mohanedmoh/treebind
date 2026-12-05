@@ -44,18 +44,22 @@ import (
 //
 // What counts is in the cluster, on the StatefulSets, so that an operator that restarts, or another replica that takes the
 // lead, goes on from where the one before stopped: replacingUntilAnnotation marks a replacement that counts, and
-// heldForGenerationAnnotation a template that waits. The memory of the process (replacementGate) only covers what its cache
-// has not seen yet, and which Treebinds to wake when a replacement is over.
+// templateGenerationAnnotation says which spec the template is of, so that a change of the spec is told apart from one of
+// the operator. The memory of the process (replacementGate) only covers what its cache has not seen yet, and which
+// Treebinds to wake when a replacement is over.
 
 const (
 	// replacingUntilAnnotation is on a StatefulSet whose pod template the operator wrote for a change of its own, and says
 	// until when the replacement of its pod counts against the limit, in RFC 3339. The reconcile of its Treebind takes it
 	// away once the replacement is done, or once the time is past.
 	replacingUntilAnnotation = "treebind.example.org/replacing-until"
-	// heldForGenerationAnnotation is on a StatefulSet whose template waits for a change of the operator's own, and names the
-	// generation of the Treebind whose spec the template that it keeps is of. The status poller takes a report of that
-	// template for one of the spec while the generation is the Treebind's (status_poller.go).
-	heldForGenerationAnnotation = "treebind.example.org/held-for-generation"
+	// templateGenerationAnnotation names the generation of the Treebind whose spec the template of the StatefulSet is of. Every
+	// pass that goes through writes it: with the template, and also when the template that the spec gives is the one that is
+	// there, or when the template waits for a change of the operator's own, whose spec is the one it names. A write that
+	// failed leaves the generation before, so that the next pass still sees a change of the spec, which the generation that
+	// the status has observed would not say: the reconcile writes it also after a pass that failed. The status poller takes
+	// a report of the template for one of the spec while the generation is the Treebind's (status_poller.go).
+	templateGenerationAnnotation = "treebind.example.org/template-generation"
 
 	// replacementWait is how long a replacement for a change of the operator's own counts against the limit, beyond the
 	// sync interval of its Treebind, when the new pod does not become ready. A new pod is ready after its first pull, which
@@ -116,21 +120,31 @@ type replacementGate struct {
 
 // decideReplacement says what a pass does with the template of the StatefulSet of the Treebind, which is there and differs
 // from the template that the spec and the settings give, whose hash is wanted. It writes it at once when the operator has no
-// limit, when the spec changed since the last pass that went through (the generation of the Treebind is not the one that
-// its status has observed), and when the sync pod is not ready, because replacing it then takes no sync away. Otherwise the
-// change is the operator's own, and it is written when fewer than the limit of other sync pods are being replaced for
-// one, and waits otherwise. A StatefulSet that a release before this one made has no annotation of this file, and its
-// template is taken for one of the spec that its status has observed, which is what that release wrote.
+// limit, when the template is not of the current spec (templateOfTheSpec), and when the sync pod is not ready, because
+// replacing it then takes no sync away. Otherwise the change is the operator's own, and it is written when fewer than the
+// limit of other sync pods are being replaced for one, and waits otherwise.
 func (r *TreebindReconciler) decideReplacement(
 	ctx context.Context, treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet, wanted string,
 ) (replacementPlan, error) {
-	if r.AgentMaxUnavailable <= 0 || treebind.Generation != treebind.Status.ObservedGeneration || !syncPodReady(statefulSet) {
+	if r.AgentMaxUnavailable <= 0 || !templateOfTheSpec(treebind, statefulSet) || !syncPodReady(statefulSet) {
 		return replacementPlan{write: true}, nil
 	}
 	now := r.clock()
 	until := now.Add(replacementWait + syncInterval(treebind))
 	return r.gate.reserve(ctx, r.Client, client.ObjectKeyFromObject(treebind), client.ObjectKeyFromObject(statefulSet), wanted,
 		r.AgentMaxUnavailable, now, until)
+}
+
+// templateOfTheSpec says whether the template of the StatefulSet is of the current spec of the Treebind, by
+// templateGenerationAnnotation. A StatefulSet that a release before this one made has none, and its template is taken for
+// one of the spec that the status of the Treebind has observed, which is what that release wrote after a pass that went
+// through. After one that failed it wrote the generation too, so a change of the spec whose write failed just before the
+// upgrade waits for its turn among the others.
+func templateOfTheSpec(treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet) bool {
+	if generation, found := statefulSet.Annotations[templateGenerationAnnotation]; found {
+		return generation == strconv.FormatInt(treebind.Generation, 10)
+	}
+	return treebind.Status.ObservedGeneration == treebind.Generation
 }
 
 // syncInterval is the interval of the sync of the Treebind, or the default of the CRD.
@@ -316,26 +330,25 @@ func (r *TreebindReconciler) wakeWaiting(_ context.Context, object client.Object
 	return r.gate.firstWaiting(r.AgentMaxUnavailable)
 }
 
-// applyReplacement writes into the StatefulSet what the plan says, with the template and the annotations of desired.
-// A template that is written takes the place of one that waited, and only a replacement for a change of the operator's
-// own has a time. A template that waits keeps the one that the StatefulSet has, and names the generation that it is of.
+// applyReplacement writes into the StatefulSet what the plan says, with the template and the annotations of desired, and
+// names the generation of the spec that the template is of: the one of the Treebind, whose spec gives the template that is
+// written or that is there already, and whose spec is the one of a template that waits for a change of the operator's own
+// (decideReplacement). Only a replacement for a change of the operator's own has a time.
 func applyReplacement(statefulSet, desired *appsv1.StatefulSet, plan replacementPlan, generation int64) {
 	switch {
 	case plan.write:
 		statefulSet.Spec.Template = desired.Spec.Template
 		statefulSet.Annotations = mergeMap(statefulSet.Annotations, desired.Annotations)
-		delete(statefulSet.Annotations, heldForGenerationAnnotation)
 		if plan.staggered {
 			statefulSet.Annotations[replacingUntilAnnotation] = plan.until.UTC().Format(time.RFC3339)
 		} else {
 			delete(statefulSet.Annotations, replacingUntilAnnotation)
 		}
-	case plan.wait:
-		statefulSet.Annotations = mergeMap(statefulSet.Annotations,
-			map[string]string{heldForGenerationAnnotation: strconv.FormatInt(generation, 10)})
 	case plan.finished:
 		delete(statefulSet.Annotations, replacingUntilAnnotation)
 	}
+	statefulSet.Annotations = mergeMap(statefulSet.Annotations,
+		map[string]string{templateGenerationAnnotation: strconv.FormatInt(generation, 10)})
 }
 
 // finishedReplacement plans the end of the replacement of a StatefulSet whose template is the one that the spec and the

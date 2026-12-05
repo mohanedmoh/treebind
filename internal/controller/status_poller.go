@@ -348,7 +348,7 @@ func (r *StatusPollerReconciler) expectedTemplateHash(
 		return specHash
 	}
 	if !metav1.IsControlledBy(statefulSet, treebind) ||
-		statefulSet.Annotations[heldForGenerationAnnotation] != strconv.FormatInt(treebind.Generation, 10) {
+		statefulSet.Annotations[templateGenerationAnnotation] != strconv.FormatInt(treebind.Generation, 10) {
 		return specHash
 	}
 	if held := templateHashOf(statefulSet.Spec.Template); held == report.TemplateHash {

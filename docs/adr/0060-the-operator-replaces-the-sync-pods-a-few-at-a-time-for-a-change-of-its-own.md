@@ -38,9 +38,12 @@ settings, to `internal/controller/testdata/pod-templates.json`, and fails on any
 what to do: say it in the upgrade notes, and write the file again with `UPDATE_GOLDEN=1`.
 
 **A change of the operator's own replaces at most N sync pods at a time.** A change of the template is the operator's own
-when the StatefulSet is there, its pod is ready, and the spec has not changed since the last pass that went through: the
-generation of the Treebind is the one that its status has observed. That covers a new agent image, a new setting, the
-code of a new release, and a change of the access modes of the claim. Such a change is written when fewer than N other
+when the StatefulSet is there, its pod is ready, and its template is of the current spec: the annotation
+`treebind.example.org/template-generation`, which every pass that goes through writes, names the generation of the
+Treebind. The generation that the status has observed would not do: the reconcile writes it also after a pass whose write
+failed, so a change of the spec that failed once would then wait for its turn, and the poller would take the reports of
+the pod of the spec before for reports of this one. That covers a new agent image, a new setting, the code of a new
+release, and a change of the access modes of the claim. Such a change is written when fewer than N other
 sync pods are being replaced for one, and waits otherwise. A change of the spec, the change of a Treebind whose sync pod
 is not ready, and a new Treebind are written at once and do not count: the person who changed the spec waits for it, a pod
 that is not ready takes no sync away when it is replaced, and a new Treebind has nothing to replace.
@@ -69,15 +72,16 @@ at the time when the first replacement that holds it back stops counting.
 
 **A Treebind that waits says so, and its reports count.** `Ready` keeps what the pod says, and its message adds that a
 change of the operator's own waits to replace it, with N, and no count that changes while it waits, so that the status is
-written when the wait begins and when it ends. The StatefulSet has the annotation `treebind.example.org/held-for-generation`
-with the generation of the Treebind whose spec its template is of. The status poller takes a report of that template, by
-the hash that its agent is given, for one of the current spec while the generation is the Treebind's, so that a Treebind
-that waits is not `Unknown` with `AgentOutdated` for as long as it waits. A change of the spec makes the generation another,
-and the report one of the spec before again.
+written when the wait begins and when it ends. The status poller takes a report of the template that the StatefulSet has,
+by the hash that its agent is given, for one of the current spec while `treebind.example.org/template-generation` is the
+generation of the Treebind, so that a Treebind that waits is not `Unknown` with `AgentOutdated` for as long as it waits. A
+change of the spec makes the generation another until its template is written, and the report one of the spec before
+again.
 
 A StatefulSet of a release before this one has none of the annotations, and its template is taken for one of the spec that
 the status of its Treebind has observed, which is what that release wrote. So the upgrade to this release is a few at a
-time too.
+time too. Only a change of the spec whose write failed just before that upgrade waits for its turn then, since that
+release wrote the generation after a failed pass as well.
 
 ## What was tried
 
@@ -97,8 +101,8 @@ time too.
   the upgrade. The `SyncPodReplacementLate` events say it, and rolling the operator back puts the image before back, a few
   at a time as well.
 - A change of a setting of the operator, such as `AGENT_ARBITRARY_USER_ID`, is applied a few at a time too.
-- A spec change that the API server refused (`ReconcileFailed`) has its generation observed, so when it is tried again
-  during an upgrade it takes its turn among the others.
+- A spec change that the API server refused (`ReconcileFailed`) keeps the generation before on the StatefulSet, so when it
+  is tried again during an upgrade it is still written at once.
 - The operator lists the StatefulSets from its cache for a change that may wait, which is only while one does.
 
 ## Alternatives

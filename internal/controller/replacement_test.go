@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
 
@@ -222,14 +223,13 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		Expect(started).To(HaveLen(limit))
 		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(ConsistOf(key(started[0]), key(started[1])))
 		for _, name := range all {
+			Expect(statefulSet(name).Annotations).To(HaveKeyWithValue(templateGenerationAnnotation,
+				strconv.FormatInt(get(name).Generation, 10)), "the template of %s is of the spec as it is", name)
 			if slices.Contains(started, name) {
 				Expect(statefulSet(name).Annotations).To(HaveKey(replacingUntilAnnotation))
-				Expect(statefulSet(name).Annotations).NotTo(HaveKey(heldForGenerationAnnotation))
 				continue
 			}
 			Expect(imageOf(name)).To(Equal(testImage), "%s was replaced beyond the limit", name)
-			Expect(statefulSet(name).Annotations).To(HaveKeyWithValue(heldForGenerationAnnotation,
-				strconv.FormatInt(get(name).Generation, 10)))
 			waits := ready(name)
 			Expect(waits.Status).To(Equal(metav1.ConditionTrue), "the sync pod that waits still runs")
 			Expect(waits.Message).To(ContainSubstring("waits to replace it"))
@@ -280,7 +280,6 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		passAll(upgrade, all)
 		for _, name := range all {
 			Expect(statefulSet(name).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
-			Expect(statefulSet(name).Annotations).NotTo(HaveKey(heldForGenerationAnnotation))
 			Expect(ready(name).Message).NotTo(ContainSubstring("waits"))
 		}
 		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(HaveLen(len(all)))
@@ -336,7 +335,7 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		if other == first[0] {
 			other = all[1]
 		}
-		Expect(statefulSet(other).Annotations).To(HaveKey(heldForGenerationAnnotation))
+		Expect(ready(other).Message).To(ContainSubstring("waits"))
 
 		changed := get(other)
 		changed.Spec.Sync.Interval = &metav1.Duration{Duration: time.Minute}
@@ -345,7 +344,8 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 
 		Expect(imageOf(other)).To(Equal(upgradedImage), "the change of the spec waited")
 		Expect(statefulSet(other).Annotations).NotTo(HaveKey(replacingUntilAnnotation), "a change of the spec counted")
-		Expect(statefulSet(other).Annotations).NotTo(HaveKey(heldForGenerationAnnotation))
+		Expect(statefulSet(other).Annotations).To(HaveKeyWithValue(templateGenerationAnnotation,
+			strconv.FormatInt(get(other).Generation, 10)))
 		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(ConsistOf(key(first[0])))
 		Expect(ready(other).Message).NotTo(ContainSubstring("waits"))
 	})
@@ -370,6 +370,72 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		Expect(statefulSet("tb-new").Annotations).NotTo(HaveKey(replacingUntilAnnotation))
 	})
 
+	// failingWrites makes the reconciler's writes of StatefulSets fail as an API server that answers 500 does, an error that
+	// the reconcile reports in Ready and does not take for one that a retry cures.
+	failingWrites := func(reconciler *TreebindReconciler) {
+		GinkgoHelper()
+		watching, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		reconciler.Client = interceptor.NewClient(watching, interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.UpdateOption) error {
+				if _, ok := object.(*appsv1.StatefulSet); ok {
+					return apierrors.NewInternalError(errors.New("the API server failed"))
+				}
+				return c.Update(ctx, object, opts...)
+			},
+		})
+	}
+	envOf := func(name, variable string) string {
+		GinkgoHelper()
+		for _, env := range statefulSet(name).Spec.Template.Spec.Containers[0].Env {
+			if env.Name == variable {
+				return env.Value
+			}
+		}
+		return ""
+	}
+
+	It("applies a change of the spec at once also when its first write failed and its generation was observed", func() {
+		all := names(2)
+		running(all)
+		upgrade := operator(upgradedImage, 1)
+		changed, other := all[0], all[1]
+		pass(upgrade, other)
+		Expect(replacing(all)).To(ConsistOf(other), "the other Treebind did not take the place")
+
+		edited := get(changed)
+		edited.Spec.Sync.Interval = &metav1.Duration{Duration: time.Minute}
+		Expect(k8sClient.Update(ctx, edited)).To(Succeed())
+		failingWrites(upgrade)
+		_, err := upgrade.Reconcile(ctx, reconcile.Request{NamespacedName: key(changed)})
+		Expect(err).To(HaveOccurred())
+		upgrade.Client = k8sClient
+		Expect(get(changed).Status.ObservedGeneration).To(Equal(get(changed).Generation),
+			"the reconcile no longer writes the generation of a pass that failed, and this spec does not test what it says")
+
+		pass(upgrade, changed)
+		Expect(envOf(changed, agentconfig.EnvSyncInterval)).To(Equal("1m0s"), "the change of the spec waits for its turn")
+		Expect(imageOf(changed)).To(Equal(upgradedImage))
+		Expect(ready(changed).Message).NotTo(ContainSubstring("waits"))
+	})
+
+	It("leaves no mark of a wait once the operator's own change is taken back", func() {
+		all := names(2)
+		running(all)
+		passAll(operator(upgradedImage, 1), all)
+		waiting := all[0]
+		if replacing(all)[0] == waiting {
+			waiting = all[1]
+		}
+		Expect(ready(waiting).Message).To(ContainSubstring("waits"))
+
+		By("the operator is rolled back before the turn of the Treebind came")
+		pass(operator(testImage, 1), waiting)
+		Expect(imageOf(waiting)).To(Equal(testImage))
+		Expect(statefulSet(waiting).Annotations).NotTo(HaveKey("treebind.example.org/held-for-generation"))
+		Expect(ready(waiting).Message).NotTo(ContainSubstring("waits"))
+	})
+
 	It("keeps the place in line of a Treebind whose pass failed while its change waits", func() {
 		all := names(2)
 		running(all)
@@ -387,17 +453,8 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		two := int32(2)
 		scaled.Spec.Replicas = &two
 		Expect(k8sClient.Update(ctx, scaled)).To(Succeed())
-		watching, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
-		Expect(err).NotTo(HaveOccurred())
-		upgrade.Client = interceptor.NewClient(watching, interceptor.Funcs{
-			Update: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.UpdateOption) error {
-				if _, ok := object.(*appsv1.StatefulSet); ok {
-					return apierrors.NewInternalError(errors.New("the API server failed"))
-				}
-				return c.Update(ctx, object, opts...)
-			},
-		})
-		_, err = upgrade.Reconcile(ctx, reconcile.Request{NamespacedName: key(waiting)})
+		failingWrites(upgrade)
+		_, err := upgrade.Reconcile(ctx, reconcile.Request{NamespacedName: key(waiting)})
 		Expect(err).To(HaveOccurred())
 		upgrade.Client = k8sClient
 
@@ -424,7 +481,7 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		if len(replacing(all)) == 1 && replacing(all)[0] == waiting {
 			waiting = all[1]
 		}
-		Expect(statefulSet(waiting).Annotations).To(HaveKey(heldForGenerationAnnotation), "%s does not wait", waiting)
+		Expect(imageOf(waiting)).To(Equal(testImage), "%s does not wait", waiting)
 		agents := &fakeAgents{}
 		poller := &StatusPollerReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Agents: agents, StatusKeys: newTestPublisher(),
@@ -631,7 +688,7 @@ func TestThePagesNameTheSettingTheAnnotationsAndTheEventsOfTheReplacements(t *te
 	minutes := strconv.Itoa(int(replacementWait/time.Minute)) + " minutes and its sync interval"
 	for _, want := range []string{
 		"`agent.maxUnavailable`", "`--agent-max-unavailable`", "`AGENT_MAX_UNAVAILABLE`", "replaces at most 1 sync pod at a time",
-		"`" + replacingUntilAnnotation + "`", "`" + heldForGenerationAnnotation + "`",
+		"`" + replacingUntilAnnotation + "`", "`" + templateGenerationAnnotation + "`",
 		"`" + ReasonSyncPodReplacementStarted + "`", "`" + ReasonSyncPodReplacementLate + "`", minutes,
 	} {
 		if !strings.Contains(statusPage, want) {

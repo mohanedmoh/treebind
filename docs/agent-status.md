@@ -232,8 +232,8 @@ While a Treebind waits, its sync pod runs on with the agent image and the settin
 - `Ready` stays `True`, and its message says that a change of the operator's own waits to replace the sync pod, and how
   many are replaced at a time.
 - `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` go on saying what the pod reports, and not `AgentOutdated`: the
-  template that it runs is of the current spec. The StatefulSet `<name>-sync` has the annotation
-  `treebind.example.org/held-for-generation` with the generation of the Treebind.
+  template that it runs is of the current spec. The annotation `treebind.example.org/template-generation` of the
+  StatefulSet `<name>-sync` names the generation of the Treebind whose spec its template is of.
 - A change of its spec is applied at once, with the new image, and so is the change of a Treebind whose sync pod is not
   ready, which takes no sync away. A new Treebind gets its sync pod at once. None of them counts.
 
