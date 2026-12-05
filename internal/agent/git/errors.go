@@ -70,6 +70,10 @@ type Error struct {
 	// does only once the repository has answered: the refs that ls-remote lists, the status of the refs of a push that
 	// the repository refused (see AnswerOf).
 	Replied bool
+	// OOMKilled is set when a command failed after the kernel killed a process of the container for memory while it ran,
+	// and MemoryLimit is then the memory limit of the container in bytes, or zero when it is not known (see KilledForMemory).
+	OOMKilled   bool
+	MemoryLimit int64
 	// Stderr is the last lines of the standard error, on one line, with the
 	// credentials of any URL removed.
 	Stderr string
@@ -97,6 +101,9 @@ func (e *Error) Error() string {
 		text = fmt.Sprintf("git %s was stopped because its caller gave up", e.Subcommand)
 	case errors.Is(e.Cause, ErrOutputLimit):
 		text = fmt.Sprintf("git %s wrote more than %d bytes to its output and was stopped", e.Subcommand, e.MaxOutput)
+	case e.ExitCode != 0 && e.OOMKilled:
+		text = fmt.Sprintf("git %s failed with exit status %d after the kernel killed it, or a process that it started, %s",
+			e.Subcommand, e.ExitCode, memoryText(e.MemoryLimit))
 	case e.ExitCode != 0:
 		text = fmt.Sprintf("git %s failed with exit status %d", e.Subcommand, e.ExitCode)
 	default:
