@@ -74,7 +74,11 @@ beyond the grace: Wait gives up on the output after `termGrace` and `killGrace`,
 
 **A stop does not cut off the merge of an update.** The merge that applies an update has `Drain`, 10 seconds by
 default, to finish once the agent is told to stop, and is stopped the same gentle way after that. The sync pod has
-the 30 seconds that Kubernetes gives, and the lock is given up after the pull has stopped (ADR 0023). An update
+the 30 seconds that Kubernetes gives, and the lock is given up after the pull has stopped (ADR 0023). The agent waits
+for the work for the drain, the stop of Git and two seconds more, 17 seconds, after the 5 that the requests of its
+endpoint get, and the heartbeat of the lock goes on until the work has ended, so that the merge drains under a lock
+that another agent sees renewed. A lock that is lost ends the wait: a merge does not drain beside the agent that took
+the lock. An update
 does not begin once the agent has been told to stop. The other commands of a pull are stopped at once: they are
 stopped well by SIGTERM, which the table shows. This changes the line of ADR 0024 that says a stop cancels the
 pull that is running.

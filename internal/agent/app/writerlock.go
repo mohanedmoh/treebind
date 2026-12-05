@@ -110,7 +110,7 @@ func (a *agent) takeLock(ctx context.Context, p *progress) bool {
 			// A lock that was made in the instant of the stop is given up at once, so that the agent
 			// that takes the place of this one does not wait for its TTL.
 			if err == nil && held != nil {
-				a.background.Go(func() { a.keepLock(ctx, held) })
+				a.background.Go(func() { a.keepLock(held) })
 			}
 			return false
 		}
@@ -129,7 +129,7 @@ func (a *agent) takeLock(ctx context.Context, p *progress) bool {
 		if err == nil {
 			if held != nil {
 				a.held.Store(held)
-				a.background.Go(func() { a.keepLock(ctx, held) })
+				a.background.Go(func() { a.keepLock(held) })
 			}
 			return true
 		}
@@ -160,14 +160,29 @@ func lockFailed(err error) *preflight.Result {
 // place of this one does not have to wait for a TTL. A lock that was lost is said to Run, which stops the
 // agent: nothing is written without it (NFR-1). That includes a loss that the release finds, when the agent was told
 // to stop first.
-func (a *agent) keepLock(ctx context.Context, held *lock.Lock) {
-	if err := held.Keep(ctx); err != nil {
+func (a *agent) keepLock(held *lock.Lock) {
+	// The heartbeat goes on after the agent was told to stop, while what it writes with is stopping: the merge of an
+	// update drains for up to WorkGrace, and it writes under the lock, so another agent has to see the lock renewed
+	// until then. The heartbeat ends once the work has ended, or when Run has returned without waiting for it, and the
+	// lock is then left to run out.
+	keeping, stopKeeping := context.WithCancel(context.Background())
+	defer stopKeeping()
+	go func() {
+		select {
+		case <-a.idle:
+		case <-a.done:
+		}
+		stopKeeping()
+	}()
+	if err := held.Keep(keeping); err != nil {
 		a.lose(err)
 		return
 	}
-	// The agent was told to stop. What it writes with may still be stopping, so the lock is given up
-	// once that has ended. If it does not end in the grace period, the lock is left to run out.
-	<-a.idle
+	select {
+	case <-a.idle:
+	case <-a.done:
+		return
+	}
 	if err := held.Release(); errors.Is(err, lock.ErrLost) {
 		// Another agent took the lock over while this one was stopping, or before it was told to and this keeper
 		// ended with the stop before it saw it. That is a loss like any other, and Run answers for it with the
