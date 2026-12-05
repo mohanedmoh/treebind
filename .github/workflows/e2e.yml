@@ -117,6 +117,47 @@ jobs:
           sudo install -m 0755 kind /usr/local/bin/kind
           kind version
 
+      # kubectl works with a cluster one minor version older or newer than itself, and the kubectl of the runner follows its image and
+      # not the version under test: the nightly job of 1.35 would run a kubectl 1.37. When the two are further apart, or the runner
+      # has none, the kubectl of the version of the node image is installed as "Install kubectl on Linux" does it
+      # (https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/): from dl.k8s.io for the architecture of the job, and checked
+      # against the .sha256 file published beside it.
+      - name: Install a kubectl within one minor version of the cluster
+        env:
+          NODE_IMAGE: ${{ inputs.node-image }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$NODE_IMAGE" =~ :(v([0-9]+)\.([0-9]+)\.[0-9]+)(@|$) ]]; then
+            echo "::error::The node image '${NODE_IMAGE}' has no tag vMAJOR.MINOR.PATCH to take the version of the cluster from."
+            exit 1
+          fi
+          want="${BASH_REMATCH[1]}" major="${BASH_REMATCH[2]}" minor="${BASH_REMATCH[3]}"
+          if command -v kubectl > /dev/null; then
+            client="$(kubectl version --client -o json)"
+            have="$(jq -r '.clientVersion.gitVersion' <<< "$client")"
+            have_major="$(jq -r '.clientVersion.major' <<< "$client")"
+            have_minor="$(jq -r '.clientVersion.minor' <<< "$client")"
+            have_minor="${have_minor%%[!0-9]*}"
+            if [ "$have_major" = "$major" ] && [ -n "$have_minor" ] && ((have_minor - minor <= 1 && minor - have_minor <= 1)); then
+              echo "The kubectl of the runner, ${have}, is within one minor version of the cluster, ${want}."
+              exit 0
+            fi
+            echo "The kubectl of the runner, ${have}, is more than one minor version away from the cluster, ${want}."
+          fi
+          base="https://dl.k8s.io/release/${want}/bin/linux/${ARCH}"
+          curl --retry 3 --retry-all-errors -fsSLo "$RUNNER_TEMP/kubectl" "${base}/kubectl"
+          curl --retry 3 --retry-all-errors -fsSLo "$RUNNER_TEMP/kubectl.sha256" "${base}/kubectl.sha256"
+          echo "$(cat "$RUNNER_TEMP/kubectl.sha256")  $RUNNER_TEMP/kubectl" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kubectl" /usr/local/bin/kubectl
+          # The shell can remember where it found the kubectl of the runner, so it looks again.
+          hash -r
+          got="$(kubectl version --client -o json | jq -r '.clientVersion.gitVersion')"
+          if [ "$got" != "$want" ]; then
+            echo "::error::The kubectl on the PATH is ${got} after the install of ${want} in /usr/local/bin."
+            exit 1
+          fi
+          echo "Installed kubectl ${want}."
+
       # The NFS server of the run is the one of the runner's kernel, and three nodes on one machine need more inotify instances
       # and watches than the runner gives, without which the check of file events cannot be done.
       - name: Prepare the kernel for NFS
