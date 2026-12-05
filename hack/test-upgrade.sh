@@ -121,7 +121,7 @@ diagnose() {
   "$KUBECTL" -n "$NAMESPACE" describe deployment || true
   "$KUBECTL" -n "$NAMESPACE" logs -l control-plane=controller-manager --prefix --tail=60 || true
   "$KUBECTL" -n "$APP_NAMESPACE" get treebind,statefulset,pod,pvc -o wide || true
-  "$KUBECTL" -n "$APP_NAMESPACE" get statefulset -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image,REPLACING-UNTIL:.metadata.annotations.treebind\.example\.org/replacing-until,HELD-FOR:.metadata.annotations.treebind\.example\.org/held-for-generation' || true
+  "$KUBECTL" -n "$APP_NAMESPACE" get statefulset -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image,REPLACING-UNTIL:.metadata.annotations.treebind\.example\.org/replacing-until,TEMPLATE-GENERATION:.metadata.annotations.treebind\.example\.org/template-generation' || true
   [ ! -s "${scratch:-}/samples" ] || { echo "=== the sync pods that were not ready, by the second after the upgrade"; cat "$scratch/samples"; }
   "$KUBECTL" -n "$APP_NAMESPACE" get treebind "$TREEBIND" -o yaml || true
   "$KUBECTL" -n "$APP_NAMESPACE" describe pod || true

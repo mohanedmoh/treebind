@@ -648,21 +648,42 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		Expect(imageOf(other)).To(Equal(upgradedImage))
 	})
 
-	It("leaves no mark of a wait once the operator's own change is taken back", func() {
+	It("leaves the marks of the spec as they should be once the operator's own change is taken back", func() {
 		all := names(2)
 		running(all)
-		passAll(operator(upgradedImage, 1), all)
+		upgrade := operator(upgradedImage, 1)
+		passAll(upgrade, all)
+		replaced := replacing(all)
+		Expect(replaced).To(HaveLen(1))
 		waiting := all[0]
-		if replacing(all)[0] == waiting {
+		if replaced[0] == waiting {
 			waiting = all[1]
 		}
+		pod(replaced[0], false)
 		Expect(ready(waiting).Message).To(ContainSubstring("waits"))
+		until := statefulSet(replaced[0]).Annotations[replacingUntilAnnotation]
 
-		By("the operator is rolled back before the turn of the Treebind came")
-		pass(operator(testImage, 1), waiting)
+		By("the operator is rolled back before the turn of the Treebind that waits came")
+		rolledBack := operator(testImage, 1)
+		passAll(rolledBack, all)
+		generationOf := func(name string) string { return strconv.FormatInt(get(name).Generation, 10) }
+
+		By("the one that waited keeps its template, which is of its spec, and waits no more")
 		Expect(imageOf(waiting)).To(Equal(testImage))
-		Expect(statefulSet(waiting).Annotations).NotTo(HaveKey("treebind.example.org/held-for-generation"))
+		Expect(statefulSet(waiting).Annotations).To(HaveKeyWithValue(templateGenerationAnnotation, generationOf(waiting)))
+		Expect(statefulSet(waiting).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
 		Expect(ready(waiting).Message).NotTo(ContainSubstring("waits"))
+		Expect(rolledBack.gate.firstWaiting(5)).To(BeEmpty())
+
+		By("the one that was being replaced gets the image before at once, and counts until its pod is ready")
+		Expect(imageOf(replaced[0])).To(Equal(testImage))
+		Expect(statefulSet(replaced[0]).Annotations).To(HaveKeyWithValue(templateGenerationAnnotation,
+			generationOf(replaced[0])))
+		Expect(statefulSet(replaced[0]).Annotations).To(HaveKeyWithValue(replacingUntilAnnotation, until))
+		pod(replaced[0], true)
+		pass(rolledBack, replaced[0])
+		Expect(statefulSet(replaced[0]).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+		Expect(eventsOf(ReasonSyncPodReplacementLate)).To(BeEmpty())
 	})
 
 	It("keeps the place in line of a Treebind whose pass failed while its change waits", func() {
