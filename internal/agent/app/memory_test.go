@@ -145,3 +145,32 @@ func TestACheckoutThatFetchedAndWasKilledForMemoryWaitsLonger(t *testing.T) {
 		t.Errorf("the wait grows to %v, want 10m", wait)
 	}
 }
+
+// A removal of what a killed Git left that fails before the checkout is said once in a checkout that fails, however often
+// the agent tries to remove the files, and not in one that passed, whose message says only what it did.
+func TestARemovalThatFailedBeforeTheCheckoutIsSaidOnceAndNotInACheckoutThatPassed(t *testing.T) {
+	const refused = "were not removed, because the writer lock was lost"
+	for name, c := range map[string]struct {
+		err  error
+		want int
+	}{
+		"a checkout that was killed for memory": {err: &checkout.Error{Reason: checkout.ReasonFetchFailed, Message: "x", Err: killedFetch}, want: 1},
+		"a checkout without the room":           {err: &checkout.Error{Reason: checkout.ReasonInsufficientSpace, Message: "x"}, want: 1},
+		"a checkout that passed":                {want: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := agentThatLostTheLock(t)
+			gitDir := t.TempDir()
+			plantLock(t, gitDir, packLeft)
+			a.Checkout = func(context.Context, checkout.Options) (checkout.Result, error) {
+				return checkout.Result{Outcome: checkout.Reopened, Branch: testBranch}, c.err
+			}
+
+			result, _, _ := a.runCheckout(context.Background(), checkout.Options{Layout: layout.Layout{GitDir: gitDir}})
+
+			if got := strings.Count(result.Message, refused); got != c.want {
+				t.Errorf("the message says %d times that the files were not removed, want %d: %s", got, c.want, result.Message)
+			}
+		})
+	}
+}

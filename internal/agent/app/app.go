@@ -798,14 +798,15 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	// A Git that was killed in the middle of a fetch leaves the pack that it was writing, which takes room on the claim, and a
 	// checkout that is opened again keeps one for each try that was killed. The writer lock is held and no command runs, so what
 	// is there is stale, as a lock file is (docs/adr/0028).
-	left := tempNote(clearTempObjects(ctx, options.Layout.GitDir, a.fence))
+	removed, unremoved := clearTempObjects(ctx, options.Layout.GitDir, a.fence)
 	made, err := a.Checkout(ctx, options)
 	if err != nil {
 		failed := failedCheckout(err)
-		if left != "" {
-			failed.Message = shortened(failed.Message + "; " + left)
+		if note := tempNote(removed, unremoved); note != "" {
+			failed.Message = shortened(failed.Message + "; " + note)
 		}
-		if failed.Reason == checkout.ReasonInsufficientSpace || git.KilledForMemory(err) {
+		// What the try left is removed after it, unless the removal before it failed, which would fail again the same way.
+		if unremoved == nil && (failed.Reason == checkout.ReasonInsufficientSpace || git.KilledForMemory(err)) {
 			failed.Message = tidied(ctx, options.Layout.GitDir, a.fence, failed.Message)
 		}
 		if refused, ok := errors.AsType[*checkout.Error](err); ok && refused.Fetched {
@@ -824,10 +825,16 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 	default:
 		message = fmt.Sprintf("reopened the checkout of the branch %s (%s) in %s", made.Branch, short, options.Layout.WorkTree)
 	}
-	for _, note := range []string{clearedNote(cleared), left} {
+	// A check that passed says what was done, and a removal that failed is said in the log: an error is no part of a check that
+	// passed.
+	for _, note := range []string{clearedNote(cleared), tempNote(removed, nil)} {
 		if note != "" {
 			message += "; " + note
 		}
+	}
+	if unremoved != nil && a.Logger != nil {
+		a.Logger.Warn("the temporary object files that a Git command that was killed left were not all removed before the checkout",
+			"error", unremoved)
 	}
 	if made.Warning != "" {
 		message += "; " + made.Warning
