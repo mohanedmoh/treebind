@@ -39,59 +39,91 @@ const (
 		"container, 128 MiB: " + invalidIndexPack
 )
 
-// fakeCgroup points the Runner at files that stand in for those of the cgroup of the container, with what they hold, and
-// returns the path of the count. A content that is empty leaves the file out.
-func fakeCgroup(t *testing.T, events, limit string) (eventsPath string) {
+// fakeCgroup makes a directory that stands in for the one of the cgroup of a container of cgroup v2, with what its files of
+// the events and of the limit hold, and returns it and the path of the events. A content that is empty leaves the file out.
+func fakeCgroup(t *testing.T, events, limit string) (dir, eventsPath string) {
 	t.Helper()
-	dir := tempDir(t)
-	eventsPath, limitPath := filepath.Join(dir, "memory.events"), filepath.Join(dir, "memory.max")
-	for path, content := range map[string]string{eventsPath: events, limitPath: limit} {
-		if content == "" {
-			continue
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	events0, limits0 := oomEventFiles, memoryLimitFiles
-	oomEventFiles, memoryLimitFiles = []string{filepath.Join(dir, "missing"), eventsPath}, []string{limitPath}
-	t.Cleanup(func() { oomEventFiles, memoryLimitFiles = events0, limits0 })
-	return eventsPath
+	dir = tempDir(t)
+	eventsPath = filepath.Join(dir, "memory.events")
+	cgroupFile(t, eventsPath, events)
+	cgroupFile(t, filepath.Join(dir, "memory.max"), limit)
+	return dir, eventsPath
 }
 
+// cgroupFile writes a file of a fake cgroup, and nothing when the content is empty.
+func cgroupFile(t *testing.T, path, content string) {
+	t.Helper()
+	if content == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// inCgroup is a change of the options of a Runner that gives it the cgroup.
+func inCgroup(dir string) func(*Options) { return func(o *Options) { o.Cgroup = dir } }
+
 func TestTheKillsForMemoryAndTheLimitAreReadFromTheCgroup(t *testing.T) {
+	const (
+		v2Events, v2Limit = "memory.events", "memory.max"
+		v1Events, v1Limit = "memory/memory.oom_control", "memory/memory.limit_in_bytes"
+	)
 	for _, tc := range []struct {
-		name, events, limit string
-		kills               uint64
-		counted             bool
-		wantLimit           int64
+		name      string
+		files     map[string]string
+		kills     uint64
+		counted   bool
+		wantLimit int64
 	}{
-		{name: "cgroup v2", events: eventsV2Killed, limit: limit128Mi, kills: 1, counted: true, wantLimit: 128 << 20},
-		{name: "cgroup v2 without a limit", events: eventsV2, limit: "max\n", counted: true},
-		{name: "cgroup v1", events: oomControlV1, limit: "268435456\n", kills: 2, counted: true, wantLimit: 256 << 20},
-		{name: "cgroup v1 without a limit", events: oomControlV1, limit: "9223372036854771712\n", kills: 2, counted: true},
-		{name: "a kernel of cgroup v1 before 4.13, without the count", events: "oom_kill_disable 0\nunder_oom 0\n", limit: limit128Mi,
+		{name: "cgroup v2", files: map[string]string{v2Events: eventsV2Killed, v2Limit: limit128Mi}, kills: 1, counted: true,
 			wantLimit: 128 << 20},
-		{name: "no cgroup files, as outside a container", events: "", limit: ""},
+		{name: "cgroup v2 without a limit", files: map[string]string{v2Events: eventsV2, v2Limit: "max\n"}, counted: true},
+		{name: "cgroup v1", files: map[string]string{v1Events: oomControlV1, v1Limit: "268435456\n"}, kills: 2, counted: true,
+			wantLimit: 256 << 20},
+		{name: "cgroup v1 without a limit", files: map[string]string{v1Events: oomControlV1, v1Limit: "9223372036854771712\n"},
+			kills: 2, counted: true},
+		{name: "a kernel of cgroup v1 before 4.13, without the count",
+			files: map[string]string{v1Events: "oom_kill_disable 0\nunder_oom 0\n", v1Limit: limit128Mi}, wantLimit: 128 << 20},
+		{name: "no cgroup files, as outside a container"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fakeCgroup(t, tc.events, tc.limit)
-			if kills, counted := oomKills(); kills != tc.kills || counted != tc.counted {
+			dir := tempDir(t)
+			for name, content := range tc.files {
+				cgroupFile(t, filepath.Join(dir, name), content)
+			}
+			if kills, counted := cgroup(dir).oomKills(); kills != tc.kills || counted != tc.counted {
 				t.Errorf("oomKills() = %d, %v, want %d, %v", kills, counted, tc.kills, tc.counted)
 			}
-			if got := memoryLimit(); got != tc.wantLimit {
+			if got := cgroup(dir).memoryLimit(); got != tc.wantLimit {
 				t.Errorf("memoryLimit() = %d, want %d", got, tc.wantLimit)
 			}
 		})
 	}
+
+	t.Run("a Runner that is given no cgroup reads none", func(t *testing.T) {
+		if kills, counted := cgroup("").oomKills(); kills != 0 || counted {
+			t.Errorf("oomKills() = %d, %v, want nothing counted", kills, counted)
+		}
+		if got := cgroup("").memoryLimit(); got != 0 {
+			t.Errorf("memoryLimit() = %d, want none", got)
+		}
+		r, err := New(Options{GitDir: stateGitDir, WorkTree: fakeWorkDir, Git: gitPath})
+		if err != nil || r.cgroup != "" {
+			t.Errorf("a Runner without the option has the cgroup %q, %v, want none", r.cgroup, err)
+		}
+	})
 }
 
 func TestACommandThatTheKernelKilledForMemorySaysSo(t *testing.T) {
 	t.Run("a fetch whose index-pack was killed", func(t *testing.T) {
-		events := fakeCgroup(t, eventsV2, limit128Mi)
+		dir, events := fakeCgroup(t, eventsV2, limit128Mi)
 		// The kernel counts the kill while the command runs, and Git says only that index-pack wrote nothing.
 		r := fakeGit(t, tempDir(t), fmt.Sprintf("{ echo 'oom 1'; echo 'oom_kill 1'; } > '%s'\necho '%s' >&2\nexit 128",
-			events, invalidIndexPack))
+			events, invalidIndexPack), inCgroup(dir))
 		_, err := r.Run(context.Background(), cmdFetch, "--", exampleURL)
 		if !KilledForMemory(err) {
 			t.Fatalf("got %v, want a kill for memory", err)
@@ -105,8 +137,8 @@ func TestACommandThatTheKernelKilledForMemorySaysSo(t *testing.T) {
 	})
 
 	t.Run("a limit that is not known", func(t *testing.T) {
-		events := fakeCgroup(t, eventsV2, "")
-		r := fakeGit(t, tempDir(t), fmt.Sprintf("echo 'oom_kill 1' > '%s'\nexit 1", events))
+		dir, events := fakeCgroup(t, eventsV2, "")
+		r := fakeGit(t, tempDir(t), fmt.Sprintf("echo 'oom_kill 1' > '%s'\nexit 1", events), inCgroup(dir))
 		_, err := r.Run(context.Background(), cmdCheckout, "main")
 		if !KilledForMemory(err) || !strings.HasSuffix(err.Error(), "a process that it started, for memory") {
 			t.Errorf("got %v, want a kill for memory without a limit", err)
@@ -124,12 +156,12 @@ func TestACommandThatTheKernelKilledForMemorySaysSo(t *testing.T) {
 			timeout: 200 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			events := fakeCgroup(t, tc.events, limit128Mi)
+			dir, events := fakeCgroup(t, tc.events, limit128Mi)
 			body := tc.body
 			if strings.Contains(body, "%s") {
 				body = fmt.Sprintf(body, events)
 			}
-			_, err := fakeGit(t, tempDir(t), body).RunTimeout(context.Background(), tc.timeout, cmdFetch, "--", exampleURL)
+			_, err := fakeGit(t, tempDir(t), body, inCgroup(dir)).RunTimeout(context.Background(), tc.timeout, cmdFetch, "--", exampleURL)
 			if err == nil || KilledForMemory(err) || strings.Contains(err.Error(), "memory") {
 				t.Errorf("got %v, want a failure that is not a kill for memory", err)
 			}
@@ -137,8 +169,9 @@ func TestACommandThatTheKernelKilledForMemorySaysSo(t *testing.T) {
 	}
 
 	t.Run("a command that succeeds", func(t *testing.T) {
-		events := fakeCgroup(t, eventsV2, limit128Mi)
-		if _, err := fakeGit(t, tempDir(t), fmt.Sprintf("echo 'oom_kill 1' > '%s'", events)).Run(context.Background(), cmdStatus); err != nil {
+		dir, events := fakeCgroup(t, eventsV2, limit128Mi)
+		runner := fakeGit(t, tempDir(t), fmt.Sprintf("echo 'oom_kill 1' > '%s'", events), inCgroup(dir))
+		if _, err := runner.Run(context.Background(), cmdStatus); err != nil {
 			t.Errorf("got %v, want no error", err)
 		}
 	})

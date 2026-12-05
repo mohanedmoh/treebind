@@ -20,30 +20,52 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-// The files of the cgroup of the container in which the kernel counts the processes of the container that it killed for memory,
-// in a line "oom_kill <count>", and keeps its memory limit: those of cgroup v2, then those of cgroup v1, whose memory.oom_control
-// has the count from Linux 4.13. In a container /sys/fs/cgroup is the cgroup of the container. Tests replace them.
+// cgroup is the directory of the cgroup of the container (Options.Cgroup), /sys/fs/cgroup in a pod, or empty, and then
+// nothing of it is read.
+type cgroup string
+
+// The files of a cgroup that the Runner reads, relative to its directory: those of cgroup v2, then those of cgroup v1.
 var (
-	oomEventFiles    = []string{"/sys/fs/cgroup/memory.events", "/sys/fs/cgroup/memory/memory.oom_control"}
-	memoryLimitFiles = []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}
+	// oomEventFiles are where the kernel counts the processes of the container that it killed for memory, in a line
+	// "oom_kill <count>". memory.oom_control of cgroup v1 has the count from Linux 4.13.
+	oomEventFiles = []string{"memory.events", "memory/memory.oom_control"}
+	// memoryLimitFiles keep the memory limit of the container.
+	memoryLimitFiles = []string{"memory.max", "memory/memory.limit_in_bytes"}
 )
 
-// oomKills returns how many processes of the container the kernel has killed for memory so far, and false when no file says.
-func oomKills() (uint64, bool) {
-	for _, path := range oomEventFiles {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
+// read returns what the first of the files that can be read holds, and false when none can.
+func (c cgroup) read(files []string) (string, bool) {
+	if c == "" {
+		return "", false
+	}
+	for _, name := range files {
+		if data, err := os.ReadFile(filepath.Join(string(c), name)); err == nil {
+			return string(data), true
 		}
-		for line := range strings.Lines(string(data)) {
-			if count, ok := strings.CutPrefix(strings.TrimSpace(line), "oom_kill "); ok {
-				n, err := strconv.ParseUint(count, 10, 64)
-				return n, err == nil
-			}
+	}
+	return "", false
+}
+
+// oomKills returns how many processes of the container the kernel has killed for memory so far, and false when no file says.
+func (c cgroup) oomKills() (uint64, bool) {
+	data, ok := c.read(oomEventFiles)
+	if !ok {
+		return 0, false
+	}
+	return count(data, "oom_kill")
+}
+
+// count returns the number of the line "<name> <number>" of a file of a cgroup, and false when it has none.
+func count(data, name string) (uint64, bool) {
+	for line := range strings.Lines(data) {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), name+" "); ok {
+			n, err := strconv.ParseUint(value, 10, 64)
+			return n, err == nil
 		}
 	}
 	return 0, false
@@ -55,19 +77,16 @@ const noLimit = 1 << 62
 
 // memoryLimit returns the memory limit of the container in bytes, or zero when it has none or no file says. cgroup v2 writes
 // "max" for none.
-func memoryLimit() int64 {
-	for _, path := range memoryLimitFiles {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		n, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-		if err != nil || n <= 0 || n >= noLimit {
-			return 0
-		}
-		return n
+func (c cgroup) memoryLimit() int64 {
+	data, ok := c.read(memoryLimitFiles)
+	if !ok {
+		return 0
 	}
-	return 0
+	n, err := strconv.ParseInt(strings.TrimSpace(data), 10, 64)
+	if err != nil || n <= 0 || n >= noLimit {
+		return 0
+	}
+	return n
 }
 
 // memoryText is a memory limit for a message, in MiB as Kubernetes writes 128Mi, or the words for one that is not known.

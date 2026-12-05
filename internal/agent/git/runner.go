@@ -106,6 +106,11 @@ type Options struct {
 	// the token itself.
 	Token Token
 
+	// Cgroup is the directory of the cgroup of the container, /sys/fs/cgroup in a pod. The Runner reads from it the memory
+	// limit of the container and the count of the processes that the kernel killed for memory, by which it tells a command
+	// that was killed for memory from one that failed by itself (KilledForMemory). With none, it reads nothing of it.
+	Cgroup string
+
 	// CABundle is a file of certificate authorities for https hosts, in place of
 	// the system's. Empty means the system's bundle, which is looked for in the
 	// usual places and handed to Git by name, because that is the only way to
@@ -183,6 +188,7 @@ type Runner struct {
 	token     Token
 	origin    string
 	caBundle  string
+	cgroup    cgroup
 	timeout   time.Duration
 	maxOutput int64
 	identity  Identity
@@ -263,6 +269,11 @@ func New(o Options) (*Runner, error) {
 			return nil, fmt.Errorf("git: %s %q must be an absolute path of letters, digits and . _ / + @ -", p.name, p.value)
 		}
 	}
+	if o.Cgroup != "" {
+		if err := checkDir("Cgroup", o.Cgroup); err != nil {
+			return nil, err
+		}
+	}
 	var origin string
 	if o.Token != (Token{}) {
 		if o.Token.File == "" || o.Token.Helper == "" {
@@ -293,6 +304,7 @@ func New(o Options) (*Runner, error) {
 		token:     o.Token,
 		origin:    origin,
 		caBundle:  o.CABundle,
+		cgroup:    cgroup(o.Cgroup),
 		timeout:   o.Timeout,
 		maxOutput: o.MaxOutput,
 		identity:  o.Identity,
@@ -683,7 +695,7 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	// Stdin is nil, which is the null device: nothing can be asked.
 
 	// The kills for memory in the container so far, so that a command that one ended is told from one that failed by itself.
-	kills, counted := oomKills()
+	kills, counted := r.cgroup.oomKills()
 	err := cmd.Run()
 	result := Result{Stderr: Redact(stderr.String())}
 	if stdout.each == nil {
@@ -695,8 +707,8 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	if e, ok := errors.AsType[*Error](failure); ok && e.ExitCode != 0 {
 		e.HostKey = refusedHostKey(sshHostName(args), result.Stderr)
 		e.Replied = asksRepository[sub] && len(result.Stdout) > 0
-		if after, ok := oomKills(); counted && ok && after > kills {
-			e.OOMKilled, e.MemoryLimit = true, memoryLimit()
+		if after, ok := r.cgroup.oomKills(); counted && ok && after > kills {
+			e.OOMKilled, e.MemoryLimit = true, r.cgroup.memoryLimit()
 		}
 	}
 	if r.asked != nil && asksRepository[sub] {

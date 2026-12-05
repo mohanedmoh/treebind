@@ -164,6 +164,10 @@ type Options struct {
 	RetryMin, RetryMax, ShutdownGrace, WorkGrace time.Duration
 	// Now defaults to time.Now.
 	Now func() time.Time
+	// Cgroup is the directory of the cgroup of the container, from which the Runners read its memory limit and the processes
+	// that the kernel killed for memory (git.Options.Cgroup). It defaults to none, so that nothing is read: the agent starts
+	// with /sys/fs/cgroup.
+	Cgroup string
 	// Free says what the volume has free, which the wait after a checkout that fetched for nothing, for want of room, asks to end
 	// early once there is room. diskspace.Of when nil.
 	Free diskspace.Probe
@@ -749,6 +753,7 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 				KnownHostsFile: a.Config.KnownHostsFile,
 			},
 			Token:   token,
+			Cgroup:  a.Cgroup,
 			Running: a.running,
 			// Every Runner tells the agent how its calls to the repository ended (docs/adr/0058).
 			Asked: a.calls.asked,

@@ -477,9 +477,13 @@ func TestEveryRunnerOfTheAgentTellsItOfItsCalls(t *testing.T) {
 	a := &agent{}
 	withRepository(cloned)(&a.Options)
 	a.Config.MountPath = "/work"
+	a.Cgroup = "/sys/fs/cgroup/agent"
 	options, err := a.checkoutOptions()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if options.Git.Cgroup != a.Cgroup {
+		t.Errorf("the Runners are given the cgroup %q, want %q", options.Git.Cgroup, a.Cgroup)
 	}
 	if options.Git.Asked == nil {
 		t.Fatal("the options of the Runners have no hook for the calls to the repository")
