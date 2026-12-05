@@ -90,10 +90,13 @@ generation of the Treebind, so that a Treebind that waits is not `Unknown` with 
 change of the spec makes the generation another until its template is written, and the report one of the spec before
 again.
 
-A StatefulSet of a release before this one has none of the annotations, and its template is taken for one of the spec that
-the status of its Treebind has observed, which is what that release wrote. So the upgrade to this release is a few at a
-time too. Only a change of the spec whose write failed just before that upgrade waits for its turn then, since that
-release wrote the generation after a failed pass as well.
+A StatefulSet of a release before this one has none of the annotations. Its template is known to be of the current spec when
+it is the one that this release makes of that spec with the settings that the template shows: the image, the issuer and the
+subject of the token, and the passwd file or not, by the hash that its agent is given. That holds for 0.0.1-alpha.6 and
+alpha.7, whose templates are the ones of this release. Otherwise it is taken for one of the spec that the status of its
+Treebind has observed, so that the upgrade from an older release is a few at a time too, but it is not said to be of the
+current spec while it waits: that release wrote the generation also after a write that failed, so the template can be of the
+spec before, and the poller says `AgentOutdated` for it until its template is written.
 
 ## What was tried
 

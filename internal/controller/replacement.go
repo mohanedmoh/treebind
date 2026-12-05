@@ -114,6 +114,10 @@ type replacementPlan struct {
 	// finished says that the replacement that counted for the StatefulSet is over, and late that its pod was not ready
 	// within its time.
 	finished, late bool
+	// unproven says that the template that waits is of a release before this one, and is taken for one of the current spec
+	// only by the generation that the status has observed, which that release wrote also after a write that failed. It
+	// is then not said to be of the current spec (applyReplacement).
+	unproven bool
 }
 
 // startedReplacement is a replacement that this process wrote: the hash of the template that it wrote, and until when it
@@ -149,25 +153,66 @@ func (r *TreebindReconciler) decideReplacement(
 	wanted string,
 ) (replacementPlan, error) {
 	now := r.clock()
-	if r.AgentMaxUnavailable <= 0 || !templateOfTheSpec(treebind, statefulSet) || !syncPodReady(statefulSet) ||
+	ofTheSpec, proven := templateOfTheSpec(treebind, statefulSet)
+	if r.AgentMaxUnavailable <= 0 || !ofTheSpec || !syncPodReady(statefulSet) ||
 		!checksTheOperatorsToken(statefulSet.Spec.Template, desired) {
 		return atOnce(statefulSet, now), nil
 	}
 	until := now.Add(replacementBound(treebind))
-	return r.gate.reserve(ctx, r.Client, client.ObjectKeyFromObject(treebind), client.ObjectKeyFromObject(statefulSet), wanted,
-		r.AgentMaxUnavailable, now, until)
+	plan, err := r.gate.reserve(ctx, r.Client, client.ObjectKeyFromObject(treebind), client.ObjectKeyFromObject(statefulSet),
+		wanted, r.AgentMaxUnavailable, now, until)
+	plan.unproven = plan.wait && !proven
+	return plan, err
 }
 
-// templateOfTheSpec says whether the template of the StatefulSet is of the current spec of the Treebind, by
-// templateGenerationAnnotation. A StatefulSet that a release before this one made has none, and its template is taken for
-// one of the spec that the status of the Treebind has observed, which is what that release wrote after a pass that went
-// through. After one that failed it wrote the generation too, so a change of the spec whose write failed just before the
-// upgrade waits for its turn among the others.
-func templateOfTheSpec(treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet) bool {
+// templateOfTheSpec says whether the template of the StatefulSet is of the current spec of the Treebind, and whether that is
+// known or only taken. templateGenerationAnnotation says it. A StatefulSet that a release before this one made has none,
+// and its template is known to be of the spec when it is the one that this release makes of the spec with the settings
+// that it shows (renderedWithItsSettings), as for a release whose templates are the ones of this one. Otherwise it is
+// taken for one of the spec that the status has observed, which is what that release wrote after a pass that went
+// through, and also after one that failed: a change of the spec whose write failed just before the upgrade then waits for
+// its turn among the others, and is not said to be of the current spec while it waits.
+func templateOfTheSpec(treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet) (ofTheSpec, known bool) {
 	if generation, found := statefulSet.Annotations[templateGenerationAnnotation]; found {
-		return generation == strconv.FormatInt(treebind.Generation, 10)
+		return generation == strconv.FormatInt(treebind.Generation, 10), true
 	}
-	return treebind.Status.ObservedGeneration == treebind.Generation
+	if renderedWithItsSettings(treebind, statefulSet.Spec.Template) {
+		return true, true
+	}
+	return treebind.Status.ObservedGeneration == treebind.Generation, false
+}
+
+// renderedWithItsSettings says whether the template is the one that this release makes of the spec of the Treebind with
+// the settings that the template shows: the image of the agent, the issuer and the subject of the operator's token, and
+// the passwd file for any user ID or not. The hash that the agent is given is of the template without the affinity, so the
+// affinity, which depends on the claim, does not count.
+func renderedWithItsSettings(treebind *treebindv1alpha1.Treebind, template corev1.PodTemplateSpec) bool {
+	given := agentEnv(template, agentconfig.EnvTemplateHash)
+	if given == "" {
+		return false
+	}
+	settings := agentSettings{
+		Image:         agentImage(template),
+		StatusIssuer:  agentEnv(template, agentconfig.EnvStatusIssuer),
+		StatusSubject: agentEnv(template, agentconfig.EnvStatusSubject),
+	}
+	for _, arbitraryUserID := range []bool{false, true} {
+		settings.ArbitraryUserID = arbitraryUserID
+		if hash, err := agentTemplateHash(treebind, settings); err == nil && hash == given {
+			return true
+		}
+	}
+	return false
+}
+
+// agentImage is the image of the sync container of the template, empty when it has none.
+func agentImage(template corev1.PodTemplateSpec) string {
+	for _, container := range template.Spec.Containers {
+		if container.Name == agentContainerName {
+			return container.Image
+		}
+	}
+	return ""
 }
 
 // checksTheOperatorsToken says whether the agent of the template that the StatefulSet has checks the operator's token as
@@ -472,6 +517,9 @@ func applyReplacement(statefulSet, desired *appsv1.StatefulSet, plan replacement
 		}
 	case plan.finished:
 		delete(statefulSet.Annotations, replacingUntilAnnotation)
+	}
+	if plan.unproven {
+		return
 	}
 	statefulSet.Annotations = mergeMap(statefulSet.Annotations,
 		map[string]string{templateGenerationAnnotation: strconv.FormatInt(generation, 10)})

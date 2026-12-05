@@ -509,6 +509,64 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		}
 	})
 
+	// legacy takes from the StatefulSet of the Treebind what this release adds, as a StatefulSet of a release before it has.
+	legacy := func(name string) {
+		GinkgoHelper()
+		got := statefulSet(name)
+		delete(got.Annotations, templateGenerationAnnotation)
+		Expect(k8sClient.Update(ctx, got)).To(Succeed())
+	}
+	// pollOf is the Synced condition after a poll of the agent of the Treebind that reports the template its StatefulSet has.
+	pollOf := func(name string) *metav1.Condition {
+		GinkgoHelper()
+		agents := &fakeAgents{}
+		poller := &StatusPollerReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), Agents: agents, StatusKeys: newTestPublisher(),
+			AgentImage: upgradedImage, StatusIssuer: testIssuer, StatusSubject: testSubject,
+			Recorder: recorder, Metrics: metrics,
+		}
+		report := syncReport(get(name).Spec.Sync.Direction, strings.Repeat("a", 40))
+		report.Treebind = status.Treebind{Namespace: namespace, Name: name}
+		report.TemplateHash = templateHashOf(statefulSet(name).Spec.Template)
+		agents.answer(report)
+		_, err := poller.Reconcile(ctx, reconcile.Request{NamespacedName: key(name)})
+		Expect(err).NotTo(HaveOccurred())
+		return meta.FindStatusCondition(get(name).Status.Conditions, treebindv1alpha1.ConditionSynced)
+	}
+
+	It("takes the template of an older release for one of the spec only when it is, and says so only then", func() {
+		all := names(3)
+		running(all)
+		failed, busy, unchanged := all[0], all[1], all[2]
+		for _, name := range all {
+			legacy(name)
+		}
+		By("a change of the spec whose write failed under the release before, which wrote its generation all the same")
+		edited := get(failed)
+		edited.Spec.Sync.Interval = &metav1.Duration{Duration: time.Minute}
+		Expect(k8sClient.Update(ctx, edited)).To(Succeed())
+		observed := get(failed)
+		observed.Status.ObservedGeneration = observed.Generation
+		Expect(k8sClient.Status().Update(ctx, observed)).To(Succeed())
+
+		upgrade := operator(upgradedImage, 1)
+		pass(upgrade, busy)
+		Expect(replacing(all)).To(ConsistOf(busy))
+		pass(upgrade, failed)
+		pass(upgrade, unchanged)
+
+		By("the template that is of the spec before is not said to be of this one, so its reports are of another")
+		Expect(statefulSet(failed).Annotations).NotTo(HaveKeyWithValue(templateGenerationAnnotation,
+			strconv.FormatInt(get(failed).Generation, 10)))
+		Expect(pollOf(failed)).To(HaveField("Reason", treebindv1alpha1.ReasonAgentOutdated))
+
+		By("the one that is of the spec waits, and its reports count")
+		Expect(imageOf(unchanged)).To(Equal(testImage))
+		Expect(statefulSet(unchanged).Annotations).To(HaveKeyWithValue(templateGenerationAnnotation,
+			strconv.FormatInt(get(unchanged).Generation, 10)))
+		Expect(pollOf(unchanged)).To(HaveField("Reason", treebindv1alpha1.ReasonInSync))
+	})
+
 	It("keeps counting a replacement under way when a change of the spec writes the template again", func() {
 		all := names(2)
 		running(all)
