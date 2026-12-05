@@ -442,6 +442,37 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		}
 	})
 
+	It("keeps counting a replacement under way when a change of the spec writes the template again", func() {
+		all := names(2)
+		running(all)
+		upgrade := operator(upgradedImage, 1)
+		replaced, other := all[0], all[1]
+		pass(upgrade, replaced)
+		Expect(replacing(all)).To(ConsistOf(replaced))
+		pod(replaced, false)
+		until := statefulSet(replaced).Annotations[replacingUntilAnnotation]
+
+		By("a change of the spec of the Treebind whose sync pod is being replaced")
+		edited := get(replaced)
+		edited.Spec.Sync.Interval = &metav1.Duration{Duration: time.Minute}
+		Expect(k8sClient.Update(ctx, edited)).To(Succeed())
+		pass(upgrade, replaced)
+		Expect(envOf(replaced, agentconfig.EnvSyncInterval)).To(Equal("1m0s"))
+		Expect(statefulSet(replaced).Annotations).To(HaveKeyWithValue(replacingUntilAnnotation, until),
+			"the new template still carries the change of the operator, and its pod is not ready")
+
+		pass(upgrade, other)
+		Expect(imageOf(other)).To(Equal(testImage), "the place of a replacement that is not over was given away")
+
+		By("the pod of the new template is ready: the replacement is over, and the next one goes")
+		pod(replaced, true)
+		pass(upgrade, replaced)
+		Expect(statefulSet(replaced).Annotations).NotTo(HaveKey(replacingUntilAnnotation))
+		Expect(eventsOf(ReasonSyncPodReplacementLate)).To(BeEmpty())
+		pass(upgrade, other)
+		Expect(imageOf(other)).To(Equal(upgradedImage))
+	})
+
 	It("leaves no mark of a wait once the operator's own change is taken back", func() {
 		all := names(2)
 		running(all)
@@ -674,6 +705,45 @@ func TestAFailedWriteGivesBackOnlyThePlaceThatItTook(t *testing.T) {
 	plan, err := gate.reserve(ctx, reader, b, second, newTemplate, 1, later, later.Add(time.Minute))
 	if err != nil || plan.write || !plan.wait {
 		t.Fatalf("b was replaced beside a, whose first write the cache does not show yet: %+v, %v", plan, err)
+	}
+}
+
+// A write at once over a replacement that this process started keeps it, with the template that it wrote: once the cache
+// shows that template, the StatefulSet decides, and a replacement that is done there frees its place. One that kept the
+// hash of the first write would count until its time, whatever the pod does.
+func TestAWriteAtOnceKeepsAReplacementWithTheTemplateThatItWrote(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	until := now.Add(time.Minute)
+	first, second := types.NamespacedName{Namespace: gateNamespace, Name: "a-sync"},
+		types.NamespacedName{Namespace: gateNamespace, Name: "b-sync"}
+	a, b := types.NamespacedName{Namespace: gateNamespace, Name: "a"}, types.NamespacedName{Namespace: gateNamespace, Name: "b"}
+	const specChanged = "template-after-the-spec-changed"
+	at := func(name types.NamespacedName, hash string, done bool) appsv1.StatefulSet {
+		s := appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+			Namespace: name.Namespace, Name: name.Name, Annotations: map[string]string{templateHashAnnotation: hash},
+		}}
+		if hash != oldTemplate {
+			s.Annotations[replacingUntilAnnotation] = until.Format(time.RFC3339)
+		}
+		if done {
+			s.Status = appsv1.StatefulSetStatus{UpdateRevision: hash, CurrentRevision: hash, ReadyReplicas: 1}
+		}
+		return s
+	}
+	reader := &staleReader{items: []appsv1.StatefulSet{at(first, oldTemplate, false), at(second, oldTemplate, false)}}
+	var gate replacementGate
+	ctx := context.Background()
+
+	if plan, err := gate.reserve(ctx, reader, a, first, newTemplate, 1, now, until); err != nil || !plan.staggered {
+		t.Fatalf("the write of a was not planned: %+v, %v", plan, err)
+	}
+	gate.written(first)
+	gate.rewritten(first, specChanged, true)
+
+	reader.items[0] = at(first, specChanged, true)
+	plan, err := gate.reserve(ctx, reader, b, second, newTemplate, 1, now, until)
+	if err != nil || !plan.write {
+		t.Fatalf("b waits for a replacement that the StatefulSet says is done: %+v, %v", plan, err)
 	}
 }
 

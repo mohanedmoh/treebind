@@ -235,7 +235,9 @@ While a Treebind waits, its sync pod runs on with the agent image and the settin
   template that it runs is of the current spec. The annotation `treebind.example.org/template-generation` of the
   StatefulSet `<name>-sync` names the generation of the Treebind whose spec its template is of.
 - A change of its spec is applied at once, with the new image, and so is the change of a Treebind whose sync pod is not
-  ready, which takes no sync away. A new Treebind gets its sync pod at once. None of them counts.
+  ready, which takes no sync away. A new Treebind gets its sync pod at once. None of them counts, but a change of the spec
+  of a Treebind whose sync pod is being replaced for the operator's change goes on counting until the new pod is ready: it
+  carries that change too.
 
 A new issuer or service account of the operator's token (`--status-issuer`, `--status-subject`, or another name of the
 chart's service account) replaces every sync pod at once: an agent checks the token against the ones of its template, so a

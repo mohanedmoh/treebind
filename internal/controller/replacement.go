@@ -84,9 +84,11 @@ const (
 type replacementPlan struct {
 	// write says to write the template that the spec and the settings give. staggered says that the write is one of a
 	// change of the operator's own, which counts against the limit until until. For a replacement that is finished, until
-	// is the time that the StatefulSet had for it.
-	write, staggered bool
-	until            time.Time
+	// is the time that the StatefulSet had for it. keep says that a write that is not staggered keeps the replacement that
+	// the StatefulSet has under way: the template that it writes carries the change of the operator still, and its pod is
+	// not ready yet.
+	write, staggered, keep bool
+	until                  time.Time
 	// wait says that the template that the spec and the settings give waits: as many sync pods as the limit allows are
 	// being replaced for such a change. next is when the first of them stops counting, zero when none has a time.
 	wait bool
@@ -128,11 +130,11 @@ func (r *TreebindReconciler) decideReplacement(
 	ctx context.Context, treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet, desired corev1.PodTemplateSpec,
 	wanted string,
 ) (replacementPlan, error) {
+	now := r.clock()
 	if r.AgentMaxUnavailable <= 0 || !templateOfTheSpec(treebind, statefulSet) || !syncPodReady(statefulSet) ||
 		!checksTheOperatorsToken(statefulSet.Spec.Template, desired) {
-		return replacementPlan{write: true}, nil
+		return atOnce(statefulSet, now), nil
 	}
-	now := r.clock()
 	until := now.Add(replacementWait + syncInterval(treebind))
 	return r.gate.reserve(ctx, r.Client, client.ObjectKeyFromObject(treebind), client.ObjectKeyFromObject(statefulSet), wanted,
 		r.AgentMaxUnavailable, now, until)
@@ -307,9 +309,26 @@ func (g *replacementGate) underway(
 	return count, next, nil
 }
 
+// rewritten says that a write that is not staggered went through, with the template whose hash is written: a replacement
+// that this process started and that the write keeps now waits for the cache to show that template, and one that the
+// write does not keep is forgotten.
+func (g *replacementGate) rewritten(statefulSet types.NamespacedName, written string, keep bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.replaced, statefulSet)
+	started, held := g.started[statefulSet]
+	switch {
+	case !held:
+	case keep:
+		started.hash = written
+		g.started[statefulSet] = started
+	default:
+		delete(g.started, statefulSet)
+	}
+}
+
 // release gives back what the reservation of the StatefulSet took when its write failed: the replacement that the
-// reservation took the place of, or none. Without a reservation, as after a write of another template for a change of the
-// spec, it forgets the replacement that this process started.
+// reservation took the place of, or none.
 func (g *replacementGate) release(statefulSet types.NamespacedName) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -365,15 +384,16 @@ func (r *TreebindReconciler) wakeWaiting(_ context.Context, object client.Object
 // applyReplacement writes into the StatefulSet what the plan says, with the template and the annotations of desired, and
 // names the generation of the spec that the template is of: the one of the Treebind, whose spec gives the template that is
 // written or that is there already, and whose spec is the one of a template that waits for a change of the operator's own
-// (decideReplacement). Only a replacement for a change of the operator's own has a time.
+// (decideReplacement). Only a replacement for a change of the operator's own has a time, which a write that keeps it leaves.
 func applyReplacement(statefulSet, desired *appsv1.StatefulSet, plan replacementPlan, generation int64) {
 	switch {
 	case plan.write:
 		statefulSet.Spec.Template = desired.Spec.Template
 		statefulSet.Annotations = mergeMap(statefulSet.Annotations, desired.Annotations)
-		if plan.staggered {
+		switch {
+		case plan.staggered:
 			statefulSet.Annotations[replacingUntilAnnotation] = plan.until.UTC().Format(time.RFC3339)
-		} else {
+		case !plan.keep:
 			delete(statefulSet.Annotations, replacingUntilAnnotation)
 		}
 	case plan.finished:
@@ -381,6 +401,18 @@ func applyReplacement(statefulSet, desired *appsv1.StatefulSet, plan replacement
 	}
 	statefulSet.Annotations = mergeMap(statefulSet.Annotations,
 		map[string]string{templateGenerationAnnotation: strconv.FormatInt(generation, 10)})
+}
+
+// atOnce is the plan of a write of the template at once, not for a change of the operator's own, over the StatefulSet as it
+// is: a replacement for such a change that it has under way goes on counting, because the template that is written carries
+// that change still and its pod is not ready, and one that is over is finished as finishedReplacement says.
+func atOnce(statefulSet *appsv1.StatefulSet, now time.Time) replacementPlan {
+	if _, counts := replacementCounts(statefulSet, now); counts {
+		return replacementPlan{write: true, keep: true}
+	}
+	plan := finishedReplacement(statefulSet, now)
+	plan.write = true
+	return plan
 }
 
 // finishedReplacement plans the end of the replacement of a StatefulSet whose template is the one that the spec and the

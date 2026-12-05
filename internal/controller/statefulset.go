@@ -685,7 +685,7 @@ func (r *TreebindReconciler) ensureStatefulSet(
 	case plan.staggered:
 		r.gate.written(key)
 	case plan.write:
-		r.gate.release(key)
+		r.gate.rewritten(key, desired.Annotations[templateHashAnnotation], plan.keep)
 	}
 	logResult(ctx, "StatefulSet", key.String(), result)
 	r.recordReplacement(treebind, plan)

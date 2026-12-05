@@ -46,7 +46,9 @@ the pod of the spec before for reports of this one. That covers a new agent imag
 release, and a change of the access modes of the claim. Such a change is written when fewer than N other
 sync pods are being replaced for one, and waits otherwise. A change of the spec, the change of a Treebind whose sync pod
 is not ready, and a new Treebind are written at once and do not count: the person who changed the spec waits for it, a pod
-that is not ready takes no sync away when it is replaced, and a new Treebind has nothing to replace. A new issuer or subject
+that is not ready takes no sync away when it is replaced, and a new Treebind has nothing to replace. Such a write over a
+replacement that is under way keeps its time, since the template that it writes carries the operator's change still and
+its pod is not ready: the replacement ends as any other does, when the pod is ready or the time is past. A new issuer or subject
 of the operator's token is written at once as well: the agent checks the token against the ones of its template, so a pod
 that waited would refuse the operator, and every Treebind that waits would be `AgentUnreachable` and its sync unseen.
 
