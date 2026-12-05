@@ -58,7 +58,8 @@ patch and say so in the notes of the bad release.
 1. Checks that the tag is `v` plus a semantic version, that its commit is on
    `main`, and that the quickstart installs this version (step 3 of the
    checklist).
-2. Runs lint, the tests and the end-to-end suite again on the tagged commit.
+2. Runs lint, the tests and the end-to-end suite again on the tagged commit,
+   the suite on amd64 and on arm64.
 3. Checks Chainguard's signature on the agent's base image, then builds the
    operator and agent images with [ko](https://ko.build) for
    `linux/amd64` and `linux/arm64`, and pushes them to
@@ -204,4 +205,8 @@ of a release.
 The release workflow downloads ko, cosign and Helm at pinned versions and checks
 each download against a pinned SHA-256. To update one, change its version and
 checksum together in `release.yml`, and run the release against a throwaway
-pre-release tag first.
+pre-release tag first. Helm has a second checksum there, `HELM_SHA256_ARM64`,
+of the linux/arm64 download of the same version, which the release does not use
+and `hack/pinned-helm.sh` does on an arm64 machine: change it with the version.
+The chart job of CI fails, in the pull request that changes the pin, when it is
+not the checksum of that download.

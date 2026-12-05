@@ -15,7 +15,9 @@ name: e2e
 # well, the cluster has three nodes and the suite runs in ReadWriteMany against an NFS server in it (`make test-conformance-nfs`).
 # With nodes: true it runs the specs that need several nodes (the label nodes, `make test-e2e-nodes`) and not the others, on a
 # cluster of three nodes that share a directory of the runner (hack/nodes/kind.yaml): where the sync pod runs, and how it follows
-# the application to another node.
+# the application to another node. With arch: arm64 it runs on GitHub's arm64 runner instead of the amd64 one, with the kind of
+# that architecture: the node images are multi-architecture indexes, and the operator and the agent are built for the architecture
+# of the machine, so the cluster, the operator and the agent are all arm64.
 on:
   workflow_call:
     inputs:
@@ -55,14 +57,22 @@ on:
         description: Run the specs that need several nodes (make test-e2e-nodes) and not the others, on three nodes
         type: boolean
         default: false
+      arch:
+        description: Architecture of the runner, and so of the cluster and the images, amd64 or arm64
+        type: string
+        default: amd64
 
 permissions:
   contents: read
 
 jobs:
   e2e:
-    name: ${{ inputs.quickstart && 'quickstart' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || inputs.nodes && ' nodes' || '') }} (kubernetes ${{ inputs.kubernetes }})
-    runs-on: ubuntu-latest
+    name: ${{ inputs.quickstart && 'quickstart' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || inputs.nodes && ' nodes' || '') }} (kubernetes ${{ inputs.kubernetes }}${{ inputs.arch != 'amd64' && format(', {0}', inputs.arch) || '' }})
+    # ubuntu-latest is Ubuntu 24.04 on amd64 today, and ubuntu-24.04-arm the same release on arm64, which GitHub gives a public
+    # repository with the cores and the memory of the amd64 runner. The arm64 label names its release and does not follow
+    # ubuntu-latest: when ubuntu-latest moves to a newer release, change it to the arm64 label of that release, so that both jobs
+    # run on the same Ubuntu. An arch that is neither fails in the install of kind below.
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     # The suite has its own timeouts (30 minutes, and 60 for the failures); this one is for a job that hangs outside it. The
     # install of the chart, the quickstart and the upgrade have none of their own, and take a few minutes and about ten, so their
     # limit is short. The conformance suite ends itself after 12 minutes (hack/test-conformance.sh), and after 20 on NFS
@@ -72,7 +82,9 @@ jobs:
     env:
       KIND_VERSION: v0.33.0
       KIND_SHA256_AMD64: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      KIND_SHA256_ARM64: 20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
       KIND_CLUSTER: treebind-test-e2e
+      ARCH: ${{ inputs.arch }}
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,13 +96,68 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # A job for arm64 that a runner of another architecture took would pass without having run anything on arm64, so the
+      # architecture of the runner is checked before the kind of that architecture is installed.
       - name: Install kind
         run: |
           set -euo pipefail
-          curl --retry 3 --retry-all-errors -fsSLo kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
-          echo "${KIND_SHA256_AMD64}  kind" | sha256sum -c -
+          case "$ARCH" in
+            amd64) sha="$KIND_SHA256_AMD64" runner=X64 ;;
+            arm64) sha="$KIND_SHA256_ARM64" runner=ARM64 ;;
+            *)
+              echo "::error::arch is '${ARCH}', and the job runs on amd64 or arm64."
+              exit 1
+              ;;
+          esac
+          if [ "$RUNNER_ARCH" != "$runner" ]; then
+            echo "::error::The job is for ${ARCH}, and its runner is ${RUNNER_ARCH}."
+            exit 1
+          fi
+          curl --retry 3 --retry-all-errors -fsSLo kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-${ARCH}"
+          echo "${sha}  kind" | sha256sum -c -
           sudo install -m 0755 kind /usr/local/bin/kind
           kind version
+
+      # kubectl works with a cluster one minor version older or newer than itself, and the kubectl of the runner follows its image and
+      # not the version under test: the nightly job of 1.35 would run a kubectl 1.37. When the two are further apart, or the runner
+      # has none, the kubectl of the version of the node image is installed as "Install kubectl on Linux" does it
+      # (https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/): from dl.k8s.io for the architecture of the job, and checked
+      # against the .sha256 file published beside it.
+      - name: Install a kubectl within one minor version of the cluster
+        env:
+          NODE_IMAGE: ${{ inputs.node-image }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$NODE_IMAGE" =~ :(v([0-9]+)\.([0-9]+)\.[0-9]+)(@|$) ]]; then
+            echo "::error::The node image '${NODE_IMAGE}' has no tag vMAJOR.MINOR.PATCH to take the version of the cluster from."
+            exit 1
+          fi
+          want="${BASH_REMATCH[1]}" major="${BASH_REMATCH[2]}" minor="${BASH_REMATCH[3]}"
+          if command -v kubectl > /dev/null; then
+            client="$(kubectl version --client -o json)"
+            have="$(jq -r '.clientVersion.gitVersion' <<< "$client")"
+            have_major="$(jq -r '.clientVersion.major' <<< "$client")"
+            have_minor="$(jq -r '.clientVersion.minor' <<< "$client")"
+            have_minor="${have_minor%%[!0-9]*}"
+            if [ "$have_major" = "$major" ] && [ -n "$have_minor" ] && ((have_minor - minor <= 1 && minor - have_minor <= 1)); then
+              echo "The kubectl of the runner, ${have}, is within one minor version of the cluster, ${want}."
+              exit 0
+            fi
+            echo "The kubectl of the runner, ${have}, is more than one minor version away from the cluster, ${want}."
+          fi
+          base="https://dl.k8s.io/release/${want}/bin/linux/${ARCH}"
+          curl --retry 3 --retry-all-errors -fsSLo "$RUNNER_TEMP/kubectl" "${base}/kubectl"
+          curl --retry 3 --retry-all-errors -fsSLo "$RUNNER_TEMP/kubectl.sha256" "${base}/kubectl.sha256"
+          echo "$(cat "$RUNNER_TEMP/kubectl.sha256")  $RUNNER_TEMP/kubectl" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kubectl" /usr/local/bin/kubectl
+          # The shell can remember where it found the kubectl of the runner, so it looks again.
+          hash -r
+          got="$(kubectl version --client -o json | jq -r '.clientVersion.gitVersion')"
+          if [ "$got" != "$want" ]; then
+            echo "::error::The kubectl on the PATH is ${got} after the install of ${want} in /usr/local/bin."
+            exit 1
+          fi
+          echo "Installed kubectl ${want}."
 
       # The NFS server of the run is the one of the runner's kernel, and three nodes on one machine need more inotify instances
       # and watches than the runner gives, without which the check of file events cannot be done.
@@ -130,12 +197,14 @@ jobs:
           TARGET: ${{ inputs.quickstart && 'test-quickstart' || inputs.upgrade && 'test-upgrade' || inputs.nfs && 'test-conformance-nfs' || inputs.conformance && 'test-conformance' || inputs.chart && 'test-chart' || inputs.failures && 'test-e2e-failures' || inputs.nodes && 'test-e2e-nodes' || 'test-e2e' }}
         run: make "$TARGET"
 
-      # The report is what the run is for, so it is kept whatever the result: a run that failed has the one that says why.
+      # The report is what the run is for, so it is kept whatever the result: a run that failed has the one that says why. The
+      # names of the artifacts of a run have to differ, and one run can have this job for both architectures, so a name says the
+      # architecture when it is not amd64.
       - name: Upload the report of the conformance suite
         if: always() && inputs.conformance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: conformance-report-${{ inputs.kubernetes }}${{ inputs.nfs && '-nfs' || '' }}
+          name: conformance-report-${{ inputs.kubernetes }}${{ inputs.nfs && '-nfs' || '' }}${{ inputs.arch != 'amd64' && format('-{0}', inputs.arch) || '' }}
           path: conformance-report
           if-no-files-found: warn
           retention-days: 14
@@ -148,11 +217,13 @@ jobs:
           sudo dmesg > kind-logs/dmesg.log || true
           kubectl --context "kind-${KIND_CLUSTER}" get pods -A -o wide || true
 
+      # The name says the architecture when it is not amd64, as the one of the report above does: the nightly run has the e2e job
+      # of each Kubernetes version for both.
       - name: Upload cluster logs on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}${{ inputs.nfs && '-nfs' || '' }}${{ inputs.nodes && '-nodes' || '' }}
+          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}${{ inputs.nfs && '-nfs' || '' }}${{ inputs.nodes && '-nodes' || '' }}${{ inputs.arch != 'amd64' && format('-{0}', inputs.arch) || '' }}
           path: kind-logs
           retention-days: 7
 

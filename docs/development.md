@@ -15,7 +15,7 @@ A contributor needs a laptop, a container runtime and no cloud account.
 | ssh-keygen | Any OpenSSH client | `make dev-ssh` and the end-to-end suite make the deploy key of the ssh remote with it |
 | make | GNU make | Every task has a target |
 | kubebuilder | v4.16, only when you scaffold a new API | Code generation for new types |
-| Helm (optional) | Pinned in `release.yml` | Lint and render the chart in `charts/treebind` (`helm lint charts/treebind`). `make test-chart` downloads the pinned version into `bin/` itself (linux/amd64, checked against its SHA-256) |
+| Helm (optional) | Pinned in `release.yml` | Lint and render the chart in `charts/treebind` (`helm lint charts/treebind`). `make test-chart` downloads the pinned version into `bin/` itself (linux/amd64 or linux/arm64, checked against the SHA-256 that `release.yml` pins for each) |
 | ko | Pinned in the Makefile and `release.yml` | `make dev` downloads it into `bin/`; the release workflow pins the same version |
 | govulncheck | Pinned in the Makefile | `make vulncheck` downloads it into `bin/` and fails when the code calls a known vulnerability, in a module or in the Go standard library of the version in `go.mod`. CI runs it on every pull request; run it with the Go version of `go.mod` as your `go`, because it reads the standard library of the Go that is installed |
 | cosign | Pinned in `release.yml` | Used only by the release workflow; see [releasing.md](releasing.md) |
@@ -143,6 +143,17 @@ the network for what the cluster pulls (the image of the remote, `busybox` for t
 pod of the remote runs when it starts. To run only the definition of done against a cluster that is there, give the focus
 `Definition of done` to the `go test` command that the target runs.
 
+The suite runs the same on an arm64 Linux host as on an amd64 one. It builds the operator image with `make docker-build`, from the
+`Dockerfile`, for the platform of Docker, and the agent image with ko for the architecture of Go (`go env GOARCH`); on a host
+whose Docker and Go are of its own architecture, both are images of that architecture, so do not set `DOCKER_DEFAULT_PLATFORM` (or
+`GOARCH`) to another one. The kind node images, the images that the cluster pulls and cert-manager are published for both, so
+install the kind of your architecture and nothing else changes. The scripts that install the chart (`make test-chart`,
+`make test-quickstart`, `make test-upgrade`, `make test-conformance`) build both images with ko, and download the Helm that
+`release.yml` pins for linux/amd64 or linux/arm64, each checked against its own SHA-256. CI runs the suite as the job `e2e` on GitHub's amd64
+runner and as the job `e2e-arm64` on its arm64 runner (`ubuntu-24.04-arm`), both on every pull request that changes code, and the
+nightly workflow runs both on each Kubernetes version of the support window. The other kind jobs of CI and of the nightly run on
+amd64. Each job installs the kubectl of the version of its cluster when the one of the runner is more than one minor version away.
+
 The specs that cause a failure on purpose carry the Ginkgo label `failure`, and those that need several nodes the label `nodes`
 ([below](#the-end-to-end-specs-on-three-nodes)). `make test-e2e` leaves both out, and `make test-e2e-failures` runs only the
 first, on a kind cluster that it creates and removes as `make test-e2e` does, with a timeout of an hour. They need more of the
@@ -267,7 +278,7 @@ proves that a Treebind syncs through it: what the definition of done above prove
 thing as CI. It needs Docker, kind, `kubectl`, `ssh-keygen`, the network, and `make ko` (it downloads ko into `bin/`).
 
 It downloads the Helm that `release.yml` pins, by version and SHA-256, into `bin/`, so it needs no Helm of its own; on a machine that is
-not linux/amd64, set `HELM` to a Helm of that version. It builds the operator and the agent image from the checkout with ko into the
+neither linux/amd64 nor linux/arm64, set `HELM` to a Helm of that version. It builds the operator and the agent image from the checkout with ko into the
 nodes of the cluster, as `make dev` does, and installs the chart with `--set` for both images, since a release has not published them.
 It then checks that the operator rolls out as two replicas, that the CRD is `Established` and that the operator has the agent image
 (`AGENT_IMAGE`, from `agent.image`), starts the ssh remote of `make dev-ssh`, and waits until a Treebind that syncs in both directions

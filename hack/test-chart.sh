@@ -14,7 +14,7 @@
 #   HELM          a Helm to use instead of the one this downloads
 #   HELM_DIR      where the pinned Helm is kept, bin/ of the checkout when unset
 # The Helm that this downloads is the one that release.yml pins, by version and SHA-256, and it
-# is for linux/amd64 only: set HELM on another platform.
+# is for linux/amd64 and linux/arm64: set HELM on another platform.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

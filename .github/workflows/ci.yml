@@ -31,7 +31,8 @@ jobs:
 
   # Decides whether the slow end-to-end suite is needed. A pull request that
   # touches only documentation and repository metadata skips it, unless it
-  # touches the pages whose commands the quickstart job runs.
+  # touches the pages whose commands the quickstart job runs. It also says
+  # whether a line of the Helm pin of release.yml changed, for the chart job.
   changes:
     name: changes
     needs: approve
@@ -39,6 +40,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       quickstart: ${{ steps.filter.outputs.quickstart }}
+      helm-pin: ${{ steps.filter.outputs.helm-pin }}
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,9 +57,17 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "quickstart=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "code=true"
+              echo "quickstart=true"
+              echo "helm-pin=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if git diff -U0 "$BASE...$HEAD" -- .github/workflows/release.yml | grep -qE '^[-+] *HELM_(VERSION|SHA256|SHA256_ARM64):'; then
+            echo "helm-pin=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "helm-pin=false" >> "$GITHUB_OUTPUT"
           fi
           if git diff --name-only "$BASE...$HEAD" \
             | grep -qvE '^(docs/|.*\.md$|LICENSE$|NOTICE$|\.github/(ISSUE_TEMPLATE/|CODEOWNERS$|pull_request_template\.md$))'; then
@@ -322,6 +332,25 @@ jobs:
             fi
           done
 
+      # release.yml also pins the SHA-256 of the linux/arm64 download of its Helm, for hack/pinned-helm.sh on an arm64 machine. No
+      # job runs that script on arm64, so a checksum left at an older version would fail only there: the download of the version
+      # of the pin is checked against it here. It runs when a line of the pin changes and on main, so that a pull request that
+      # leaves the pin alone does not download a second Helm.
+      - name: The arm64 Helm of the release pin has its checksum
+        if: needs.changes.outputs.helm-pin == 'true'
+        run: |
+          set -euo pipefail
+          sha="$(sed -n 's/^ *HELM_SHA256_ARM64: *//p' .github/workflows/release.yml | head -n 1)"
+          if [ -z "$sha" ]; then
+            echo "::error::release.yml has no HELM_SHA256_ARM64."
+            exit 1
+          fi
+          curl --retry 3 --retry-all-errors -fsSLo "$RUNNER_TEMP/helm-arm64.tar.gz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-arm64.tar.gz"
+          if ! echo "${sha}  $RUNNER_TEMP/helm-arm64.tar.gz" | sha256sum -c -; then
+            echo "::error::HELM_SHA256_ARM64 in release.yml is not the SHA-256 of the linux/arm64 download of Helm ${HELM_VERSION}: change it with the version."
+            exit 1
+          fi
+
       - name: Lint the chart
         run: helm lint charts/treebind --strict
 
@@ -451,6 +480,20 @@ jobs:
     with:
       failures: true
 
+  # The suite of the e2e job on GitHub's arm64 runner, with a kind cluster, an operator and an agent that are all arm64. The release
+  # publishes both images for amd64 and arm64, and the build and image jobs above build the arm64 ones but never run them, so this is
+  # the job that runs them. The arm64 runner has the cores and the memory of the amd64 one, and e2e-failures takes about twice as
+  # long as e2e, so the pull request should wait for this one no longer than before. The other kind jobs run on amd64 only.
+  e2e-arm64:
+    name: e2e-arm64
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      arch: arm64
+
   # The chart is installed on a kind cluster, with the operator and the agent image built from the pull request, and a Treebind
   # syncs through it (hack/test-chart.sh, `make test-chart`). The chart job above lints and renders it, and this one runs it.
   # The Helm of this job is the pin of release.yml, which the script reads, so there is no second pin here that could drift.
@@ -542,7 +585,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [approve, changes, lint, vulncheck, unit, envtest, build, image, chart, dco, pr-title, e2e, e2e-failures, e2e-nodes, chart-install, upgrade, quickstart, conformance, conformance-nfs]
+    needs: [approve, changes, lint, vulncheck, unit, envtest, build, image, chart, dco, pr-title, e2e, e2e-arm64, e2e-failures, e2e-nodes, chart-install, upgrade, quickstart, conformance, conformance-nfs]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any needed job failed or was cancelled
