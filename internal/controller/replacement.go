@@ -26,6 +26,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -158,7 +159,7 @@ func (r *TreebindReconciler) decideReplacement(
 	wanted string,
 ) (replacementPlan, error) {
 	now := r.clock()
-	ofTheSpec, proven := templateOfTheSpec(treebind, statefulSet)
+	ofTheSpec, proven := templateOfTheSpec(treebind, statefulSet, desired)
 	if r.AgentMaxUnavailable <= 0 || !ofTheSpec || !syncPodReady(statefulSet) ||
 		!checksTheOperatorsToken(statefulSet.Spec.Template, desired) {
 		return atOnce(statefulSet, now), nil
@@ -171,20 +172,28 @@ func (r *TreebindReconciler) decideReplacement(
 }
 
 // templateOfTheSpec says whether the template of the StatefulSet is of the current spec of the Treebind, and whether that is
-// known or only taken. templateGenerationAnnotation says it. A StatefulSet that a release before this one made has none,
-// and its template is known to be of the spec when it is the one that this release makes of the spec with the settings
+// known or only taken. templateGenerationAnnotation says it. A StatefulSet that a release before this one made has none.
+// Its template is not of the spec when its affinity is not the one that the spec gives (desired): what the spec says of
+// the placement was not written, and the hash that the agent is given leaves the affinity out. It is known to be of the
+// spec when the status has observed the spec and the template is the one that this release makes of it with the settings
 // that it shows (renderedWithItsSettings), as for a release whose templates are the ones of this one. Otherwise it is
 // taken for one of the spec that the status has observed, which is what that release wrote after a pass that went
 // through, and also after one that failed: a change of the spec whose write failed just before the upgrade then waits for
 // its turn among the others, and is not said to be of the current spec while it waits.
-func templateOfTheSpec(treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet) (ofTheSpec, known bool) {
+func templateOfTheSpec(
+	treebind *treebindv1alpha1.Treebind, statefulSet *appsv1.StatefulSet, desired corev1.PodTemplateSpec,
+) (ofTheSpec, known bool) {
 	if generation, found := statefulSet.Annotations[templateGenerationAnnotation]; found {
 		return generation == strconv.FormatInt(treebind.Generation, 10), true
 	}
-	if renderedWithItsSettings(treebind, statefulSet.Spec.Template) {
+	if !equality.Semantic.DeepEqual(statefulSet.Spec.Template.Spec.Affinity, desired.Spec.Affinity) {
+		return false, true
+	}
+	observed := treebind.Status.ObservedGeneration == treebind.Generation
+	if observed && renderedWithItsSettings(treebind, statefulSet.Spec.Template) {
 		return true, true
 	}
-	return treebind.Status.ObservedGeneration == treebind.Generation, false
+	return observed, false
 }
 
 // renderedWithItsSettings says whether the template is the one that this release makes of the spec of the Treebind with

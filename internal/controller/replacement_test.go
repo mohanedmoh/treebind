@@ -617,6 +617,48 @@ var _ = Describe("Replacing the sync pods for a change of the operator's own", f
 		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(ConsistOf(key(busy)))
 	})
 
+	It("writes at once a change of the placement that an older release did not write, whatever its status says", func() {
+		claim := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: testClaimName, Namespace: namespace},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, claim))).To(Succeed()) })
+		all := names(3)
+		running(all)
+		observed, unobserved, busy := all[0], all[1], all[2]
+		for _, name := range all {
+			legacy(name)
+		}
+		for _, name := range []string{observed, unobserved} {
+			edited := get(name)
+			edited.Spec.Placement.AppSelector = appSelector()
+			Expect(k8sClient.Update(ctx, edited)).To(Succeed())
+		}
+		// The release before failed to write the one, and wrote its generation all the same.
+		marked := get(observed)
+		marked.Status.ObservedGeneration = marked.Generation
+		Expect(k8sClient.Status().Update(ctx, marked)).To(Succeed())
+
+		upgrade := operator(upgradedImage, 1)
+		upgrade.APIReader = k8sClient
+		pass(upgrade, busy)
+		Expect(replacing(all)).To(ConsistOf(busy))
+		pass(upgrade, observed)
+		pass(upgrade, unobserved)
+
+		for _, name := range []string{observed, unobserved} {
+			Expect(statefulSet(name).Spec.Template.Spec.Affinity).NotTo(BeNil(), "the placement of %s waits for its turn", name)
+			Expect(ready(name).Message).NotTo(ContainSubstring("waits"))
+		}
+		Expect(eventsOf(ReasonSyncPodReplacementStarted)).To(ConsistOf(key(busy)))
+	})
+
 	It("takes the reports of a template of an older release of the spec before the reconcile has marked it", func() {
 		all := names(1)
 		running(all)
