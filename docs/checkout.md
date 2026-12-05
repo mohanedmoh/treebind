@@ -164,18 +164,29 @@ kills a container:
   ```
 
 - **Only Git is killed** (cgroup v1, or a kubelet with `singleProcessOOMKill: true`). The agent goes on, and the check of
-  the step that ran Git, `Checkout`, `Pull`, `Changes`, `Commit` or `Push`, fails with the reason of the step, such as `FetchFailed` or
-  `PushFailed`, and a message that says that the kernel killed Git, or a process that it started, for memory, with the
-  memory limit of the container, and what to do. A push whose Git was killed is not taken for a refusal of the host. It says
-  that the limit was exceeded only when the container's cgroup counts that its own limit ran out (`oom` in
-  `memory.events`). Where it does not, as in a pod of one container whose own limit runs out first, on a node that runs
-  short of memory, or on cgroup v1, it names both remedies, the limit and the request. Git's own words, such as
-  `fetch-pack: invalid index-pack output`, say nothing of memory. The pod does not restart, `Ready` says `SyncPodNotReady`
-  until a pull has passed, and `Synced` names the check. A checkout whose Git was killed in its fetch, or a first checkout
-  killed after it, waits longer before it tries again, up to ten minutes, as one that
-  [lacked room](git-directory.md#room-on-the-claim) for the objects does, because the next try fetches them again. A checkout
-  that is opened again and was killed after its fetch keeps the objects, and tries again with the usual wait. A pull is tried again as after any failed pull, with a wait that
-  grows to ten minutes.
+  the step that ran Git, `Checkout`, `Pull`, `Changes`, `Commit` or `Push`, fails. Its reason stays the reason of the step,
+  as for any failure of it: `FetchFailed` for a fetch, `CheckoutFailed` for the files of a checkout, `PullFailed` for the
+  update of a pull, `ScanFailed`, `CommitFailed` or `PushFailed`. There is no reason of its own for a kill. Only the message
+  of the check says it: that the kernel killed Git, or a process that it started, for memory, with the memory limit of the
+  container, and what to do. Read it in the agent's log (`kubectl logs <name>-sync-0`) or its report
+  ([see what the operator sees](agent-status.md#see-what-the-operator-sees)): `Synced` gives the reason and what the reason
+  means, which for `FetchFailed` and `PushFailed` speaks of the Git host. Git's own words, such as
+  `fetch-pack: invalid index-pack output`, say nothing of memory. The message says that the limit was exceeded only when the
+  container's cgroup counts that its own limit ran out (`oom` in `memory.events`). Where it does not, as in a pod of one
+  container whose own limit runs out first, on a node that runs short of memory, or on cgroup v1, it names both remedies,
+  the limit and the request. A push whose Git was killed is not taken for a refusal of the host. The pod does not restart,
+  and what `Ready` says depends on when Git was killed:
+
+  - **At a start, in the checkout:** no pull has passed yet, so the pod is not ready and `Ready` is `False` with
+    `SyncPodNotReady`. `Synced` is `False` with `FetchFailed` or `CheckoutFailed`. A checkout whose Git was killed in its
+    fetch, or a first checkout killed after it, waits longer before it tries again, up to ten minutes, as one that
+    [lacked room](git-directory.md#room-on-the-claim) for the objects does, because the next try fetches them again. A
+    checkout that is opened again and was killed after its fetch keeps the objects, and tries again with the usual wait.
+  - **After the agent became ready:** the pod stays ready, and `Ready` follows the reason of `Synced` as for any failure
+    ([Ready](agent-status.md#ready)). A pull killed in its fetch (`FetchFailed`) and a push (`PushFailed`) leave `Ready`
+    `True`, as a Git host that does not answer does, while `Synced` is `False`. A pull killed in its update (`PullFailed`), a
+    commit (`CommitFailed`) and a scan (`ScanFailed`) make `Ready` `False` with `NotSynced`. A pull is tried again as after
+    any failed pull, with a wait that grows to ten minutes, and a scan, a commit and a push at the next scan.
 
 Either way, raise `spec.agent.resources.limits.memory` as above, and set the request to it, so that the sync pod runs on a
 node that has the memory.
