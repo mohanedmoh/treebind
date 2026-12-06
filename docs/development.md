@@ -405,6 +405,38 @@ they are still there (`kubectl get namespace -l treebind.example.org/conformance
 and a node that is removed while the server of the kernel runs in it may not stop. Either way the container of a node can then stay
 until the machine restarts.
 
+## The footprint
+
+`make footprint` measures the CPU time and the memory of the sync agent and of the operator, idle and while they sync, and prints
+the tables that [the footprint page](footprint.md) quotes. It is the Go test in `test/footprint`, which has the build tag
+`footprint`, so `make test` does not build it. It needs no cluster. It needs Linux with cgroup v2, Docker, Git, `ssh-keygen` and
+the binary of an OpenSSH server (`sshd`, from the package `openssh-server`; the service does not have to run), and the network
+once, for the two base images that `.ko.yaml` pins.
+
+The agent runs in a container of the agent's base image with the binary of the checkout, as the user of the machine, with a
+read-only root filesystem, no capabilities, no privilege escalation and a memory limit without swap, as in the sync pod. Its
+environment is the one that the operator gives a sync pod (`internal/controller/statefulset.go`) for a Treebind that syncs in both
+directions with the defaults of the CRD, and the test calls its probes every 10 seconds and its report every 30 seconds, with a
+token that it accepts, as the kubelet and the operator do. Its repository is a bare repository on the machine that an `sshd` of
+the user of the test serves on a free port of the loopback, with keys of its own; the container shares the network of the
+machine to reach it. The operator runs the same way in a container of its own base image, with the arguments of its Deployment,
+against an API server and an etcd of envtest that each run starts anew. What the processes of a container use is read from its
+cgroup and from `/proc`, so the rest of the machine does not count.
+
+| Variable | Default | What it sets |
+| :-- | :-- | :-- |
+| `FOOTPRINT_RUNS` | `3` | How many times each measurement is made. The tables give the middle run and the least and the most |
+| `FOOTPRINT_IDLE` | `5m` | How long a phase without changes lasts |
+| `FOOTPRINT_FILES` | `100` | How many files the pull changes and the application writes |
+| `FOOTPRINT_AGENT_MEMORY` | `128m` | The memory limit of the agent's container, which also sets how many threads Git takes ([memory](checkout.md#memory)) |
+| `FOOTPRINT_OPERATOR_MEMORY` | `128m` | The memory limit of the operator's container |
+
+With the defaults it takes about 90 minutes; `FOOTPRINT_RUNS=1 FOOTPRINT_IDLE=30s make footprint` takes about 10. To run one part,
+give `go test` a `-run`, such as `-run TestAgent/large` or `-run TestOperator`; `TestOperator` needs `KUBEBUILDER_ASSETS`, which the
+target sets. The test removes its containers, its `sshd` and its temporary directories when it ends. The large repository and its
+checkouts take about 500 MiB of the temporary directory, which `TMPDIR` moves. The `sshd` runs Git through the login shell of
+the user, so a shell startup file that prints something breaks the Git protocol.
+
 ## Make targets
 
 | Target | What it does | Status |
@@ -421,6 +453,7 @@ until the machine restarts.
 | `make test-quickstart` | Runs the commands of the quickstart and of the worked examples on a kind cluster, created if missing and deleted after, with the chart and images of the checkout, or of the release with `RELEASED=1` (`hack/test-quickstart.sh`) | Available |
 | `make test-upgrade` | Installs the newest release (or `FROM_VERSION`) on a kind cluster, created if missing and deleted after, syncs a Treebind, upgrades to the checkout and checks that nothing is lost (`hack/test-upgrade.sh`) | Available |
 | `make test-conformance` / `make test-conformance-nfs` | Runs the storage conformance suite on a kind cluster, created if missing and deleted after, against local-path or against an NFS server in the cluster ([above](#the-conformance-suite-on-kind)) | Available |
+| `make footprint` | Measures the CPU time and the memory of the sync agent and of the operator, idle and while they sync, without a cluster ([above](#the-footprint)) | Available |
 | `make cleanup-test-e2e` | Deletes the kind cluster used by the e2e suite | Available |
 | `make install` / `make uninstall` | Installs or removes the CRD in the current cluster | Available |
 | `make build` | Builds the operator (`cmd/operator`) and agent (`cmd/agent`) binaries into `bin/` | Available |
