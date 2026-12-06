@@ -87,6 +87,14 @@ conformance: ## Run the storage conformance suite against STORAGE_CLASS (ACCESS_
 	STORAGE_CLASS="$(STORAGE_CLASS)" ACCESS_MODE="$(ACCESS_MODE)" REPORT_DIR="$(abspath $(REPORT_DIR))" KEEP="$(KEEP)" TIMEOUT_SCALE="$(TIMEOUT_SCALE)" \
 		go test -tags=conformance -count=1 -v ./test/conformance/ -timeout $$(( $(CONFORMANCE_MINUTES) + 15 ))m -ginkgo.timeout=$(CONFORMANCE_MINUTES)m -ginkgo.no-color
 
+# The measurement of the footprint (test/footprint) has the build tag footprint, so `make test` does not build it. It runs the agent and the
+# operator in containers of the local Docker, with an sshd of the machine and envtest, and needs no cluster. With the defaults it takes
+# about 90 minutes: FOOTPRINT_RUNS and FOOTPRINT_IDLE shorten it (docs/footprint.md).
+.PHONY: footprint
+footprint: setup-envtest ## Measure the CPU and memory of the sync agent and of the operator, idle and while they sync (FOOTPRINT_RUNS, FOOTPRINT_IDLE, FOOTPRINT_FILES, FOOTPRINT_AGENT_MEMORY, FOOTPRINT_OPERATOR_MEMORY). Needs Docker and an OpenSSH server binary, and no cluster.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" \
+		go test -tags=footprint -count=1 -v ./test/footprint/ -timeout 240m
+
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
 # The default setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
 # kubectl kuberc is disabled by default for test isolation; enable with:
