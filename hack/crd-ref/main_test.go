@@ -284,12 +284,17 @@ func TestText(t *testing.T) {
 	}
 }
 
+// A code span shows its text as it is: CommonMark takes one space off each end of a span that starts and ends with one,
+// and a fence of more than one '`' needs a space between it and a '`' of the text.
 func TestCode(t *testing.T) {
 	for in, want := range map[string]string{
 		"a.b":       "`a.b`",
 		"a`b":       "`` a`b ``",
 		"a``b`":     "``` a``b` ```",
 		"two\nrows": "`two rows`",
+		" a ":       "`  a  `",
+		" a":        "` a`",
+		"  ":        "`  `",
 	} {
 		if got := code(in); got != want {
 			t.Errorf("code(%q) = %s, want %s", in, got, want)

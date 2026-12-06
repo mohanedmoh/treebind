@@ -401,13 +401,15 @@ func text(s string) string {
 	return strings.Join(paragraphs, "\n\n")
 }
 
-// code writes s as a code span on one line, with a fence longer than any run of backticks in it.
+// code writes s as a code span on one line, with a fence longer than any run of backticks in it. CommonMark takes one
+// space off each end of a span that starts and ends with one, and a fence of more than one '`' needs a space between it
+// and a '`' of s, so either gets a space more at each end.
 func code(s string) string {
 	s, fence := strings.ReplaceAll(s, "\n", " "), "`"
 	for strings.Contains(s, fence) {
 		fence += "`"
 	}
-	if len(fence) > 1 {
+	if len(fence) > 1 || strings.HasPrefix(s, " ") && strings.HasSuffix(s, " ") && strings.TrimSpace(s) != "" {
 		return fence + " " + s + " " + fence
 	}
 	return fence + s + fence
