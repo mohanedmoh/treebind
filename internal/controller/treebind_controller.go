@@ -382,10 +382,8 @@ func (r *TreebindReconciler) ensureSyncObjects(
 }
 
 // unimplementedFields returns the dotted JSON paths of the spec fields that are
-// set but have no effect yet, sorted: the sidecar placement, the claims of
-// spec.agent.resources and spec.agent.fsGroup. A pointer counts as set once it
-// points at a value, because fsGroup: 0 is a choice, and a collection counts as
-// set once it has an entry.
+// set but have no effect yet, sorted: the sidecar placement and the claims of
+// spec.agent.resources. A collection counts as set once it has an entry.
 func unimplementedFields(spec *treebindv1alpha1.TreebindSpec) []string {
 	var fields []string
 	if spec.Placement.Mode == treebindv1alpha1.PlacementModeSidecar {
@@ -393,15 +391,9 @@ func unimplementedFields(spec *treebindv1alpha1.TreebindSpec) []string {
 	}
 
 	// The rest of spec.agent is applied to the sync pod (agent_overrides.go). The claims of the resources have no
-	// counterpart in the pod, and fsGroup is held back until the operator sets it with the change policy that it
-	// needs (#96): the agent takes back its own directory after the kubelet has walked the claim (docs/adr/0045).
-	if agent := spec.Agent; agent != nil {
-		if agent.Resources != nil && len(agent.Resources.Claims) > 0 {
-			fields = append(fields, "spec.agent.resources.claims")
-		}
-		if agent.FSGroup != nil {
-			fields = append(fields, "spec.agent.fsGroup")
-		}
+	// counterpart in the pod.
+	if agent := spec.Agent; agent != nil && agent.Resources != nil && len(agent.Resources.Claims) > 0 {
+		fields = append(fields, "spec.agent.resources.claims")
 	}
 
 	slices.Sort(fields)

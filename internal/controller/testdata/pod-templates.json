@@ -1,6 +1,6 @@
 {
   "a Treebind with every setting of the spec": {
-    "templateHash": "ec18c780c361bc2427f999035c455dbae6aa46928fda8c9ad46adbf041fd210e",
+    "templateHash": "7971edaa3519f546ddc132e423bb7165883275b76f229c95c80820097f9e84be",
     "template": {
       "metadata": {
         "labels": {
@@ -255,7 +255,7 @@
               },
               {
                 "name": "TREEBIND_TEMPLATE_HASH",
-                "value": "dc71d680cc684364c26859dd7c7a54e0ba49f387a880295b644c14eb746a04af"
+                "value": "5d59563509d8fb33e9f37108d7ac922f0e379c806aea8ace46bfc549cfa2fa29"
               }
             ],
             "resources": {
@@ -336,6 +336,8 @@
           "runAsUser": 1000,
           "runAsGroup": 1000,
           "runAsNonRoot": true,
+          "fsGroup": 2000,
+          "fsGroupChangePolicy": "OnRootMismatch",
           "seccompProfile": {
             "type": "RuntimeDefault"
           }
@@ -381,7 +383,7 @@
     }
   },
   "the smallest Treebind": {
-    "templateHash": "7b96cac4251cd1b997c10c44d0dd080964549f9ff2ead9ddb0bd3eddde80c927",
+    "templateHash": "564f720447fdeb3f004b0bdf7913bee64ee79a7c73cad5938fb4f5d161325f09",
     "template": {
       "metadata": {
         "labels": {
@@ -483,7 +485,7 @@
               },
               {
                 "name": "TREEBIND_TEMPLATE_HASH",
-                "value": "74b6636b0990b4c64aa33187ed601046695aa7710e46f391fb86c7f0d3aa15a6"
+                "value": "4afe01755d39eda133e06a5c64ed06d2ac9e6f64909f1dcc0935c5a2592b0359"
               }
             ],
             "resources": {
@@ -538,6 +540,7 @@
         "automountServiceAccountToken": false,
         "securityContext": {
           "runAsNonRoot": true,
+          "fsGroupChangePolicy": "OnRootMismatch",
           "seccompProfile": {
             "type": "RuntimeDefault"
           }
@@ -546,7 +549,7 @@
     }
   },
   "the smallest Treebind, with any user ID set": {
-    "templateHash": "fc893af8d8543a17f98fffc0077b9f543438c39a5d1904abbfbb858c5bf0d449",
+    "templateHash": "687e2b5ad83e35a6a7bf3f842eea9e79b07827a55a8520da931dc6c67721f8f7",
     "template": {
       "metadata": {
         "labels": {
@@ -693,7 +696,7 @@
               },
               {
                 "name": "TREEBIND_TEMPLATE_HASH",
-                "value": "e7774c8b24477bc233e61386a965eb808dfddf33dbf2465949be3f7eee320bb1"
+                "value": "78851e9c77c9a3c052dcfdbf9ac039168ec49cc7bdec4690b4bd048e542568c8"
               }
             ],
             "resources": {
@@ -754,6 +757,7 @@
         "automountServiceAccountToken": false,
         "securityContext": {
           "runAsNonRoot": true,
+          "fsGroupChangePolicy": "OnRootMismatch",
           "seccompProfile": {
             "type": "RuntimeDefault"
           }

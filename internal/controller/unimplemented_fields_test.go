@@ -30,13 +30,13 @@ import (
 
 // The paths that more than one test names.
 const (
-	fieldFSGroup       = "spec.agent.fsGroup"
 	fieldClaims        = "spec.agent.resources.claims"
 	fieldPlacementMode = "spec.placement.mode"
 )
 
 func TestUnimplementedFields(t *testing.T) {
 	zero := int64(0)
+	claims := &corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: testResourceClaim}}}
 
 	tests := []struct {
 		name string
@@ -75,28 +75,20 @@ func TestUnimplementedFields(t *testing.T) {
 			}},
 		},
 		{
-			name: "fsGroup 0 is still a choice",
+			name: "fsGroup is applied, 0 too",
 			spec: treebindv1alpha1.TreebindSpec{Agent: &treebindv1alpha1.AgentSpec{FSGroup: &zero}},
-			want: []string{fieldFSGroup},
 		},
 		{
 			name: "a field from each block is listed in sorted order",
 			spec: treebindv1alpha1.TreebindSpec{
 				Placement: treebindv1alpha1.PlacementSpec{Mode: treebindv1alpha1.PlacementModeSidecar},
-				Agent: &treebindv1alpha1.AgentSpec{
-					FSGroup:   &zero,
-					Resources: &corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: testResourceClaim}}},
-				},
+				Agent:     &treebindv1alpha1.AgentSpec{FSGroup: &zero, Resources: claims},
 			},
-			want: []string{fieldFSGroup, fieldClaims, fieldPlacementMode},
+			want: []string{fieldClaims, fieldPlacementMode},
 		},
 		{
 			name: "every field that the operator applies is not listed",
-			spec: treebindv1alpha1.TreebindSpec{Agent: func() *treebindv1alpha1.AgentSpec {
-				agent := newAgentSpec()
-				agent.FSGroup = nil
-				return agent
-			}()},
+			spec: treebindv1alpha1.TreebindSpec{Agent: newAgentSpec()},
 		},
 	}
 
@@ -150,11 +142,11 @@ func TestSpecSupportedCondition(t *testing.T) {
 		t.Errorf("no fields: observedGeneration = %d, want 3", supported.ObservedGeneration)
 	}
 
-	ignored := specSupportedCondition([]string{fieldFSGroup, fieldPlacementMode}, 4)
+	ignored := specSupportedCondition([]string{fieldClaims, fieldPlacementMode}, 4)
 	if ignored.Status != metav1.ConditionFalse || ignored.Reason != treebindv1alpha1.ReasonNotImplemented {
 		t.Errorf("two fields: got %s/%s, want False/NotImplemented", ignored.Status, ignored.Reason)
 	}
-	wantMessage := "Accepted but ignored until implemented: spec.agent.fsGroup, spec.placement.mode"
+	wantMessage := "Accepted but ignored until implemented: spec.agent.resources.claims, spec.placement.mode"
 	if ignored.Message != wantMessage {
 		t.Errorf("two fields: message = %q, want %q", ignored.Message, wantMessage)
 	}

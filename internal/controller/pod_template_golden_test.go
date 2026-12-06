@@ -81,7 +81,7 @@ func goldenTreebinds() map[string]struct {
 
 	full := smallest()
 	maxDeletions, maxPerHour := int32(25), int32(30)
-	runAsUser, runAsGroup := int64(1000), int64(1000)
+	runAsUser, runAsGroup, fsGroup := int64(1000), int64(1000), int64(2000)
 	full.Spec.Repository = treebindv1alpha1.RepositorySpec{
 		URL: "ssh://git@git.example.com/team/dashboards.git", Branch: "release-$1", Path: "grafana/dashboards",
 		Auth: &treebindv1alpha1.AuthSpec{
@@ -117,6 +117,7 @@ func goldenTreebinds() map[string]struct {
 		Annotations:       map[string]string{"example.com/owner": "writers"},
 		RunAsUser:         &runAsUser,
 		RunAsGroup:        &runAsGroup,
+		FSGroup:           &fsGroup,
 	}
 
 	anyUserID := settings

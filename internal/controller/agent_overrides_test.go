@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"reflect"
+	"strconv"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -137,7 +138,6 @@ func TestAgentResourcesCombineWithTheDefaults(t *testing.T) {
 // byte, so that its pod is not replaced.
 func TestAnAgentThatSetsNothingAppliedIsTheTemplateWithout(t *testing.T) {
 	without := mustDesiredStatefulSet(t, newTreebind(testTreebindName), testImage).Annotations[templateHashAnnotation]
-	fsGroup := int64(2000)
 	for name, agent := range map[string]*treebindv1alpha1.AgentSpec{
 		"an empty block": {},
 		"empty collections": {
@@ -145,7 +145,7 @@ func TestAnAgentThatSetsNothingAppliedIsTheTemplateWithout(t *testing.T) {
 			ImagePullSecrets: []corev1.LocalObjectReference{}, Labels: map[string]string{}, Annotations: map[string]string{},
 		},
 		"only what is not applied": {
-			FSGroup: &fsGroup, Resources: &corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: testResourceClaim}}},
+			Resources: &corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: testResourceClaim}}},
 		},
 	} {
 		treebind := newTreebind(testTreebindName)
@@ -185,9 +185,12 @@ func TestTheAgentOverridesReachTheSyncPod(t *testing.T) {
 		security.RunAsGroup == nil || *security.RunAsGroup != *agent.RunAsGroup {
 		t.Errorf("pod security context %+v, want runAsUser %d and runAsGroup %d", security, *agent.RunAsUser, *agent.RunAsGroup)
 	}
-	if security.FSGroup != nil || security.FSGroupChangePolicy != nil {
-		t.Errorf("fsGroup %v and its policy %v are set: fsGroup is not applied yet (#96), and its change policy waits "+
-			"for that (docs/adr/0045)", security.FSGroup, security.FSGroupChangePolicy)
+	if security.FSGroup == nil || *security.FSGroup != *agent.FSGroup {
+		t.Errorf("pod security context %+v, want fsGroup %d", security, *agent.FSGroup)
+	}
+	if policy := security.FSGroupChangePolicy; policy == nil || *policy != corev1.FSGroupChangeOnRootMismatch {
+		t.Errorf("fsGroupChangePolicy = %v, want OnRootMismatch, so that the kubelet does not walk the claim at every "+
+			"start (docs/adr/0061)", policy)
 	}
 	if security.RunAsNonRoot == nil || !*security.RunAsNonRoot || security.SeccompProfile == nil ||
 		security.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
@@ -330,6 +333,59 @@ func TestAGroupWithoutAUserRunsAsTheImagesUser(t *testing.T) {
 	}
 }
 
+// Every sync pod says OnRootMismatch, with an fsGroup of spec.agent or without, because a platform such as OpenShift gives
+// a pod that names none an fsGroup after the operator has written the template (docs/adr/0061). The fsGroup of spec.agent,
+// 0 too, is the pod's, and leaves the user, the group and the passwd file of the pod as they are without it.
+func TestTheFSGroupOfSpecAgentIsAppliedWithOnRootMismatch(t *testing.T) {
+	zero, group := int64(0), int64(2000)
+	imageSettings := agentSettings{Image: testImage, StatusIssuer: testIssuer, StatusSubject: testSubject}
+	for name, tt := range map[string]struct {
+		agent    *treebindv1alpha1.AgentSpec
+		settings agentSettings
+		want     *int64
+	}{
+		"without spec.agent":              {settings: imageSettings},
+		"without spec.agent, any user ID": {settings: arbitraryUserIDSettings()},
+		"an fsGroup":                      {agent: &treebindv1alpha1.AgentSpec{FSGroup: &group}, settings: imageSettings, want: &group},
+		"fsGroup 0 is a choice":           {agent: &treebindv1alpha1.AgentSpec{FSGroup: &zero}, settings: imageSettings, want: &zero},
+		"an fsGroup with any user ID":     {agent: &treebindv1alpha1.AgentSpec{FSGroup: &group}, settings: arbitraryUserIDSettings(), want: &group},
+	} {
+		treebind := newTreebind(testTreebindName)
+		treebind.Spec.Agent = tt.agent
+		statefulSet, err := desiredStatefulSet(treebind, tt.settings)
+		if err != nil {
+			t.Fatalf("%s: desiredStatefulSet() error = %v", name, err)
+		}
+		without, err := desiredStatefulSet(newTreebind(testTreebindName), tt.settings)
+		if err != nil {
+			t.Fatalf("%s: desiredStatefulSet() without spec.agent error = %v", name, err)
+		}
+		pod, plain := statefulSet.Spec.Template.Spec, without.Spec.Template.Spec
+		security := pod.SecurityContext
+		if !reflect.DeepEqual(security.FSGroup, tt.want) {
+			t.Errorf("%s: fsGroup = %s, want %s", name, groupID(security.FSGroup), groupID(tt.want))
+		}
+		if policy := security.FSGroupChangePolicy; policy == nil || *policy != corev1.FSGroupChangeOnRootMismatch {
+			t.Errorf("%s: fsGroupChangePolicy = %v, want OnRootMismatch", name, policy)
+		}
+		if !reflect.DeepEqual(security.RunAsUser, plain.SecurityContext.RunAsUser) ||
+			!reflect.DeepEqual(security.RunAsGroup, plain.SecurityContext.RunAsGroup) ||
+			len(pod.InitContainers) != len(plain.InitContainers) {
+			t.Errorf("%s: runAsUser %v, runAsGroup %v and %d init containers, want those without spec.agent: %v, %v and %d",
+				name, security.RunAsUser, security.RunAsGroup, len(pod.InitContainers),
+				plain.SecurityContext.RunAsUser, plain.SecurityContext.RunAsGroup, len(plain.InitContainers))
+		}
+	}
+}
+
+// groupID says which group a pointer names, or that it names none.
+func groupID(id *int64) string {
+	if id == nil {
+		return "none"
+	}
+	return strconv.FormatInt(*id, 10)
+}
+
 // The annotations of the deprecated security fields would loosen the profile of the pod on a cluster that still reads
 // them, and the sync pod keeps its own (docs/adr/0044). Every other annotation is passed on.
 func TestSpecAgentAnnotationsCannotLoosenTheSecurityOfThePod(t *testing.T) {
@@ -421,7 +477,7 @@ var _ = Describe("The spec.agent overrides of a Treebind", func() {
 		}))).To(Succeed())
 	})
 
-	It("gives the sync pod every field that it applies, which the API server takes, and reports only fsGroup", func() {
+	It("gives the sync pod every field of spec.agent, which the API server takes, and reports none", func() {
 		setAgent(newAgentSpec())
 		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
@@ -429,9 +485,11 @@ var _ = Describe("The spec.agent overrides of a Treebind", func() {
 		spec := statefulSet().Spec.Template.Spec
 		Expect(spec.PriorityClassName).To(Equal("background"))
 		Expect(*spec.SecurityContext.RunAsUser).To(Equal(int64(1000)))
+		Expect(spec.SecurityContext.FSGroup).To(HaveValue(Equal(*newAgentSpec().FSGroup)))
+		Expect(spec.SecurityContext.FSGroupChangePolicy).To(HaveValue(Equal(corev1.FSGroupChangeOnRootMismatch)))
 		supported := condition(treebindv1alpha1.ConditionSpecSupported)
-		Expect(supported.Status).To(Equal(metav1.ConditionFalse))
-		Expect(supported.Message).To(HaveSuffix(": spec.agent.fsGroup"))
+		Expect(supported.Status).To(Equal(metav1.ConditionTrue))
+		Expect(supported.Reason).To(Equal(treebindv1alpha1.ReasonSupported))
 	})
 
 	It("says in Ready what the API server refuses of the sync pod", func() {

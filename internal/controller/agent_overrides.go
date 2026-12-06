@@ -93,11 +93,10 @@ func needsPasswdFile(agent *treebindv1alpha1.AgentSpec) bool {
 }
 
 // withAgentPodSpec applies to the template what spec.agent says of the pod: the resources of the sync container, where the
-// pod may run, its priority, the Secrets to pull the image with, and its user and group. It adds to the pod security
-// context and never takes from it: runAsNonRoot, the seccomp profile and the security context of the container stay. A
-// field that is not set, or a collection that is empty, changes nothing, so that the template of a Treebind without
-// spec.agent is the one it was. fsGroup is not applied yet (#96): the agent takes back its own directory after the
-// kubelet has walked the claim for one (docs/adr/0045), and applying it waits for the choice of its change policy.
+// pod may run, its priority, the Secrets to pull the image with, its user and group, and the group of the claim. It adds to
+// the pod security context and never takes from it: runAsNonRoot, the seccomp profile, the change policy of fsGroup and the
+// security context of the container stay. A field that is not set, or a collection that is empty, changes nothing, so that
+// the template of a Treebind without spec.agent is the one it was.
 func withAgentPodSpec(template *corev1.PodTemplateSpec, agent *treebindv1alpha1.AgentSpec, platformGivesTheUser bool) {
 	if agent == nil {
 		return
@@ -135,6 +134,13 @@ func withAgentPodSpec(template *corev1.PodTemplateSpec, agent *treebindv1alpha1.
 	if agent.RunAsGroup != nil && agent.RunAsUser == nil && !platformGivesTheUser {
 		user := imageUserID
 		spec.SecurityContext.RunAsUser = &user
+	}
+	// The group that the kubelet gives the claim, and every container of the pod as a supplementary group, whatever the
+	// user and the group above (#96). With the change policy of every sync pod the kubelet walks the claim only while its
+	// root does not have the group, and the agent takes its state directory back after such a walk (docs/adr/0045, 0061).
+	if agent.FSGroup != nil {
+		group := *agent.FSGroup
+		spec.SecurityContext.FSGroup = &group
 	}
 }
 
