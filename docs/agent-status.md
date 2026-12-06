@@ -269,8 +269,8 @@ time as above: a new agent image, and turning `AGENT_ARBITRARY_USER_ID` (the cha
 ([any user ID](pod-security.md#any-user-id)).
 
 The operators before this release accepted `spec.agent` and ignored it. From this release on it applies
-([the overrides](pod-security.md#the-overrides-of-specagent)), so a Treebind that sets any field of it but `fsGroup` and
-`resources.claims` gets a new pod template at the upgrade, and its sync pod is replaced:
+([the overrides](pod-security.md#the-overrides-of-specagent)), so a Treebind that sets any field of it but `resources.claims`, and
+`fsGroup`, which a later release applies (below), gets a new pod template at the upgrade, and its sync pod is replaced:
 
 - A `runAsUser` that is not 65532 runs the new pod as that user, with the `passwd` init container. On a claim that the agent
   used before as 65532 the agent refuses its state directory with `GitDirUnsafe`
@@ -307,6 +307,16 @@ helm get values treebind --namespace treebind-system -o yaml > treebind-release-
 helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
   --namespace treebind-system --reset-values -f treebind-release-values.yaml
 ```
+
+From the release that applies `spec.agent.fsGroup` on, every sync pod sets `fsGroupChangePolicy: OnRootMismatch`, so every
+sync pod is replaced once at the upgrade, a few at a time as above, with a pinned agent image too. The policy matters only to
+a pod that has an `fsGroup`: on a volume to which Kubernetes applies it, the kubelet then walks the claim only while its root
+does not have the group, and not at every start of the sync pod, as it did where the platform gives the pod an `fsGroup`, such
+as OpenShift ([ADR 0061](adr/0061-the-operator-applies-spec-agent-fsgroup-and-every-sync-pod-says-onrootmismatch.md)). A
+Treebind that sets `spec.agent.fsGroup`, which the operators before reported in `SpecSupported` and ignored, gets the group
+at the upgrade. On a volume that applies it, the first mount of its new sync pod walks the whole claim, the pod does not start
+until the walk is done, and the agent then takes `.treebind` back
+([what the volume needs](pod-security.md#what-the-volume-needs)).
 
 ## The cluster has to allow the call
 

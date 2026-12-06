@@ -80,7 +80,8 @@ const (
 
 	// sshKeyFileMode is the mode of the SSH key in the pod. The kubelet creates
 	// Secret files owned by root, and the agent runs as a non-root user without
-	// an fsGroup, so a stricter mode would leave the agent unable to read its key.
+	// an fsGroup unless spec.agent or the platform gives it one, so a stricter mode
+	// would leave the agent unable to read its key.
 	// OpenSSH rejects a key that is readable by the group or others only when
 	// the user running it owns the file, and root does, so 0444 is accepted.
 	// See docs/adr/0007.
@@ -417,6 +418,7 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 	)
 
 	runAsNonRoot, noEscalation, readOnlyRoot, noToken := true, false, true, false
+	onRootMismatch := corev1.FSGroupChangeOnRootMismatch
 	template := corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: objectLabels(treebind)},
 		Spec: corev1.PodSpec{
@@ -426,6 +428,12 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 			SecurityContext: &corev1.PodSecurityContext{
 				RunAsNonRoot:   &runAsNonRoot,
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+				// With an fsGroup, the kubelet walks the claim only while its root does not have the group, and not at
+				// every start: each walk opens the agent's state directory to the group until the agent takes it back,
+				// and lasts as long as the claim is large (docs/adr/0061). It is set whether spec.agent gives an fsGroup
+				// or not, because a platform such as OpenShift gives one to a pod that names none, after the operator has
+				// written the template. A pod without an fsGroup does not read it.
+				FSGroupChangePolicy: &onRootMismatch,
 			},
 			Containers: []corev1.Container{{
 				Name:  agentContainerName,

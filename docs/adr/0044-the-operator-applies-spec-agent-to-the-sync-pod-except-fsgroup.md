@@ -5,6 +5,8 @@
 - Issue: #96
 - Superseded in part by: [0045](0045-the-agent-takes-back-a-state-directory-that-a-walk-for-fsgroup-opened.md), which has the agent take back a state directory that a walk
   opened, against what is said here of a repair by the agent
+- Superseded in part by: [0061](0061-the-operator-applies-spec-agent-fsgroup-and-every-sync-pod-says-onrootmismatch.md), which applies `fsGroup` too, with
+  `fsGroupChangePolicy: OnRootMismatch` on every sync pod
 - Supersedes: the part of [ADR 0003](0003-reserved-placement-and-agent-fields.md) that reports every field of
   `spec.agent` as not implemented
 

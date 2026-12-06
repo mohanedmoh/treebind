@@ -397,9 +397,8 @@ type PlacementSpec struct {
 
 // AgentSpec overrides how the sync pod is scheduled and run. What the operator
 // sets itself, the labels that select the pod, its annotations and the security
-// context that keeps it non-root, is not overridden. resources.claims and fsGroup
-// are accepted but not applied, and the SpecSupported condition reports them when
-// they are set.
+// context that keeps it non-root, is not overridden. resources.claims is accepted
+// but not applied, and the SpecSupported condition reports it when it is set.
 type AgentSpec struct {
 	// resources are the compute resources of the sync container. Each request
 	// and limit takes the place of the default of its resource (requests 10m CPU
@@ -460,10 +459,13 @@ type AgentSpec struct {
 	RunAsGroup *int64 `json:"runAsGroup,omitempty"`
 
 	// fsGroup is the group ID that owns the mounted volume, so the sync
-	// container can write to a claim that the application's user created.
-	// It is not applied yet, and the SpecSupported condition reports it. The
-	// agent takes its state directory back after the kubelet has given the claim
-	// to the group.
+	// container can write to a claim that the application's user created. Every
+	// container of the sync pod has it as a supplementary group. On a volume to
+	// which Kubernetes applies fsGroup, the kubelet gives every file of the claim
+	// the group, with group read and write, when the root of the claim does not
+	// have it yet: the sync pod sets fsGroupChangePolicy OnRootMismatch. Give it
+	// the fsGroup of the application, so that the two pods do not walk the claim
+	// in turn. The agent takes its state directory back after such a walk.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	FSGroup *int64 `json:"fsGroup,omitempty"`
