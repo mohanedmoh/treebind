@@ -60,17 +60,18 @@ type crd struct {
 }
 
 // schema has the keywords of an OpenAPI schema that the page shows, and no other: decoding refuses the rest. A branch
-// of anyOf may say only its type, which is all that the page shows of it.
+// of anyOf may say only its type, which is all that the page shows of it. A field without a tag, here and in crd, takes
+// the key of its name in any case, as encoding/json does.
 type schema struct {
-	Description                  string             `json:"description"`
-	Type                         string             `json:"type"`
-	Format                       string             `json:"format"`
-	Default                      json.RawMessage    `json:"default"`
-	Enum                         []json.RawMessage  `json:"enum"`
-	Minimum, Maximum             *json.Number       `json:",omitempty"`
-	MinLength, MaxLength         *json.Number       `json:",omitempty"`
-	MinItems, MaxItems           *json.Number       `json:",omitempty"`
-	MinProperties, MaxProperties *json.Number       `json:",omitempty"`
+	Description                  string            `json:"description"`
+	Type                         string            `json:"type"`
+	Format                       string            `json:"format"`
+	Default                      json.RawMessage   `json:"default"`
+	Enum                         []json.RawMessage `json:"enum"`
+	Minimum, Maximum             *json.Number
+	MinLength, MaxLength         *json.Number
+	MinItems, MaxItems           *json.Number
+	MinProperties, MaxProperties *json.Number
 	Pattern                      string             `json:"pattern"`
 	Properties                   map[string]*schema `json:"properties"`
 	Required                     []string           `json:"required"`
