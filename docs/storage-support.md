@@ -111,7 +111,8 @@ changes under a running agent is not checked again until the pod restarts.
 `spec.target.claimName` cannot be changed, so a Treebind is moved to other storage by a new Treebind:
 
 1. Make a claim of storage that can hold a checkout: a `ReadWriteOnce` claim of block storage, or a `ReadWriteMany` claim of
-   a network file system such as NFS, CephFS, EFS, Azure Files or Filestore.
+   a network file system. The matrix above lists what has passed [the conformance suite](conformance.md); run it against the class
+   that you choose before you trust it with data.
 2. Point the application at it, and copy over the files of the application that are not in the repository, if there are any.
    The agent never wrote to a volume that it refused, so there is nothing of Treebind's own to copy.
 3. Delete the old Treebind and make one for the new claim. Its first checkout fills an empty directory, and one that holds
@@ -125,7 +126,9 @@ For `ClaimNotFound`, make the claim, or correct the name in a new Treebind: the 
 Run [the conformance suite](conformance.md) (`make conformance STORAGE_CLASS=<name>`)
 [on your own cluster](conformance.md#on-your-own-cluster) against your storage class and open a
 [storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml).
-Please remove credentials and private hostnames from the output first.
+Please remove credentials and private hostnames from the output first. On EKS, AKS or GKE, start from
+[the guides for the clouds](cloud-smoke-test.md): they say what to try, what a cloud adds to a report, and how to clean up, and they
+claim nothing, as none of those clouds has been tried.
 
 Community results arrive through that form.
 
@@ -143,7 +146,7 @@ A report is accepted when:
 - **Its output is whole.** It is what the suite wrote. A word that you replaced to hide a name is fine; a check, a result or a
   reason that was left out or changed is not.
 - **It says what the suite cannot know**: the distribution and the cloud, the mount options, and `TIMEOUT_SCALE` if the run set
-  it.
+  it. For a cloud that is also what [the cloud guides](cloud-smoke-test.md#sending-a-report) list.
 
 A maintainer may ask for another run before entering a result, as when a check ran out of time on a cluster that was busy.
 

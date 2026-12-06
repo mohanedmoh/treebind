@@ -127,7 +127,7 @@ Treebind is alpha, and its releases are pre-releases. Do not use it with data yo
 | Get started | [Quickstart](docs/quickstart.md) · [Credentials](docs/credentials.md) · [Examples](#examples) |
 | How the sync behaves | [Pulling](docs/pull.md) · [Local changes and commits](docs/local-changes.md) · [Conflicts](docs/conflicts.md) · [Deletion guard](docs/deletion-guard.md) · [Echo loops](docs/echo-loops.md) |
 | When something is wrong | [Recovering from a conflict or a rejected push](docs/recovering-from-a-conflict-or-a-rejected-push.md) · [Reading the agent's status](docs/agent-status.md) · [A drained or lost node](docs/node-loss-and-drain.md) · [Host keys and their rotation](docs/host-keys.md) · [Network policies and service meshes](docs/network-policies.md) |
-| Running it | [Operator replicas](docs/operator-replicas.md) · [RBAC](docs/rbac.md) · [Pod Security and file ownership](docs/pod-security.md) · [Metrics and events](docs/metrics-and-events.md) · [Deleting a Treebind](docs/deleting-a-treebind.md) · [Storage support](docs/storage-support.md) |
+| Running it | [Operator replicas](docs/operator-replicas.md) · [RBAC](docs/rbac.md) · [Pod Security and file ownership](docs/pod-security.md) · [Metrics and events](docs/metrics-and-events.md) · [Deleting a Treebind](docs/deleting-a-treebind.md) · [Storage support](docs/storage-support.md) · [Trying it on EKS, AKS or GKE](docs/cloud-smoke-test.md) |
 | Design decisions | [Architecture decision records](docs/adr/README.md) |
 
 ## Contributing
@@ -136,7 +136,7 @@ Contributions are welcome, and you do not need to know Kubernetes internals to s
 
 - Start with [CONTRIBUTING.md](CONTRIBUTING.md). Commits are signed off (`git commit -s`), and [docs/development.md](docs/development.md) gets you a working setup.
 - Ask questions and share ideas in [Discussions](https://github.com/mohanedmoh/treebind/discussions).
-- **Storage reports wanted.** The [storage support matrix](docs/storage-support.md) fills in from what people report: [run the conformance suite on your cluster](docs/conformance.md#on-your-own-cluster).
+- **Storage reports wanted.** The [storage support matrix](docs/storage-support.md) fills in from what people report: [run the conformance suite on your cluster](docs/conformance.md#on-your-own-cluster). Nobody has run Treebind on EKS, AKS or GKE yet: [the cloud guides](docs/cloud-smoke-test.md) say what to try and how to report it.
 - Decisions are made as described in [GOVERNANCE.md](GOVERNANCE.md). Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License

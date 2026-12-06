@@ -430,7 +430,7 @@ deleting the CRD deletes every Treebind of the cluster.
   three nodes, with volumes that every node mounts. The conformance suite also runs against NFS on a kind cluster of three nodes.
   `v0.0.1-alpha.5` was also tried once by hand on a kubeadm cluster of two nodes, with `local-path` and NFS volumes, which no
   test repeats. Two setups of kind are listed as supported, that `local-path` storage and NFS from the server of the Linux
-  kernel ([storage support](storage-support.md)), and managed clusters and cloud storage are not tested.
+  kernel ([storage support](storage-support.md)), and managed clusters and cloud storage are not tested ([trying it on EKS, AKS or GKE](cloud-smoke-test.md) says how to find out).
 - **Placement next to the application is opt-in.** With a `ReadWriteOnce` claim on a cluster of several nodes, the scheduler
   can put the sync pod on another node than the application, where it cannot mount the claim. `spec.placement.appSelector`
   keeps them on one node ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)), and the
