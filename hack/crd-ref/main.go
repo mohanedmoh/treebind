@@ -355,14 +355,20 @@ var markup = strings.NewReplacer(`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "[
 var blockStart = regexp.MustCompile(`^(\d{0,9})([#+.)-])`)
 
 // text writes a description as Markdown: a paragraph for each paragraph of the doc comment, with its lines joined,
-// because a comment is wrapped only to fit the source. A word that is a URL is left as it is, so that it stays a link.
+// because a comment is wrapped only to fit the source. A word that is a URL is left as it is, so that it stays a link,
+// unless it has a '<', '>' or '`': GitHub would end the link there and take <owner> for an HTML tag, and an escape
+// would go into the link, so such a URL, which is a pattern and not a link, is code.
 func text(s string) string {
 	var paragraphs []string
 	for para := range strings.SplitSeq(s, "\n\n") {
 		words := strings.Fields(para)
 		for i, w := range words {
-			if !strings.HasPrefix(w, "https://") && !strings.HasPrefix(w, "http://") {
+			switch {
+			case !strings.HasPrefix(w, "https://") && !strings.HasPrefix(w, "http://"):
 				words[i] = markup.Replace(w)
+			case strings.ContainsAny(w, "<>`"):
+				url := strings.TrimRight(w, ".,;:")
+				words[i] = code(url) + w[len(url):]
 			}
 		}
 		if len(words) > 0 {

@@ -247,12 +247,15 @@ func TestRenderRefusesAKeyOfTheCRDThatItDoesNotShow(t *testing.T) {
 // before it, as every line of a paragraph is.
 func TestText(t *testing.T) {
 	for in, want := range map[string]string{
-		"a <b> *c*":                      `a \<b\> \*c\*`,
-		"# not a heading":                `\# not a heading`,
-		"- not\nan item":                 `\- not an item`,
-		"+ not an item\n\n* nor this":    "\\+ not an item\n\n\\* nor this",
-		"12. not an item\n\n3) nor this": "12\\. not an item\n\n3\\) nor this",
-		"values:\n- one\n- two":          "values: - one - two",
+		"a <b> *c*":                                 `a \<b\> \*c\*`,
+		"# not a heading":                           `\# not a heading`,
+		"- not\nan item":                            `\- not an item`,
+		"+ not an item\n\n* nor this":               "\\+ not an item\n\n\\* nor this",
+		"12. not an item\n\n3) nor this":            "12\\. not an item\n\n3\\) nor this",
+		"values:\n- one\n- two":                     "values: - one - two",
+		"see https://example.org/a_b.":              "see https://example.org/a_b.",
+		"see https://github.com/<owner>/<repo>, or": "see `https://github.com/<owner>/<repo>`, or",
+		"at http://x/`y`.":                          "at `` http://x/`y` ``.",
 	} {
 		if got := text(in); got != want {
 			t.Errorf("text(%q) = %q, want %q", in, got, want)
