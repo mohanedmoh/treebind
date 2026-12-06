@@ -401,9 +401,10 @@ type PlacementSpec struct {
 // but not applied, and the SpecSupported condition reports it when it is set.
 type AgentSpec struct {
 	// resources are the compute resources of the sync container. Each request
-	// and limit takes the place of the default of its resource (requests 10m CPU
-	// and 32Mi memory, limit 128Mi memory), and a default is raised or lowered so
-	// that it never conflicts with what is set. claims are not applied.
+	// and limit takes the place of the default of its resource (requests 10m CPU,
+	// 32Mi memory and 32Mi ephemeral storage, limit 128Mi memory), and a default
+	// is raised or lowered so that it never conflicts with what is set. claims
+	// are not applied.
 	// +optional
 	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
 

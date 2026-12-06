@@ -117,7 +117,7 @@ priorityClassName is the priority class of the sync pod.
 
 Type `object`, optional.
 
-resources are the compute resources of the sync container. Each request and limit takes the place of the default of its resource (requests 10m CPU and 32Mi memory, limit 128Mi memory), and a default is raised or lowered so that it never conflicts with what is set. claims are not applied.
+resources are the compute resources of the sync container. Each request and limit takes the place of the default of its resource (requests 10m CPU, 32Mi memory and 32Mi ephemeral storage, limit 128Mi memory), and a default is raised or lowered so that it never conflicts with what is set. claims are not applied.
 
 Fields: [`claims`](#specagentresourcesclaims), [`limits`](#specagentresourceslimits), [`requests`](#specagentresourcesrequests).
 
