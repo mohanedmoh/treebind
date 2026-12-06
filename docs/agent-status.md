@@ -308,6 +308,16 @@ helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <versio
   --namespace treebind-system --reset-values -f treebind-release-values.yaml
 ```
 
+From the release that applies `spec.agent.fsGroup` on, every sync pod sets `fsGroupChangePolicy: OnRootMismatch`, so every
+sync pod is replaced once at the upgrade, a few at a time as above, with a pinned agent image too. The policy matters only to
+a pod that has an `fsGroup`: on a volume to which Kubernetes applies it, the kubelet then walks the claim only while its root
+does not have the group, and not at every start of the sync pod, as it did where the platform gives the pod an `fsGroup`, such
+as OpenShift ([ADR 0061](adr/0061-the-operator-applies-spec-agent-fsgroup-and-every-sync-pod-says-onrootmismatch.md)). A
+Treebind that sets `spec.agent.fsGroup`, which the operators before reported in `SpecSupported` and ignored, gets the group
+at the upgrade. On a volume that applies it, the first mount of its new sync pod walks the whole claim, the pod does not start
+until the walk is done, and the agent then takes `.treebind` back
+([what the volume needs](pod-security.md#what-the-volume-needs)).
+
 ## The cluster has to allow the call
 
 The operator calls the sync pod on port 8080. In a namespace with a default-deny

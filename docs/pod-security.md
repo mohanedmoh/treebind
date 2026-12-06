@@ -19,7 +19,9 @@ enforces `pod-security.kubernetes.io/enforce=restricted`:
 | `readOnlyRootFilesystem` | `true` |
 
 Neither pod sets `runAsUser`, `runAsGroup` or `fsGroup`, so each container runs
-as the user its image names, unless the platform gives the pod another. The
+as the user its image names, unless the platform gives the pod another or `spec.agent` of a Treebind sets them for its sync
+pod ([the overrides](#the-overrides-of-specagent)). The sync pod sets `fsGroupChangePolicy: OnRootMismatch`, which matters
+only when the pod has an `fsGroup` ([what the volume needs](#what-the-volume-needs)). The
 operator image is built on distroless `nonroot`, which is UID 65532 and GID 65532.
 The agent image is built on Chainguard's `git` image, which runs as the user `git`,
 also UID 65532 and GID 65532. It carries Git and OpenSSH. What is in the image and
@@ -104,7 +106,7 @@ replaced once when you set or change one.
 | `nodeSelector`, `tolerations`, `priorityClassName`, `imagePullSecrets` | Those of the pod, as set |
 | `labels`, `annotations` | Added to the pod. A key that the operator sets keeps the operator's value. The annotations of the deprecated security fields, `container.apparmor.security.beta.kubernetes.io/*`, `seccomp.security.alpha.kubernetes.io/*` and `container.seccomp.security.alpha.kubernetes.io/*`, are left out, so that they cannot loosen the profile of the pod |
 | `runAsUser`, `runAsGroup` | The user and the group of the pod, the init container's too. `0` is refused, and a user without a group gets group 65532 (below) |
-| `fsGroup` | Not applied yet, and reported in `SpecSupported` (below) |
+| `fsGroup` | The `fsGroup` of the pod: a supplementary group of its containers, and on a volume that supports it the group of the claim (below) |
 
 - **A user other than 65532**, the image's, gives that sync pod the `passwd` init
   container of [any user ID](#any-user-id), whatever the operator's setting, because
@@ -126,11 +128,17 @@ replaced once when you set or change one.
 - **A change of the user** on a claim that the agent has used is refused by the
   agent with `GitDirUnsafe`, because its state directory belongs to the user before:
   see [when the user ID changes](#when-the-user-id-changes).
-- **`fsGroup`** is not applied yet ([#96](https://github.com/mohanedmoh/treebind/issues/96)).
-  For a volume that supports it, the kubelet gives every file of the claim the group,
-  with group read and write, also the agent's own `.treebind`, which the agent then
-  takes back at its start: see [what the volume needs](#what-the-volume-needs) for the
-  same walk from the application's pod.
+- **`fsGroup`** is a supplementary group of every container of the sync pod, and changes neither its user nor its group.
+  On a volume to which Kubernetes applies `fsGroup`, the kubelet gives every file of the claim the group, with group read
+  and write, when it mounts the claim into the sync pod and the root of the claim does not have the group yet: every sync
+  pod sets `fsGroupChangePolicy: OnRootMismatch` ([ADR 0061](adr/0061-the-operator-applies-spec-agent-fsgroup-and-every-sync-pod-says-onrootmismatch.md)). That walk opens the agent's own `.treebind` as well,
+  which the agent takes back at its start, as after a walk from the application's pod
+  ([what the volume needs](#what-the-volume-needs)). The sync pod does not start until the walk is done, which on a claim of
+  many files takes a while. Give the sync pod the `fsGroup` of the application: two pods with two groups walk the claim in
+  turn, each at its start. On a volume that ignores `fsGroup`, such as `hostPath`, `local-path` and most NFS, the group lets the agent
+  write the files of that group that have group write, and what the agent makes there has the group it runs in, 65532
+  unless `runAsGroup` sets another. On a platform that gives the pods their groups, a group outside the range of the namespace is refused when the pod
+  is made, and the events of the StatefulSet say `FailedCreate`.
 - **What the API server refuses**, such as a label value that a label cannot have,
   makes `Ready` `False` with `ReconcileFailed` and the API server's words. A pod that
   is refused only when it is made, for a priority class that does not exist or a
@@ -141,9 +149,9 @@ replaced once when you set or change one.
 
 The Secret with the SSH key is mounted at `/etc/treebind/ssh` with mode `0444`.
 The kubelet makes Secret files owned by root, and the agent runs as a non-root
-user without an `fsGroup`, so a stricter mode such as `0400` would leave the
+user without an `fsGroup`, unless `spec.agent` or the platform gives it one, so a stricter mode such as `0400` would leave the
 agent unable to read its key. OpenSSH accepts a key that root owns even when
-others can read it. The file is on a memory-backed volume that only the agent
+others can read it. With an `fsGroup` the file gets the group and stays root's, and the key loads the same. The file is on a memory-backed volume that only the agent
 container mounts. The reasons and the alternatives are in
 [ADR 0007](adr/0007-ssh-key-is-mounted-readable-by-the-agent.md).
 
@@ -166,8 +174,8 @@ For a claim that your application wrote to first:
 
 For your application's pod:
 
-- Run it with `fsGroup: 65532`. Kubernetes then makes the volume group-owned by
-  that GID, so the application can change what the agent wrote. On drivers that
+- Run it with `fsGroup: 65532`, or with the `spec.agent.fsGroup` of the Treebind when you give the sync pod one. Kubernetes
+  then makes the volume group-owned by that GID, so the application can change what the agent wrote. On drivers that
   honour it, the volume's directories are also setgid, so new files keep the
   group. Not every storage driver supports this, NFS for one: on those the
   setting has no effect, so set the owner, the group and the mode on the storage
@@ -178,7 +186,7 @@ For your application's pod:
   group read and write, the agent's `.treebind` too, which then has mode `2770`.
   With `OnRootMismatch` Kubernetes skips the walk once the root of the volume has the
   group and its mode, but the first mount of a root that does not match still walks
-  once.
+  once. The sync pod sets `OnRootMismatch` itself.
 - After a walk, the agent takes `.treebind` back at its next start
   ([#313](https://github.com/mohanedmoh/treebind/issues/313),
   [ADR 0045](adr/0045-the-agent-takes-back-a-state-directory-that-a-walk-for-fsgroup-opened.md)):
@@ -227,9 +235,9 @@ On a platform that assigns the user ID with group 0, such as OpenShift's
 `restricted-v2`, do not set `fsGroup: 65532`, and do not set `fsGroup: 0` either:
 `restricted-v2` refuses both. It gives a pod that sets no `fsGroup` the first group of
 the range of the namespace, the annotation `openshift.io/sa.scc.supplemental-groups`,
-so leave `fsGroup` out of your application's pod, and the sync pod sets none. Both pods
-of the namespace then share that group on the volume. If you set one, take a value of
-that range.
+so leave `fsGroup` out of your application's pod and out of `spec.agent`. Both pods of the namespace then share that group
+on the volume, and the sync pod walks the claim for it only at its first start, by its `OnRootMismatch`. If you set one, take
+a value of that range, the same for both pods.
 
 See the Kubernetes documentation on
 [configuring volume permissions](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#configure-volume-permission-and-ownership-change-policy-for-pods)
@@ -261,9 +269,3 @@ Git's refusal of a directory that another user owns does not stop the agent: eve
 Git command of the agent sets `safe.directory` to the work tree of the checkout,
 and to nothing else
 ([ADR 0013](adr/0013-git-runs-only-through-a-runner-with-a-fixed-configuration.md)).
-
-## What is still to come
-
-- `spec.agent.fsGroup` (FR-28, [#96](https://github.com/mohanedmoh/treebind/issues/96)).
-  The agent now takes back a state directory that a walk opened
-  ([#313](https://github.com/mohanedmoh/treebind/issues/313)), so the operator can apply it.

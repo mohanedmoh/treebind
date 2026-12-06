@@ -436,8 +436,8 @@ deleting the CRD deletes every Treebind of the cluster.
   keeps them on one node ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)), and the
   operator then replaces the sync pod beside an application that moves later
   ([when the application moves](storage-support.md#when-the-application-moves)).
-- **Some fields are accepted and ignored.** `spec.placement.mode: sidecar`, `spec.agent.fsGroup` and
-  `spec.agent.resources.claims` are not built yet, and a Treebind that sets one says so in its condition `SpecSupported`.
+- **Some fields are accepted and ignored.** `spec.placement.mode: sidecar` and `spec.agent.resources.claims` are not built
+  yet, and a Treebind that sets one says so in its condition `SpecSupported`.
 - **It signs in with an ssh key.** An `https://` repository takes a token instead, in `spec.repository.auth.tokenSecretRef`
   ([credentials](credentials.md)). A host that needs a particular user name with its token, such as a GitLab deploy token or
   Bitbucket Cloud, is not supported yet.

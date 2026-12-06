@@ -136,8 +136,11 @@ which takes the files in the synced directory when they match the branch and ref
 ## After a walk for an fsGroup
 
 A pod that mounts the claim with an `fsGroup` makes the kubelet, on the volumes to which it applies it, give every file of
-the claim the group, with group read and write, `.treebind` too, which then has mode `2770`. At its next start the agent
-takes the directory back before it checks it
+the claim the group, with group read and write, `.treebind` too, which then has mode `2770`. The sync pod is one when
+`spec.agent.fsGroup` or the platform gives it a group, and its `fsGroupChangePolicy: OnRootMismatch` keeps its walk to a
+mount on a claim whose root does not have the group yet
+([pod security](pod-security.md#the-overrides-of-specagent)). At its next start, or at this one after the walk of its own
+pod, the agent takes the directory back before it checks it
 ([ADR 0045](adr/0045-the-agent-takes-back-a-state-directory-that-a-walk-for-fsgroup-opened.md)):
 
 - It does that only when `.treebind`, `.treebind/git` and `.treebind/lock` are its user's and each has mode `0700` or exactly

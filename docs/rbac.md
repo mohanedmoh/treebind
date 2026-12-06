@@ -61,6 +61,10 @@ even without the right to create pods
   one the operator names, and the Secret is not mounted into the pod.
 - **`runAsUser` and `runAsGroup`**: any user and group but user 0. The pod stays non-root, keeps its seccomp profile
   and drops every capability, so the pod security admission of the namespace sees the same pod but for the IDs.
+- **`fsGroup`**: any group, 0 too, as a supplementary group of the sync pod. On a volume to which Kubernetes applies
+  `fsGroup`, the kubelet gives every file of the claim that group with group read and write, which opens the files to every
+  other pod that runs in that group and mounts the claim
+  ([ADR 0061](adr/0061-the-operator-applies-spec-agent-fsgroup-and-every-sync-pod-says-onrootmismatch.md)).
 - **`resources`**: requests and limits, within the quotas and LimitRanges of the namespace.
 
 `spec.target.mountPath`, where the sync container mounts the claim, is theirs to choose within limits: the API refuses `/`, a

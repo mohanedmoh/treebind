@@ -60,10 +60,11 @@ spec:
     # appSelector:
     #   matchLabels:
     #     app.kubernetes.io/name: grafana
-  # The agent block overrides parts of the sync pod (docs/pod-security.md). fsGroup is
-  # accepted but not applied yet. A runAsUser changes who owns the agent's state
-  # directory, .treebind, on the claim: on a claim the agent used before as another
-  # user, the agent refuses it until it is given to the new user.
+  # The agent block overrides parts of the sync pod (docs/pod-security.md). A runAsUser
+  # changes who owns the agent's state directory, .treebind, on the claim: on a claim the
+  # agent used before as another user, the agent refuses it until it is given to the new
+  # user. Give fsGroup the fsGroup of the application's pod: on a volume that applies it,
+  # the kubelet gives the claim that group when the root of the claim does not have it.
   # agent:
   #   resources:
   #     requests:
