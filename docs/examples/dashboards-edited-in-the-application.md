@@ -208,7 +208,7 @@ kubectl -n demo describe treebind dashboards
 <!-- output: the-conflict-condition -->
 ```
 ...
-    Message:               The last conflict between the volume and the repository that the sync agent found since it started was resolved by spec.sync.conflictPolicy (followLocal), so for a file that both sides changed the volume's version was taken. The repository's version of it stays in the history of the branch on the Git host (see docs/recovering-from-a-conflict-or-a-rejected-push.md). The log of the sync pod says more
+    Message:               The last conflict between the volume and the repository that the sync agent found since it started was resolved by spec.sync.conflictPolicy (followLocal), so for a file that both sides changed in different ways the volume's version was taken. The repository's version of it stays in the history of the branch on the Git host (see docs/recovering-from-a-conflict-or-a-rejected-push.md). The log of the sync pod says more
     Observed Generation:   1
     Reason:                ConflictResolved
     Status:                False

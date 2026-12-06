@@ -80,12 +80,12 @@ const (
 		"it started was resolved by spec.sync.conflictPolicy"
 	// followRemote keeps the commits of the volume in a ref of the Git directory on the volume, which is never pushed.
 	// The ref is named by its prefix, because the report does not carry its number: the agent's check does.
-	followRemoteResolvedSentence = " (followRemote), so for a file that both sides changed the repository's version " +
+	followRemoteResolvedSentence = " (followRemote), so for a file that both sides changed in different ways the repository's version " +
 		"was taken. The commits that the volume had are kept only on the volume, as refs/treebind/local/<number> in " +
 		".treebind/git, and are not on the Git host: docs/recovering-from-a-conflict-or-a-rejected-push.md says how " +
 		"to read a file from one"
 	// followLocal keeps the commits of the repository in the history of the branch, which the Git host has.
-	followLocalResolvedSentence = " (followLocal), so for a file that both sides changed the volume's version was " +
+	followLocalResolvedSentence = " (followLocal), so for a file that both sides changed in different ways the volume's version was " +
 		"taken. The repository's version of it stays in the history of the branch on the Git host (see " +
 		"docs/recovering-from-a-conflict-or-a-rejected-push.md)"
 )

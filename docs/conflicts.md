@@ -32,8 +32,8 @@ pushed. A host that gives back what it is sent as another commit with the same f
 
 With `followRemote` the commits that your directory had are kept before anything moves, under
 `refs/treebind/local/<number>` in the Git directory on the claim, so they are on the volume and nowhere else: the Git host never
-has them. They are never pushed. The last 20 are kept. The `Conflict` check names the ref, and the message of the `Conflict`
-condition says that your commits are only on the volume, so that you do not have to read the log of the sync pod to learn it.
+has them. They are never pushed. The last 20 are kept. The `Conflict` check names the ref, and, with this policy, the message of the
+`Conflict` condition says that your commits are only on the volume, so that you do not have to read the log of the sync pod to learn it.
 
 ```
 git --git-dir=<mount>/.treebind/git show refs/treebind/local/00000001:dashboards/sales.json
