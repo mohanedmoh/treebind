@@ -213,6 +213,9 @@ What the Treebind says:
   It asks the repository for new commits every `interval`, 30 seconds when it is not set, and commits a file once it has not
   changed for `settleTime`, 5 seconds when it is not set. The short values here make the page quick.
 
+Every field that a Treebind can have, with its type, its default and the values that the API server accepts, is in
+[the API reference](api-reference.md).
+
 The operator makes a StatefulSet `quickstart-sync` with one pod, which mounts the claim, clones the repository into `files/` and
 then syncs it. A `ReadWriteOnce` claim can be mounted on one node only, so the sync pod and the application have to run on the
 same node, which on a cluster of one node, as here, they always do. On more nodes, name the application's pods in
