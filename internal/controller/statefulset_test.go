@@ -274,10 +274,12 @@ func TestDesiredStatefulSetAgentContainer(t *testing.T) {
 		t.Errorf("container securityContext = %+v, want no privilege escalation, a read-only root and ALL dropped",
 			security)
 	}
+	// A request of ephemeral storage and no limit of it (docs/adr/0062).
 	wantResources := corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{
-			corev1.ResourceCPU:    resource.MustParse("10m"),
-			corev1.ResourceMemory: resource.MustParse("32Mi"),
+			corev1.ResourceCPU:              resource.MustParse("10m"),
+			corev1.ResourceMemory:           resource.MustParse("32Mi"),
+			corev1.ResourceEphemeralStorage: resource.MustParse("32Mi"),
 		},
 		Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")},
 	}
@@ -501,8 +503,9 @@ func TestTemplateHashFollowsTheCapOnDeletions(t *testing.T) {
 // operator before has is the value that the new one gives the agent, and so it differs from the new
 // annotation and the template is rewritten, once.
 //
-// Every sync pod now says fsGroupChangePolicy: OnRootMismatch (docs/adr/0061), which replaces every
-// sync pod once more, and the hashes are those of that change.
+// Every sync pod now says fsGroupChangePolicy: OnRootMismatch (docs/adr/0061), and its sync container
+// requests ephemeral storage (docs/adr/0062). Each replaces every sync pod once more, and the hashes
+// are those of both.
 func TestATemplateWithoutListsIsTheOneOfTheOperatorBefore(t *testing.T) {
 	full := func() *treebindv1alpha1.Treebind {
 		treebind := newTreebind(testTreebindName)
@@ -522,9 +525,9 @@ func TestATemplateWithoutListsIsTheOneOfTheOperatorBefore(t *testing.T) {
 	}{
 		"a Treebind with the defaults": {
 			func() *treebindv1alpha1.Treebind { return newTreebind(testTreebindName) },
-			"429e30583332b89ae15aefe326635332b19da493c04e1b7fb0f4d6d8318e6c5a",
+			"f1e4d144550b56141211296b15a3dea1e5f290b24678ce89cd04fa00535850ab",
 		},
-		"a Treebind with every other field": {full, "023ac4ccea49b129868a0f6cacf94fcc7d1dd789a16bd0e683e915d005d608d3"},
+		"a Treebind with every other field": {full, "7c842ca4cf3efe5af5a571e9940cd80ffb86b6379bef66d79613825d67e7507a"},
 	} {
 		for _, paths := range withoutLists() {
 			treebind := tt.treebind()

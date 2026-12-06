@@ -36,11 +36,20 @@ const (
 )
 
 // defaultAgentResources are the resources of the sync container that spec.agent.resources does not set.
+//
+// The request of ephemeral storage covers what the kubelet counts of the pod, which does not grow with the repository: Git
+// writes only to the claim. It is the agent's log, of which the kubelet keeps about 22 MiB at most with its defaults (two
+// files of 10 MiB and three compressed ones), the passwd volume of 1 MiB, and some KiB of the root filesystem, the
+// ConfigMaps and the Secret. A pod within its request is among the last that the kubelet evicts when the node runs short of
+// disk, and one without a request among the first. There is no default limit: the log is what would reach it, how much of
+// it the kubelet keeps is a setting of the node that the operator cannot read, and a pod over its limit is evicted whatever
+// the node has left (docs/adr/0062).
 func defaultAgentResources() corev1.ResourceRequirements {
 	return corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{
-			corev1.ResourceCPU:    resource.MustParse("10m"),
-			corev1.ResourceMemory: resource.MustParse("32Mi"),
+			corev1.ResourceCPU:              resource.MustParse("10m"),
+			corev1.ResourceMemory:           resource.MustParse("32Mi"),
+			corev1.ResourceEphemeralStorage: resource.MustParse("32Mi"),
 		},
 		Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")},
 	}

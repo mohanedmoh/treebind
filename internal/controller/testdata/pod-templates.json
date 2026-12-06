@@ -1,6 +1,6 @@
 {
   "a Treebind with every setting of the spec": {
-    "templateHash": "7971edaa3519f546ddc132e423bb7165883275b76f229c95c80820097f9e84be",
+    "templateHash": "6927f7e2e9b1f4f49b85aa102bd812333d5e80c5ac10a981cb81573b1b3953c4",
     "template": {
       "metadata": {
         "labels": {
@@ -96,6 +96,7 @@
               },
               "requests": {
                 "cpu": "100m",
+                "ephemeral-storage": "32Mi",
                 "memory": "32Mi"
               }
             },
@@ -255,7 +256,7 @@
               },
               {
                 "name": "TREEBIND_TEMPLATE_HASH",
-                "value": "5d59563509d8fb33e9f37108d7ac922f0e379c806aea8ace46bfc549cfa2fa29"
+                "value": "5d2c52edbf93036952a6034b673407c24ce7eaf1fd4e98b719be9b46fa4364dd"
               }
             ],
             "resources": {
@@ -264,6 +265,7 @@
               },
               "requests": {
                 "cpu": "100m",
+                "ephemeral-storage": "32Mi",
                 "memory": "32Mi"
               }
             },
@@ -383,7 +385,7 @@
     }
   },
   "the smallest Treebind": {
-    "templateHash": "564f720447fdeb3f004b0bdf7913bee64ee79a7c73cad5938fb4f5d161325f09",
+    "templateHash": "5bf9e1da56d4c1f841555a1ce4cdfd2c1f254c7616f80b7f2316c6a04f15c503",
     "template": {
       "metadata": {
         "labels": {
@@ -485,7 +487,7 @@
               },
               {
                 "name": "TREEBIND_TEMPLATE_HASH",
-                "value": "4afe01755d39eda133e06a5c64ed06d2ac9e6f64909f1dcc0935c5a2592b0359"
+                "value": "bc8c14847a490c1a7abe145be44f81928ab68d3f05c10ff9cd91c10629fbff1b"
               }
             ],
             "resources": {
@@ -494,6 +496,7 @@
               },
               "requests": {
                 "cpu": "10m",
+                "ephemeral-storage": "32Mi",
                 "memory": "32Mi"
               }
             },
@@ -549,7 +552,7 @@
     }
   },
   "the smallest Treebind, with any user ID set": {
-    "templateHash": "687e2b5ad83e35a6a7bf3f842eea9e79b07827a55a8520da931dc6c67721f8f7",
+    "templateHash": "e7ecf9aa88150ec2251a058e8f68a84a008ab4add74d3d301d1da0c8e708e426",
     "template": {
       "metadata": {
         "labels": {
@@ -605,6 +608,7 @@
               },
               "requests": {
                 "cpu": "10m",
+                "ephemeral-storage": "32Mi",
                 "memory": "32Mi"
               }
             },
@@ -696,7 +700,7 @@
               },
               {
                 "name": "TREEBIND_TEMPLATE_HASH",
-                "value": "78851e9c77c9a3c052dcfdbf9ac039168ec49cc7bdec4690b4bd048e542568c8"
+                "value": "0fc0ffcc3a4e69bfb2db842cd665fa8036dfab62b72a5357ec1c562d0b0f2961"
               }
             ],
             "resources": {
@@ -705,6 +709,7 @@
               },
               "requests": {
                 "cpu": "10m",
+                "ephemeral-storage": "32Mi",
                 "memory": "32Mi"
               }
             },
