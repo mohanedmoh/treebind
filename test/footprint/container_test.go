@@ -31,6 +31,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // root is the root of the module, from the directory of this package, where go test runs it.
@@ -80,6 +82,24 @@ func build(t *testing.T, dir, pkg string) string {
 	binary := filepath.Join(dir, filepath.Base(pkg))
 	command(t, root, append(os.Environ(), "CGO_ENABLED=0"), "go", "build", "-trimpath", "-ldflags=-s -w", "-o", binary, pkg)
 	return binary
+}
+
+// uncache takes the pages of a file out of the page cache, so that the container that runs it next reads them and is charged
+// for the ones that it uses, as a container is when its image is not in the page cache of the node. Without it they stay charged
+// to whatever read or wrote them first, such as the build, and the container's working set leaves them out.
+func uncache(t *testing.T, path string) {
+	t.Helper()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	if err := file.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Fadvise(int(file.Fd()), 0, 0, unix.FADV_DONTNEED); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // baseImage is the base image that .ko.yaml gives the images, pinned by digest: the agent's, with its Git and OpenSSH, or the
@@ -165,6 +185,7 @@ func (c container) stop(t *testing.T) {
 	if code := command(t, "", nil, "docker", "inspect", "-f", "{{.State.ExitCode}}", c.name); code != "0" {
 		t.Errorf("%s ended with %s: %s", c.name, code, c.logs(t))
 	}
+	command(t, "", nil, "docker", "rm", c.name)
 }
 
 func (c container) logs(t *testing.T) string {

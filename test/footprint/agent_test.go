@@ -127,6 +127,7 @@ func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
 	for _, variable := range variables {
 		options = append(options, "-e", variable)
 	}
+	uncache(t, setup.binary)
 	c := startContainer(t, fmt.Sprintf("treebind-footprint-agent-%d", time.Now().UnixNano()), setup.image, setup.memory, options)
 	sampler := newSampler(c.pid, c.cgroup)
 	defer sampler.close()

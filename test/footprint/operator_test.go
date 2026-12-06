@@ -21,6 +21,7 @@ package footprint
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -36,6 +37,8 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 )
@@ -56,6 +59,8 @@ const (
 // from its start until it has reconciled every Treebind, and a time in which nothing changes. envtest has no kubelet and no
 // controllers of Kubernetes, so the StatefulSets that the operator makes never have a pod, and no sync agent answers its polls.
 func TestOperator(t *testing.T) {
+	// envtest logs through controller-runtime, and what it says is not part of the measurement.
+	logf.SetLogger(zap.New(zap.WriteTo(io.Discard)))
 	dir := t.TempDir()
 	binary := build(t, dir, "./cmd/operator")
 	image := baseImage(t, false)
@@ -125,6 +130,7 @@ func measureOperator(t *testing.T, binary, image, memory string, count int, tab 
 		"-v", filepath.Join(dir, "namespace") + ":/var/run/secrets/kubernetes.io/serviceaccount/namespace:ro",
 		"-e", "KUBECONFIG=/kubeconfig", "-e", "POD_NAMESPACE=" + operatorNamespace, "-e", "POD_SERVICE_ACCOUNT=" + operatorAccount,
 		"-e", "AGENT_IMAGE=registry.example.org/treebind-agent:footprint"}
+	uncache(t, binary)
 	// The arguments of the operator's Deployment, with the probes on a free port of the loopback, and the metrics off: nothing
 	// scrapes them here.
 	operator := startContainer(t, fmt.Sprintf("treebind-footprint-operator-%d", time.Now().UnixNano()), image, memory, options,
