@@ -208,7 +208,7 @@ kubectl -n demo describe treebind dashboards
 <!-- output: the-conflict-condition -->
 ```
 ...
-    Message:               The last conflict between the volume and the repository that the sync agent found since it started was resolved by spec.sync.conflictPolicy. The log of the sync pod says how
+    Message:               The last conflict between the volume and the repository that the sync agent found since it started was resolved by spec.sync.conflictPolicy (followLocal), so for a file that both sides changed in different ways the volume's version was taken. The repository's version of it stays in the history of the branch on the Git host (see docs/recovering-from-a-conflict-or-a-rejected-push.md). The log of the sync pod says more
     Observed Generation:   1
     Reason:                ConflictResolved
     Status:                False
@@ -217,9 +217,11 @@ kubectl -n demo describe treebind dashboards
 ```
 
 `Conflict` is `False`, because nothing waits for a person: the agent applied the policy and went on. It says so until the next
-conflict, and the log of the sync pod has how many commits each side had and how many files took the winner's version. Among
-the events of the Treebind there can also be a `Warning` for the pull that waited or for the push that was not sent, when the
-operator read the agent's report while it said so. A conflict that the policy cannot resolve, such as one in a file with an edit that is not
+conflict, and the log of the sync pod has how many commits each side had and how many files took the winner's version. The message
+says where the version that lost is: with `followLocal` it is in the history of the branch, which is on the Git host. With
+`followRemote`, the default, the application's version loses, and its commits are kept only on the volume, under
+`refs/treebind/local/` in `.treebind/git`, which the message says too. Among the events of the Treebind there can also be a `Warning`
+for the pull that waited or for the push that was not sent, when the operator read the agent's report while it said so. A conflict that the policy cannot resolve, such as one in a file with an edit that is not
 committed, makes `Conflict` `True`: [recovering when the sync stops](../recovering-from-a-conflict-or-a-rejected-push.md#a-conflict-that-was-not-resolved)
 says what to do then.
 
