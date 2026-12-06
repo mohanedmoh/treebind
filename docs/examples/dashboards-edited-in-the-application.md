@@ -220,9 +220,8 @@ kubectl -n demo describe treebind dashboards
 conflict, and the log of the sync pod has how many commits each side had and how many files took the winner's version. The message
 says where the version that lost is: with `followLocal` it is in the history of the branch, which is on the Git host. With
 `followRemote`, the default, the application's version loses, and its commits are kept only on the volume, under
-`refs/treebind/local/` in `.treebind/git`, which the message says too. Among
-the events of the Treebind there can also be a `Warning` for the pull that waited or for the push that was not sent, when the
-operator read the agent's report while it said so. A conflict that the policy cannot resolve, such as one in a file with an edit that is not
+`refs/treebind/local/` in `.treebind/git`, which the message says too. Among the events of the Treebind there can also be a `Warning`
+for the pull that waited or for the push that was not sent, when the operator read the agent's report while it said so. A conflict that the policy cannot resolve, such as one in a file with an edit that is not
 committed, makes `Conflict` `True`: [recovering when the sync stops](../recovering-from-a-conflict-or-a-rejected-push.md#a-conflict-that-was-not-resolved)
 says what to do then.
 

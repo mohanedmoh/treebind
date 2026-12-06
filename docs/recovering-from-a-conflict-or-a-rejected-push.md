@@ -322,8 +322,8 @@ resolved by the policy, the sync went on, and `Ready` was not touched. The messa
 version that lost is, and this page is where it sends you: with `followRemote` your commits are kept only on the volume, as
 `refs/treebind/local/<number>` in `.treebind/git`, and with `followLocal` the repository's version is in the history of the branch.
 The `Conflict` check, which [the log](#reading-the-agents-log-and-report) has, says which policy, how many commits each side had, how
-many files had the winner's version, and the exact ref. If a file of yours lost and you want it back, that is the next section. The agent keeps this in memory: after a restart `Conflict` says `NoConflict` until a pull finds a
-conflict again.
+many files had the winner's version, and the exact ref. If a file of yours lost and you want it back, that is the next section. The
+agent keeps this in memory: after a restart `Conflict` says `NoConflict` until a pull finds a conflict again.
 
 ### Where each policy leaves your version
 
