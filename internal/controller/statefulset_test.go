@@ -500,6 +500,9 @@ func TestTemplateHashFollowsTheCapOnDeletions(t *testing.T) {
 // the rest of it is, and that is the value of the variable: the annotation that a StatefulSet of the
 // operator before has is the value that the new one gives the agent, and so it differs from the new
 // annotation and the template is rewritten, once.
+//
+// Every sync pod now says fsGroupChangePolicy: OnRootMismatch (docs/adr/0061), which replaces every
+// sync pod once more, and the hashes are those of that change.
 func TestATemplateWithoutListsIsTheOneOfTheOperatorBefore(t *testing.T) {
 	full := func() *treebindv1alpha1.Treebind {
 		treebind := newTreebind(testTreebindName)
@@ -519,9 +522,9 @@ func TestATemplateWithoutListsIsTheOneOfTheOperatorBefore(t *testing.T) {
 	}{
 		"a Treebind with the defaults": {
 			func() *treebindv1alpha1.Treebind { return newTreebind(testTreebindName) },
-			"8530124d950b17a4134515946055610afff6dea2dd08c84b58550abb27b8e656",
+			"429e30583332b89ae15aefe326635332b19da493c04e1b7fb0f4d6d8318e6c5a",
 		},
-		"a Treebind with every other field": {full, "7c7ba5bbc2ed57165528bb8803abda0ee01aecc379c79f2bf3ba7399e0a3a410"},
+		"a Treebind with every other field": {full, "023ac4ccea49b129868a0f6cacf94fcc7d1dd789a16bd0e683e915d005d608d3"},
 	} {
 		for _, paths := range withoutLists() {
 			treebind := tt.treebind()
