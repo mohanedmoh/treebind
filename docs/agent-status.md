@@ -269,8 +269,8 @@ time as above: a new agent image, and turning `AGENT_ARBITRARY_USER_ID` (the cha
 ([any user ID](pod-security.md#any-user-id)).
 
 The operators before this release accepted `spec.agent` and ignored it. From this release on it applies
-([the overrides](pod-security.md#the-overrides-of-specagent)), so a Treebind that sets any field of it but `fsGroup` and
-`resources.claims` gets a new pod template at the upgrade, and its sync pod is replaced:
+([the overrides](pod-security.md#the-overrides-of-specagent)), so a Treebind that sets any field of it but `resources.claims`, and
+`fsGroup`, which a later release applies (below), gets a new pod template at the upgrade, and its sync pod is replaced:
 
 - A `runAsUser` that is not 65532 runs the new pod as that user, with the `passwd` init container. On a claim that the agent
   used before as 65532 the agent refuses its state directory with `GitDirUnsafe`

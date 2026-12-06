@@ -44,6 +44,11 @@ What was known, from ADRs 0007, 0044 and 0045 and the Kubernetes API:
   group and stay root's, and OpenSSH loads a key of root whatever its group and mode (ADR 0007).
 - **On a platform that gives the IDs**, a group outside the range of the namespace is refused when the pod is made, as a
   priority class that does not exist is: the StatefulSet's events say `FailedCreate` (ADR 0044).
+- **Why `0` is allowed.** `runAsNonRoot` refuses the user 0, and a group is not a user: with `fsGroup: 0` the pod is still
+  not root, its root file system is read-only, and it can write only the volumes that it mounts. Group 0 is the group that a
+  platform which gives arbitrary user IDs gives to what such a user makes, so a claim that the application made there is open
+  to it. What `0` also does is give the files of the claim the group 0 on a volume that applies `fsGroup`, which opens them
+  to every pod that mounts the claim in group 0, the consequence that the last bullet below states for any group.
 - **A field of the API for the policy** would let a Treebind ask for `Always`, the only other value. What that would give is a
   walk at every start that gives the group to what was made since without it, at the price of opening `.treebind` at every
   start and of the time of the walk. The application's own pod can ask for `Always` where that is wanted, and the
@@ -78,7 +83,7 @@ What was known, from ADRs 0007, 0044 and 0045 and the Kubernetes API:
   directory has its primary group there, and `runAsGroup` set to the same group gives it that group.
 - A walk while the agent runs, by the application's pod with another group, is still not noticed until the agent starts again
   (ADR 0045).
-- On a kind cluster with a `local` PersistentVolume on a directory of root with mode 0755, and the operator and the agent of
+- A run by hand, which no test of the suite repeats, on a kind cluster with a `local` PersistentVolume on a directory of root with mode 0755, and the operator and the agent of
   this change, a Treebind with `runAsUser: 1000` and `fsGroup: 2000` got a sync pod with both, the policy and the passwd init
   container. Its first mount walked the claim: the root went to `root:2000` with mode 2775, and a file of root with mode 0600
   to 0660. The agent wrote to the claim through the supplementary group (`groups [2000 65532]`), made `.treebind` 2700 in the
