@@ -145,7 +145,8 @@ func render(in []byte) ([]byte, error) {
 	v, n := c.Spec.Versions[0], c.Spec.Names
 	root := cmp.Or(v.Schema.OpenAPIV3Schema, new(schema))
 	p := &page{anchors: map[string]bool{}}
-	p.printf("# %s API reference\n\n%s", n.Kind, intro)
+	p.heading(1, n.Kind+" API reference", n.Kind+" API reference")
+	p.printf("%s", intro)
 	p.heading(2, n.Kind, n.Kind)
 	p.printf("- API group: %s\n- Version: %s\n- apiVersion: %s\n", code(c.Spec.Group), code(v.Name),
 		code(c.Spec.Group+"/"+v.Name))

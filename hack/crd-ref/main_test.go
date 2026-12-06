@@ -199,6 +199,8 @@ func TestRenderRefuses(t *testing.T) {
 		{"two fields with one anchor", `{"properties": {"a": {"type": "object", "properties": {"bc": {"type": "string"}}}, ` +
 			`"ab": {"type": "object", "properties": {"c": {"type": "string"}}}}}`,
 			[]string{"v1"}, "two headings have the anchor #abc"},
+		{"a field with the anchor of the title", `{"properties": {"widget-api-reference": {"type": "string"}}}`,
+			[]string{"v1"}, "two headings have the anchor #widget-api-reference"},
 		{"a list of lists",
 			`{"properties": {"a": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}}}`,
 			[]string{"v1"}, "a is a list or map of lists or maps"},
