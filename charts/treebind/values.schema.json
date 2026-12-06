@@ -143,6 +143,13 @@
         },
         "arbitraryUserID": {
           "enum": [true, false, "true", "false", "", null]
+        },
+        "maxUnavailable": {
+          "$comment": "The template turns the value into a number with Sprig's int, which makes one that does not fit 0, so the largest is bounded.",
+          "type": ["integer", "string", "null"],
+          "pattern": "^([1-9][0-9]{0,5}|1000000)?$",
+          "minimum": 1,
+          "maximum": 1000000
         }
       }
     },

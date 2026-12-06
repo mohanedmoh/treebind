@@ -14,7 +14,8 @@ sees, not every pull and push of the agent.
 ## Events
 
 The operator records an event on the Treebind, in its namespace, for each change of the status or the reason of `Synced`,
-`Conflict`, `FilesLeftOut`, `GitHostReachable` or `VolumeReady` that it writes, except where the list below says that there is none. A poll that finds what the last one found records none, so a push that the host refuses at every
+`Conflict`, `FilesLeftOut`, `GitHostReachable` or `VolumeReady` that it writes, except where the list below says that there is none,
+and for what it does to the sync pod by itself ([below](#the-event-of-a-sync-pod-that-follows-the-application)). A poll that finds what the last one found records none, so a push that the host refuses at every
 interval for an hour is one event, at the start.
 
 <!-- tested: read-the-events -->
@@ -80,6 +81,19 @@ because the application has moved to another node, so that the replacement runs 
 
 Its related object is the sync pod that was deleted. `Ready` then follows the new pod as always: `SyncPodNotReady` until it
 is ready.
+
+### The events of a sync pod that the operator replaces for a change of its own
+
+Two more are not of a condition. A change of the pod template that the spec of a Treebind did not make, such as the new agent
+image of an upgrade, replaces a few sync pods at a time ([upgrading the operator](agent-status.md#upgrading-the-operator)),
+and the operator records on the Treebind when it replaces its sync pod for one, and when the new pod was not ready in time:
+
+| Type | Reason | Action | Message |
+| :-- | :-- | :-- | :-- |
+| `Normal` | `SyncPodReplacementStarted` | `ReplaceSyncPod` | That the sync pod is replaced for a change of the operator's own, how many are replaced at a time, and how long the next ones wait for it at most |
+| `Warning` | `SyncPodReplacementLate` | `ReplaceSyncPod` | That the new sync pod was not ready within 5 minutes and its sync interval (at most 10 minutes of it), so the next ones are replaced without waiting for it, and the pod to describe |
+
+A change of the spec replaces the sync pod at once and records neither.
 
 ## Metrics
 

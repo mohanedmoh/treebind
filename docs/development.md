@@ -349,12 +349,17 @@ upgrades, and checks that nothing that a cluster has stored is lost. It is the t
 behaviour of the operator or the agent breaks the Treebinds that a cluster already has. The script is `hack/test-upgrade.sh`, and CI runs
 it as the job `upgrade` for a pull request that changes code, with the same node image as `e2e`, and every night on each supported
 Kubernetes version. It needs what `make test-chart` needs, and `curl` and `jq`, and takes about six minutes on a machine with a warm Go cache,
-of which the kind cluster, the two image builds and the wait for the new sync pod to be `Synced` are most.
+of which the kind cluster, the two image builds and the wait for the new sync pods to be `Synced` are most. The 7 Treebinds that only pull add
+about a minute; `PULLERS=0 MAX_UNAVAILABLE=1` runs it with the one Treebind alone.
 
 It installs the release from `oci://ghcr.io/mohanedmoh/charts/treebind`, with one value of its own, and a Treebind that syncs in both
-directions against the ssh remote of `make dev-ssh`, with files on the volume and on the remote. It records the uid of the Treebind and of
-its claim, the spec, the sync pod and the tip of the remote, builds the operator and the agent image from the checkout with ko into the
-cluster, and runs `helm upgrade --reuse-values` with the chart of the checkout and those images. After that:
+directions against the ssh remote of `make dev-ssh`, with files on the volume and on the remote, and 7 more that only pull from it
+(`PULLERS`). It records the uid of the Treebinds and of the claim, the spec, the sync pods and the tip of the remote, builds the operator
+and the agent image from the checkout with ko into the cluster, and runs `helm upgrade --reuse-values` with the chart of the checkout,
+those images and `agent.maxUnavailable` set to 2 (`MAX_UNAVAILABLE`). The new agent image is a change of the operator's own, which
+replaces the 8 sync pods 2 at a time ([upgrading the operator](agent-status.md#upgrading-the-operator)): 4 rounds, which keeps the
+test to a few minutes and still holds a limit above 1. From the upgrade on, a sampler counts every second the Treebinds whose sync pod
+is not ready or is ending. After that:
 
 - the Treebind and the claim are the same objects, the spec has every field that it had with the same value (a field that the new CRD
   gives a default may be added), and the value of the release is kept;
@@ -366,7 +371,10 @@ cluster, and runs `helm upgrade --reuse-values` with the chart of the checkout a
 - the status names the new tip of the remote, and the Treebind is `Synced` and `Ready`, within `RESYNC_BOUND` seconds (600 unless set)
   of the upgrade;
 - `.treebind` is mode 0700, the sync pod was replaced once, neither it nor the operator has restarted, and the log of the operator has no
-  error but the conflict of a status update.
+  error but the conflict of a status update;
+- the Treebinds that only pull are the same objects, each has a new sync pod with the new agent image and is `Synced` at the tip of the
+  remote, the sampler never counted more than 2 sync pods being replaced at once, and the operator recorded `SyncPodReplacementStarted`
+  for each of the 8 Treebinds and `SyncPodReplacementLate` for none. The log prints when the count changed.
 
 The release is read from the tags of the chart in GHCR, which needs no token. Set `FROM_VERSION` to upgrade from another one, for example
 `make test-upgrade FROM_VERSION=0.0.1-alpha.5`. A failure prints the state of the cluster, takes away what the test put there and keeps the

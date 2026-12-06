@@ -209,8 +209,10 @@ type syncStatus struct {
 // syncStatusOf returns what the poll of the agent of treebind says of the sync. report is the agent's report as the
 // client accepted it, nil when the poll did not get one; unreachable is the status of the AgentUnreachable condition
 // that the same poll makes; unreadFor is how long the polls have got no report, for any reason, since one was read, 0
-// for a poll that got one and for a Treebind that has never been read; templateHash is the hash of the pod template that the current spec gives, the value of the variable that
-// desiredPodTemplate gives the agent.
+// for a poll that got one and for a Treebind that has never been read; templateHash is the hash of the pod template that a
+// report of the current spec is of, the value of the variable that desiredPodTemplate gives the agent: the template that the
+// spec gives, or the one that the StatefulSet keeps for the spec while a change of the operator's own waits
+// (expectedTemplateHash).
 //
 //   - While AgentUnreachable is True, and once no poll has got a report for statusUnreachableAfter, both conditions are
 //     Unknown with the reason AgentUnreachable: what they said is no longer known to hold (docs/adr/0015). The second

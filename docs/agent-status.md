@@ -72,7 +72,7 @@ fails and a poll that fails clear nothing.
 | `False` | `SyncFailed` | A step failed with a reason that this release of the operator does not define, as an agent of another release can report | The log of the sync pod, and whether the operator and the agent image are of the same release |
 | `Unknown` | `AwaitingAgentReport` | The operator has not polled yet | Wait a minute |
 | `Unknown` | `SyncPending` | No step has failed, and the agent has not seen the volume and the repository agree since it started: the lock, the checkout, the first pull or the first push is still to come, as after every start of the sync pod | Wait: the first pull comes within one interval of the checkout |
-| `Unknown` | `AgentOutdated` | The report is of another pod template than the spec gives now, as while the sync pod is replaced after a change of the spec, or of an agent of the release before, which reports none. A change of only the pod affinity (`spec.placement.appSelector`) does not count: it changes nothing that the agent does | Wait for the new pod. If it lasts, `Ready` says whether the sync objects could not be updated (`ReconcileFailed`), and `kubectl describe pod` says why the new pod does not run |
+| `Unknown` | `AgentOutdated` | The report is of another pod template than the spec gives now, as while the sync pod is replaced after a change of the spec, or of an agent of the release before, which reports none. A change of only the pod affinity (`spec.placement.appSelector`) does not count: it changes nothing that the agent does, and neither does a template that waits for a new agent image ([upgrading the operator](#upgrading-the-operator)) | Wait for the new pod. If it lasts, `Ready` says whether the sync objects could not be updated (`ReconcileFailed`), and `kubectl describe pod` says why the new pod does not run |
 | `Unknown` | `AgentUnreachable` | The operator has not read a report for 3 minutes, whatever the reason, so it does not know what the sync does: `AgentUnreachable` is `True`, or it is `Unknown` because the sync pod does not run (`AgentNotRunning`) or the operator cannot make the call (`TokenUnavailable`, `KeysUnavailable`). For the second, the 3 minutes count only once a report has been read: a Treebind that was never read keeps `AwaitingAgentReport`. The next report puts it back | `AgentUnreachable` says why, and `Ready` says why the sync pod does not run |
 
 - **It follows the steps, not the files.** `True` says that no step failed and that the agent has seen the two agree, and not
@@ -208,6 +208,55 @@ leaves in place until the next poll. `Conflict` is not an input: a conflict that
 
 ### Upgrading the operator
 
+A sync pod is replaced when its pod template changes. The template is made from the spec of the Treebind, the agent image,
+and a few settings of the operator: `AGENT_ARBITRARY_USER_ID`, and the issuer and the service account of the operator's
+token (`--status-issuer`, `--status-subject`, and the name of the service account that the chart gives the operator). It
+carries no version of the operator, so an upgrade replaces a sync pod only when one of those changes. A release changes the
+agent image, so every sync pod is replaced once at an upgrade. A release changes the template itself only on purpose, and
+its notes say so: a test holds the templates of a few Treebinds byte for byte.
+
+**A few at a time.** A change that the spec of a Treebind did not make, such as the new agent image of an upgrade or a new
+setting of the operator, replaces at most 1 sync pod at a time, or the number that `agent.maxUnavailable` of the chart sets
+(`--agent-max-unavailable`, or `AGENT_MAX_UNAVAILABLE`, of the operator). The next one is replaced when the new pod is ready,
+which is after its first pull ([the probes](#the-probes)), or when it is not ready 5 minutes and its sync interval after it
+was made, counting at most 10 minutes of the interval, so that a Treebind that pulls once a day does not hold back the
+others for a day: then the operator records the `Warning` event `SyncPodReplacementLate` on its Treebind and goes on without it, so
+that one Treebind whose repository does not answer does not hold back the others. Each replacement is the `Normal` event
+`SyncPodReplacementStarted` ([events](metrics-and-events.md#the-events-of-a-sync-pod-that-the-operator-replaces-for-a-change-of-its-own)).
+A sync pod takes about its sync interval and a minute to be replaced, so with the default of 1 an upgrade of 100 Treebinds
+that pull every 30 seconds takes about an hour or two. Raise it for a faster upgrade, as with
+`helm upgrade ... --set agent.maxUnavailable=5`, or to a number above the count of your Treebinds to replace every sync pod
+at once, as the releases before did.
+
+While a Treebind waits, its sync pod runs on with the agent image and the settings before, and nothing of its sync changes:
+
+- `Ready` stays `True`, and its message says that a change of the operator's own waits to replace the sync pod, and how
+  many are replaced at a time.
+- `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` go on saying what the pod reports, and not `AgentOutdated`: the
+  template that it runs is of the current spec. The annotation `treebind.example.org/template-generation` of the
+  StatefulSet `<name>-sync` names the generation of the Treebind whose spec its template is of. At the upgrade from a
+  release older than 0.0.1-alpha.6, whose templates are others, the operator cannot tell that, and a Treebind that waits
+  says `AgentOutdated` until its turn.
+- A change of its spec is applied at once, with the new image, and so is the change of a Treebind whose sync pod is not
+  ready, which takes no sync away. A new Treebind gets its sync pod at once. None of them counts, but a change of the spec
+  of a Treebind whose sync pod is being replaced for the operator's change goes on counting until the new pod is ready: it
+  carries that change too.
+
+A new issuer or service account of the operator's token (`--status-issuer`, `--status-subject`, or another name of the
+chart's service account) replaces every sync pod at once: an agent checks the token against the ones of its template, so a
+pod that waited for its turn would refuse the operator, and its Treebind would say `AgentUnreachable` until then.
+
+The operator keeps what it replaces on the StatefulSets (the annotation `treebind.example.org/replacing-until`), so an
+operator that restarts, or another replica that takes the lead, goes on where the one before stopped. To see which sync
+pods are being replaced:
+
+```sh
+kubectl get statefulsets -A -l app.kubernetes.io/managed-by=treebind-operator \
+  -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image,REPLACING-UNTIL:.metadata.annotations.treebind\.example\.org/replacing-until'
+```
+
+The rest of this section is about the upgrades to the releases that changed the template or the API.
+
 Every sync pod is replaced once when the operator is upgraded to the release that writes these conditions. The pod template
 gains the variable `TREEBIND_TEMPLATE_HASH`, the hash of the rest of the template, which the agent reports so that the operator
 can tell a report of the current spec from one of the spec before. While a pod is replaced `Ready` says `SyncPodNotReady`, and
@@ -215,8 +264,8 @@ can tell a report of the current spec from one of the spec before. While a pod i
 and with `SyncPending` once it reads the new one. After that no pod is replaced for a change that the agent does not see, such as
 writing out `mountPath: /work`, which is the default.
 
-A setting of the operator that changes the pod template of every Treebind replaces every sync pod once too, in the same way:
-a new agent image, and turning `AGENT_ARBITRARY_USER_ID` (the chart value `agent.arbitraryUserID`) on or off
+A setting of the operator that changes the pod template of every Treebind replaces every sync pod once too, a few at a
+time as above: a new agent image, and turning `AGENT_ARBITRARY_USER_ID` (the chart value `agent.arbitraryUserID`) on or off
 ([any user ID](pod-security.md#any-user-id)).
 
 The operators before this release accepted `spec.agent` and ignored it. From this release on it applies

@@ -30,10 +30,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 )
@@ -48,6 +52,10 @@ type TreebindReconciler struct {
 	// AgentArbitraryUserID gives every sync pod the passwd file of the user that it runs
 	// as, so that it runs under any user ID (docs/adr/0042).
 	AgentArbitraryUserID bool
+	// AgentMaxUnavailable is the most sync pods that are replaced at a time for a change of the pod template that the
+	// spec of a Treebind did not make, such as a new agent image (replacement.go, docs/adr/0060). A reconciler without it,
+	// as a test makes, replaces every sync pod at once, as the operators before it did.
+	AgentMaxUnavailable int
 	// StatusIssuer is the issuer of the cluster's service account tokens, and
 	// StatusSubject the operator's own service account, as the sub claim names it
 	// (system:serviceaccount:<namespace>:<name>). The agent accepts only a token
@@ -73,6 +81,11 @@ type TreebindReconciler struct {
 
 	// now is time.Now unless a test replaces it.
 	now func() time.Time
+	// gate is what the process remembers of the replacements for a change of the operator's own (replacement.go).
+	gate replacementGate
+	// wakeups asks for passes of Treebinds that wait, when a pass of another one frees or leaves a place (replacement.go).
+	// SetupWithManager makes it; a reconciler without it, as a test makes, wakes none this way.
+	wakeups chan event.GenericEvent
 }
 
 // agentSettings is what the sync pods are given beside the spec of a Treebind.
@@ -157,6 +170,7 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if err := r.Get(ctx, req.NamespacedName, treebind); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.Metrics.forget(req.NamespacedName)
+			r.gate.stopWaiting(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("get Treebind %s: %w", req.NamespacedName, err)
@@ -166,6 +180,7 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// the sync objects. Recreating them here would fight the collector.
 	if !treebind.DeletionTimestamp.IsZero() {
 		r.Metrics.forget(req.NamespacedName)
+		r.gate.stopWaiting(req.NamespacedName)
 		return ctrl.Result{}, nil
 	}
 
@@ -192,6 +207,7 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	claim := r.readClaim(ctx, treebind)
 	objects := r.applySyncObjects(ctx, treebind, claim, plainHTTP || rootUser)
 	statefulSet, claimErr, ensureErr := objects.statefulSet, objects.claimErr, objects.ensureErr
+	r.followTheLine(req.NamespacedName, objects)
 	if ensureErr != nil && resolvesOnRetry(ctx, ensureErr) {
 		return ctrl.Result{}, ensureErr
 	}
@@ -253,7 +269,30 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if followAgain > 0 {
 		after = min(after, followAgain)
 	}
+	if replaceAgain := objects.replacement.recheck; replaceAgain > 0 {
+		after = min(after, replaceAgain)
+	}
 	return ctrl.Result{RequeueAfter: after}, nil
+}
+
+// followTheLine keeps the line of the Treebinds whose change waits (replacement.go) after a pass of one of them. One whose
+// pass failed keeps its place, since the pass did not say whether it still waits, and the wake-ups pass it over until a
+// pass of it goes through; a place that it may have taken is given back, so the next ones are woken. One whose change
+// waits still is woken again. One whose change did not wait in a pass that went through leaves the line, and when it did
+// not take a place, as for a sync pod that was not ready and was written at once, the next ones are woken in its stead.
+func (r *TreebindReconciler) followTheLine(treebind types.NamespacedName, objects syncObjects) {
+	switch {
+	case objects.ensureErr != nil:
+		if r.gate.failed(treebind) {
+			r.wakeNext()
+		}
+	case objects.replacement.waits:
+		r.gate.passed(treebind)
+	default:
+		if r.gate.stopWaiting(treebind) && !objects.replacement.staggered {
+			r.wakeNext()
+		}
+	}
 }
 
 // syncPodRecheck is about how soon a pass is asked for again while no sync pod is ready. A pod that has never been ready
@@ -277,6 +316,8 @@ type syncObjects struct {
 	statefulSet         *appsv1.StatefulSet
 	claimErr, ensureErr error
 	kept, refused       bool
+	// replacement is what the pass did about a change of the pod template that is the operator's own (replacement.go).
+	replacement replacementOutcome
 }
 
 // applySyncObjects creates or updates the sync objects of the Treebind, unless skip says that it has none, or the claim is
@@ -295,7 +336,7 @@ func (r *TreebindReconciler) applySyncObjects(
 			return objects
 		}
 	}
-	objects.statefulSet, objects.claimErr, objects.ensureErr = r.ensureSyncObjects(ctx, treebind, claim)
+	objects.statefulSet, objects.replacement, objects.claimErr, objects.ensureErr = r.ensureSyncObjects(ctx, treebind, claim)
 	return objects
 }
 
@@ -313,6 +354,12 @@ func (r *TreebindReconciler) readyOfSyncObjects(
 		return refusedReadyCondition(volume, treebind.Generation)
 	}
 	ready := readyCondition(objects.statefulSet, synced, treebind.Spec.Sync.Direction, treebind.Generation)
+	if objects.replacement.waits {
+		// Only the template of a sync pod that is ready waits, so the message says what the pod is, and then why it is not
+		// replaced yet. It names no count that changes while it waits, so that the status is written when the wait begins
+		// and when it ends, and not in between.
+		ready.Message += waitingMessage(r.AgentMaxUnavailable)
+	}
 	switch {
 	case ready.Reason != treebindv1alpha1.ReasonSyncPodNotReady:
 		return ready
@@ -324,12 +371,12 @@ func (r *TreebindReconciler) readyOfSyncObjects(
 
 // ensureSyncObjects creates or updates the Service and then the StatefulSet. It
 // returns the StatefulSet as the API server last reported it, or the error of the
-// step that failed. claimErr is the one of ensureStatefulSet.
+// step that failed. outcome and claimErr are the ones of ensureStatefulSet.
 func (r *TreebindReconciler) ensureSyncObjects(
 	ctx context.Context, treebind *treebindv1alpha1.Treebind, claim claimVerdict,
-) (statefulSet *appsv1.StatefulSet, claimErr, err error) {
+) (statefulSet *appsv1.StatefulSet, outcome replacementOutcome, claimErr, err error) {
 	if err := r.ensureService(ctx, treebind); err != nil {
-		return nil, nil, err
+		return nil, outcome, nil, err
 	}
 	return r.ensureStatefulSet(ctx, treebind, claim)
 }
@@ -694,9 +741,14 @@ func (r *TreebindReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		return errors.New("a reader of the sync pods and the claims is required")
 	}
+	r.wakeups = make(chan event.GenericEvent, wakeupBuffer)
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&treebindv1alpha1.Treebind{}).
 		Owns(&appsv1.StatefulSet{}).
+		// The end of a replacement for a change of the operator's own wakes the Treebinds whose change waits for it, and so
+		// does a pass of a Treebind that leaves a place to the others (wakeNext).
+		Watches(&appsv1.StatefulSet{}, r.wakeWaiting()).
+		WatchesRawSource(source.Channel(r.wakeups, &handler.EnqueueRequestForObject{})).
 		Owns(&corev1.Service{}).
 		Named("treebind").
 		Complete(r)

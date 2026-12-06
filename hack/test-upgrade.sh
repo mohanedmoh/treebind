@@ -16,7 +16,11 @@
 #   - every file of the volume and of the remote is intact, and a change on either side reaches the other after the upgrade;
 #   - the status names the tip of the remote, the state directory of the agent is private (mode 0700), the sync pod was
 #     replaced once, neither it nor the operator has restarted, and the log of the operator has no error but a conflict on a
-#     status update.
+#     status update;
+#   - beside it, PULLERS Treebinds that only pull were not recreated, each got a sync pod with the new agent image once, and
+#     each is Synced at the tip of the remote; and the operator replaced at most MAX_UNAVAILABLE sync pods at a time
+#     (R-31, docs/adr/0060): a sampler counts every second the Treebinds whose sync pod is not ready or is ending, and the
+#     most that it counted is held, with an event SyncPodReplacementStarted for each Treebind and none that one was late.
 #
 # Usage: hack/test-upgrade.sh      (make test-upgrade makes the cluster, runs this and deletes it when the test passes)
 #
@@ -25,6 +29,9 @@
 #   FROM_VERSION  the chart version to upgrade from, without a leading v; the newest published release when unset, which is
 #                 read from the tags of the chart in GHCR (no token needed)
 #   RESYNC_BOUND  seconds that the Treebind has to be Synced and Ready again within after the upgrade, 600 when unset
+#   PULLERS       how many Treebinds that only pull are made beside it, 7 when unset, so that the upgrade replaces 8 sync pods
+#   MAX_UNAVAILABLE  the chart value agent.maxUnavailable that the upgrade sets, 2 when unset: 8 sync pods are replaced in 4
+#                 rounds, which is a few minutes, and a limit above 1 is held as well as the number of rounds
 #   KIND_CLUSTER  the kind cluster, treebind-test-e2e when unset
 #   KIND, KO, KUBECTL  the programs, `kind`, bin/ko and `kubectl` when unset
 #   HELM, HELM_DIR     as for hack/pinned-helm.sh
@@ -41,6 +48,8 @@ KUBECTL="${KUBECTL:-kubectl}"
 export KUBECTL
 FROM_VERSION="${FROM_VERSION:-}"
 RESYNC_BOUND="${RESYNC_BOUND:-600}"
+PULLERS="${PULLERS:-7}"
+MAX_UNAVAILABLE="${MAX_UNAVAILABLE:-2}"
 # shellcheck source=hack/pinned-helm.sh
 source "$root/hack/pinned-helm.sh"
 # shellcheck source=hack/kind-images.sh
@@ -67,6 +76,8 @@ USER_VALUE_WANT=192Mi
 # Which images the cluster has, and what the chart passes them as, is set by build_images.
 OPERATOR_IMAGE=
 AGENT_IMAGE=
+# The process that counts the sync pods that are being replaced, from the upgrade on.
+sampler=
 
 started=$SECONDS
 step() { printf '\n=== [%ss] %s\n' "$((SECONDS - started))" "$*"; }
@@ -110,6 +121,8 @@ diagnose() {
   "$KUBECTL" -n "$NAMESPACE" describe deployment || true
   "$KUBECTL" -n "$NAMESPACE" logs -l control-plane=controller-manager --prefix --tail=60 || true
   "$KUBECTL" -n "$APP_NAMESPACE" get treebind,statefulset,pod,pvc -o wide || true
+  "$KUBECTL" -n "$APP_NAMESPACE" get statefulset -o custom-columns='NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image,REPLACING-UNTIL:.metadata.annotations.treebind\.example\.org/replacing-until,TEMPLATE-GENERATION:.metadata.annotations.treebind\.example\.org/template-generation' || true
+  [ ! -s "${scratch:-}/samples" ] || { echo "=== the sync pods that were not ready, by the second after the upgrade"; cat "$scratch/samples"; }
   "$KUBECTL" -n "$APP_NAMESPACE" get treebind "$TREEBIND" -o yaml || true
   "$KUBECTL" -n "$APP_NAMESPACE" describe pod || true
   "$KUBECTL" -n "$APP_NAMESPACE" logs "$SYNC_POD" --tail=80 || true
@@ -123,6 +136,7 @@ diagnose() {
 cleanup() {
   local status=$?
   set +e
+  stop_sampling
   [ "$status" -eq 0 ] || diagnose
   "$HELM" uninstall "$RELEASE" -n "$NAMESPACE" --wait --timeout 120s >/dev/null 2>&1
   "$KUBECTL" delete treebind --all -n "$APP_NAMESPACE" --timeout=120s >/dev/null 2>&1
@@ -174,6 +188,42 @@ spec:
 MANIFEST
 }
 
+# The Treebinds that only pull, beside the one that syncs in both directions, each with a claim of its own and no
+# application: what they hold is the tip of the remote, which their status names.
+pullers() {
+  local i
+  for ((i = 1; i <= PULLERS; i++)); do
+    echo "$TREEBIND-pull-$i"
+  done
+}
+pullers_manifest() {
+  local name
+  for name in $(pullers); do
+    cat <<MANIFEST
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: $name-data, namespace: $APP_NAMESPACE}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 100Mi}}
+---
+apiVersion: treebind.example.org/v1alpha1
+kind: Treebind
+metadata: {name: $name, namespace: $APP_NAMESPACE}
+spec:
+  repository:
+    url: ssh://git@git-remote-ssh.$REMOTE_NAMESPACE.svc.cluster.local$REMOTE_REPOSITORY
+    branch: $BRANCH
+    auth:
+      sshKeySecretRef: {name: dev-deploy-key, key: id_ed25519}
+      knownHostsConfigMapRef: {name: dev-known-hosts, key: known_hosts}
+  target: {claimName: $name-data}
+  sync: {direction: pull, interval: 10s}
+MANIFEST
+  done
+}
+
 app() { "$KUBECTL" -n "$APP_NAMESPACE" exec "$APP_POD" -- "$@"; }
 app_file() { app cat "/data/$1" 2>/dev/null || true; }
 # volume_has FILE CONTENT: the file of the volume has this one line.
@@ -185,6 +235,10 @@ condition() { treebind_field "{.status.conditions[?(@.type==\"$1\")].status}"; }
 sync_pod_field() { "$KUBECTL" -n "$APP_NAMESPACE" get pod "$SYNC_POD" -o "jsonpath=$1" 2>/dev/null || true; }
 # The conditions of the Treebind as one line.
 conditions() { treebind_field '{range .status.conditions[*]}{.type}={.status}/{.reason} {end}'; }
+# The same for the Treebind named first, and its sync pod.
+field_of() { "$KUBECTL" -n "$APP_NAMESPACE" get treebind "$1" -o "jsonpath=$2" 2>/dev/null || true; }
+condition_of() { field_of "$1" "{.status.conditions[?(@.type==\"$2\")].status}"; }
+pod_field_of() { "$KUBECTL" -n "$APP_NAMESPACE" get pod "$1-sync-0" -o "jsonpath=$2" 2>/dev/null || true; }
 
 remote() { "$KUBECTL" -n "$REMOTE_NAMESPACE" exec deploy/git-remote-ssh -- su git -c "$1"; }
 remote_git() { remote "git -C $REMOTE_REPOSITORY $*"; }
@@ -202,6 +256,57 @@ remote_commit() {
 synced_at_the_tip() {
   [ "$(condition Ready)" = True ] && [ "$(condition Synced)" = True ] &&
     [ "$(treebind_field '{.status.lastSyncedCommit}')" = "$(remote_tip)" ]
+}
+
+# Every Treebind that only pulls is Synced and Ready at the tip of the remote.
+pullers_at_the_tip() {
+  local name tip
+  tip="$(remote_tip)"
+  for name in $(pullers); do
+    [ "$(condition_of "$name" Ready)" = True ] && [ "$(condition_of "$name" Synced)" = True ] &&
+      [ "$(field_of "$name" '{.status.lastSyncedCommit}')" = "$tip" ] || return 1
+  done
+}
+
+# Every Treebind that only pulls has a sync pod with the agent image of the checkout that is not the one before, and is
+# Synced and Ready at the tip of the remote.
+pullers_replaced() {
+  local name
+  for name in $(pullers); do
+    [ "$(pod_field_of "$name" '{.metadata.uid}')" != "${puller_pods[$name]}" ] &&
+      [ "$(pod_field_of "$name" '{.spec.containers[0].image}')" = "$AGENT_IMAGE" ] || return 1
+  done
+  pullers_at_the_tip
+}
+
+# replacing_now prints how many of the Treebinds have no sync pod that is ready and not ending, and which. A Treebind whose
+# pod is gone, is ending, or is not ready yet is one whose sync pod is being replaced: before the upgrade there is none.
+replacing_now() {
+  "$KUBECTL" -n "$APP_NAMESPACE" get pods -l app.kubernetes.io/component=sync-agent -o json 2>/dev/null |
+    jq -r --arg names "$TREEBIND $(pullers | tr '\n' ' ')" '
+      [.items[] | select(.metadata.deletionTimestamp == null)
+        | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name] as $ready
+      | [$names | split(" ")[] | select(. != "") | select(. as $name | any($ready[]; . == $name + "-sync-0") | not)]
+      | "\(length) \(join(","))"'
+}
+
+# sample writes every second, until stop_sampling, the seconds since the upgrade began and what replacing_now prints. A
+# read that fails is left out.
+sample() {
+  local line
+  while [ ! -e "$scratch/stop-sampling" ]; do
+    if line="$(replacing_now)" && [ -n "$line" ]; then
+      echo "$((SECONDS - upgraded)) $line" >>"$scratch/samples"
+    fi
+    sleep 1
+  done
+}
+
+stop_sampling() {
+  [ -n "$sampler" ] || return 0
+  touch "$scratch/stop-sampling"
+  wait "$sampler" 2>/dev/null || true
+  sampler=
 }
 
 # The sync pod is not the one that the old operator made, it has the agent image of the checkout, and the Treebind is Synced
@@ -296,8 +401,9 @@ remote "git init -q --initial-branch=$BRANCH /tmp/seed && cd /tmp/seed &&
   git config user.name dev && git config user.email dev@example.com &&
   echo seed > seed.txt && git add -A && git commit -q -m seed && git push -q $REMOTE_REPOSITORY $BRANCH"
 
-step "applying a Treebind, its claim and a pod that mounts it, and syncing in both directions"
+step "applying a Treebind, its claim and a pod that mounts it, and syncing in both directions, and $PULLERS that only pull"
 manifest | "$KUBECTL" apply -f -
+[ "$PULLERS" -eq 0 ] || pullers_manifest | "$KUBECTL" apply -f -
 "$KUBECTL" -n "$APP_NAMESPACE" wait pod/"$APP_POD" --for=condition=Ready --timeout=180s
 wait_for 300 "the seeded file in the pod of the application" volume_has seed.txt seed
 app sh -c 'echo before-upgrade >/data/pre.txt; mkdir -p /data/dir; echo nested >/data/dir/n.txt'
@@ -307,6 +413,8 @@ remote_commit fromhost.txt from-the-host
 wait_for 120 "the file of the remote in the pod of the application" volume_has fromhost.txt from-the-host
 # What the release said of the Treebind is shown and not held: it is the release that is upgraded, whose conditions are its own.
 echo "the release says: $(conditions)"
+wait_for 300 "the $PULLERS Treebinds that only pull, Synced and Ready at the tip of the remote" pullers_at_the_tip
+ok "the $PULLERS Treebinds that only pull are Synced at the tip of the remote"
 
 step "recording what the upgrade has to keep"
 treebind_uid="$(treebind_field '{.metadata.uid}')"
@@ -316,6 +424,12 @@ agent_before="$(sync_pod_field '{.spec.containers[0].image}')"
 spec_before="$("$KUBECTL" -n "$APP_NAMESPACE" get treebind "$TREEBIND" -o json | jq -cS .spec)"
 tip_before="$(remote_tip)"
 crd_before="$("$KUBECTL" get crd "$CRD" -o json | crd_versions)"
+declare -A puller_uids puller_pods
+for name in $(pullers); do
+  puller_uids[$name]="$(field_of "$name" '{.metadata.uid}')"
+  puller_pods[$name]="$(pod_field_of "$name" '{.metadata.uid}')"
+  [ -n "${puller_uids[$name]}" ] && [ -n "${puller_pods[$name]}" ] || fail "could not record the uids of $name and its sync pod"
+done
 [ -n "$treebind_uid" ] && [ -n "$claim_uid" ] && [ -n "$pod_before" ] && [ -n "$tip_before" ] ||
   fail "could not record the uids, the sync pod and the tip of the remote"
 echo "Treebind $treebind_uid, claim $claim_uid, sync pod $pod_before with $agent_before"
@@ -325,11 +439,16 @@ echo "spec $spec_before"
 step "building the operator and the agent image of the checkout into the cluster"
 build_images
 
-step "upgrading to the chart of the checkout with --reuse-values"
+step "upgrading to the chart of the checkout with --reuse-values, $MAX_UNAVAILABLE sync pods at a time"
 upgraded=$SECONDS
+before="$(replacing_now)"
+expect "the Treebinds whose sync pod is not ready before the upgrade" 0 "${before%% *}"
+sample &
+sampler=$!
 "$HELM" upgrade "$RELEASE" charts/treebind --namespace "$NAMESPACE" --reuse-values \
   --set "manager.image.repository=${OPERATOR_IMAGE%:*}" --set "manager.image.tag=${OPERATOR_IMAGE##*:}" \
   --set "agent.image.repository=${AGENT_IMAGE%:*}" --set "agent.image.tag=${AGENT_IMAGE##*:}" \
+  --set "agent.maxUnavailable=$MAX_UNAVAILABLE" \
   --wait --timeout 240s || fail "helm upgrade of $RELEASE from $FROM_VERSION to the checkout failed"
 "$KUBECTL" -n "$NAMESPACE" rollout status deployment/treebind-controller-manager --timeout=120s
 expect "the revision of the release" 2 "$("$HELM" status "$RELEASE" -n "$NAMESPACE" -o json | jq -r .version)"
@@ -337,6 +456,8 @@ expect "the operator image" "$OPERATOR_IMAGE" "$(operator_field '{.spec.template
 expect "the agent image of the operator" "$AGENT_IMAGE" \
   "$(operator_field '{.spec.template.spec.containers[0].env[?(@.name=="AGENT_IMAGE")].value}')"
 expect "the ready replicas of the operator" 2 "$(operator_field '{.status.readyReplicas}')"
+expect "the sync pods that the operator replaces at a time" "$MAX_UNAVAILABLE" \
+  "$(operator_field '{.spec.template.spec.containers[0].env[?(@.name=="AGENT_MAX_UNAVAILABLE")].value}')"
 expect "$USER_VALUE_SET after --reuse-values" "$USER_VALUE_WANT" "$(operator_field '{.spec.template.spec.containers[0].resources.limits.memory}')"
 ok "the operator runs the checkout ($operator_before -> $OPERATOR_IMAGE) and the value of the release is kept"
 
@@ -402,6 +523,29 @@ remote_git "merge-base --is-ancestor $tip_before refs/heads/$BRANCH" || fail "th
 echo "history of the remote: $git_log"
 # One commit of the agent for post.txt and one of the remote for host-after.txt: another one is a commit nobody asked for.
 expect "the commits on the remote since the upgrade" 2 "$(remote_git "rev-list --count $tip_before..refs/heads/$BRANCH")"
+
+step "the Treebinds that only pull, and how many sync pods were replaced at a time"
+wait_for "$RESYNC_BOUND" "a new sync pod with $AGENT_IMAGE for each Treebind that only pulls, Synced at the tip of the remote" \
+  pullers_replaced
+replaced=$((SECONDS - upgraded))
+for name in $(pullers); do
+  expect "the uid of the Treebind $name (it was recreated)" "${puller_uids[$name]}" "$(field_of "$name" '{.metadata.uid}')"
+done
+ok "the $PULLERS Treebinds that only pull have new sync pods and are Synced at the tip of the remote ${replaced}s after the upgrade started"
+stop_sampling
+[ -s "$scratch/samples" ] || fail "the sampler of the sync pods wrote nothing"
+most="$(awk '$2 > most { most = $2 } END { print most + 0 }' "$scratch/samples")"
+echo "the sync pods that were not ready, when it changed ($(wc -l <"$scratch/samples") samples, by the second after the upgrade):"
+awk '$2 " " $3 != last { print "  " $0; last = $2 " " $3 }' "$scratch/samples"
+[ "$most" -ge 1 ] || fail "the sampler saw no sync pod being replaced, so it did not watch the upgrade"
+[ "$most" -le "$MAX_UNAVAILABLE" ] ||
+  fail "$most sync pods were being replaced at once, and the operator replaces at most $MAX_UNAVAILABLE at a time"
+ok "at most $most sync pods were being replaced at a time (the limit is $MAX_UNAVAILABLE)"
+reasons="$("$KUBECTL" -n "$APP_NAMESPACE" get events -o json | jq -r '.items[].reason')"
+expect "the Treebinds whose sync pod the operator replaced for the upgrade (events SyncPodReplacementStarted)" \
+  "$((PULLERS + 1))" "$(grep -cx SyncPodReplacementStarted <<<"$reasons" || true)"
+expect "the replacements that were late (events SyncPodReplacementLate)" 0 "$(grep -cx SyncPodReplacementLate <<<"$reasons" || true)"
+ok "the operator says that it replaced each sync pod for the upgrade, and that none was late"
 
 step "the rest of what the upgrade must leave as it was"
 expect "the mode of the state directory of the agent" 700 "$(app stat -c %a /data/.treebind)"

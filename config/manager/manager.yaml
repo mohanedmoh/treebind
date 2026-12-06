@@ -95,6 +95,10 @@ spec:
         # once (docs/pod-security.md#any-user-id).
         - name: AGENT_ARBITRARY_USER_ID
           value: "false"
+        # The most sync pods that are replaced at a time for a change that no Treebind's spec
+        # made, such as a new agent image (docs/agent-status.md#upgrading-the-operator).
+        - name: AGENT_MAX_UNAVAILABLE
+          value: "1"
         # The operator's service account, which the sync agents accept as the caller
         # of their status endpoint (docs/adr/0011).
         - name: POD_NAMESPACE
