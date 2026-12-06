@@ -119,7 +119,9 @@ The Treebind API is the project's contract with its users.
 - Open an issue first. A change that adds, renames or removes a field needs a
   short written decision in `docs/adr/`.
 - New fields get validation (CEL rules or markers), a default where one makes
-  sense, documentation and a sample.
+  sense, documentation and a sample. The doc comment of a field is its text in
+  [the API reference](docs/api-reference.md), which `make manifests` generates
+  from the CRD, so write it for a user.
 - While the API is `v1alpha1` a breaking change is allowed but needs the
   `breaking-change` label and a release note. From phase 2 on, changes within a
   released version must stay backward compatible.

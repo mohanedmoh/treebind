@@ -412,7 +412,8 @@ until the machine restarts.
 | `make test` | Generates code, formats, vets, then runs unit tests and envtest | Available |
 | `make lint` | golangci-lint (`make lint-config` checks its configuration) | Available |
 | `make dev-ssh` | Starts an ssh Git remote in the dev cluster with a deploy key and known hosts, and prints a Treebind for it | Available |
-| `make generate manifests` | Regenerates deepcopy code, CRDs, the chart's copy of the CRD and RBAC from the Go types | Available |
+| `make generate manifests` | Regenerates deepcopy code, CRDs, the chart's copy of the CRD, RBAC and [the API reference](api-reference.md) from the Go types | Available |
+| `make api-docs` | Writes [the API reference](api-reference.md) from the CRD as it is in `config/crd/bases` ([below](#the-api-reference)) | Available |
 | `make test-e2e` | End-to-end suite on a kind cluster, created if missing, without the specs that cause a failure or need several nodes | Available |
 | `make test-e2e-failures` | Only the end-to-end specs that cause a failure (label `failure`), on a kind cluster, created if missing | Available |
 | `make test-e2e-nodes` | Only the end-to-end specs that need several nodes (label `nodes`), on a kind cluster of three nodes, created if missing ([above](#the-end-to-end-specs-on-three-nodes)) | Available |
@@ -447,6 +448,16 @@ PodDisruptionBudget and the leader election role. It checks that the chart sets
 `AGENT_IMAGE` from `agent.image` and that the default repository is the one in
 `config/manager`, and it does not look at the metrics flags. `make test-chart`
 installs the chart for real.
+
+### The API reference
+
+[The API reference](api-reference.md) is generated too. `make manifests` writes it with `hack/crd-ref` from the CRD that it has
+just generated, so the description of each field is its doc comment in `api/`, and its type, default and validation are what the
+API server enforces; `make api-docs` writes only the page, from the CRD as it is. The generator reads the CRD with
+`sigs.k8s.io/yaml` and the standard library, and it refuses a keyword of the schema that it does not show, so a new kind of
+validation, from a new marker or a newer controller-gen, stops `make manifests` until the generator shows it. A unit test next to
+the generator fails when the page is not what the CRD gives, and so does the check of generated files in the lint job. Write the
+doc comments of `api/` for the user who reads that page: they are its text, whole.
 
 ## Working with Git
 
