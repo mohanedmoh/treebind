@@ -217,14 +217,11 @@ func (p *page) body(level int, path string, s, inner *schema, noun string) {
 			p.printf("Each %s: %s\n\n", noun, text(r.Description))
 		}
 		for j := 0; r != nil && j < len(r.Rules); j++ {
-			line := code(r.Rules[j].Rule)
-			if r.Rules[j].Message != "" {
-				line = text(r.Rules[j].Message) + " (" + line + ")"
-			}
+			head := ""
 			if i == 1 {
-				line = "Each " + noun + ": " + line
+				head = "Each " + noun + ": "
 			}
-			rules = append(rules, line)
+			rules = append(rules, rule(head, r.Rules[j].Message, r.Rules[j].Rule))
 		}
 	}
 	if len(rules) > 0 {
@@ -247,6 +244,32 @@ func (p *page) body(level int, path string, s, inner *schema, noun string) {
 	for _, name := range sortedKeys(s.Properties) {
 		p.field(level, strings.TrimPrefix(path+"."+name, "."), s.Properties[name], slices.Contains(s.Required, name))
 	}
+}
+
+// rule writes a validation rule for an item of a list, after its message: in the line when it is one line, and as a
+// code block of the item when it is more, because a line of CEL can end in a comment and a string can span lines.
+func rule(head, message, cel string) string {
+	if message != "" {
+		head += text(message)
+	}
+	if !strings.Contains(cel, "\n") {
+		if message == "" {
+			return head + code(cel)
+		}
+		return head + " (" + code(cel) + ")"
+	}
+	fence := "```"
+	for strings.Contains(cel, fence) {
+		fence += "`"
+	}
+	block := strings.ReplaceAll(fence+"\n"+strings.TrimRight(cel, "\n")+"\n"+fence, "\n", "\n  ")
+	if head == "" {
+		return block
+	}
+	if message != "" {
+		head += ":"
+	}
+	return strings.TrimSpace(head) + "\n\n  " + block
 }
 
 // elem is the schema of each item of a list or each value of a map, what to call it, and what its path adds.

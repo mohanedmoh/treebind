@@ -211,6 +211,27 @@ func TestRenderRefuses(t *testing.T) {
 	}
 }
 
+// A rule of more than one line is shown as it is written, in a code block: joined into one line, the comment that ends
+// its first line would hide the rest.
+func TestRenderARuleOfLines(t *testing.T) {
+	page, err := render(crdOf(`{"type": "object", "x-kubernetes-validations": [
+		{"rule": "self.a > 0 // positive\n&& self.b", "message": "a must be positive"}, {"rule": "x\ny"}],
+		"properties": {"l": {"type": "array", "items": {"type": "string",
+		"x-kubernetes-validations": [{"rule": "'''\n`+"```"+`\n'''"}]}}}}`, "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Validation rules:\n\n- a must be positive:\n\n  ```\n  self.a > 0 // positive\n  && self.b\n  ```\n" +
+			"- ```\n  x\n  y\n  ```\n\n",
+		"Validation rules:\n\n- Each item:\n\n  ````\n  '''\n  ```\n  '''\n  ````\n",
+	} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("the page does not have\n%s\n\nIt is:\n%s", want, page)
+		}
+	}
+}
+
 // What the CRD says beside the schema is held to the same rule as the schema. Its metadata names it and is not about
 // the API, so the chart's copy of the CRD, which has an annotation of its own, gives the same page.
 func TestRenderRefusesAKeyOfTheCRDThatItDoesNotShow(t *testing.T) {
