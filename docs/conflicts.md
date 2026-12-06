@@ -31,8 +31,9 @@ pushed. A host that gives back what it is sent as another commit with the same f
 ## Getting back a version that lost
 
 With `followRemote` the commits that your directory had are kept before anything moves, under
-`refs/treebind/local/<number>` in the Git directory on the claim. They are never pushed. The last 20 are kept. The
-`Conflict` check names the ref.
+`refs/treebind/local/<number>` in the Git directory on the claim, so they are on the volume and nowhere else: the Git host never
+has them. They are never pushed. The last 20 are kept. The `Conflict` check names the ref, and the message of the `Conflict`
+condition says that your commits are only on the volume, so that you do not have to read the log of the sync pod to learn it.
 
 ```
 git --git-dir=<mount>/.treebind/git show refs/treebind/local/00000001:dashboards/sales.json
@@ -70,7 +71,7 @@ The operator derives the condition `Conflict` from that check, and writes it wit
 | `Conflict` | Reason | When |
 | :-- | :-- | :-- |
 | `True` | The reason of the update that could not be made | The last pull found a conflict and could not resolve it, and no pull has passed since. Local work waits for a person: the message and the `Pull` check say which update was refused |
-| `False` | `ConflictResolved` | The last conflict that the agent found since it started was resolved, with either policy |
+| `False` | `ConflictResolved` | The last conflict that the agent found since it started was resolved, with either policy. The message says which side won and where the version that lost is: with `followRemote`, only on the volume under `refs/treebind/local/`, and with `followLocal`, in the history of the branch on the Git host |
 | `False` | `NoConflict` | The agent knows of no conflict that waits, and has resolved none since it started. It is the answer for a `pull` Treebind too, whose `Diverged` is `Synced` `False` and not a conflict |
 | `Unknown` | As `Synced` | The operator does not know what the sync does, and `Synced` says why: no report yet, a report that is not of the current spec, none yet in which the agent has seen the two agree since it started, or an agent that cannot be read |
 

@@ -318,16 +318,18 @@ Read the `Pull` check ([the log](#reading-the-agents-log-and-report): `grep 'che
 ### What `ConflictResolved` means when it is `False`
 
 `Conflict` `False` with `ConflictResolved` is not a problem. It says that the last conflict that the agent found since it started was
-resolved by the policy, the sync went on, and `Ready` was not touched. The `Conflict` check says which policy, how many commits each
-side had, how many files had the winner's version, and where the commits that lost are kept. If a file of yours lost and you want it
-back, that is the next section. The agent keeps this in memory: after a restart `Conflict` says `NoConflict` until a pull finds a
+resolved by the policy, the sync went on, and `Ready` was not touched. The message of the condition says which side won and where the
+version that lost is, and this page is where it sends you: with `followRemote` your commits are kept only on the volume, as
+`refs/treebind/local/<number>` in `.treebind/git`, and with `followLocal` the repository's version is in the history of the branch.
+The `Conflict` check, which [the log](#reading-the-agents-log-and-report) has, says which policy, how many commits each side had, how
+many files had the winner's version, and the exact ref. If a file of yours lost and you want it back, that is the next section. The agent keeps this in memory: after a restart `Conflict` says `NoConflict` until a pull finds a
 conflict again.
 
 ### Where each policy leaves your version
 
 | Policy | Who wins | Where the version that lost is |
 | :-- | :-- | :-- |
-| `followRemote` | The repository | In the commits of your directory, under `refs/treebind/local/<number>` in the Git directory. They are never pushed, and the last 20 are kept |
+| `followRemote` | The repository | In the commits of your directory, under `refs/treebind/local/<number>` in the Git directory on the volume, and only there: they are never pushed, and the last 20 are kept |
 | `followLocal` | Your directory | The repository's version is in the history of the branch: the merge commit that the agent made has your directory's last commit as its first parent and the repository's tip as its second |
 | Either, when your directory and the branch hold the same files | Nobody: there is nothing to decide | Your commits are under `refs/treebind/local/<number>`, as for `followRemote` |
 
