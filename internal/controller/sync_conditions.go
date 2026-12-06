@@ -67,11 +67,38 @@ const (
 		"resolved, and has resolved none since it started"
 	pullOnlyMessage = "The Treebind only pulls, so it has no conflict to resolve: an update that it cannot take makes " +
 		"Synced False"
-	conflictResolvedMessage = "The last conflict between the volume and the repository that the sync agent found since " +
-		"it started was resolved by spec.sync.conflictPolicy. The log of the sync pod says how"
 	unresolvedConflictPhrase = "A conflict between the volume and the repository could not be resolved, and no pull " +
 		"has passed since"
 )
+
+// The message of Conflict False with ConflictResolved says which side won and where the version that lost is, which is
+// what a person who finds the volume's version of a file gone looks for. The operator knows the policy from the spec,
+// and the agent resolved by that same policy because the policy is part of the pod template that a report has to be of,
+// so the sentence is chosen by the policy and nothing of the agent's text goes into it.
+const (
+	conflictResolvedPhrase = "The last conflict between the volume and the repository that the sync agent found since " +
+		"it started was resolved by spec.sync.conflictPolicy"
+	// followRemote keeps the commits of the volume in a ref of the Git directory on the volume, which is never pushed.
+	// The ref is named by its prefix, because the report does not carry its number: the agent's check does.
+	followRemoteResolvedSentence = " (followRemote), so for a file that both sides changed in different ways the repository's version " +
+		"was taken. The commits that the volume had are kept only on the volume, as refs/treebind/local/<number> in " +
+		".treebind/git, and are not on the Git host: docs/recovering-from-a-conflict-or-a-rejected-push.md says how " +
+		"to read a file from one"
+	// followLocal keeps the commits of the repository in the history of the branch, which the Git host has.
+	followLocalResolvedSentence = " (followLocal), so for a file that both sides changed in different ways the volume's version was " +
+		"taken. The repository's version of it stays in the history of the branch on the Git host (see " +
+		"docs/recovering-from-a-conflict-or-a-rejected-push.md)"
+)
+
+// conflictResolvedMessage is the message of Conflict False with ConflictResolved for the policy of the spec. Any policy
+// but followLocal is followRemote, the default of the CRD and of the agent, as the pod template spells it.
+func conflictResolvedMessage(policy treebindv1alpha1.ConflictPolicy) string {
+	sentence := followRemoteResolvedSentence
+	if policy == treebindv1alpha1.ConflictPolicyFollowLocal {
+		sentence = followLocalResolvedSentence
+	}
+	return conflictResolvedPhrase + sentence + ". " + readMoreSentence
+}
 
 // agentUnreachableMessage is the message of both conditions while AgentUnreachable is True, and once no poll has got a
 // report for as long.
@@ -258,7 +285,7 @@ func syncStatusOf(
 	}
 	direction := treebind.Spec.Sync.Direction
 	synced := syncedConditionOf(report, direction, agreedCommit, generation)
-	conflict := conflictConditionOf(report, direction, synced, generation)
+	conflict := conflictConditionOf(report, direction, treebind.Spec.Sync.ConflictPolicy, synced, generation)
 	leftOut := filesLeftOutConditionOf(report, direction, generation)
 	reachable := gitHostReachableConditionOf(report, generation)
 	result.synced, result.conflict, result.filesLeftOut, result.gitHostReachable = &synced, &conflict, &leftOut, &reachable
@@ -398,9 +425,10 @@ func agreementSentence(commit string) string {
 }
 
 // conflictConditionOf is the Conflict condition for a report of the current template, with the Synced condition that
-// the same report makes.
+// the same report makes. policy is spec.sync.conflictPolicy, which the message of a resolved conflict is chosen by.
 func conflictConditionOf(
-	report *status.Report, direction treebindv1alpha1.SyncDirection, synced metav1.Condition, generation int64,
+	report *status.Report, direction treebindv1alpha1.SyncDirection, policy treebindv1alpha1.ConflictPolicy,
+	synced metav1.Condition, generation int64,
 ) metav1.Condition {
 	condition := metav1.Condition{Type: treebindv1alpha1.ConditionConflict, ObservedGeneration: generation}
 	set := func(value metav1.ConditionStatus, reason, message string) metav1.Condition {
@@ -429,7 +457,7 @@ func conflictConditionOf(
 		return set(metav1.ConditionTrue, reason, failureMessage(unresolvedConflictPhrase, reason, direction)+". "+
 			readMoreSentence)
 	case check.Outcome == string(preflight.Passed) && check.Reason == treebindv1alpha1.ReasonConflictResolved:
-		return set(metav1.ConditionFalse, treebindv1alpha1.ReasonConflictResolved, conflictResolvedMessage)
+		return set(metav1.ConditionFalse, treebindv1alpha1.ReasonConflictResolved, conflictResolvedMessage(policy))
 	}
 	// Skipped, which the check is until a conflict is resolved, or absent.
 	return set(metav1.ConditionFalse, treebindv1alpha1.ReasonNoConflict, noConflictMessage)
