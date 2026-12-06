@@ -25,6 +25,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,31 +39,35 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+// crd has the keys of a CRD that the page shows, or that say nothing about the fields of the API, and no other:
+// decoding refuses the rest, as it does in schema. The metadata names the CRD, and its labels and annotations, such as
+// those of the chart's copy, are not about the API. A version is the storage version when it is the only one. A field
+// without a tag, here and in schema, takes the key of its name in any case, as encoding/json does.
 type crd struct {
-	Spec struct {
-		Group string `json:"group"`
+	APIVersion, Kind string
+	Metadata         json.RawMessage
+	Spec             struct {
+		Group string
 		Names struct {
 			Kind, ListKind, Plural, Singular string
-			ShortNames                       []string
-		} `json:"names"`
-		Scope    string `json:"scope"`
+			ShortNames, Categories           []string
+		}
+		Scope    string
 		Versions []struct {
-			Name    string `json:"name"`
-			Columns []struct {
+			Name            string
+			Served, Storage bool
+			Columns         []struct {
 				Name, Type, JSONPath string
 				Priority             int
 			} `json:"additionalPrinterColumns"`
-			Subresources map[string]json.RawMessage `json:"subresources"`
-			Schema       struct {
-				OpenAPIV3Schema json.RawMessage `json:"openAPIV3Schema"`
-			} `json:"schema"`
-		} `json:"versions"`
-	} `json:"spec"`
+			Subresources map[string]json.RawMessage
+			Schema       struct{ OpenAPIV3Schema *schema }
+		}
+	}
 }
 
-// schema has the keywords of an OpenAPI schema that the page shows, and no other: decoding refuses the rest. A branch
-// of anyOf may say only its type, which is all that the page shows of it. A field without a tag, here and in crd, takes
-// the key of its name in any case, as encoding/json does.
+// schema has the keywords of an OpenAPI schema that the page shows, and no other. A branch of anyOf may say only its
+// type, which is all that the page shows of it.
 type schema struct {
 	Description                  string            `json:"description"`
 	Type                         string            `json:"type"`
@@ -131,18 +136,14 @@ func (p *page) printf(format string, args ...any) { fmt.Fprintf(&p.Buffer, forma
 
 func render(in []byte) ([]byte, error) {
 	var c crd
-	if err := yaml.Unmarshal(in, &c); err != nil {
-		return nil, err
+	if err := yaml.UnmarshalStrict(in, &c); err != nil {
+		return nil, fmt.Errorf("%w; crd-ref refuses what it does not show", err)
 	}
-	if len(c.Spec.Versions) != 1 {
-		return nil, fmt.Errorf("the CRD has %d versions and the page shows one", len(c.Spec.Versions))
+	if c.Kind != "CustomResourceDefinition" || len(c.Spec.Versions) != 1 {
+		return nil, fmt.Errorf("a %s with %d versions: crd-ref shows a CRD of one", c.Kind, len(c.Spec.Versions))
 	}
-	v, n, root := c.Spec.Versions[0], c.Spec.Names, new(schema)
-	dec := json.NewDecoder(bytes.NewReader(v.Schema.OpenAPIV3Schema))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(root); err != nil {
-		return nil, fmt.Errorf("the schema of %s: %w; crd-ref has to learn to show it", v.Name, err)
-	}
+	v, n := c.Spec.Versions[0], c.Spec.Names
+	root := cmp.Or(v.Schema.OpenAPIV3Schema, new(schema))
 	p := &page{anchors: map[string]bool{}}
 	p.printf("# %s API reference\n\n%s", n.Kind, intro)
 	p.heading(2, n.Kind, n.Kind)
@@ -152,6 +153,9 @@ func render(in []byte) ([]byte, error) {
 	p.printf("- Resource: %s, singular %s, %s\n", code(n.Plural), code(n.Singular), strings.ToLower(c.Spec.Scope))
 	if len(n.ShortNames) > 0 {
 		p.printf("- Short names: %s\n", codes(n.ShortNames))
+	}
+	if len(n.Categories) > 0 {
+		p.printf("- Categories: %s\n", codes(n.Categories))
 	}
 	if len(v.Subresources) > 0 {
 		p.printf("- Subresources: %s\n", codes(sortedKeys(v.Subresources)))
