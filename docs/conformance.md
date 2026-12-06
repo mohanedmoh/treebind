@@ -376,7 +376,8 @@ its fields from `report.md`: its headings are the fields of the form, in the ord
 Read it before you post it. The report hides the names of the nodes and of the remote and every address, but a message that the
 cluster gave can hold something that the suite does not know to hide. Add what the report cannot know: the distribution and the
 cloud beside the Kubernetes version, and under "Anything else" the mount options, node types, the network, and `TIMEOUT_SCALE` if
-you set it.
+you set it. On EKS, AKS or GKE, [the guides for the clouds](cloud-smoke-test.md#sending-a-report) list what else a report of a cloud
+has: the service and its mode, the zones, the node image and the storage driver.
 
 Do not change the statuses of the matrix yourself: a report that is accepted is entered by a maintainer, in a pull request that
 links the report ([how a report becomes a row](storage-support.md#how-a-report-becomes-a-row)).
