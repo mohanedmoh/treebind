@@ -210,6 +210,24 @@ func TestRenderRefuses(t *testing.T) {
 	}
 }
 
+// A description is plain text, also where it comes from a type of Kubernetes: what Markdown would take for markup, in
+// a line or at the start of a paragraph, is escaped. A line that starts a list in the comment is joined to the one
+// before it, as every line of a paragraph is.
+func TestText(t *testing.T) {
+	for in, want := range map[string]string{
+		"a <b> *c*":                      `a \<b\> \*c\*`,
+		"# not a heading":                `\# not a heading`,
+		"- not\nan item":                 `\- not an item`,
+		"+ not an item\n\n* nor this":    "\\+ not an item\n\n\\* nor this",
+		"12. not an item\n\n3) nor this": "12\\. not an item\n\n3\\) nor this",
+		"values:\n- one\n- two":          "values: - one - two",
+	} {
+		if got := text(in); got != want {
+			t.Errorf("text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestCode(t *testing.T) {
 	for in, want := range map[string]string{
 		"a.b":       "`a.b`",

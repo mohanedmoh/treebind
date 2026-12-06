@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -345,6 +346,10 @@ func anchor(s string) string {
 var markup = strings.NewReplacer(`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`,
 	"<", `\<`, ">", `\>`, "&", `\&`, "~", `\~`, "$", `\$`)
 
+// blockStart is how a paragraph that Markdown would take for a heading or an item of a list starts; '*', '>', '<' and
+// a fence of '`' or '~' are escaped by markup already.
+var blockStart = regexp.MustCompile(`^(\d{0,9})([#+.)-])`)
+
 // text writes a description as Markdown: a paragraph for each paragraph of the doc comment, with its lines joined,
 // because a comment is wrapped only to fit the source. A word that is a URL is left as it is, so that it stays a link.
 func text(s string) string {
@@ -357,7 +362,7 @@ func text(s string) string {
 			}
 		}
 		if len(words) > 0 {
-			paragraphs = append(paragraphs, strings.Join(words, " "))
+			paragraphs = append(paragraphs, blockStart.ReplaceAllString(strings.Join(words, " "), `${1}\${2}`))
 		}
 	}
 	return strings.Join(paragraphs, "\n\n")
