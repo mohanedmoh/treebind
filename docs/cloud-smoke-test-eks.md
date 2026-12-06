@@ -6,7 +6,7 @@ and the matrix says what is known: nothing, for this cloud. The steps that the t
 [the common page](cloud-smoke-test.md), which you need to read first. Everything below that says what AWS documents was read in the
 page that is linked beside it and was not tried, and AWS changes its pages.
 
-| What | Access mode | Result in [the matrix](storage-support.md#storage-support-matrix) |
+| What | Access mode | Status ([the matrix](storage-support.md#storage-support-matrix) has a row for the storage only) |
 | :-- | :-- | :-- |
 | Amazon EBS, through the EBS CSI driver of an EKS cluster with managed node groups | `ReadWriteOnce` | Not tested |
 | Amazon EBS, through the block storage of EKS Auto Mode | `ReadWriteOnce` | Not tested |

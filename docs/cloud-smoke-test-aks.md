@@ -6,7 +6,7 @@ find out, and the matrix says what is known: nothing, for this cloud. The steps 
 [the common page](cloud-smoke-test.md), which you need to read first. Everything below that says what Azure documents was read in the
 page that is linked beside it and was not tried, and Microsoft changes its pages.
 
-| What | Access mode | Result in [the matrix](storage-support.md#storage-support-matrix) |
+| What | Access mode | Status ([the matrix](storage-support.md#storage-support-matrix) has a row for the storage only) |
 | :-- | :-- | :-- |
 | Azure Disk, the built-in classes `managed-csi` and `managed-csi-premium` | `ReadWriteOnce` | Not tested |
 | Azure Files over NFS 4.1, a class that you make | `ReadWriteMany` | Not tested |

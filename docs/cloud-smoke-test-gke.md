@@ -6,7 +6,7 @@ find out, and the matrix says what is known: nothing, for this cloud. The steps 
 [the common page](cloud-smoke-test.md), which you need to read first. Everything below that says what Google documents was read in the
 page that is linked beside it and was not tried, and Google changes its pages.
 
-| What | Access mode | Result in [the matrix](storage-support.md#storage-support-matrix) |
+| What | Access mode | Status ([the matrix](storage-support.md#storage-support-matrix) has a row for the storage only) |
 | :-- | :-- | :-- |
 | Persistent Disk, through the Compute Engine persistent disk CSI driver: `standard-rwo`, `premium-rwo` | `ReadWriteOnce` | Not tested |
 | Filestore, through the Filestore CSI driver, over NFS 3 | `ReadWriteMany` | Not tested |

@@ -101,8 +101,8 @@ device is no file system, and has nothing for Treebind to sync into.
   ([when there is no application pod](storage-support.md#when-there-is-no-application-pod)). A node pool that lives in one zone, or no
   node with room in the zone of the volume, leaves a pod `Pending`
   ([where the new sync pod goes](node-loss-and-drain.md#where-the-new-sync-pod-goes)).
-- **`fsGroup` and the walk.** [Pod Security](pod-security.md#what-the-volume-needs) asks for `fsGroup: 65532` and
-  `fsGroupChangePolicy: OnRootMismatch` on the application's pod, and says that a network file system such as NFS often ignores
+- **`fsGroup` and the walk.** [Pod Security](pod-security.md#what-the-volume-needs) asks for `fsGroup: 65532`, or the
+  `spec.agent.fsGroup` that you give the sync pod, and `fsGroupChangePolicy: OnRootMismatch` on the application's pod, and says that a network file system such as NFS often ignores
   `fsGroup`, so that the owner, the group and the mode are set on the storage side. Each cloud's file service has its own way of
   doing that, which its page names. The suite records the mode and the owner of a file that the agent wrote as the application
   sees it (`sync.file-mode-and-owner`); the report has it.
