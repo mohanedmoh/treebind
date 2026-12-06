@@ -9,6 +9,8 @@
   [ADR 0019](0019-the-agent-refuses-a-git-directory-that-holds-more-than-it-put-there.md)
 - Extended by: [0053](0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md), which refuses a push of a commit, planted through a ref or the
   index, that changes a path outside what the Treebind syncs
+- Extended by: [0061](0061-the-operator-applies-spec-agent-fsgroup-and-every-sync-pod-says-onrootmismatch.md), which applies `spec.agent.fsGroup` with
+  `fsGroupChangePolicy: OnRootMismatch`, so that the take-back follows the walk of the sync pod's own mount too
 
 ## Context
 
