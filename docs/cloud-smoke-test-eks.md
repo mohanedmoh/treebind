@@ -15,7 +15,7 @@ page that is linked beside it and was not tried, and AWS changes its pages.
 | Automatic node repair, the update of a managed node group, the replacement of Auto Mode nodes | | Not tested |
 | Pod security rules of EKS, and the SELinux of the nodes of Auto Mode | | Not tested |
 | Other AWS storage: FSx file systems, S3 file systems, Amazon File Cache, the instance store | | Not tested, and not on the list below |
-| Mountpoint for Amazon S3 | | Refused by the agent ([storage that is refused](storage-support.md#storage-that-is-refused)) |
+| Mountpoint for Amazon S3 | | Refused by the agent when its mount has the source `mountpoint-s3` ([storage that is refused](storage-support.md#storage-that-is-refused)); not tried on EKS: do not use it |
 
 ## Before you start
 

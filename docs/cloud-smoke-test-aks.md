@@ -15,7 +15,7 @@ page that is linked beside it and was not tried, and Microsoft changes its pages
 | Node auto-repair, node auto-drain, the upgrade of a node pool | | Not tested |
 | The pod security level and the Deployment Safeguards of AKS Automatic | | Not tested |
 | Other Azure storage: `managed-csi-premium-v2`, Azure NetApp Files, Azure Container Storage | | Not tested, and not on the list below |
-| Azure Blob through blobfuse (`azureblob-fuse-premium`) | | Refused by the agent ([storage that is refused](storage-support.md#storage-that-is-refused)) |
+| Azure Blob through blobfuse (`azureblob-fuse-premium`) | | Refused by the agent when its mount has the source `blobfuse2`, and not when it is blobfuse before version 2 ([storage that is refused](storage-support.md#storage-that-is-refused)); not tried on AKS: do not use it |
 | Azure Blob over NFS 3 (`azureblob-nfs-premium`) | | Not tested, and not on the list below: it is an object store behind NFS |
 
 ## Before you start

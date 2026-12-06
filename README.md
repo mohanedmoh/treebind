@@ -136,7 +136,7 @@ Contributions are welcome, and you do not need to know Kubernetes internals to s
 
 - Start with [CONTRIBUTING.md](CONTRIBUTING.md). Commits are signed off (`git commit -s`), and [docs/development.md](docs/development.md) gets you a working setup.
 - Ask questions and share ideas in [Discussions](https://github.com/mohanedmoh/treebind/discussions).
-- **Storage reports wanted.** The [storage support matrix](docs/storage-support.md) fills in from what people report: [run the conformance suite on your cluster](docs/conformance.md#on-your-own-cluster). Nobody has run Treebind on EKS, AKS or GKE yet: [the cloud guides](docs/cloud-smoke-test.md) say what to try and how to report it.
+- **Storage reports wanted.** The [storage support matrix](docs/storage-support.md) fills in from what people report: [run the conformance suite on your cluster](docs/conformance.md#on-your-own-cluster). The maintainers have not run Treebind on EKS, AKS or GKE: [the cloud guides](docs/cloud-smoke-test.md) say what to try and how to report it.
 - Decisions are made as described in [GOVERNANCE.md](GOVERNANCE.md). Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License

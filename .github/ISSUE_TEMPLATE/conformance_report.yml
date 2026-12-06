@@ -69,6 +69,7 @@ body:
       label: Anything else
       description: Mount options, node types, network setup, TIMEOUT_SCALE if you set it, or anything unusual. For a cloud, the lines in the example, and no region, account, project or cluster name.
       placeholder: |
+        For a cloud report:
         Cloud and service, and its mode:
         Zones the nodes were in, as a count:
         Node image and system:

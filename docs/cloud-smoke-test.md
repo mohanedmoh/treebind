@@ -15,7 +15,8 @@ The pages for the three clouds are [EKS](cloud-smoke-test-eks.md), [AKS](cloud-s
   person who uses Treebind would see, and deletes what it made. It is a measurement and it decides nothing: a row of the matrix
   changes only when a maintainer enters an accepted report ([how a report becomes a row](storage-support.md#how-a-report-becomes-a-row)).
 - **Treebind has no code for a cloud.** The operator and the sync agent use pods, StatefulSets, claims and volumes, which every cluster
-  has, and the repository has no cloud SDK and no setting that names a cloud. What differs between clouds is their storage and the way
+  has, and the repository has no cloud SDK and no setting for a cloud: the only cloud products that its code names are object stores
+  mounted through FUSE, which the agent refuses. What differs between clouds is their storage and the way
   their nodes are managed. The pages say what each cloud documents about both, and put the link to the page that says it beside the
   claim.
 - **What a page says about a cloud was read, and not tried.** It comes from the documentation of the provider and of Kubernetes, was
@@ -37,13 +38,16 @@ The pages for the three clouds are [EKS](cloud-smoke-test-eks.md), [AKS](cloud-s
 - **At least two nodes for `ReadWriteMany`.** The checks of several clients put a pod on each of two nodes, and a run with fewer is
   `Partial` and cannot be `Supported` ([several clients](conformance.md#several-clients-on-readwritemany)). To see how a block volume
   and its zone behave, put the nodes in two zones or more: the report asks how many.
-- **Nodes that can pull images and reach Alpine's package servers.** The operator and the agent images come from `ghcr.io/mohanedmoh`,
-  and the pod of the ssh remote of the suite installs OpenSSH and Git from the Alpine repositories when it starts
-  ([what the suite needs](conformance.md#what-it-needs)). A cluster of private nodes without a way out cannot run it.
+- **Nodes that can pull images from `ghcr.io` and Docker Hub, and reach Alpine's package servers.** The operator and the agent
+  images come from `ghcr.io/mohanedmoh`. The suite's pods use `alpine:3.22` and `busybox:1.37.0` from Docker Hub, and the pod of the
+  ssh remote installs OpenSSH and Git from the Alpine repositories when it starts ([what the suite
+  needs](conformance.md#what-it-needs)). A cluster of private nodes without a way out cannot run it.
 - **Namespaces that take the pods of the suite.** The sync pods and the operator are written for the `restricted` Pod Security level
   ([Pod Security](pod-security.md)). The ssh remote runs `sshd` as root, and a pod that lists the writer lock runs as root with the
   claim read-only; neither is privileged. A cluster with a policy that refuses such pods has to let the namespaces of the run have
-  them, and their names are `treebind-conformance-<id>` with a new `<id>` for each run. Each cloud page says what its cloud documents
+  them. Each run makes two, `treebind-conformance-<id>` and `treebind-conformance-<id>-remote`, with a new `<id>` each time and the
+  label `treebind.example.org/conformance-run` ([what it makes](conformance.md#what-it-makes-and-what-it-removes)), so an exception
+  has to match them by that prefix or that label, and be in place before the run. Each cloud page says what its cloud documents
   about policy.
 
 ## The steps

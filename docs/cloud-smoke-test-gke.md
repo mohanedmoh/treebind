@@ -54,8 +54,8 @@ each storage, protocol and access mode.
 ## What Google documents that matters to Treebind
 
 **The disk driver is on in Autopilot, and you turn it on in Standard.** The page says it is always enabled in Autopilot and that in
-Standard you must enable it, and that the default class of an Autopilot cluster is `standard-rwo` while "For Standard clusters, the
-default StorageClass uses the Kubernetes in-tree gcePersistentDisk volume plugin"
+Standard you must enable it, and that the default class of an Autopilot cluster is `standard-rwo` while it describes the
+default class of a Standard cluster as one of the older in-tree plugin, which may be out of date for the version of your cluster
 ([persistent disk driver](https://cloud.google.com/kubernetes-engine/docs/how-to/persistent-volumes/gce-pd-csi-driver)). So name the
 class that you test, and look at `kubectl get csidriver` before the run. `standard-rwo` has `volumeBindingMode: WaitForFirstConsumer`
 (same page), and for a Treebind the first consumer is the application
