@@ -192,6 +192,9 @@ func (p *page) field(level int, path string, s *schema, required bool) {
 	if inner != nil && (inner.Items != nil || inner.Values != nil) {
 		p.err = errors.Join(p.err, fmt.Errorf("%s is a list or map of lists or maps, which crd-ref does not show", path))
 	}
+	if typeOf(s) == "" {
+		p.err = errors.Join(p.err, fmt.Errorf("%s has no type, or a part of it has none", path))
+	}
 	p.heading(level, code(path), path)
 	presence := "optional"
 	if required {
@@ -283,7 +286,9 @@ func elem(s *schema) (*schema, string, string) {
 	return nil, "", ""
 }
 
+// typeOf is the type of a schema, or nothing when a part of it has none.
 func typeOf(s *schema) string {
+	prefix, t := "", s.Type
 	switch {
 	case s.IntOrString:
 		return "int-or-string"
@@ -292,13 +297,19 @@ func typeOf(s *schema) string {
 		for i, b := range s.AnyOf {
 			types[i] = b.Type
 		}
+		if slices.Contains(types, "") {
+			return ""
+		}
 		return strings.Join(types, " or ")
 	case s.Items != nil:
-		return "[]" + typeOf(s.Items)
+		prefix, t = "[]", typeOf(s.Items)
 	case s.Values != nil:
-		return "map[string]" + typeOf(s.Values)
+		prefix, t = "map[string]", typeOf(s.Values)
 	}
-	return s.Type
+	if t == "" {
+		return ""
+	}
+	return prefix + t
 }
 
 // limits are the facts of a schema after its type: its default, format, allowed values, bounds, pattern and how a list

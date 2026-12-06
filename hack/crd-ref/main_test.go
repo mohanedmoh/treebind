@@ -196,11 +196,20 @@ func TestRenderRefuses(t *testing.T) {
 		{"a branch of anyOf with more than a type", `{"anyOf": [{"type": "string", "pattern": "a"}]}`,
 			[]string{"v1"}, `unknown field "pattern"`},
 		{"two versions", `{}`, []string{"v1", "v2"}, "with 2 versions"},
-		{"two fields with one anchor",
-			`{"properties": {"a": {"properties": {"bc": {}}}, "ab": {"properties": {"c": {}}}}}`,
+		{"two fields with one anchor", `{"properties": {"a": {"type": "object", "properties": {"bc": {"type": "string"}}}, ` +
+			`"ab": {"type": "object", "properties": {"c": {"type": "string"}}}}}`,
 			[]string{"v1"}, "two headings have the anchor #abc"},
-		{"a list of lists", `{"properties": {"a": {"type": "array", "items": {"type": "array", "items": {}}}}}`,
+		{"a list of lists",
+			`{"properties": {"a": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}}}`,
 			[]string{"v1"}, "a is a list or map of lists or maps"},
+		// The current CRD has a type everywhere, metadata included, and x-kubernetes-preserve-unknown-fields is refused
+		// as a keyword that the page does not show, so a schema without a type is a mistake to stop at.
+		{"a field without a type", `{"properties": {"a": {"description": "anything"}}}`, []string{"v1"},
+			"a has no type"},
+		{"a list of items without a type", `{"properties": {"l": {"type": "array", "items": {}}}}`, []string{"v1"},
+			"l has no type"},
+		{"a branch of anyOf without a type", `{"properties": {"q": {"anyOf": [{"type": "integer"}, {}]}}}`,
+			[]string{"v1"}, "q has no type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := render(crdOf(tc.schema, tc.versions...))
