@@ -50,7 +50,7 @@ type repository struct {
 	name string
 	// files are spread over dirs directories, and a file has from half to one and a half times size bytes.
 	files, dirs, size int
-	// commits are the commits after the first, each of which writes perCommit files again.
+	// commits are the commits after the first, each of which edits a line in perCommit files.
 	commits, perCommit int
 }
 
@@ -158,7 +158,7 @@ func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
 		return string(data) == marker
 	})
 	time.Sleep(tail)
-	tab.add(fmt.Sprintf("pull of %d changed files", setup.files), sampler.end())
+	tab.add(fmt.Sprintf("pull of a commit that edits %d files", setup.files), sampler.end())
 
 	sampler.begin()
 	written := "local-" + marker
@@ -167,7 +167,7 @@ func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
 	}
 	waitUntil(t, 3*time.Minute, "the push of the files", func() bool { return s.count(t, written) == setup.files })
 	time.Sleep(tail)
-	tab.add(fmt.Sprintf("commit and push of %d new files", setup.files), sampler.end())
+	tab.add(fmt.Sprintf("commit and push of %d new files that the application wrote", setup.files), sampler.end())
 
 	tab.add("the agent's own peak over the run (VmHWM)", usage{Main: peakRSS(c.pid)})
 	cancel()
@@ -343,7 +343,7 @@ func newSeed(t *testing.T, dir string, repo repository) *seed {
 	s.commit(t)
 	for range repo.commits {
 		for range repo.perCommit {
-			s.write(t, s.path(s.random.IntN(repo.files)))
+			s.edit(t, s.path(s.random.IntN(repo.files)))
 		}
 		s.commit(t)
 	}
@@ -356,10 +356,13 @@ func (s *seed) path(i int) string {
 	return filepath.Join(s.work, fmt.Sprintf("d%03d", i%s.repo.dirs), fmt.Sprintf("f%05d.txt", i))
 }
 
+// letters are what the text of a file is made of. Text of them packs to about three quarters of its size, as zlib finds little
+// in random text, and has none of the characters that the rules of the secret scan look for around a key.
+const letters = "abcdefghijklmnopqrstuvwxyz0123456789 "
+
 // write writes a file of random text, in lines of 64 characters, of from half to one and a half times the size of the repository.
 func (s *seed) write(t *testing.T, path string) {
 	t.Helper()
-	const letters = "abcdefghijklmnopqrstuvwxyz0123456789 "
 	text := make([]byte, s.repo.size/2+s.random.IntN(s.repo.size))
 	for i := range text {
 		text[i] = letters[s.random.IntN(len(letters))]
@@ -375,14 +378,31 @@ func (s *seed) write(t *testing.T, path string) {
 	}
 }
 
+// edit writes one line of a file again, as an edit of a text file does, so that Git can store the new version as a delta of the
+// one before.
+func (s *seed) edit(t *testing.T, path string) {
+	t.Helper()
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := 64 * s.random.IntN((len(text)+63)/64)
+	for i := start; i < min(start+63, len(text)); i++ {
+		text[i] = letters[s.random.IntN(len(letters))]
+	}
+	if err := os.WriteFile(path, text, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (s *seed) commit(t *testing.T) {
 	t.Helper()
 	command(t, s.work, s.env, "git", "add", "-A")
 	command(t, s.work, s.env, "git", "commit", "-q", "-m", "footprint")
 }
 
-// change commits files written again and a new marker on top of what the remote has, pushes it, and returns the marker. The
-// files are spread over the directories.
+// change commits an edit of a line in each of a number of files, spread over the directories, and a new marker, on top of what
+// the remote has, pushes it, and returns the marker.
 func (s *seed) change(t *testing.T, files int) string {
 	t.Helper()
 	if files > s.repo.files {
@@ -392,7 +412,7 @@ func (s *seed) change(t *testing.T, files int) string {
 	command(t, s.work, s.env, "git", "reset", "-q", "--hard", "FETCH_HEAD")
 	step := s.repo.files / files
 	for i := range files {
-		s.write(t, s.path(i*step+i%step))
+		s.edit(t, s.path(i*step+i%step))
 	}
 	marker := strconv.FormatInt(time.Now().UnixNano(), 10)
 	if err := os.WriteFile(filepath.Join(s.work, markerFile), []byte(marker), 0o644); err != nil {
