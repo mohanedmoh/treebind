@@ -67,10 +67,13 @@ spec:
                   fsGroup:
                     description: |-
                       fsGroup is the group ID that owns the mounted volume, so the sync
-                      container can write to a claim that the application's user created.
-                      It is not applied yet, and the SpecSupported condition reports it. The
-                      agent takes its state directory back after the kubelet has given the claim
-                      to the group.
+                      container can write to a claim that the application's user created. Every
+                      container of the sync pod has it as a supplementary group. On a volume to
+                      which Kubernetes applies fsGroup, the kubelet gives every file of the claim
+                      the group, with group read and write, when the root of the claim does not
+                      have it yet: the sync pod sets fsGroupChangePolicy OnRootMismatch. Give it
+                      the fsGroup of the application, so that the two pods do not walk the claim
+                      in turn. The agent takes its state directory back after such a walk.
                     format: int64
                     minimum: 0
                     type: integer
