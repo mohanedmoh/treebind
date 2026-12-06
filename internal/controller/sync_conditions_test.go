@@ -85,8 +85,19 @@ const (
 		"resolved, and has resolved none since it started"
 	msgPullOnly = "The Treebind only pulls, so it has no conflict to resolve: an update that it cannot take makes " +
 		"Synced False"
-	msgResolved = "The last conflict between the volume and the repository that the sync agent found since it started " +
-		"was resolved by spec.sync.conflictPolicy. The log of the sync pod says how"
+	// A resolution says where the version that lost is, which depends on the side that won. With followRemote it is on the
+	// volume only, and the message says that and names the refs, so that nobody has to read a pod log to learn that an edit
+	// of the application is not on the Git host. With followLocal it is in the history of the branch, on the Git host.
+	msgResolvedFollowRemote = "The last conflict between the volume and the repository that the sync agent found since it " +
+		"started was resolved by spec.sync.conflictPolicy (followRemote), so for a file that both sides changed the " +
+		"repository's version was taken. The commits that the volume had are kept only on the volume, as " +
+		"refs/treebind/local/<number> in .treebind/git, and are not on the Git host: " +
+		"docs/recovering-from-a-conflict-or-a-rejected-push.md says how to read a file from one. The log of the sync " +
+		"pod says more"
+	msgResolvedFollowLocal = "The last conflict between the volume and the repository that the sync agent found since it " +
+		"started was resolved by spec.sync.conflictPolicy (followLocal), so for a file that both sides changed the volume's " +
+		"version was taken. The repository's version of it stays in the history of the branch on the Git host " +
+		"(see docs/recovering-from-a-conflict-or-a-rejected-push.md). The log of the sync pod says more"
 	msgSyncFailed = "the agent gave a reason that this release of the operator does not define, as an agent of " +
 		"another release can"
 )
@@ -199,8 +210,10 @@ type wantCondition struct {
 type syncCase struct {
 	name      string
 	direction treebindv1alpha1.SyncDirection
-	current   treebindv1alpha1.TreebindStatus
-	report    *status.Report
+	// policy is spec.sync.conflictPolicy, which is followRemote when it is empty, as the CRD defaults it.
+	policy  treebindv1alpha1.ConflictPolicy
+	current treebindv1alpha1.TreebindStatus
+	report  *status.Report
 	// unreachable is the status of AgentUnreachable after the poll, False when it is empty.
 	unreachable metav1.ConditionStatus
 	// unreadFor is how long the polls have got no report, for any reason.
@@ -321,11 +334,27 @@ func syncCases() []syncCase {
 
 		// The Conflict condition.
 		{
-			name:      "a resolved conflict",
+			name:      "a resolved conflict, with the policy that the CRD defaults",
 			direction: bidirectional,
 			report: syncReport(bidirectional, commitOne,
 				checkOf(app.CheckConflict, preflight.Passed, reasonResolved)),
-			synced: inSyncAtOne, conflict: falseCondition(reasonResolved, msgResolved), commit: commitOne,
+			synced: inSyncAtOne, conflict: falseCondition(reasonResolved, msgResolvedFollowRemote), commit: commitOne,
+		},
+		{
+			name:      "a conflict resolved by followRemote says that the volume's commits are only on the volume",
+			direction: bidirectional,
+			policy:    treebindv1alpha1.ConflictPolicyFollowRemote,
+			report: syncReport(bidirectional, commitOne,
+				checkOf(app.CheckConflict, preflight.Passed, reasonResolved)),
+			synced: inSyncAtOne, conflict: falseCondition(reasonResolved, msgResolvedFollowRemote), commit: commitOne,
+		},
+		{
+			name:      "a conflict resolved by followLocal says that the repository's version is on the Git host",
+			direction: bidirectional,
+			policy:    treebindv1alpha1.ConflictPolicyFollowLocal,
+			report: syncReport(bidirectional, commitOne,
+				checkOf(app.CheckConflict, preflight.Passed, reasonResolved)),
+			synced: inSyncAtOne, conflict: falseCondition(reasonResolved, msgResolvedFollowLocal), commit: commitOne,
 		},
 		{
 			name:      "a conflict that could not be resolved",
@@ -607,6 +636,7 @@ func TestTheSyncConditionsForAReport(t *testing.T) {
 				unreachable = no
 			}
 			treebind := syncTreebind(tc.direction, tc.current)
+			treebind.Spec.Sync.ConflictPolicy = tc.policy
 
 			got := syncStatusOf(treebind, tc.report, unreachable, tc.unreadFor, hashOfSpec)
 
@@ -667,6 +697,7 @@ func TestAPollThatFindsTheSameThingChangesNothing(t *testing.T) {
 				unreachable = no
 			}
 			treebind := syncTreebind(tc.direction, tc.current)
+			treebind.Spec.Sync.ConflictPolicy = tc.policy
 			changed := syncStatusOf(treebind, tc.report, unreachable, tc.unreadFor, hashOfSpec).apply(&treebind.Status)
 			if wantChange := tc.synced != nil || tc.conflict != nil || tc.commit != ""; changed != wantChange {
 				t.Errorf("the first poll says changed = %v, want %v", changed, wantChange)
