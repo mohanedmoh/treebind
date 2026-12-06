@@ -78,6 +78,14 @@ What was known, from ADRs 0007, 0044 and 0045 and the Kubernetes API:
   directory has its primary group there, and `runAsGroup` set to the same group gives it that group.
 - A walk while the agent runs, by the application's pod with another group, is still not noticed until the agent starts again
   (ADR 0045).
+- On a kind cluster with a `local` PersistentVolume on a directory of root with mode 0755, and the operator and the agent of
+  this change, a Treebind with `runAsUser: 1000` and `fsGroup: 2000` got a sync pod with both, the policy and the passwd init
+  container. Its first mount walked the claim: the root went to `root:2000` with mode 2775, and a file of root with mode 0600
+  to 0660. The agent wrote to the claim through the supplementary group (`groups [2000 65532]`), made `.treebind` 2700 in the
+  group, passed `GitDir` without a take-back and cloned over ssh with the key of mode 0444. A new sync pod did not walk the
+  claim: the file of root kept the mode 0600 that it was given after the walk. A change of `fsGroup` to 3000 walked the claim
+  once more, the agent took `.treebind` back (19 directories and 14 files closed, 10 files copied) and reopened the checkout,
+  and the pod after that did not walk. `SpecSupported`, `Synced` and `Ready` were `True`.
 - Whoever may create a Treebind may give every file of the claim, on a volume that applies `fsGroup`, a group of their choice
   with group read and write. The sync pod already writes the files of the claim; the group opens them to every other pod that
   runs in it and mounts the claim. [The permissions page](../rbac.md) says so.
