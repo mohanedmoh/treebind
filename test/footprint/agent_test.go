@@ -129,7 +129,7 @@ func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var refused atomic.Int64
-	go visit(ctx, "http://"+endpoint, setup.token, &refused)
+	visit(ctx, "http://"+endpoint, setup.token, &refused)
 
 	waitUntil(t, 30*time.Minute, "the first checkout", func() bool {
 		logs := c.logs(t)
@@ -174,23 +174,32 @@ func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
 	c.stop(t)
 }
 
-// visit calls the agent as the kubelet and the operator do: the two probes every 10 seconds, as the sync pod has them, and the
-// report every 30 seconds, as the operator polls it, with a token that the agent accepts.
+// visit calls the agent as the kubelet and the operator do, until the context ends: the two probes every 10 seconds from the start,
+// as the sync pod has them (internal/controller/statefulset.go), and the report every 30 seconds, as the operator polls it, with a
+// token that the agent accepts.
 func visit(ctx context.Context, base, token string, refused *atomic.Int64) {
-	probes, reports := time.NewTicker(10*time.Second), time.NewTicker(30*time.Second)
-	defer probes.Stop()
-	defer reports.Stop()
+	go every(ctx, 0, 10*time.Second, func() {
+		get(ctx, base+status.ReadyPath, "")
+		get(ctx, base+status.HealthPath, "")
+	})
+	go every(ctx, 30*time.Second, 30*time.Second, func() {
+		if code := get(ctx, base+status.Path, token); code != http.StatusOK && ctx.Err() == nil {
+			refused.Add(1)
+		}
+	})
+}
+
+// every calls a function after a delay and then a period after each call ends, until the context ends.
+func every(ctx context.Context, delay, period time.Duration, call func()) {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-probes.C:
-			get(ctx, base+status.ReadyPath, "")
-			get(ctx, base+status.HealthPath, "")
-		case <-reports.C:
-			if code := get(ctx, base+status.Path, token); code != http.StatusOK && ctx.Err() == nil {
-				refused.Add(1)
-			}
+		case <-timer.C:
+			call()
+			timer.Reset(period)
 		}
 	}
 }

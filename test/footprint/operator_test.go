@@ -22,9 +22,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/yaml"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 )
@@ -63,17 +67,41 @@ func TestOperator(t *testing.T) {
 	dir := t.TempDir()
 	binary := build(t, dir, "./cmd/operator")
 	image := baseImage(t, false)
+	probes := deploymentProbes(t)
 	for _, count := range treebindCounts {
 		tab := newTable(fmt.Sprintf("The operator with %d Treebinds; memory limit %s", count, operatorMemory),
 			wallColumn, cpuColumn, millicoresColumn, workingSetColumn, anonColumn, mainColumn, meanMainColumn)
 		for range runs {
-			measureOperator(t, binary, image, count, tab)
+			measureOperator(t, binary, image, probes, count, tab)
 		}
 		tab.print(os.Stdout)
 	}
 }
 
-func measureOperator(t *testing.T, binary, image string, count int, tab *table) {
+// deploymentProbes are the probes of the operator's container in its Deployment (config/manager/manager.yaml), which the chart's
+// has too.
+func deploymentProbes(t *testing.T) []*corev1.Probe {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, "config", "manager", "manager.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for document := range strings.SplitSeq(string(data), "\n---\n") {
+		deployment := &appsv1.Deployment{}
+		if err := yaml.Unmarshal([]byte(document), deployment); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range deployment.Spec.Template.Spec.Containers {
+			if deployment.Kind == "Deployment" && c.Name == "manager" && c.LivenessProbe != nil && c.ReadinessProbe != nil {
+				return []*corev1.Probe{c.LivenessProbe, c.ReadinessProbe}
+			}
+		}
+	}
+	t.Fatal("config/manager/manager.yaml has no Deployment whose container manager has its two probes")
+	return nil
+}
+
+func measureOperator(t *testing.T, binary, image string, probes []*corev1.Probe, count int, tab *table) {
 	ctx := context.Background()
 	env := &envtest.Environment{
 		CRDDirectoryPaths: []string{filepath.Join(root, "config", "crd", "bases")}, ErrorIfCRDPathMissing: true,
@@ -131,10 +159,23 @@ func measureOperator(t *testing.T, binary, image string, count int, tab *table) 
 	uncache(t, binary)
 	// The arguments of the operator's Deployment, with the probes on a free port of the loopback, and the metrics off: nothing
 	// scrapes them here.
-	operator := startContainer(t, fmt.Sprintf("treebind-footprint-operator-%d", time.Now().UnixNano()), image, operatorMemory, options,
-		"--leader-elect", "--health-probe-bind-address=127.0.0.1:"+strconv.Itoa(freePort(t)), "--metrics-bind-address=0")
+	health := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	operator := startContainer(t, fmt.Sprintf("treebind-footprint-operator-%d", time.Now().UnixNano()), image, operatorMemory,
+		options, "--leader-elect", "--health-probe-bind-address="+health, "--metrics-bind-address=0")
 	sampler := newSampler(t, operator)
 	defer sampler.close()
+	// The probes come as the kubelet's would, after their delay and then every period.
+	probing, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var answered atomic.Int64
+	for _, probe := range probes {
+		go every(probing, time.Duration(probe.InitialDelaySeconds)*time.Second, time.Duration(probe.PeriodSeconds)*time.Second,
+			func() {
+				if get(probing, "http://"+health+probe.HTTPGet.Path, "") == http.StatusOK {
+					answered.Add(1)
+				}
+			})
+	}
 
 	waitUntil(t, 5*time.Minute, "the reconcile of every Treebind", func() bool { return reconciled(ctx, t, c, count) })
 	tab.add("start, until it leads and has reconciled every Treebind", sampler.end())
@@ -142,6 +183,10 @@ func measureOperator(t *testing.T, binary, image string, count int, tab *table) 
 	time.Sleep(idle)
 	tab.add("idle", sampler.end())
 	tab.add("the operator's own peak over the run (VmHWM)", usage{Main: peakRSS(operator.pid)})
+	cancel()
+	if answered.Load() == 0 {
+		t.Errorf("the operator answered none of its probes")
+	}
 	operator.stop(t)
 }
 
