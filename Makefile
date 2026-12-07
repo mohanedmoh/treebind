@@ -88,8 +88,8 @@ conformance: ## Run the storage conformance suite against STORAGE_CLASS (ACCESS_
 		go test -tags=conformance -count=1 -v ./test/conformance/ -timeout $$(( $(CONFORMANCE_MINUTES) + 15 ))m -ginkgo.timeout=$(CONFORMANCE_MINUTES)m -ginkgo.no-color
 
 # The measurement of the footprint (test/footprint) has the build tag footprint, so `make test` does not build it. It runs the agent and the
-# operator in containers of the local Docker, with an sshd of the machine and envtest, and needs no cluster. With the defaults it takes
-# about 90 minutes: FOOTPRINT_RUNS and FOOTPRINT_IDLE shorten it (docs/footprint.md).
+# operator in containers of the local Docker, with an sshd of the machine and envtest, and needs no cluster. With the defaults it took
+# 82 minutes, most of it the phases without changes, which FOOTPRINT_RUNS and FOOTPRINT_IDLE shorten (docs/development.md).
 .PHONY: footprint
 footprint: setup-envtest ## Measure the CPU and memory of the sync agent and of the operator, idle and while they sync (FOOTPRINT_RUNS, FOOTPRINT_IDLE, FOOTPRINT_FILES, FOOTPRINT_AGENT_MEMORY, FOOTPRINT_OPERATOR_MEMORY). Needs Docker and an OpenSSH server binary, and no cluster.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" \

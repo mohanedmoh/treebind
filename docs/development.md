@@ -431,10 +431,11 @@ cgroup and from `/proc`, so the rest of the machine does not count.
 | `FOOTPRINT_AGENT_MEMORY` | `128m` | The memory limit of the agent's container, which also sets how many threads Git takes ([memory](checkout.md#memory)) |
 | `FOOTPRINT_OPERATOR_MEMORY` | `128m` | The memory limit of the operator's container |
 
-With the defaults it takes about 90 minutes; `FOOTPRINT_RUNS=1 FOOTPRINT_IDLE=30s make footprint` takes about 10. To run one part,
-give `go test` a `-run`, such as `-run TestAgent/large` or `-run TestOperator`; `TestOperator` needs `KUBEBUILDER_ASSETS`, which the
-target sets. The test removes its containers, its `sshd` and its temporary directories when it ends. The large repository and its
-checkouts take about 500 MiB of the temporary directory, which `TMPDIR` moves. The `sshd` runs Git through the login shell of
+With the defaults it took 82 minutes on the machine of [the footprint](footprint.md#how-it-was-measured), 75 of them the 15 phases
+without changes, which `FOOTPRINT_RUNS` and `FOOTPRINT_IDLE` shorten. To run one part, give `go test` a `-run`, such as
+`-run TestAgent/large` or `-run TestOperator`; `TestOperator` needs `KUBEBUILDER_ASSETS`, which the target sets. The test removes
+its containers, its `sshd` and its temporary directories when it ends. While it measures the large repository, the repository
+and the volume take about 500 MiB of the temporary directory, which `TMPDIR` moves. The `sshd` runs Git through the login shell of
 the user, so a shell startup file that prints something breaks the Git protocol.
 
 ## Make targets
