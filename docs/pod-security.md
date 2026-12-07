@@ -144,10 +144,11 @@ replaced once when you set or change one.
   has them, the `passwd` init container too, and they change neither its user nor its groups. On a node that enforces SELinux,
   give the sync pod the `level` of the application's pod, and its `seLinuxChangePolicy` when it sets one: two pods with two
   levels lock each other out of the claim ([settings per distribution](#settings-per-distribution),
-  [ADR 0063](adr/0063-the-sync-pod-takes-its-selinux-options-and-change-policy-from-spec-agent.md)). Set only `level` where the
-  namespace enforces the `baseline` or `restricted` Pod Security level: there a `user`, a `role` or a `type` other than
-  `container_t`, `container_init_t`, `container_kvm_t` and `container_engine_t` is refused when the pod is made, and the events
-  of the StatefulSet say `FailedCreate`. A policy other than `MountOption` and `Recursive` is refused by the API server.
+  [ADR 0063](adr/0063-the-sync-pod-takes-its-selinux-options-and-change-policy-from-spec-agent.md)). The CRD takes what the
+  `baseline` Pod Security level allows, in every namespace: a `level`, and a `type` of `container_t`, `container_init_t`,
+  `container_kvm_t` or `container_engine_t`. It refuses a `user`, a `role` and any other type when the Treebind is applied, and
+  a policy other than `MountOption` and `Recursive`. A level that the platform does not allow in the namespace, as on
+  OpenShift, is refused when the pod is made, and the events of the StatefulSet say `FailedCreate`.
 - **What the API server refuses**, such as a label value that a label cannot have,
   makes `Ready` `False` with `ReconcileFailed` and the API server's words. A pod that
   is refused only when it is made, for a priority class that does not exist or a
@@ -345,8 +346,8 @@ and the claim is labelled for the pod that mounts it, in one of two ways:
   lists the drivers that take it.
 
 So give the sync pod the level of the application's pod, and set the same level on the application's pod if it has none. Set
-only `level`: the rest of the label comes from the defaults of the node, and the Pod Security levels refuse a `user` and a
-`role` (above). Pick a level that no other application uses, because all pods of one level can access each other's volumes
+only `level`: the rest of the label comes from the defaults of the node, and the CRD refuses a `user` and a `role` (above).
+Pick a level that no other application uses, because all pods of one level can access each other's volumes
 ([the warning of the Kubernetes documentation](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#discussion)).
 If the application's pod sets `seLinuxChangePolicy: Recursive`, which Kubernetes asks for when pods of other labels, such as a
 privileged one, use the same volume on a node, set it on the sync pod too:
@@ -359,14 +360,16 @@ spec:
     # seLinuxChangePolicy: Recursive   # only when the application's pod sets it
 ```
 
-On a node without SELinux, both fields do nothing.
+On a node without SELinux, both fields do nothing. Kubernetes 1.35 keeps `seLinuxChangePolicy` by default, but a 1.35 cluster
+that turns the feature gate `SELinuxChangePolicy` off drops the field from the pod, and the operator does not report that.
 
 ### A namespace that enforces the restricted Pod Security level
 
 The sync pod is admitted without any setting in a namespace labelled `pod-security.kubernetes.io/enforce=restricted`, on any
 cluster: the end-to-end tests run in such a namespace. The `baseline` and `restricted` levels allow `seLinuxOptions` with a
 `level` and a `type` of `container_t`, `container_init_t`, `container_kvm_t` or `container_engine_t`, and no `user` or `role`
-([Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)).
+([Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)). That is all that the CRD
+takes, so the SELinux options of `spec.agent` are admitted there.
 
 ### OpenShift
 

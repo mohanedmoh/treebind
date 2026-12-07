@@ -42,7 +42,8 @@ Kubernetes at `release-1.35` and `release-1.37`. None of it was run on a node wi
   takes labels, and from 1.37 on the kubelet mounts the claims of such drivers with the label.
 - **The change policy.** `seLinuxChangePolicy` of the pod security context is `MountOption`, the default, or `Recursive`, which
   keeps the pod's volumes off the mount option. Its gate `SELinuxChangePolicy` is alpha in 1.32, beta and on in 1.33, and GA and
-  locked on in 1.36, so the API server of 1.35, the oldest that the chart takes, keeps the field. The kubelet reads it only for
+  locked on in 1.36, so the API server of 1.35, the oldest that the chart takes, keeps the field by default. A 1.35 cluster that
+  turns the gate off drops the field from the pod, and the operator does not report that. The kubelet reads it only for
   a pod with a level (`GetMountSELinuxLabel` in `pkg/volume/util/selinux.go`). Two pods on one node with the same level and two
   policies want the claim mounted in two ways, and the second waits as for two levels (KEP 1710). The field's own reference says:
   "All Pods that use the same volume should use the same seLinuxChangePolicy, otherwise some pods can get stuck in
@@ -73,13 +74,20 @@ Kubernetes at `release-1.35` and `release-1.37`. None of it was run on a node wi
   `passwd` init container too. It is not set on a container: no container of the sync pod sets options of its own, and the
   kubelet takes a level of the pod. Options that set nothing change nothing.
 - **`spec.agent.seLinuxChangePolicy`** goes into the pod security context as it is set, with options or without, because a
-  platform such as OpenShift gives the pod its level after the operator has written the template. An empty value changes
-  nothing. It is added because the API server of 1.35 keeps it, and because an application that needs `Recursive` could not have
-  a sync pod beside it without it, from 1.37 on, on a claim whose driver takes the mount option.
-- **The CRD checks neither beyond the types of Kubernetes.** The API server checks them with the pod when the operator writes
-  the StatefulSet, which makes `Ready` `False` with `ReconcileFailed` and its words, and the admission of the namespace checks the
-  pod when it is made, which shows as `FailedCreate` in the events of the StatefulSet: the Pod Security Standards for the user, the
-  role and the type, an SCC of OpenShift for a level outside the namespace's (ADR 0044).
+  platform such as OpenShift gives the pod its level after the operator has written the template. It is added because the API
+  server of 1.35 keeps it, and because an application that needs `Recursive` could not have a sync pod beside it without it,
+  from 1.37 on, on a claim whose driver takes the mount option.
+- **The CRD takes only what Pod Security baseline allows.** Three CEL rules on `seLinuxOptions` refuse a `user`, a `role`, and a
+  `type` other than `container_t`, `container_init_t`, `container_kvm_t` and `container_engine_t`; an empty string counts as not
+  set, and the level is free. `seLinuxChangePolicy` takes `MountOption` and `Recursive` only. All of it is refused when the
+  Treebind is applied, in every namespace, also one that enforces no Pod Security level. That is the rule of ADR 0044: the sync
+  pod keeps `runAsNonRoot`, no capabilities, no privilege escalation and the `RuntimeDefault` seccomp profile, and `spec.agent`
+  does not loosen them, which is why the annotations that would take over the profile are left out. A type such as `spc_t`,
+  with which a container "can access any file on the host, regardless of its SELinux label" (KEP 1710), would loosen the pod
+  more than those annotations. And a rule of the CRD can be loosened in a later release without breaking a Treebind, while a
+  rule added later would refuse manifests that the release before took. What the rules leave is checked by the admission of the
+  namespace when the pod is made, which shows as `FailedCreate` in the events of the StatefulSet, such as an SCC of OpenShift
+  for a level outside the namespace's (ADR 0044).
 - **Nothing else of the pod security context is added.** Not `supplementalGroups`: the `fsGroup` of `spec.agent` already gives
   every container one supplementary group, and the claim is shared through one group. Not the seccomp or AppArmor profile and not
   `runAsNonRoot`: what the operator sets stays, as ADR 0044 decided.
@@ -91,20 +99,22 @@ Kubernetes at `release-1.35` and `release-1.37`. None of it was run on a node wi
 ## Consequences
 
 - A Treebind that sets neither keeps its pod template and its hashes. The golden file holds the three templates that it held, as
-  they were, and one of a Treebind that sets both. A Treebind that sets one gets a new template, and its sync pod is replaced
-  once, as for any field of `spec.agent`.
+  they were, and one of a Treebind that sets both. A Treebind that sets a level, a type or a policy gets a new template, and its
+  sync pod is replaced once, as for any field of `spec.agent`; `seLinuxOptions: {}` changes nothing.
 - On a node that enforces SELinux, a sync pod and an application with two levels lock each other out of the claim, by relabels
   or by the mount option, until they are given the same one. The agent's check `Writable` fails for the sync pod that lost access
   (`NotWritable` or `WriteFailed`); a sync pod that waits for the mount stays `0/1` with `SyncPodNotReady`, and its events say
   `FailedMount` with `conflicting SELinux labels of volume`.
 - On OpenShift the sync pod and an application of the same namespace get the same level without the field, as before.
-- Whoever may create a Treebind chooses the SELinux user, role, type and level of the sync pod, within what the admission of the
-  namespace allows. In a namespace that enforces baseline or restricted that is a level and one of the four types. Where nothing
-  restricts the type, that includes `spc_t`, the type of a privileged container, which "can access any file on the host,
-  regardless of its SELinux label" (KEP 1710). The sync pod keeps `runAsNonRoot`, no capabilities, no privilege escalation and
-  the `RuntimeDefault` seccomp profile, which ADR 0044 kept from being loosened by annotations.
+- Whoever may create a Treebind chooses the SELinux level of the sync pod and one of the four types, in every namespace, and no
+  more: what a namespace that enforces baseline or restricted allows. The sync pod keeps `runAsNonRoot`, no capabilities, no
+  privilege escalation and the `RuntimeDefault` seccomp profile.
   [The permissions page](../rbac.md#what-a-treebind-chooses-for-its-sync-pod) says so.
+- An application whose own pod runs with a user, a role or another type, such as `spc_t`, cannot give the sync pod that label.
+  For a privileged pod beside unprivileged ones on a volume, the Kubernetes documentation asks for `Recursive`, which the CRD
+  takes. Should a case need more, a later release can loosen the rules.
 - A level shared with the application gives the sync pod access to what SELinux keeps for that level, which is the point of it.
 - Nothing here was run on a node with SELinux, on OpenShift, on Bottlerocket, or on Kubernetes 1.37 with a driver that takes the
   mount option. The unit tests hold where the fields go, and the API server of the test environment (1.37.0) took a StatefulSet
-  with a level and `Recursive`, and refused a policy that it does not know.
+  with a level and `Recursive`. The schema tests apply the rules of the CRD to that API server: it refused a user, a role, the
+  type `spc_t`, an empty policy and one that Kubernetes does not know, and took a level alone and each of the four types.

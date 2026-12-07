@@ -341,8 +341,10 @@ Autopilot, which makes the limit of ephemeral storage equal to the request, the 
 From the release that adds `spec.agent.seLinuxOptions` and `spec.agent.seLinuxChangePolicy` on, a Treebind can give its sync
 pod the SELinux level and the change policy of the application's pod
 ([settings per distribution](pod-security.md#settings-per-distribution)). The pod template of a Treebind that sets neither does
-not change, so the fields replace no sync pod at the upgrade; a Treebind that sets one gets a new template, and its sync pod is
-replaced once
+not change, so the fields replace no sync pod at the upgrade. A Treebind that sets a level, a type or a policy gets a new
+template, and its sync pod is replaced once; `seLinuxOptions: {}` changes nothing. The CRD refuses an SELinux user, a role, a
+type that the `baseline` Pod Security level does not allow, and a policy other than `MountOption` and `Recursive`, an empty
+one too
 ([ADR 0063](adr/0063-the-sync-pod-takes-its-selinux-options-and-change-policy-from-spec-agent.md)).
 
 ## The cluster has to allow the call
