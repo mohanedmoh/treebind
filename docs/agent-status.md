@@ -318,6 +318,16 @@ at the upgrade. On a volume that applies it, the first mount of its new sync pod
 until the walk is done, and the agent then takes `.treebind` back
 ([what the volume needs](pod-security.md#what-the-volume-needs)).
 
+From the release that gives the sync container a request of 32Mi of ephemeral storage on, every sync pod is replaced once at
+the upgrade, a few at a time as above, with a pinned agent image too; at an upgrade from a release before the one that sets
+`OnRootMismatch`, that is one replacement for both. The `passwd` init container gets the request as well. A namespace whose
+LimitRange gives a default limit of ephemeral storage below 32Mi, or whose quota of `requests.ephemeral-storage` has no room
+left, refuses the new pod: the StatefulSet says `FailedCreate`, and the sync stops until the Treebind sets
+`spec.agent.resources.limits.ephemeral-storage` to fit, which lowers the request to it, or the namespace makes room. Look for
+such LimitRanges before the upgrade, with `kubectl get limitranges -A -o yaml`
+([the resources of the sync pod](pod-security.md#the-resources-of-the-sync-pod),
+[ADR 0062](adr/0062-the-sync-container-requests-ephemeral-storage-for-its-log-and-has-no-limit-of-it.md)).
+
 ## The cluster has to allow the call
 
 The operator calls the sync pod on port 8080. In a namespace with a default-deny

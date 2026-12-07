@@ -108,6 +108,10 @@ while it tried a checkout again, and needs more once it scans and commits. A fet
 thread, 22 with 2, 17 with 4 and 15 with 8, and one of the long history 26, 21, 19 and 21; in other runs with 1 thread
 `git/git` took up to 45 seconds.
 
+The whole sync pod of this release, the agent beside Git, made the first checkout of `git/git` under the default limit on a
+kind cluster: the memory that the kernel could not reclaim was at most 59 MiB, and nothing was killed
+([ADR 0062](adr/0062-the-sync-container-requests-ephemeral-storage-for-its-log-and-has-no-limit-of-it.md)).
+
 A thread beyond the first added at most 73 MiB on these repositories, which is the cache of 16 MiB and a file of 24 MiB
 with the version that is built from it. A step of 256 MiB for each thread holds one that works on files of up to about
 100 MiB.
@@ -209,6 +213,9 @@ A claim that the fetch fills says `InsufficientSpace`. So give the claim the siz
 what the Git directory grows by as the sync runs: about 30 MiB for the objects that wait to be packed and what the history
 gains ([room on the claim](git-directory.md#room-on-the-claim)). A fetch that is killed holds room for its temporary pack until
 the agent removes it, which your application, which shares the claim, cannot use meanwhile.
+
+All of it is on the claim, and none on the disk of the node: a large repository does not need more ephemeral storage for
+the sync pod, whose request of 32Mi is for its log ([the resources of the sync pod](pod-security.md#the-resources-of-the-sync-pod)).
 
 The first fetch and the checkout may each take 30 minutes, which no setting changes. A fetch that takes longer is stopped,
 and the next try starts it again from the beginning; the message says `did not finish within 30m0s`. A history that takes
