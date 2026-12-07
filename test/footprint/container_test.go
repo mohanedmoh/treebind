@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -120,7 +121,7 @@ func need() time.Duration {
 func command(t *testing.T, dir string, env []string, name string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(name, args...)
-	cmd.Dir, cmd.Env = dir, env
+	cmd.Dir, cmd.Env, cmd.SysProcAttr = dir, env, dieWithTheTest()
 	out, err := cmd.Output()
 	if err != nil {
 		var stderr []byte
@@ -130,6 +131,12 @@ func command(t *testing.T, dir string, env []string, name string, args ...string
 		t.Fatalf("%s %s: %v: %s", name, strings.Join(args, " "), err, stderr)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// dieWithTheTest has the kernel kill a process that the test starts when the test ends, also when it is killed or times out and
+// runs no cleanup. The containers, which Docker runs, and the API server and etcd, which envtest starts, are not its processes.
+func dieWithTheTest() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 }
 
 // build builds a command of the module as ko builds it for the images, and returns the path of the binary.
@@ -207,13 +214,14 @@ type container struct {
 }
 
 // startContainer starts a container with the restrictions of the sync pod and the operator's pod: a read-only root filesystem,
-// no capabilities, no privilege escalation, and a memory limit without swap. It is removed when the test ends.
+// no capabilities, no privilege escalation, and a memory limit without swap. It is removed when the test ends, also when it was
+// made but did not start.
 func startContainer(t *testing.T, name, image, memory string, options []string, args ...string) container {
 	t.Helper()
 	run := []string{"run", "-d", "--name", name, "--network", "host", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", memory, "--memory-swap", memory}
-	command(t, "", nil, "docker", slices.Concat(run, options, []string{image}, args)...)
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+	command(t, "", nil, "docker", slices.Concat(run, options, []string{image}, args)...)
 	pid, err := strconv.Atoi(command(t, "", nil, "docker", "inspect", "-f", "{{.State.Pid}}", name))
 	if err != nil {
 		t.Fatal(err)

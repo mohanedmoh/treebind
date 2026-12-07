@@ -253,7 +253,7 @@ func startSSHD(t *testing.T, dir string) (address, key, knownHosts string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	daemon.Stderr = logFile
+	daemon.Stderr, daemon.SysProcAttr = logFile, dieWithTheTest()
 	if err := daemon.Start(); err != nil {
 		t.Fatalf("an OpenSSH server is needed (%s): %v", sshd, err)
 	}
