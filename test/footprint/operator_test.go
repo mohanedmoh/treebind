@@ -167,11 +167,17 @@ func measureOperator(t *testing.T, binary, image string, probes []*corev1.Probe,
 	// The probes come as the kubelet's would, after their delay and then every period.
 	probing, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var answered atomic.Int64
+	// called counts the probes that got to an end before the run did, as a short FOOTPRINT_IDLE can end it before the first.
+	var called, answered atomic.Int64
 	for _, probe := range probes {
 		go every(probing, time.Duration(probe.InitialDelaySeconds)*time.Second, time.Duration(probe.PeriodSeconds)*time.Second,
 			func() {
-				if get(probing, "http://"+health+probe.HTTPGet.Path, "") == http.StatusOK {
+				code := get(probing, "http://"+health+probe.HTTPGet.Path, "")
+				if probing.Err() != nil {
+					return
+				}
+				called.Add(1)
+				if code == http.StatusOK {
 					answered.Add(1)
 				}
 			})
@@ -184,8 +190,8 @@ func measureOperator(t *testing.T, binary, image string, probes []*corev1.Probe,
 	tab.add("idle", sampler.end())
 	tab.add("the operator's own peak over the run (VmHWM)", usage{Main: peakRSS(operator.pid)})
 	cancel()
-	if answered.Load() == 0 {
-		t.Errorf("the operator answered none of its probes")
+	if n := called.Load(); n > 0 && answered.Load() == 0 {
+		t.Errorf("the operator answered none of its %d probes", n)
 	}
 	operator.stop(t)
 }
