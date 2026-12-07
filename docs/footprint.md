@@ -99,7 +99,7 @@ What they show:
 `make footprint` ran the Go test in `test/footprint` with its defaults: each measurement 3 times, phases without changes of
 5 minutes, and 100 files in each sync. The tables give the median of each figure over the 3 runs, and the least and the most of
 it in parentheses. Each figure is taken on its own, so the figures of one row can come from different runs. The test was that
-of commit `cd2d83f` of the branch that added it, and the agent and the operator were built from their code there, which is the
+of commit `cd2d83f` of the pull request that added it, and the agent and the operator were built from their code there, which is the
 same as at `5473f00` and at `4bcda90` of `main`.
 
 | | |
