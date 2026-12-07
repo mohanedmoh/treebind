@@ -19,6 +19,7 @@ limitations under the License.
 package footprint
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -91,13 +92,19 @@ func deploymentProbes(t *testing.T) []*corev1.Probe {
 		if err := yaml.Unmarshal([]byte(document), deployment); err != nil {
 			t.Fatal(err)
 		}
+		httpGet := func(probe *corev1.Probe) bool { return probe != nil && probe.HTTPGet != nil }
 		for _, c := range deployment.Spec.Template.Spec.Containers {
-			if deployment.Kind == "Deployment" && c.Name == "manager" && c.LivenessProbe != nil && c.ReadinessProbe != nil {
-				return []*corev1.Probe{c.LivenessProbe, c.ReadinessProbe}
+			if deployment.Kind == "Deployment" && c.Name == "manager" && httpGet(c.LivenessProbe) && httpGet(c.ReadinessProbe) {
+				probes := []*corev1.Probe{c.LivenessProbe, c.ReadinessProbe}
+				for _, probe := range probes {
+					// The kubelet probes every 10 seconds when no period is set, and a period of 0 would call it without a pause.
+					probe.PeriodSeconds = cmp.Or(probe.PeriodSeconds, 10)
+				}
+				return probes
 			}
 		}
 	}
-	t.Fatal("config/manager/manager.yaml has no Deployment whose container manager has its two probes")
+	t.Fatal("config/manager/manager.yaml has no Deployment whose container manager has two HTTP probes")
 	return nil
 }
 
