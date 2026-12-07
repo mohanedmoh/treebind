@@ -65,6 +65,13 @@ even without the right to create pods
   `fsGroup`, the kubelet gives every file of the claim that group with group read and write, which opens the files to every
   other pod that runs in that group and mounts the claim
   ([ADR 0061](adr/0061-the-operator-applies-spec-agent-fsgroup-and-every-sync-pod-says-onrootmismatch.md)).
+- **`seLinuxOptions` and `seLinuxChangePolicy`**: the SELinux level of the sync pod and a type of `container_t`,
+  `container_init_t`, `container_kvm_t` or `container_engine_t`, which is what the `baseline` Pod Security level allows, and
+  the change policy `MountOption` or `Recursive`. The CRD refuses a user, a role and any other type in every namespace, also
+  one that enforces no Pod Security level, so a Treebind cannot give the sync pod a type that SELinux lets read files of any
+  label, such as `spc_t`, the type of a privileged container. The level of another pod gives the sync pod access to what
+  SELinux keeps for that pod on the volumes that both mount
+  ([ADR 0063](adr/0063-the-sync-pod-takes-its-selinux-options-and-change-policy-from-spec-agent.md)).
 - **`resources`**: requests and limits, within the quotas and LimitRanges of the namespace.
 
 `spec.target.mountPath`, where the sync container mounts the claim, is theirs to choose within limits: the API refuses `/`, a

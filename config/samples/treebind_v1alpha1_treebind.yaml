@@ -65,6 +65,8 @@ spec:
   # agent used before as another user, the agent refuses it until it is given to the new
   # user. Give fsGroup the fsGroup of the application's pod: on a volume that applies it,
   # the kubelet gives the claim that group when the root of the claim does not have it.
+  # On nodes that enforce SELinux, give seLinuxOptions the level of the application's pod,
+  # so that the two pods can use the claim at once (docs/pod-security.md).
   # agent:
   #   resources:
   #     requests:
@@ -89,3 +91,5 @@ spec:
   #   runAsUser: 1000
   #   runAsGroup: 1000
   #   fsGroup: 2000
+  #   seLinuxOptions:
+  #     level: "s0:c123,c456"

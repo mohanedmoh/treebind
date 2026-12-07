@@ -470,6 +470,31 @@ type AgentSpec struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	FSGroup *int64 `json:"fsGroup,omitempty"`
+
+	// seLinuxOptions are the SELinux options of the sync pod, which every
+	// container of it has, the passwd init container too. Usually only level is
+	// set. On a node that enforces SELinux, the container runtime gives a pod
+	// that sets no level one of its own, and the claim is labelled for the pod
+	// that mounts it: a pod with another level that uses the claim then loses
+	// access to it, or does not start beside it. Give the sync pod the level of
+	// the application's pod. Where the platform gives the pods the level of the
+	// namespace, as OpenShift's restricted-v2 does, leave it unset. Only a level
+	// and the types that the Pod Security level baseline allows are taken.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="!has(self.user) || self.user == ''",message="seLinuxOptions.user must not be set: Pod Security baseline allows no SELinux user, and spec.agent does not loosen the sync pod"
+	// +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role == ''",message="seLinuxOptions.role must not be set: Pod Security baseline allows no SELinux role, and spec.agent does not loosen the sync pod"
+	// +kubebuilder:validation:XValidation:rule="!has(self.type) || self.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']",message="seLinuxOptions.type must be container_t, container_init_t, container_kvm_t or container_engine_t, the types that Pod Security baseline allows, or not set"
+	SELinuxOptions *corev1.SELinuxOptions `json:"seLinuxOptions,omitempty"`
+
+	// seLinuxChangePolicy is how the SELinux label of the sync pod is applied to
+	// its volumes: MountOption, the default of Kubernetes, or Recursive. Give it
+	// the policy of the application's pod. Where the kubelet mounts the claim
+	// with the label, two pods with two policies cannot use the claim on one node
+	// at once, and the second stays in ContainerCreating. It matters only to a
+	// pod with an SELinux level, on a node with SELinux enabled.
+	// +optional
+	// +kubebuilder:validation:Enum=MountOption;Recursive
+	SELinuxChangePolicy *corev1.PodSELinuxChangePolicy `json:"seLinuxChangePolicy,omitempty"`
 }
 
 // TreebindSpec defines the desired state of Treebind.

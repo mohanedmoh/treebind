@@ -56,9 +56,10 @@ type goldenTemplate struct {
 }
 
 // goldenTreebinds are the Treebinds whose templates are held: the smallest one, one with every setting of the spec that
-// reaches the template, and the smallest one of an operator that runs the sync pods under any user ID. Their values are
-// written here and not taken from the constants of other tests, so that a change of those does not look like a change of
-// the template.
+// reaches the template, the same one with the SELinux settings of spec.agent, and the smallest one of an operator that runs
+// the sync pods under any user ID. The one with every setting stays without the SELinux settings, which came later, so that
+// it holds that a Treebind which does not set them keeps its template. Their values are written here and not taken from
+// the constants of other tests, so that a change of those does not look like a change of the template.
 func goldenTreebinds() map[string]struct {
 	treebind *treebindv1alpha1.Treebind
 	settings agentSettings
@@ -120,15 +121,20 @@ func goldenTreebinds() map[string]struct {
 		FSGroup:           &fsGroup,
 	}
 
+	withSELinux := full.DeepCopy()
+	withSELinux.Spec.Agent.SELinuxOptions = &corev1.SELinuxOptions{Level: "s0:c26,c5"}
+	withSELinux.Spec.Agent.SELinuxChangePolicy = new(corev1.SELinuxChangePolicyRecursive)
+
 	anyUserID := settings
 	anyUserID.ArbitraryUserID = true
 	return map[string]struct {
 		treebind *treebindv1alpha1.Treebind
 		settings agentSettings
 	}{
-		"the smallest Treebind":                       {smallest(), settings},
-		"a Treebind with every setting of the spec":   {full, settings},
-		"the smallest Treebind, with any user ID set": {smallest(), anyUserID},
+		"the smallest Treebind":                                          {smallest(), settings},
+		"a Treebind with every setting of the spec":                      {full, settings},
+		"a Treebind with every setting of the spec and the SELinux ones": {withSELinux, settings},
+		"the smallest Treebind, with any user ID set":                    {smallest(), anyUserID},
 	}
 }
 

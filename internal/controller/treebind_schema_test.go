@@ -103,6 +103,9 @@ func newAgentSpec() *treebindv1alpha1.AgentSpec {
 		RunAsUser:         &runAsUser,
 		RunAsGroup:        &runAsGroup,
 		FSGroup:           &fsGroup,
+		SELinuxOptions:    &corev1.SELinuxOptions{Level: testSELinuxLevel},
+		// Not the default of Kubernetes, so that the template changes with it.
+		SELinuxChangePolicy: new(corev1.SELinuxChangePolicyRecursive),
 	}
 }
 
@@ -367,6 +370,33 @@ var _ = Describe("Treebind schema", func() {
 				Exclude: []string{"*.tmp", ".git/**"},
 			}
 		}),
+		// The SELinux options that Pod Security baseline allows: a level, and one of four types (docs/adr/0063).
+		Entry("with an SELinux level only", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{Level: testSELinuxLevel}}
+		}),
+		Entry("with empty SELinux options", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{}}
+		}),
+		Entry("with the SELinux type container_t", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{Type: "container_t"}}
+		}),
+		Entry("with the SELinux type container_init_t and a level", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{
+				Type: "container_init_t", Level: testSELinuxLevel,
+			}}
+		}),
+		Entry("with the SELinux type container_kvm_t", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{Type: "container_kvm_t"}}
+		}),
+		Entry("with the SELinux type container_engine_t", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{Type: "container_engine_t"}}
+		}),
+		Entry("with the SELinux change policy MountOption", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.SELinuxChangePolicyMountOption)}
+		}),
+		Entry("with the SELinux change policy Recursive", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.SELinuxChangePolicyRecursive)}
+		}),
 	)
 
 	DescribeTable("rejects an object that breaks the schema",
@@ -565,6 +595,36 @@ var _ = Describe("Treebind schema", func() {
 				tb.Spec.Agent = &treebindv1alpha1.AgentSpec{Labels: labels}
 			},
 			"spec.agent.labels"),
+		// spec.agent cannot give the sync pod an SELinux context that Pod Security baseline refuses (docs/adr/0063).
+		Entry("with an SELinux type that Pod Security baseline does not allow",
+			func(tb *treebindv1alpha1.Treebind) {
+				tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{Type: "spc_t"}}
+			},
+			"spec.agent.seLinuxOptions"),
+		Entry("with an SELinux user",
+			func(tb *treebindv1alpha1.Treebind) {
+				tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{
+					User: "system_u", Level: testSELinuxLevel,
+				}}
+			},
+			"spec.agent.seLinuxOptions"),
+		Entry("with an SELinux role",
+			func(tb *treebindv1alpha1.Treebind) {
+				tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{
+					Role: "system_r", Level: testSELinuxLevel,
+				}}
+			},
+			"spec.agent.seLinuxOptions"),
+		Entry("with an SELinux change policy that Kubernetes does not know",
+			func(tb *treebindv1alpha1.Treebind) {
+				tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.PodSELinuxChangePolicy("Always"))}
+			},
+			"spec.agent.seLinuxChangePolicy"),
+		Entry("with an empty SELinux change policy",
+			func(tb *treebindv1alpha1.Treebind) {
+				tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.PodSELinuxChangePolicy(""))}
+			},
+			"spec.agent.seLinuxChangePolicy"),
 		Entry("with an ssh URL and no auth",
 			func(tb *treebindv1alpha1.Treebind) { tb.Spec.Repository.URL = sshRepositoryURL },
 			"spec.repository"),
