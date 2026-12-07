@@ -159,6 +159,41 @@ func TestAgentResourcesCombineWithTheDefaults(t *testing.T) {
 	}
 }
 
+// A limit of spec.agent below the default request of its resource lowers the request in the sync container and in the
+// passwd init container, which takes the sync container's resources: the API server refuses a container of either kind
+// whose request is above its limit, and so does a LimitRange whose default limit is below a request (docs/adr/0062).
+func TestALimitBelowADefaultRequestLowersItInEveryContainer(t *testing.T) {
+	user := int64(1000)
+	for name, limit := range map[corev1.ResourceName]resource.Quantity{
+		corev1.ResourceCPU:              resource.MustParse("5m"),
+		corev1.ResourceMemory:           resource.MustParse("16Mi"),
+		corev1.ResourceEphemeralStorage: resource.MustParse("16Mi"),
+	} {
+		t.Run(string(name), func(t *testing.T) {
+			treebind := newTreebind(testTreebindName)
+			treebind.Spec.Agent = &treebindv1alpha1.AgentSpec{RunAsUser: &user, Resources: &corev1.ResourceRequirements{
+				Limits: corev1.ResourceList{name: limit},
+			}}
+			spec := mustDesiredStatefulSet(t, treebind, testImage).Spec.Template.Spec
+			if len(spec.InitContainers) != 1 {
+				t.Fatalf("init containers = %v, want the passwd one of a user other than %d", spec.InitContainers, imageUserID)
+			}
+			for _, container := range []corev1.Container{spec.Containers[0], spec.InitContainers[0]} {
+				if request := container.Resources.Requests[name]; request.Cmp(limit) != 0 {
+					t.Errorf("%s requests %s of %s, want the limit of spec.agent, %s", container.Name, request.String(), name,
+						limit.String())
+				}
+				for other, request := range container.Resources.Requests {
+					if limit, limited := container.Resources.Limits[other]; limited && request.Cmp(limit) > 0 {
+						t.Errorf("%s requests %s of %s, above its limit of %s", container.Name, request.String(), other,
+							limit.String())
+					}
+				}
+			}
+		})
+	}
+}
+
 // A spec.agent that sets nothing, or sets only what the operator does not apply, is the template without it, byte for
 // byte, so that its pod is not replaced.
 func TestAnAgentThatSetsNothingAppliedIsTheTemplateWithout(t *testing.T) {
