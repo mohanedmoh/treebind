@@ -16,7 +16,7 @@ settled with `OnRootMismatch`. #375 bounded the memory of the first clone and sa
 memory, and nothing of ephemeral storage, so that any use of it was above its request.
 
 What the kubelet counts as the ephemeral storage of a pod is the writable layer and the log of each container and the volumes
-that live on the node's disk. A pod that uses more than its limit is evicted whatever the node has left. When the node runs
+of the pod that are not claims, such as an `emptyDir` or a ConfigMap. A pod that uses more than its limit is evicted whatever the node has left. When the node runs
 short of disk, the kubelet evicts first the pods that use more than they request, and a pod that requests nothing uses more
 than it requests as soon as it uses anything. That order is the one that the Kubernetes documentation gives, and was not
 measured here.
