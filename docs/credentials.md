@@ -9,6 +9,9 @@ The sync agent reaches a repository with one credential, in a Secret that the sy
 | `https://` | `tokenSecretRef` | A token of the Git host, given as a password |
 | `https://`, public | nothing | No credential |
 
+Whoever may create or change a Treebind in a namespace can use these credentials, and can send a token, or any other one-line
+value of a Secret there, to a server of their choice: [what those rights give](rbac.md#what-the-right-to-create-a-treebind-gives).
+
 A Treebind has a token or a key, never both, and a token only with an `https://` address: the API server refuses anything else
 when the Treebind is applied. How the token is handled is in
 [ADR 0049](adr/0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md).
