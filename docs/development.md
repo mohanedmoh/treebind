@@ -443,12 +443,15 @@ which stay until the last run of the repository ends, took up to 992 MiB of the 
 `sshd` runs Git through the login shell of the user, so a shell startup file that prints something breaks the Git protocol.
 
 The test removes its containers, its `sshd`, its API servers and its temporary directories when it ends. When it is killed or
-reaches its timeout, only its `sshd` and the commands that it runs end with it. Docker keeps its container running, envtest's
-`kube-apiserver` and `etcd` go on, and its temporary directories stay. Remove them by hand:
+reaches its timeout, its `sshd` and the commands that it runs itself end with it, but not what they started: an `sshd` that
+serves a connection of the agent and the `git-upload-pack` or `git-receive-pack` that it runs stay until the fetch or the push
+ends. Docker keeps its container running, envtest's `kube-apiserver` and `etcd` go on, and its temporary directories stay.
+Remove them by hand:
 
 ```sh
 docker rm -f $(docker ps -aq --filter name=treebind-footprint-)
 pgrep -a -f k8s_test_framework_   # envtest's kube-apiserver and etcd: end them with kill and their process IDs
+pgrep -a -f 'git-(upload|receive)-pack .*/TestAgent'   # a fetch or a push of the agent that has not ended
 ls -d "${TMPDIR:-/tmp}"/Test{Agent,Operator}* "${TMPDIR:-/tmp}"/k8s_test_framework_*   # then remove these directories
 ```
 
