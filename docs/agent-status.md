@@ -338,6 +338,13 @@ Look for such LimitRanges and quotas before the upgrade, with `kubectl get limit
 Autopilot, which makes the limit of ephemeral storage equal to the request, the sync pod now has 128Mi of both instead of the
 1 GiB that Autopilot gave it ([ADR 0062](adr/0062-the-sync-container-requests-ephemeral-storage-for-its-log-and-has-no-limit-of-it.md)).
 
+From the release that adds `spec.agent.seLinuxOptions` and `spec.agent.seLinuxChangePolicy` on, a Treebind can give its sync
+pod the SELinux level and the change policy of the application's pod
+([settings per distribution](pod-security.md#settings-per-distribution)). The pod template of a Treebind that sets neither does
+not change, so the fields replace no sync pod at the upgrade; a Treebind that sets one gets a new template, and its sync pod is
+replaced once
+([ADR 0063](adr/0063-the-sync-pod-takes-its-selinux-options-and-change-policy-from-spec-agent.md)).
+
 ## The cluster has to allow the call
 
 The operator calls the sync pod on port 8080. In a namespace with a default-deny
@@ -416,6 +423,7 @@ says `the loop of the agent did not beat within what it promised`, with how late
 | `Ready` is `False` with `ReconcileFailed`, and the message holds `PersistentVolumeClaim` | The operator could not read the claim of the Treebind: it may not (`forbidden`), or no sync pod was made yet and the read failed. A sync pod that there is keeps its affinity. `VolumeReady` is `Unknown` with `ClaimUnreadable` | The `get` on `persistentvolumeclaims` in the role of the operator ([permissions](rbac.md#what-it-may-do)), and what else the message says |
 | There is no sync pod, and `Ready` is `False` with `VolumeNotReady` | The operator refuses the claim: it is not there, asks only for `ReadOnlyMany` or asks for `ReadWriteOncePod`. `VolumeReady` says which | [VolumeReady](#volumeready) |
 | The pod is `0/1`, and `Ready` is `False` with `VolumeNotReady` | The agent refused the volume, and checks it again with a wait that grows, or the claim was refused after the sync pod was made | `VolumeReady` and the check of the volume that failed in the report ([storage that is refused](storage-support.md#storage-that-is-refused)) |
+| The pod stays in `ContainerCreating`, `Ready` is `False` with `SyncPodNotReady`, and `kubectl describe pod` shows `FailedMount` with `conflicting SELinux labels of volume` | Another pod on the node has the claim mounted, and its SELinux level or `seLinuxChangePolicy` is not the sync pod's: where the kubelet mounts the claim with the label of the pod, they cannot use it at once | That the sync pod has the level and the policy of the application's pod ([SELinux](pod-security.md#selinux)) |
 | The pod is not there, `Ready` is `False` with `SyncPodNotReady`, and `kubectl describe statefulset <name>-sync` shows `FailedCreate` | The StatefulSet was taken, but its pod was refused when it was made: a priority class that does not exist, a quota, or the pod security admission of the namespace | What the event says. A priority class has to exist before the pod is made |
 | The pod is `1/1`, and `Ready` is `False` with `NotSynced` | A step of the sync failed for a reason that a person puts right | `Synced`: its reason and message, then the check of the same name in the report ([`Synced` and `Ready`](#ready)) |
 | The container restarts, and `kubectl describe pod` shows `Liveness probe failed: HTTP probe failed with statuscode: 503` | The loop was stuck: a step took longer than it promised, most often a call on a volume that does not answer | The log of the container before the restart (`kubectl logs --previous`), for the line about the loop and how late it was, and the volume |

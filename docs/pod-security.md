@@ -18,7 +18,7 @@ enforces `pod-security.kubernetes.io/enforce=restricted`:
 | `capabilities` | drop `ALL` |
 | `readOnlyRootFilesystem` | `true` |
 
-Neither pod sets `runAsUser`, `runAsGroup` or `fsGroup`, so each container runs
+Neither pod sets `runAsUser`, `runAsGroup`, `fsGroup` or `seLinuxOptions`, so each container runs
 as the user its image names, unless the platform gives the pod another or `spec.agent` of a Treebind sets them for its sync
 pod ([the overrides](#the-overrides-of-specagent)). The sync pod sets `fsGroupChangePolicy: OnRootMismatch`, which matters
 only when the pod has an `fsGroup` ([what the volume needs](#what-the-volume-needs)). The
@@ -107,6 +107,7 @@ replaced once when you set or change one.
 | `labels`, `annotations` | Added to the pod. A key that the operator sets keeps the operator's value. The annotations of the deprecated security fields, `container.apparmor.security.beta.kubernetes.io/*`, `seccomp.security.alpha.kubernetes.io/*` and `container.seccomp.security.alpha.kubernetes.io/*`, are left out, so that they cannot loosen the profile of the pod |
 | `runAsUser`, `runAsGroup` | The user and the group of the pod, the init container's too. `0` is refused, and a user without a group gets group 65532 (below) |
 | `fsGroup` | The `fsGroup` of the pod: a supplementary group of its containers, and on a volume that supports it the group of the claim (below) |
+| `seLinuxOptions`, `seLinuxChangePolicy` | Those of the pod: the SELinux label of its containers, the init container's too, and how the label is applied to the claim (below) |
 
 - **A user other than 65532**, the image's, gives that sync pod the `passwd` init
   container of [any user ID](#any-user-id), whatever the operator's setting, because
@@ -139,6 +140,14 @@ replaced once when you set or change one.
   write the files of that group that have group write, and what the agent makes there has the group it runs in, 65532
   unless `runAsGroup` sets another. On a platform that gives the pods their groups, a group outside the range of the namespace is refused when the pod
   is made, and the events of the StatefulSet say `FailedCreate`.
+- **`seLinuxOptions` and `seLinuxChangePolicy`** go into the security context of the pod, so every container of the sync pod
+  has them, the `passwd` init container too, and they change neither its user nor its groups. On a node that enforces SELinux,
+  give the sync pod the `level` of the application's pod, and its `seLinuxChangePolicy` when it sets one: two pods with two
+  levels lock each other out of the claim ([settings per distribution](#settings-per-distribution),
+  [ADR 0063](adr/0063-the-sync-pod-takes-its-selinux-options-and-change-policy-from-spec-agent.md)). Set only `level` where the
+  namespace enforces the `baseline` or `restricted` Pod Security level: there a `user`, a `role` or a `type` other than
+  `container_t`, `container_init_t`, `container_kvm_t` and `container_engine_t` is refused when the pod is made, and the events
+  of the StatefulSet say `FailedCreate`. A policy other than `MountOption` and `Recursive` is refused by the API server.
 - **What the API server refuses**, such as a label value that a label cannot have,
   makes `Ready` `False` with `ReconcileFailed` and the API server's words. A pod that
   is refused only when it is made, for a priority class that does not exist or a
@@ -307,6 +316,115 @@ a value of that range, the same for both pods.
 See the Kubernetes documentation on
 [configuring volume permissions](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#configure-volume-permission-and-ownership-change-policy-for-pods)
 for how `fsGroup` and `fsGroupChangePolicy` behave on your storage driver.
+
+## Settings per distribution
+
+What the sync pod needs from `spec.agent` depends on what the platform gives its pods. What this section says of a platform
+comes from the platform's own documentation, which each part links. None of it was tested on the platform.
+
+### SELinux
+
+On a node that enforces SELinux, the sync pod and the application's pod need the same SELinux level to use the claim at once.
+A pod that sets no level gets one of its own from the container runtime
+([KEP 1710](https://github.com/kubernetes/enhancements/tree/master/keps/sig-storage/1710-selinux-relabeling#selinux-label-assignment)),
+and the claim is labelled for the pod that mounts it, in one of two ways:
+
+- **The runtime relabels every file of the claim** to the label of the pod when the pod starts. A pod with another label then
+  loses access to the files, on the same node or on another, and the two pods lock each other out in turn. For the sync pod the
+  check `Writable` fails (`NotWritable` or `WriteFailed`), although the owner and the mode of the directory allow the write.
+  Kubernetes 1.35 and 1.36, with their defaults, do this for every claim that a Treebind takes, and 1.37 for a claim whose
+  driver does not take the mount option below. `hostPath` and in-tree NFS volumes are not labelled.
+- **The kubelet mounts the claim with the label** of the pod (`-o context`), from Kubernetes 1.37 on, when the pod has a level,
+  its `seLinuxChangePolicy` is `MountOption` or not set, and the CSI driver of the claim says `seLinuxMount: true` in its
+  CSIDriver, or the claim is an in-tree iSCSI or Fibre Channel volume
+  ([efficient SELinux volume relabeling](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#efficient-selinux-volume-relabeling)).
+  A second pod on the same node with another label or none, or with the same label and the policy `Recursive`, stays in
+  `ContainerCreating` until the first is gone, and its events say `FailedMount` with `conflicting SELinux labels of volume`.
+  For the sync pod, `Ready` is `False` with `SyncPodNotReady`. A pod on another node is not held up. The kubelet does this on a
+  node in permissive mode too. `kubectl get csidrivers -o custom-columns=NAME:.metadata.name,SELINUXMOUNT:.spec.seLinuxMount`
+  lists the drivers that take it.
+
+So give the sync pod the level of the application's pod, and set the same level on the application's pod if it has none. Set
+only `level`: the rest of the label comes from the defaults of the node, and the Pod Security levels refuse a `user` and a
+`role` (above). Pick a level that no other application uses, because all pods of one level can access each other's volumes
+([the warning of the Kubernetes documentation](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#discussion)).
+If the application's pod sets `seLinuxChangePolicy: Recursive`, which Kubernetes asks for when pods of other labels, such as a
+privileged one, use the same volume on a node, set it on the sync pod too:
+
+```yaml
+spec:
+  agent:
+    seLinuxOptions:
+      level: "s0:c123,c456"   # the level of the application's pod
+    # seLinuxChangePolicy: Recursive   # only when the application's pod sets it
+```
+
+On a node without SELinux, both fields do nothing.
+
+### A namespace that enforces the restricted Pod Security level
+
+The sync pod is admitted without any setting in a namespace labelled `pod-security.kubernetes.io/enforce=restricted`, on any
+cluster: the end-to-end tests run in such a namespace. The `baseline` and `restricted` levels allow `seLinuxOptions` with a
+`level` and a `type` of `container_t`, `container_init_t`, `container_kvm_t` or `container_engine_t`, and no `user` or `role`
+([Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)).
+
+### OpenShift
+
+The SCC `restricted-v2`, which every authenticated user may use, gives a pod what it does not set from the annotations of its
+namespace
+([pre-allocated values](https://github.com/openshift/openshift-docs/blob/enterprise-4.20/modules/security-context-constraints-pre-allocated-values.adoc)):
+the first user ID of `openshift.io/sa.scc.uid-range`, an `fsGroup` from `openshift.io/sa.scc.supplemental-groups`, and the
+SELinux level of `openshift.io/sa.scc.mcs`. So the sync pod and an application of the same namespace that sets none of them,
+both admitted under that SCC, get the same level and the same group, and share the claim:
+
+- Turn on [any user ID](#any-user-id) (`agent.arbitraryUserID=true` of the chart), so that ssh has a passwd entry for the user
+  that the pod is given.
+- Leave `runAsUser`, `runAsGroup`, `fsGroup` and `seLinuxOptions` out of `spec.agent`, and out of the application's pod.
+- If you set one, take a value that the namespace allows. A pod that asks for another one is admitted only under an SCC that
+  allows it
+  ([the examples](https://github.com/openshift/openshift-docs/blob/enterprise-4.20/modules/security-context-constraints-example.adoc)),
+  which the sync pod is not given unless the service account `default` of the namespace may use one. Otherwise it is refused
+  when it is made, and the events of the StatefulSet say `FailedCreate`.
+- Give the sync pod the `seLinuxChangePolicy` of the application's pod when it sets one: OpenShift gives both pods a level, so
+  the policy matters wherever the kubelet mounts the claim with the label.
+
+### Nodes of your own that enforce SELinux
+
+On nodes that run SELinux in enforcing mode, such as nodes of RHEL, Fedora or Rocky Linux set up that way, the runtime uses
+SELinux to keep the pods apart only with its own setting on: `selinux = true` for CRI-O
+([crio.conf](https://github.com/cri-o/cri-o/blob/main/docs/crio.conf.5.md)) and `enable_selinux = true` for containerd
+([its CRI configuration](https://github.com/containerd/containerd/blob/main/docs/cri/config.md)), both `false` by default. With
+it on, set the same `level` on the application's pod and in `spec.agent`, as [above](#selinux).
+
+**Bottlerocket** runs SELinux in enforcing mode, which cannot be turned off
+([its security features](https://github.com/bottlerocket-os/bottlerocket/blob/develop/SECURITY_FEATURES.md#selinux-enabled-in-enforcing-mode)).
+"Every Kubernetes pod gets an MCS pair assigned automatically", and volumes such as Amazon EBS volumes are relabelled for the
+pod when it starts, while `hostPath` and Amazon EFS volumes are not
+([the SELinux changes of Bottlerocket 1.3.0](https://github.com/bottlerocket-os/bottlerocket/discussions/1747)). So on a claim of
+EBS, set the same `level` on both pods. Bottlerocket recommends limiting the use of any SELinux label other than
+`container_t`
+([its security guidance](https://github.com/bottlerocket-os/bottlerocket/blob/develop/SECURITY_GUIDANCE.md#limit-use-of-privileged-selinux-labels)):
+set only the level.
+
+### GKE, EKS and AKS
+
+- **GKE.** Autopilot nodes always run Container-Optimized OS
+  ([node images](https://cloud.google.com/kubernetes-engine/docs/concepts/node-images)). Its security overview names seccomp and
+  AppArmor among its features and does not mention SELinux
+  ([Container-Optimized OS security](https://cloud.google.com/container-optimized-os/docs/concepts/security)). Whether its nodes
+  have SELinux was not checked. Set nothing, unless the application's pod sets a level: then give the sync pod the same one.
+- **EKS.** EKS publishes node images of Amazon Linux 2023 and of Bottlerocket
+  ([Amazon Linux 2023 on EKS](https://docs.aws.amazon.com/eks/latest/userguide/al2023.html)). Amazon Linux 2023 runs SELinux in
+  permissive mode by default, which logs a denial and does not enforce it
+  ([SELinux modes of AL2023](https://docs.aws.amazon.com/linux/al2023/ug/selinux-modes.html)): set nothing, unless the
+  application's pod sets a level, because the kubelet still mounts a claim with a label there. On Bottlerocket nodes, see above.
+- **AKS.** A node pool runs Ubuntu unless it is told otherwise
+  ([node images](https://learn.microsoft.com/en-us/azure/aks/node-images)), and the security guidance of AKS names AppArmor and
+  seccomp ([cluster security](https://learn.microsoft.com/en-us/azure/aks/operator-best-practices-cluster-security)). Whether
+  Ubuntu nodes of AKS have SELinux was not checked: set nothing, unless the application's pod sets a level. Azure Container Linux
+  runs SELinux in enforcing mode by default
+  ([its security features](https://learn.microsoft.com/en-us/azure/azure-linux/azure-container-linux-security-features)): on such
+  a node pool, set the same `level` on both pods. Whether its runtime gives each pod a level of its own was not checked.
 
 ## What the agent checks of the volume
 
