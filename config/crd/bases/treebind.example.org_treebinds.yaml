@@ -212,6 +212,9 @@ spec:
                       with the label, two pods with two policies cannot use the claim on one node
                       at once, and the second stays in ContainerCreating. It matters only to a
                       pod with an SELinux level, on a node with SELinux enabled.
+                    enum:
+                    - MountOption
+                    - Recursive
                     type: string
                   seLinuxOptions:
                     description: |-

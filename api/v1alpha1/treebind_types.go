@@ -493,6 +493,7 @@ type AgentSpec struct {
 	// at once, and the second stays in ContainerCreating. It matters only to a
 	// pod with an SELinux level, on a node with SELinux enabled.
 	// +optional
+	// +kubebuilder:validation:Enum=MountOption;Recursive
 	SELinuxChangePolicy *corev1.PodSELinuxChangePolicy `json:"seLinuxChangePolicy,omitempty"`
 }
 

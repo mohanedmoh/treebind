@@ -748,18 +748,6 @@ var _ = Describe("The spec.agent overrides of a Treebind", func() {
 		Expect(ready.Message).To(ContainSubstring("spec.template.labels"))
 	})
 
-	// The CRD takes any string for the policy, and the API server checks it with the pod, as it checks the SELinux options.
-	It("says in Ready that the API server refuses an SELinux change policy that it does not know", func() {
-		setAgent(&treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.PodSELinuxChangePolicy("Always"))})
-		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
-		Expect(err).To(HaveOccurred())
-
-		ready := condition(treebindv1alpha1.ConditionReady)
-		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
-		Expect(ready.Reason).To(Equal(treebindv1alpha1.ReasonReconcileFailed))
-		Expect(ready.Message).To(ContainSubstring("seLinuxChangePolicy"))
-	})
-
 	It("makes no pod for user 0 and leaves the one there was, and Ready says why", func() {
 		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())

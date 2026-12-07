@@ -391,6 +391,12 @@ var _ = Describe("Treebind schema", func() {
 		Entry("with the SELinux type container_engine_t", func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{Type: "container_engine_t"}}
 		}),
+		Entry("with the SELinux change policy MountOption", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.SELinuxChangePolicyMountOption)}
+		}),
+		Entry("with the SELinux change policy Recursive", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.SELinuxChangePolicyRecursive)}
+		}),
 	)
 
 	DescribeTable("rejects an object that breaks the schema",
@@ -609,6 +615,16 @@ var _ = Describe("Treebind schema", func() {
 				}}
 			},
 			"spec.agent.seLinuxOptions"),
+		Entry("with an SELinux change policy that Kubernetes does not know",
+			func(tb *treebindv1alpha1.Treebind) {
+				tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.PodSELinuxChangePolicy("Always"))}
+			},
+			"spec.agent.seLinuxChangePolicy"),
+		Entry("with an empty SELinux change policy",
+			func(tb *treebindv1alpha1.Treebind) {
+				tb.Spec.Agent = &treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.PodSELinuxChangePolicy(""))}
+			},
+			"spec.agent.seLinuxChangePolicy"),
 		Entry("with an ssh URL and no auth",
 			func(tb *treebindv1alpha1.Treebind) { tb.Spec.Repository.URL = sshRepositoryURL },
 			"spec.repository"),
