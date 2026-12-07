@@ -26,6 +26,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -298,8 +299,12 @@ func (t *table) print(w io.Writer) {
 			case len(values) == 1:
 				_, _ = fmt.Fprintf(w, " %.*f |", c.digits, values[0])
 			default:
-				_, _ = fmt.Fprintf(w, " %.*f (%.*f–%.*f) |", c.digits, median(values), c.digits, values[0], c.digits,
-					values[len(values)-1])
+				// The median of an even number of whole figures can be a half, which is printed as such and not rounded.
+				middle, digits := median(values), c.digits
+				if middle != math.Trunc(middle) {
+					digits = max(digits, 1)
+				}
+				_, _ = fmt.Fprintf(w, " %.*f (%.*f–%.*f) |", digits, middle, c.digits, values[0], c.digits, values[len(values)-1])
 			}
 		}
 		_, _ = fmt.Fprintln(w)
