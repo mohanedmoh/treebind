@@ -279,7 +279,7 @@ func TestDesiredStatefulSetAgentContainer(t *testing.T) {
 		Requests: corev1.ResourceList{
 			corev1.ResourceCPU:              resource.MustParse("10m"),
 			corev1.ResourceMemory:           resource.MustParse("32Mi"),
-			corev1.ResourceEphemeralStorage: resource.MustParse("32Mi"),
+			corev1.ResourceEphemeralStorage: resource.MustParse("128Mi"),
 		},
 		Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")},
 	}
@@ -525,9 +525,9 @@ func TestATemplateWithoutListsIsTheOneOfTheOperatorBefore(t *testing.T) {
 	}{
 		"a Treebind with the defaults": {
 			func() *treebindv1alpha1.Treebind { return newTreebind(testTreebindName) },
-			"f1e4d144550b56141211296b15a3dea1e5f290b24678ce89cd04fa00535850ab",
+			"9ed0fc43290abd95ec3dd28536ae15f9a3b5810a529ee5cdd564e92da8338f00",
 		},
-		"a Treebind with every other field": {full, "7c842ca4cf3efe5af5a571e9940cd80ffb86b6379bef66d79613825d67e7507a"},
+		"a Treebind with every other field": {full, "bd8854e2a8b5e025ba1948f061a2deef232ddc1618e08d907453e36d6ab6741b"},
 	} {
 		for _, paths := range withoutLists() {
 			treebind := tt.treebind()
