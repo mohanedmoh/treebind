@@ -138,6 +138,9 @@ spec:
 
 A change of `spec.agent.resources` replaces the sync pod, whose first checkout starts again from the beginning.
 
+What the agent and its Git use once the checkout is made, while nothing changes and while they pull and push, is measured in
+[the footprint](footprint.md).
+
 ### When Git is killed for memory
 
 The first checkout of a repository that needs more than the limit is killed at every try, and every try fetches from the
