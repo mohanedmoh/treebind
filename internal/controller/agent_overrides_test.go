@@ -159,29 +159,45 @@ func TestAgentResourcesCombineWithTheDefaults(t *testing.T) {
 	}
 }
 
-// A limit of spec.agent below the default request of its resource lowers the request in the sync container and in the
-// passwd init container, which takes the sync container's resources: the API server refuses a container of either kind
-// whose request is above its limit, and so does a LimitRange whose default limit is below a request (docs/adr/0062).
-func TestALimitBelowADefaultRequestLowersItInEveryContainer(t *testing.T) {
+// A default gives way to what spec.agent sets in the sync container and in the passwd init container, which takes the
+// sync container's resources: a limit below a default request lowers the request, and a request above a default limit
+// raises the limit. The API server refuses a container of either kind whose request is above its limit, and so does a
+// LimitRange whose default limit is below a request (docs/adr/0062).
+func TestADefaultGivesWayToSpecAgentInEveryContainer(t *testing.T) {
 	user := int64(1000)
-	for name, limit := range map[corev1.ResourceName]resource.Quantity{
-		corev1.ResourceCPU:              resource.MustParse("5m"),
-		corev1.ResourceMemory:           resource.MustParse("16Mi"),
-		corev1.ResourceEphemeralStorage: resource.MustParse("16Mi"),
+	for name, tt := range map[string]struct {
+		set      corev1.ResourceRequirements
+		resource corev1.ResourceName
+		request  string
+		limit    string // empty for no limit
+	}{
+		"a cpu limit below the default request": {set: corev1.ResourceRequirements{Limits: quantities("cpu", "5m")},
+			resource: corev1.ResourceCPU, request: "5m", limit: "5m"},
+		"a memory limit below the default request": {set: corev1.ResourceRequirements{Limits: quantities("memory", "16Mi")},
+			resource: corev1.ResourceMemory, request: "16Mi", limit: "16Mi"},
+		"an ephemeral-storage limit below the default request": {
+			set:      corev1.ResourceRequirements{Limits: quantities("ephemeral-storage", "16Mi")},
+			resource: corev1.ResourceEphemeralStorage, request: "16Mi", limit: "16Mi"},
+		"a memory request above the default limit": {
+			set:      corev1.ResourceRequirements{Requests: quantities("memory", "256Mi")},
+			resource: corev1.ResourceMemory, request: "256Mi", limit: "256Mi"},
 	} {
-		t.Run(string(name), func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			treebind := newTreebind(testTreebindName)
-			treebind.Spec.Agent = &treebindv1alpha1.AgentSpec{RunAsUser: &user, Resources: &corev1.ResourceRequirements{
-				Limits: corev1.ResourceList{name: limit},
-			}}
+			treebind.Spec.Agent = &treebindv1alpha1.AgentSpec{RunAsUser: &user, Resources: tt.set.DeepCopy()}
 			spec := mustDesiredStatefulSet(t, treebind, testImage).Spec.Template.Spec
 			if len(spec.InitContainers) != 1 {
 				t.Fatalf("init containers = %v, want the passwd one of a user other than %d", spec.InitContainers, imageUserID)
 			}
 			for _, container := range []corev1.Container{spec.Containers[0], spec.InitContainers[0]} {
-				if request := container.Resources.Requests[name]; request.Cmp(limit) != 0 {
-					t.Errorf("%s requests %s of %s, want the limit of spec.agent, %s", container.Name, request.String(), name,
-						limit.String())
+				request, requested := container.Resources.Requests[tt.resource]
+				if !requested || request.Cmp(resource.MustParse(tt.request)) != 0 {
+					t.Errorf("%s requests %s of %s, want %s", container.Name, request.String(), tt.resource, tt.request)
+				}
+				limit, limited := container.Resources.Limits[tt.resource]
+				if limited != (tt.limit != "") || limited && limit.Cmp(resource.MustParse(tt.limit)) != 0 {
+					t.Errorf("%s has the limit %s of %s (set: %v), want %q", container.Name, limit.String(), tt.resource,
+						limited, tt.limit)
 				}
 				for other, request := range container.Resources.Requests {
 					if limit, limited := container.Resources.Limits[other]; limited && request.Cmp(limit) > 0 {
