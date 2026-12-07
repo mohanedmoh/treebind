@@ -98,8 +98,9 @@ What they show:
 
 `make footprint` ran the Go test in `test/footprint` with its defaults: each measurement 3 times, phases without changes of
 5 minutes, and 100 files in each sync. The tables give the median of each figure over the 3 runs, and the least and the most of
-it in parentheses. Each figure is taken on its own, so the figures of one row can come from different runs. The agent and the
-operator were built from their code at `4bcda90` of `main`, which the branch that added the measurement did not change.
+it in parentheses. Each figure is taken on its own, so the figures of one row can come from different runs. The test was that
+of commit `cd2d83f` of the branch that added it, and the agent and the operator were built from their code there, which is the
+same as at `5473f00` and at `4bcda90` of `main`.
 
 | | |
 | :-- | :-- |
@@ -142,7 +143,9 @@ The phases, each in every run:
 
 - **First checkout**: from the start of the container, when Docker records it (`State.StartedAt`), until the agent logged that
   the checkout passed, which is the clone over ssh and the files on the volume. The agent is ready after the pull that comes
-  next, within the interval.
+  next, within the interval. Its CPU counts from when the container's cgroup was made, a little before that start, so it also
+  holds what runc did in the cgroup to start the container, which the time of the phase does not: that raises the mean CPU of a
+  short first phase a little.
 - **Idle**: 5 minutes from when the agent was ready, with no change on either side. The agent asks the remote for the tip of the
   branch every 30 seconds, and scans the directory for local changes 30 seconds after each scan ends
   ([local changes](local-changes.md#what-it-does)).
