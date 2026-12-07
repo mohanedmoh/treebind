@@ -176,7 +176,8 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "enabled": { "$ref": "#/definitions/switch" }
+            "enabled": { "$ref": "#/definitions/switch" },
+            "aggregate": { "$ref": "#/definitions/switch" }
           }
         }
       }

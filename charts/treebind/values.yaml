@@ -209,6 +209,13 @@ rbac:
     ##
     enabled: false
 
+    ## Add the editor role to the built-in edit role of Kubernetes, which admin
+    ## includes, and the viewer role to the built-in view role, so that whoever holds
+    ## one of those in a namespace may use Treebinds there (docs/rbac.md). It needs
+    ## enabled, and not rbac.namespaced.
+    ##
+    aggregate: false
+
 ## ServiceAccount configuration
 ##
 serviceAccount:
