@@ -99,22 +99,57 @@ func readSettings() error {
 	return nil
 }
 
-// need is about the most that the tests that -run selects take with the settings: the phases without changes, a few minutes for
-// the rest of each run, which took less than one in the runs of docs/footprint.md, and the generation of each repository.
+// need is about the most that the tests that -run selects take with the settings, -count times: the phases without changes, a
+// few minutes for the rest of each run, which took less than one in the runs of docs/footprint.md, the generation of each
+// repository, and the builds of the binaries.
 func need() time.Duration {
-	pattern, _, _ := strings.Cut(flag.Lookup("test.run").Value.String(), "/")
-	selected := func(name string) bool {
-		matched, err := regexp.MatchString(pattern, name)
-		return matched || err != nil
-	}
-	var total time.Duration
-	if selected("TestAgent") {
-		total += time.Duration(len(repositories)) * (2*time.Minute + time.Duration(runs)*(idle+3*time.Minute))
-	}
-	if selected("TestOperator") {
+	repos, operator := selected(flag.Lookup("test.run").Value.String())
+	total := 5*time.Minute + time.Duration(repos)*(2*time.Minute+time.Duration(runs)*(idle+3*time.Minute))
+	if operator {
 		total += time.Duration(len(treebindCounts)*runs) * (idle + time.Minute)
 	}
-	return total
+	count, _ := strconv.Atoi(flag.Lookup("test.count").Value.String())
+	return time.Duration(max(count, 1)) * total
+}
+
+// selected is how many repositories of TestAgent and whether TestOperator a -run pattern selects. As go test does, it splits the
+// pattern into alternatives at each |, and an alternative into the names of a test and of its subtests at each /. A part that is
+// not a valid expression counts as one that selects.
+func selected(pattern string) (repos int, operator bool) {
+	matches := func(expression, name string) bool {
+		matched, err := regexp.MatchString(expression, name)
+		return matched || err != nil
+	}
+	names := map[string]bool{}
+	for _, alternative := range split(pattern, '|') {
+		parts := split(alternative, '/')
+		operator = operator || matches(parts[0], "TestOperator")
+		for _, repo := range repositories {
+			if matches(parts[0], "TestAgent") && (len(parts) == 1 || matches(parts[1], repo.name)) {
+				names[repo.name] = true
+			}
+		}
+	}
+	return len(names), operator
+}
+
+// split splits a pattern at each separator that is outside brackets and parentheses, as go test splits -run.
+func split(pattern string, separator byte) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(pattern); i++ {
+		switch c := pattern[i]; {
+		case c == '\\':
+			i++
+		case c == '(' || c == '[':
+			depth++
+		case c == ')' || c == ']':
+			depth--
+		case c == separator && depth == 0:
+			parts, start = append(parts, pattern[start:i]), i+1
+		}
+	}
+	return append(parts, pattern[start:])
 }
 
 // command runs a command and returns what it printed, and fails the test when it fails.
