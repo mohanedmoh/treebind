@@ -17,7 +17,7 @@ A Treebind that syncs in both directions, with the defaults of the CRD, against 
 
 Each file is random text in lines of 64 characters, of 2 to 6 KiB in the small repository and of 2.5 to 7.5 KiB in the large one.
 The first commit adds the files, and each of the 10 after it edits one line in 10 files (small) or in 200 files (large). The
-phases are [below](#the-agent). In each cell, the middle of 3 runs, and the least and the most of them:
+phases are [below](#the-agent-in-a-container). In each cell, the middle of 3 runs, and the least and the most of them:
 
 **Small repository**
 
@@ -63,6 +63,37 @@ What they show:
   commit and a push of 100 new files 0.6 and 1.5, each counting the idle work of the phase too. The sync pod has no CPU limit, so
   a burst uses what the node has free; the time of the pull is mostly the wait for the next pull, up to 30 seconds.
 
+## The operator
+
+The operator with no Treebind, with 10 and with 100, under envtest, where no sync pod ever runs
+([how](#the-operator-under-envtest)). In each cell, the middle of 3 runs, and the least and the most of them:
+
+| Treebinds | Phase | Time (s) | CPU (s) | Mean CPU (millicores) | Peak anonymous (MiB) | Peak working set (MiB) | Peak RSS (MiB) | Mean RSS (MiB) |
+| --: | :-- | --: | --: | --: | --: | --: | --: | --: |
+| 0 | Start | 1.3 (1.2–1.3) | 0.21 (0.21–0.21) | 162 (155–167) | 10.2 (10.1–10.4) | 11.2 (11.1–11.3) | 43.7 (43.1–43.8) | 40.0 (39.5–40.9) |
+| 0 | Idle, 5 minutes | 300 | 0.92 (0.73–0.97) | 3.1 (2.4–3.2) | 11.3 (11.3–11.3) | 12.3 (12.3–12.4) | 45.1 (44.6–46.1) | 44.6 (44.4–45.1) |
+| 10 | Start | 1.0 (1.0–1.1) | 0.41 (0.38–0.45) | 395 (357–428) | 13.8 (13.6–14.1) | 14.8 (14.7–15.1) | 48.9 (48.4–49.7) | 42.6 (41.3–42.9) |
+| 10 | Idle, 5 minutes | 300 | 1.47 (1.34–1.48) | 4.9 (4.5–4.9) | 16.3 (16.2–16.6) | 17.5 (17.2–17.8) | 52.3 (51.0–52.4) | 51.2 (50.3–51.6) |
+| 100 | Start | 5.4 (5.2–8.6) | 1.80 (1.75–3.31) | 339 (332–385) | 20.0 (19.3–22.1) | 21.1 (20.2–23.1) | 55.8 (55.0–58.1) | 50.8 (50.6–52.0) |
+| 100 | Idle, 5 minutes | 300 | 6.88 (6.19–7.19) | 22.9 (20.6–24.0) | 24.1 (24.1–24.3) | 25.4 (25.2–25.4) | 60.3 (59.9–60.7) | 59.8 (59.3–60.0) |
+
+The operator's process held at most 45.1 MiB (44.6–46.1) over a run with no Treebind, 52.4 MiB (51.0–52.4) with 10 and
+60.3 MiB (59.9–60.7) with 100 (`VmHWM`).
+
+What they show:
+
+- **Idle, its CPU and its memory grew with the Treebinds.** It used 3.1 millicores with none, 4.9 with 10 and 22.9 with 100,
+  and its anonymous memory was 11.3, 16.3 and 24.1 MiB. Without sync pods it goes through each Treebind and polls each agent
+  more and less often than in a cluster ([how](#the-operator-under-envtest)), so these are not the figures of a cluster, and
+  nothing here says whether a cluster's are higher or lower.
+- **Its RSS is 33 to 35 MiB above its working set.** The RSS counts the pages of the operator's binary that the process maps,
+  which the kernel charges to the container as page cache and keeps among the inactive pages, which the working set leaves
+  out. In one run with 10 Treebinds, apart from the 3 of the table, the process had 37.0 MiB of file pages and 14.8 MiB of
+  anonymous memory resident, and the cgroup 43.3 MiB of inactive page cache.
+- **The start took a few seconds.** It led and had a StatefulSet for each Treebind after 1.0 to 1.3 seconds with up to 10
+  Treebinds and 5.4 seconds (5.2–8.6) with 100, with a mean of 162 to 395 millicores. The chart's CPU limit of 500 millicores
+  is above these means; how much it would stretch the start was not measured.
+
 ## How it was measured
 
 `make footprint` ran the Go test in `test/footprint` with its defaults: each measurement 3 times, phases without changes of
@@ -87,7 +118,7 @@ The machine was not idle: a kind cluster of one node ran on it for other work. T
 processes of each container, which other processes change little, and not the load of the machine. The time that a phase took
 can stretch when the machine is busy.
 
-### The agent
+### The agent in a container
 
 The agent ran in a container and not in a pod. The Git of the machine, 2.34.1, is older than the 2.41 that the agent needs
 ([ADR 0013](adr/0013-git-runs-only-through-a-runner-with-a-fixed-configuration.md)), and it stops at start with it; in a container
@@ -138,13 +169,13 @@ kernel keeps and no sample can miss. The binary of the agent was taken out of th
 that the container was charged for the pages of it that it read, as a container is whose image is not in the page cache of the
 node; the binaries of Git and ssh were charged to whatever read them first.
 
-### The operator
+### The operator under envtest
 
 The operator ran in a container of its own image, with the restrictions of its pod, a memory limit of 128 MiB without swap,
-which is the limit of the chart, and the arguments of its Deployment: `--leader-elect`, the probes on a free port of the
-loopback, and no metrics, which nothing would have scraped. For each run the test started envtest, made the namespace of the
-operator, its service account, and the claims and the Treebinds, which sync in both directions over ssh as the sample does, and
-then started the operator.
+which is the limit of the chart, no CPU limit, where the chart has one of 500 millicores, and the arguments of its Deployment:
+`--leader-elect`, the probes on a free port of the loopback, and no metrics, which nothing would have scraped. For each run the
+test started envtest, made the namespace of the operator, its service account, and the claims and the Treebinds, which sync in
+both directions over ssh as the sample does, and then started the operator.
 
 - **Start**: from the start of the container until it held the lease, had written the status of every Treebind and had made a
   StatefulSet for each.
