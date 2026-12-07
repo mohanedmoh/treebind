@@ -104,6 +104,8 @@ func newAgentSpec() *treebindv1alpha1.AgentSpec {
 		RunAsGroup:        &runAsGroup,
 		FSGroup:           &fsGroup,
 		SELinuxOptions:    &corev1.SELinuxOptions{Level: testSELinuxLevel},
+		// Not the default of Kubernetes, so that the template changes with it.
+		SELinuxChangePolicy: new(corev1.SELinuxChangePolicyRecursive),
 	}
 }
 

@@ -481,6 +481,15 @@ type AgentSpec struct {
 	// namespace, as OpenShift's restricted-v2 does, leave it unset.
 	// +optional
 	SELinuxOptions *corev1.SELinuxOptions `json:"seLinuxOptions,omitempty"`
+
+	// seLinuxChangePolicy is how the SELinux label of the sync pod is applied to
+	// its volumes: MountOption, the default of Kubernetes, or Recursive. Give it
+	// the policy of the application's pod. Where the kubelet mounts the claim
+	// with the label, two pods with two policies cannot use the claim on one node
+	// at once, and the second stays in ContainerCreating. It matters only to a
+	// pod with an SELinux level, on a node with SELinux enabled.
+	// +optional
+	SELinuxChangePolicy *corev1.PodSELinuxChangePolicy `json:"seLinuxChangePolicy,omitempty"`
 }
 
 // TreebindSpec defines the desired state of Treebind.

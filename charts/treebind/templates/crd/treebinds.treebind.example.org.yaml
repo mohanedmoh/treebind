@@ -207,6 +207,15 @@ spec:
                     format: int64
                     minimum: 0
                     type: integer
+                  seLinuxChangePolicy:
+                    description: |-
+                      seLinuxChangePolicy is how the SELinux label of the sync pod is applied to
+                      its volumes: MountOption, the default of Kubernetes, or Recursive. Give it
+                      the policy of the application's pod. Where the kubelet mounts the claim
+                      with the label, two pods with two policies cannot use the claim on one node
+                      at once, and the second stays in ContainerCreating. It matters only to a
+                      pod with an SELinux level, on a node with SELinux enabled.
+                    type: string
                   seLinuxOptions:
                     description: |-
                       seLinuxOptions are the SELinux options of the sync pod, which every

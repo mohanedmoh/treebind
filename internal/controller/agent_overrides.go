@@ -103,10 +103,11 @@ func needsPasswdFile(agent *treebindv1alpha1.AgentSpec) bool {
 }
 
 // withAgentPodSpec applies to the template what spec.agent says of the pod: the resources of the sync container, where the
-// pod may run, its priority, the Secrets to pull the image with, its user and group, the group of the claim and its SELinux
-// options. It adds to the pod security context and never takes from it: runAsNonRoot, the seccomp profile, the change policy
-// of fsGroup and the security context of the container stay. A field that is not set, or a collection or SELinux options that
-// are empty, change nothing, so that the template of a Treebind without spec.agent is the one it was.
+// pod may run, its priority, the Secrets to pull the image with, its user and group, the group of the claim, and its SELinux
+// options and their change policy. It adds to the pod security context and never takes from it: runAsNonRoot, the seccomp
+// profile, the change policy of fsGroup and the security context of the container stay. A field that is not set, or a
+// collection, SELinux options or a policy that are empty, change nothing, so that the template of a Treebind without
+// spec.agent is the one it was.
 func withAgentPodSpec(template *corev1.PodTemplateSpec, agent *treebindv1alpha1.AgentSpec, platformGivesTheUser bool) {
 	if agent == nil {
 		return
@@ -157,6 +158,13 @@ func withAgentPodSpec(template *corev1.PodTemplateSpec, agent *treebindv1alpha1.
 	// not take their place (docs/adr/0063).
 	if options := agent.SELinuxOptions; options != nil && *options != (corev1.SELinuxOptions{}) {
 		spec.SecurityContext.SELinuxOptions = options.DeepCopy()
+	}
+	// How the label is applied to the claim, which has to be the policy of the other pods that mount it on the node. It is
+	// passed on with SELinux options or without, since a platform may give the pod its level after the operator has written
+	// the template (docs/adr/0063).
+	if policy := agent.SELinuxChangePolicy; policy != nil && *policy != "" {
+		changePolicy := *policy
+		spec.SecurityContext.SELinuxChangePolicy = &changePolicy
 	}
 }
 

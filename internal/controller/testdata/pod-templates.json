@@ -385,7 +385,7 @@
     }
   },
   "a Treebind with every setting of the spec and the SELinux ones": {
-    "templateHash": "91602d9dbec39fcb094d1f9e3f5c0cb72e605d2180f729dc67f57a41f873a0ec",
+    "templateHash": "bc1b0ef32ba7a88835de6da00e6e71367236cae74cf77b5f666c7560dd472968",
     "template": {
       "metadata": {
         "labels": {
@@ -641,7 +641,7 @@
               },
               {
                 "name": "TREEBIND_TEMPLATE_HASH",
-                "value": "7d02c7c4ac0f24ba9d367d4cbfbc306d622b94bf786ea293c9853320950b5aac"
+                "value": "00320dd7e53870c6b26d9674bb89e749cce683434e402fc318f2d3d112286c34"
               }
             ],
             "resources": {
@@ -730,7 +730,8 @@
           "fsGroupChangePolicy": "OnRootMismatch",
           "seccompProfile": {
             "type": "RuntimeDefault"
-          }
+          },
+          "seLinuxChangePolicy": "Recursive"
         },
         "imagePullSecrets": [
           {

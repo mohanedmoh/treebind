@@ -123,6 +123,7 @@ func goldenTreebinds() map[string]struct {
 
 	withSELinux := full.DeepCopy()
 	withSELinux.Spec.Agent.SELinuxOptions = &corev1.SELinuxOptions{Level: "s0:c26,c5"}
+	withSELinux.Spec.Agent.SELinuxChangePolicy = new(corev1.SELinuxChangePolicyRecursive)
 
 	anyUserID := settings
 	anyUserID.ArbitraryUserID = true

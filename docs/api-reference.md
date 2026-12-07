@@ -61,7 +61,7 @@ Type `object`, optional.
 
 agent overrides how the sync pod is scheduled and run.
 
-Fields: [`annotations`](#specagentannotations), [`fsGroup`](#specagentfsgroup), [`imagePullSecrets`](#specagentimagepullsecrets), [`labels`](#specagentlabels), [`nodeSelector`](#specagentnodeselector), [`priorityClassName`](#specagentpriorityclassname), [`resources`](#specagentresources), [`runAsGroup`](#specagentrunasgroup), [`runAsUser`](#specagentrunasuser), [`seLinuxOptions`](#specagentselinuxoptions), [`tolerations`](#specagenttolerations).
+Fields: [`annotations`](#specagentannotations), [`fsGroup`](#specagentfsgroup), [`imagePullSecrets`](#specagentimagepullsecrets), [`labels`](#specagentlabels), [`nodeSelector`](#specagentnodeselector), [`priorityClassName`](#specagentpriorityclassname), [`resources`](#specagentresources), [`runAsGroup`](#specagentrunasgroup), [`runAsUser`](#specagentrunasuser), [`seLinuxChangePolicy`](#specagentselinuxchangepolicy), [`seLinuxOptions`](#specagentselinuxoptions), [`tolerations`](#specagenttolerations).
 
 ### `spec.agent.annotations`
 
@@ -170,6 +170,12 @@ runAsGroup is the group ID the sync pod runs as. With a runAsUser and no runAsGr
 Type `integer`, optional, format `int64`, at least 0.
 
 runAsUser is the user ID the sync pod runs as. 0 is refused: the sync pod runs as non-root. A user other than 65532, the image's, gives the sync pod a passwd entry for it in an init container.
+
+### `spec.agent.seLinuxChangePolicy`
+
+Type `string`, optional.
+
+seLinuxChangePolicy is how the SELinux label of the sync pod is applied to its volumes: MountOption, the default of Kubernetes, or Recursive. Give it the policy of the application's pod. Where the kubelet mounts the claim with the label, two pods with two policies cannot use the claim on one node at once, and the second stays in ContainerCreating. It matters only to a pod with an SELinux level, on a node with SELinux enabled.
 
 ### `spec.agent.seLinuxOptions`
 

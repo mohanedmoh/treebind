@@ -230,7 +230,9 @@ func TestAnAgentThatSetsNothingAppliedIsTheTemplateWithout(t *testing.T) {
 		"only what is not applied": {
 			Resources: &corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: testResourceClaim}}},
 		},
-		"SELinux options that set nothing": {SELinuxOptions: &corev1.SELinuxOptions{}},
+		"SELinux settings that set nothing": {
+			SELinuxOptions: &corev1.SELinuxOptions{}, SELinuxChangePolicy: new(corev1.PodSELinuxChangePolicy("")),
+		},
 	} {
 		treebind := newTreebind(testTreebindName)
 		treebind.Spec.Agent = agent
@@ -276,8 +278,10 @@ func TestTheAgentOverridesReachTheSyncPod(t *testing.T) {
 		t.Errorf("fsGroupChangePolicy = %v, want OnRootMismatch, so that the kubelet does not walk the claim at every "+
 			"start (docs/adr/0061)", policy)
 	}
-	if !reflect.DeepEqual(security.SELinuxOptions, agent.SELinuxOptions) {
-		t.Errorf("seLinuxOptions = %+v, want %+v", security.SELinuxOptions, agent.SELinuxOptions)
+	if !reflect.DeepEqual(security.SELinuxOptions, agent.SELinuxOptions) ||
+		!reflect.DeepEqual(security.SELinuxChangePolicy, agent.SELinuxChangePolicy) {
+		t.Errorf("seLinuxOptions %+v and seLinuxChangePolicy %v, want %+v and %v", security.SELinuxOptions,
+			security.SELinuxChangePolicy, agent.SELinuxOptions, *agent.SELinuxChangePolicy)
 	}
 	if security.RunAsNonRoot == nil || !*security.RunAsNonRoot || security.SeccompProfile == nil ||
 		security.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
@@ -543,6 +547,48 @@ func TestTheSELinuxOptionsOfSpecAgentAreThoseOfThePod(t *testing.T) {
 	}
 }
 
+// The change policy of spec.agent is the pod's, either value, with SELinux options or without: the kubelet reads it only
+// for a pod with a level, which the platform may give after the operator has written the template. It is a copy, and a
+// Treebind without it leaves the pod without it, so that Kubernetes applies its own default (docs/adr/0063).
+func TestTheSELinuxChangePolicyOfSpecAgentIsThatOfThePod(t *testing.T) {
+	user := int64(1000)
+	for name, tt := range map[string]struct {
+		agent *treebindv1alpha1.AgentSpec
+		want  *corev1.PodSELinuxChangePolicy
+	}{
+		"no policy": {agent: &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{Level: testSELinuxLevel}}},
+		"Recursive": {
+			agent: &treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.SELinuxChangePolicyRecursive)},
+			want:  new(corev1.SELinuxChangePolicyRecursive),
+		},
+		"MountOption with a level and another user": {
+			agent: &treebindv1alpha1.AgentSpec{
+				SELinuxOptions: &corev1.SELinuxOptions{Level: testSELinuxLevel}, RunAsUser: &user,
+				SELinuxChangePolicy: new(corev1.SELinuxChangePolicyMountOption),
+			},
+			want: new(corev1.SELinuxChangePolicyMountOption),
+		},
+	} {
+		treebind := newTreebind(testTreebindName)
+		treebind.Spec.Agent = tt.agent
+		pod := mustDesiredStatefulSet(t, treebind, testImage).Spec.Template.Spec
+		got := pod.SecurityContext.SELinuxChangePolicy
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: seLinuxChangePolicy = %v, want %v", name, got, tt.want)
+		}
+		if got != nil && got == tt.agent.SELinuxChangePolicy {
+			t.Errorf("%s: the pod shares the seLinuxChangePolicy of the Treebind, want a copy", name)
+		}
+		if pod.SecurityContext.FSGroupChangePolicy == nil || pod.SecurityContext.SeccompProfile == nil ||
+			pod.SecurityContext.RunAsNonRoot == nil {
+			t.Errorf("%s: the pod security context %+v lost what the operator sets", name, pod.SecurityContext)
+		}
+		if wantInit := tt.agent.RunAsUser != nil; len(pod.InitContainers) == 1 != wantInit {
+			t.Errorf("%s: %d init containers, want the passwd one: %v", name, len(pod.InitContainers), wantInit)
+		}
+	}
+}
+
 // The annotations of the deprecated security fields would loosen the profile of the pod on a cluster that still reads
 // them, and the sync pod keeps its own (docs/adr/0044). Every other annotation is passed on.
 func TestSpecAgentAnnotationsCannotLoosenTheSecurityOfThePod(t *testing.T) {
@@ -645,6 +691,7 @@ var _ = Describe("The spec.agent overrides of a Treebind", func() {
 		Expect(spec.SecurityContext.FSGroup).To(HaveValue(Equal(*newAgentSpec().FSGroup)))
 		Expect(spec.SecurityContext.FSGroupChangePolicy).To(HaveValue(Equal(corev1.FSGroupChangeOnRootMismatch)))
 		Expect(spec.SecurityContext.SELinuxOptions).To(HaveValue(Equal(*newAgentSpec().SELinuxOptions)))
+		Expect(spec.SecurityContext.SELinuxChangePolicy).To(HaveValue(Equal(*newAgentSpec().SELinuxChangePolicy)))
 		supported := condition(treebindv1alpha1.ConditionSpecSupported)
 		Expect(supported.Status).To(Equal(metav1.ConditionTrue))
 		Expect(supported.Reason).To(Equal(treebindv1alpha1.ReasonSupported))
@@ -699,6 +746,18 @@ var _ = Describe("The spec.agent overrides of a Treebind", func() {
 		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
 		Expect(ready.Reason).To(Equal(treebindv1alpha1.ReasonReconcileFailed))
 		Expect(ready.Message).To(ContainSubstring("spec.template.labels"))
+	})
+
+	// The CRD takes any string for the policy, and the API server checks it with the pod, as it checks the SELinux options.
+	It("says in Ready that the API server refuses an SELinux change policy that it does not know", func() {
+		setAgent(&treebindv1alpha1.AgentSpec{SELinuxChangePolicy: new(corev1.PodSELinuxChangePolicy("Always"))})
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).To(HaveOccurred())
+
+		ready := condition(treebindv1alpha1.ConditionReady)
+		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+		Expect(ready.Reason).To(Equal(treebindv1alpha1.ReasonReconcileFailed))
+		Expect(ready.Message).To(ContainSubstring("seLinuxChangePolicy"))
 	})
 
 	It("makes no pod for user 0 and leaves the one there was, and Ready says why", func() {
