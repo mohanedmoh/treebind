@@ -342,8 +342,9 @@ func newSeed(t *testing.T, dir string, repo repository) *seed {
 	}
 	s.commit(t)
 	for range repo.commits {
-		for range repo.perCommit {
-			s.edit(t, s.path(s.random.IntN(repo.files)))
+		// Files of their own, so that each commit edits perCommit of them.
+		for _, i := range s.random.Perm(repo.files)[:repo.perCommit] {
+			s.edit(t, s.path(i))
 		}
 		s.commit(t)
 	}
