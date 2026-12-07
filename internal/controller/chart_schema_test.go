@@ -351,7 +351,8 @@ func documentedFlags() map[string][]string {
 		"sync pods replaced at a time (agent-status.md, test-upgrade.sh)": set("agent.maxUnavailable=2"),
 		"the table of the README of the chart": set("crd.keep=false", "metrics.secure=false", "metrics.port=8080",
 			"prometheus.enabled=true", "networkPolicy.enabled=true"),
-		"the helper roles": set("rbac.helpers.enabled=true"),
+		"the helper roles":                      set("rbac.helpers.enabled=true"),
+		"the aggregated helper roles (rbac.md)": set("rbac.helpers.enabled=true", "rbac.helpers.aggregate=true"),
 		// --set reads a number and a boolean where a name or a string is meant.
 		"names that read as a number or a boolean": set("rbac.namespaced=true", "rbac.namespaces={123,true}"),
 		"numbers and the switch of the agent as strings": {flagSetString, "manager.replicas=1", flagSetString, "metrics.port=8443",

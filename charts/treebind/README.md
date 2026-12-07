@@ -47,6 +47,7 @@ From a checkout, which has no published images, build them into your cluster and
 | `agent.maxUnavailable` | `1` | The most sync pods that the operator replaces at a time for a change that no Treebind's spec made, such as the new agent image of an upgrade. The next ones are replaced when those are ready, or when one is not ready after 5 minutes and its sync interval, at most 10 minutes of it. A change of a Treebind's spec replaces its sync pod at once ([upgrading the operator](https://github.com/mohanedmoh/treebind/blob/main/docs/agent-status.md#upgrading-the-operator)). |
 | `manager.replicas` | `2` | Operator replicas. Keep `--leader-elect` while it is above 1. |
 | `rbac.namespaced`, `rbac.namespaces` | `false` | Serve only the Treebinds of the namespaces listed, with a Role in each ([rbac.md](https://github.com/mohanedmoh/treebind/blob/main/docs/rbac.md)). |
+| `rbac.helpers.enabled`, `rbac.helpers.aggregate` | `false` | Install admin, editor and viewer roles for Treebinds. With `aggregate`, the built-in `edit` and `view` roles of Kubernetes include Treebinds too ([rbac.md](https://github.com/mohanedmoh/treebind/blob/main/docs/rbac.md#treebinds-in-the-built-in-edit-and-view-roles-optional)). |
 | `crd.keep` | `true` | Keep the CRD when the release is uninstalled. |
 | `metrics.secure`, `metrics.port` | `true`, `8443` | The metrics endpoint. |
 | `prometheus.enabled` | `false` | Install a ServiceMonitor. |

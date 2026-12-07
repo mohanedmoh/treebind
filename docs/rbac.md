@@ -82,6 +82,38 @@ the claim would otherwise take the place of the programs, the certificates and t
 The pod security admission and quotas of the namespace hold for the sync pod as for any other: it is made in that
 namespace, by the StatefulSet controller.
 
+## Treebinds in the built-in edit and view roles (optional)
+
+The built-in `admin`, `edit` and `view` ClusterRoles of Kubernetes have no rules for Treebinds, so holding one of them in a
+namespace does not let you create or read a Treebind there. The chart can add its helper roles to them, which is off by
+default:
+
+```sh
+# the chart, at a version that has the value rbac.helpers.aggregate
+helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+  --namespace treebind-system --reuse-values --set rbac.helpers.enabled=true --set rbac.helpers.aggregate=true
+```
+
+A version other than the installed one (the APP VERSION of `helm list --namespace treebind-system`) upgrades the whole
+operator, not only these roles: read [upgrading the operator](agent-status.md#upgrading-the-operator) first.
+
+It puts on two of the helper roles the labels by which Kubernetes
+[aggregates ClusterRoles](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#aggregated-clusterroles):
+
+| Whoever holds | May then, with Treebinds |
+| :-- | :-- |
+| `view` | Get, list and watch them, their status included |
+| `edit`, or `admin`, which includes it | The same, and create, change and delete them, one at a time: the editor role has no `deletecollection` |
+
+- **For `edit` it opens no new way to the Secrets.** The `edit` role, as Kubernetes ships it, already lets its holders read
+  the Secrets of the namespace and create pods in it.
+- **`view` gets no write.** It still reads no Secret, and the API refuses a password in the url of a repository.
+- **It is for the whole cluster.** It holds in every namespace in which someone holds one of these roles, and in all of them
+  for someone who holds one through a ClusterRoleBinding.
+- **The chart refuses it** without `rbac.helpers.enabled`, and with `rbac.namespaced`, where the helper roles are Roles,
+  which Kubernetes does not aggregate.
+- The kustomize base and the `install.yaml` of a release have the helper roles without the labels.
+
 ## Install in some namespaces only
 
 By default the operator serves the Treebinds of every namespace, and its role is a ClusterRole. With the chart
@@ -121,7 +153,8 @@ What this costs, and what stays cluster-wide:
 - **The CRD is cluster-scoped.** So are the two APIs that the authentication of the metrics endpoint calls
   (TokenReview and SubjectAccessReview). The ClusterRole for those stays while `metrics.secure` is on, and it
   reaches nothing else.
-- **The helper roles** for people (`rbac.helpers.enabled`) follow `rbac.namespaced` in the release namespace only.
+- **The helper roles** for people (`rbac.helpers.enabled`) follow `rbac.namespaced` in the release namespace only, and
+  cannot be [added to the built-in roles](#treebinds-in-the-built-in-edit-and-view-roles-optional).
 
 The kustomize base is cluster-wide, and so is `make deploy`. It has the narrowed verbs of the table above, and no
 namespaced variant yet.

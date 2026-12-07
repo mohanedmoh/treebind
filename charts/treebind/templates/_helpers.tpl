@@ -63,6 +63,21 @@ When disabled, serviceAccount.name must be set; use "default" to pick the namesp
 {{- end }}
 
 {{/*
+Fails the install for rbac.helpers.aggregate where it would do nothing: without the helper roles there
+is nothing to label, and Kubernetes aggregates ClusterRoles only, which rbac.namespaced does not make.
+*/}}
+{{- define "treebind.checkAggregate" -}}
+{{- if .Values.rbac.helpers.aggregate }}
+{{- if not .Values.rbac.helpers.enabled }}
+{{- fail "rbac.helpers.aggregate needs rbac.helpers.enabled: true. It labels the helper roles, and without them there is nothing to label." }}
+{{- end }}
+{{- if .Values.rbac.namespaced }}
+{{- fail "rbac.helpers.aggregate cannot be used with rbac.namespaced: Kubernetes aggregates ClusterRoles only, and the helper roles are then Roles." }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
 The namespaces that the operator serves, separated by commas. None when the roles are
 cluster-wide (rbac.namespaced is false), the release namespace when rbac.namespaced is
 set and rbac.namespaces is empty, and rbac.namespaces otherwise. The roles of the chart
