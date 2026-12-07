@@ -89,11 +89,14 @@ conformance: ## Run the storage conformance suite against STORAGE_CLASS (ACCESS_
 
 # The measurement of the footprint (test/footprint) has the build tag footprint, so `make test` does not build it. It runs the agent and the
 # operator in containers of the local Docker, with an sshd of the machine and envtest, and needs no cluster. With the defaults it took
-# 82 minutes, most of it the phases without changes, which FOOTPRINT_RUNS and FOOTPRINT_IDLE shorten (docs/development.md).
+# 82 minutes, most of it the phases without changes, which FOOTPRINT_RUNS and FOOTPRINT_IDLE shorten (docs/development.md). The test
+# fails at once when the settings need more than FOOTPRINT_TIMEOUT, as a timeout would leave its containers running.
+FOOTPRINT_TIMEOUT ?= 240m
+
 .PHONY: footprint
-footprint: setup-envtest ## Measure the CPU and memory of the sync agent and of the operator, idle and while they sync (FOOTPRINT_RUNS, FOOTPRINT_IDLE, FOOTPRINT_FILES, FOOTPRINT_AGENT_MEMORY, FOOTPRINT_OPERATOR_MEMORY). Needs Docker and an OpenSSH server binary, and no cluster.
+footprint: setup-envtest ## Measure the CPU and memory of the sync agent and of the operator, idle and while they sync (FOOTPRINT_RUNS, FOOTPRINT_IDLE, FOOTPRINT_FILES, FOOTPRINT_AGENT_MEMORY, FOOTPRINT_OPERATOR_MEMORY, FOOTPRINT_TIMEOUT). Needs Docker and an OpenSSH server binary, and no cluster.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" \
-		go test -tags=footprint -count=1 -v ./test/footprint/ -timeout 240m
+		go test -tags=footprint -count=1 -v ./test/footprint/ -timeout $(FOOTPRINT_TIMEOUT)
 
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
 # The default setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.

@@ -61,7 +61,6 @@ var repositories = []repository{
 
 // The agent's settings are the defaults of the CRD, and its paths those of the sync pod (internal/controller/statefulset.go).
 const (
-	agentMemory   = "128m"
 	keyFile       = "/etc/treebind/ssh/id_ed25519"
 	knownHostFile = "/etc/treebind/known-hosts/known_hosts"
 	keysFile      = "/etc/treebind/status/jwks.json"
@@ -76,22 +75,17 @@ const (
 // without changes, a pull of a commit that changes files, and a commit and a push of files that the application wrote.
 func TestAgent(t *testing.T) {
 	dir := t.TempDir()
-	setup := agentSetup{
-		binary: build(t, dir, "./cmd/agent"),
-		image:  baseImage(t, true),
-		memory: setting(t, "FOOTPRINT_AGENT_MEMORY", agentMemory, func(s string) (string, error) { return s, nil }),
-		files:  setting(t, "FOOTPRINT_FILES", 100, strconv.Atoi),
-	}
+	setup := agentSetup{binary: build(t, dir, "./cmd/agent"), image: baseImage(t, true)}
 	setup.address, setup.key, setup.knownHosts = startSSHD(t, dir)
 	setup.jwks, setup.token = signToken(t, dir)
 	setup.passwd = writePasswd(t, dir, setup)
 	for _, repo := range repositories {
 		t.Run(repo.name, func(t *testing.T) {
 			s := newSeed(t, filepath.Join(dir, repo.name), repo)
-			tab := newTable(fmt.Sprintf("The agent, %s repository: %s; memory limit %s", repo.name, s.describe(t), setup.memory),
+			tab := newTable(fmt.Sprintf("The agent, %s repository: %s; memory limit %s", repo.name, s.describe(t), agentMemory),
 				wallColumn, cpuColumn, ownColumn, millicoresColumn, workingSetColumn, anonColumn, treeColumn, mainColumn,
 				meanMainColumn, processesColumn)
-			for range runs(t) {
+			for range runs {
 				measureAgent(t, setup, s, tab)
 			}
 			tab.print(os.Stdout)
@@ -101,9 +95,7 @@ func TestAgent(t *testing.T) {
 
 // agentSetup is what every run of the agent shares.
 type agentSetup struct {
-	binary, image, memory string
-	// files is how many files the pull and the local change each change: FOOTPRINT_FILES, 100 unless set.
-	files int
+	binary, image string
 	// address is the ssh:// address of the server, before the path of a repository.
 	address, key, knownHosts, jwks, token, passwd string
 }
@@ -128,7 +120,7 @@ func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
 		options = append(options, "-e", variable)
 	}
 	uncache(t, setup.binary)
-	c := startContainer(t, fmt.Sprintf("treebind-footprint-agent-%d", time.Now().UnixNano()), setup.image, setup.memory, options)
+	c := startContainer(t, fmt.Sprintf("treebind-footprint-agent-%d", time.Now().UnixNano()), setup.image, agentMemory, options)
 	sampler := newSampler(c.pid, c.cgroup)
 	defer sampler.close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -148,26 +140,26 @@ func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
 	waitUntil(t, 2*time.Minute, "the first pull", func() bool { return get(ctx, "http://"+endpoint+status.ReadyPath, "") == 200 })
 
 	sampler.begin()
-	time.Sleep(idle(t))
+	time.Sleep(idle)
 	tab.add("idle", sampler.end())
 
-	marker := s.change(t, setup.files)
+	marker := s.change(t, files)
 	sampler.begin()
 	waitUntil(t, 3*time.Minute, "the pull of the change", func() bool {
 		data, _ := os.ReadFile(filepath.Join(volume, markerFile))
 		return string(data) == marker
 	})
 	time.Sleep(tail)
-	tab.add(fmt.Sprintf("pull of a commit that edits %d files", setup.files), sampler.end())
+	tab.add(fmt.Sprintf("pull of a commit that edits %d files", files), sampler.end())
 
 	sampler.begin()
 	written := "local-" + marker
-	for i := range setup.files {
+	for i := range files {
 		s.write(t, filepath.Join(volume, written, fmt.Sprintf("f%03d.txt", i)))
 	}
-	waitUntil(t, 3*time.Minute, "the push of the files", func() bool { return s.count(t, written) == setup.files })
+	waitUntil(t, 3*time.Minute, "the push of the files", func() bool { return s.count(t, written) == files })
 	time.Sleep(tail)
-	tab.add(fmt.Sprintf("commit and push of %d new files that the application wrote", setup.files), sampler.end())
+	tab.add(fmt.Sprintf("commit and push of %d new files that the application wrote", files), sampler.end())
 
 	tab.add("the agent's own peak over the run (VmHWM)", usage{Main: peakRSS(c.pid)})
 	cancel()
@@ -405,9 +397,6 @@ func (s *seed) commit(t *testing.T) {
 // the remote has, pushes it, and returns the marker.
 func (s *seed) change(t *testing.T, files int) string {
 	t.Helper()
-	if files > s.repo.files {
-		t.Fatalf("the %s repository has %d files, fewer than the %d to change", s.repo.name, s.repo.files, files)
-	}
 	command(t, s.work, s.env, "git", "fetch", "-q", s.bare, "main")
 	command(t, s.work, s.env, "git", "reset", "-q", "--hard", "FETCH_HEAD")
 	step := s.repo.files / files

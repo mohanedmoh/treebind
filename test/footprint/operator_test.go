@@ -47,7 +47,6 @@ import (
 var treebindCounts = []int{0, 10, 100}
 
 const (
-	operatorMemory    = "128m"
 	operatorNamespace = "treebind-system"
 	operatorAccount   = "treebind-controller-manager"
 	// leaseName is the LeaderElectionID of cmd/operator.
@@ -64,18 +63,17 @@ func TestOperator(t *testing.T) {
 	dir := t.TempDir()
 	binary := build(t, dir, "./cmd/operator")
 	image := baseImage(t, false)
-	memory := setting(t, "FOOTPRINT_OPERATOR_MEMORY", operatorMemory, func(s string) (string, error) { return s, nil })
 	for _, count := range treebindCounts {
-		tab := newTable(fmt.Sprintf("The operator with %d Treebinds; memory limit %s", count, memory),
+		tab := newTable(fmt.Sprintf("The operator with %d Treebinds; memory limit %s", count, operatorMemory),
 			wallColumn, cpuColumn, millicoresColumn, workingSetColumn, anonColumn, mainColumn, meanMainColumn)
-		for range runs(t) {
-			measureOperator(t, binary, image, memory, count, tab)
+		for range runs {
+			measureOperator(t, binary, image, count, tab)
 		}
 		tab.print(os.Stdout)
 	}
 }
 
-func measureOperator(t *testing.T, binary, image, memory string, count int, tab *table) {
+func measureOperator(t *testing.T, binary, image string, count int, tab *table) {
 	ctx := context.Background()
 	env := &envtest.Environment{
 		CRDDirectoryPaths: []string{filepath.Join(root, "config", "crd", "bases")}, ErrorIfCRDPathMissing: true,
@@ -133,7 +131,7 @@ func measureOperator(t *testing.T, binary, image, memory string, count int, tab 
 	uncache(t, binary)
 	// The arguments of the operator's Deployment, with the probes on a free port of the loopback, and the metrics off: nothing
 	// scrapes them here.
-	operator := startContainer(t, fmt.Sprintf("treebind-footprint-operator-%d", time.Now().UnixNano()), image, memory, options,
+	operator := startContainer(t, fmt.Sprintf("treebind-footprint-operator-%d", time.Now().UnixNano()), image, operatorMemory, options,
 		"--leader-elect", "--health-probe-bind-address=127.0.0.1:"+strconv.Itoa(freePort(t)), "--metrics-bind-address=0")
 	sampler := newSampler(operator.pid, operator.cgroup)
 	defer sampler.close()
@@ -142,7 +140,7 @@ func measureOperator(t *testing.T, binary, image, memory string, count int, tab 
 	waitUntil(t, 5*time.Minute, "the reconcile of every Treebind", func() bool { return reconciled(ctx, t, c, count) })
 	tab.add("start, until it leads and has reconciled every Treebind", sampler.end())
 	sampler.begin()
-	time.Sleep(idle(t))
+	time.Sleep(idle)
 	tab.add("idle", sampler.end())
 	tab.add("the operator's own peak over the run (VmHWM)", usage{Main: peakRSS(operator.pid)})
 	operator.stop(t)

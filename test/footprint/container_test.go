@@ -19,7 +19,9 @@ limitations under the License.
 package footprint
 
 import (
+	"cmp"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -38,26 +40,80 @@ import (
 // root is the root of the module, from the directory of this package, where go test runs it.
 var root = filepath.Join("..", "..")
 
-// runs is how many times each measurement is made: FOOTPRINT_RUNS, 3 unless set.
-func runs(t *testing.T) int {
-	return setting(t, "FOOTPRINT_RUNS", 3, strconv.Atoi)
+// The settings of the measurement (docs/development.md), which TestMain reads from the environment and checks.
+var (
+	// runs is how many times each measurement is made, idle how long a phase without changes lasts, and files how many files the
+	// pull and the local change each change.
+	runs  = 3
+	idle  = 5 * time.Minute
+	files = 100
+	// The memory limits of the containers, which are those of the sync container and of the chart.
+	agentMemory, operatorMemory = "128m", "128m"
+)
+
+// TestMain checks the settings before anything is measured, so that a run that cannot finish within the timeout of go test fails
+// at once and not when the timeout kills it, which leaves its containers behind (docs/development.md).
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if err := readSettings(); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	timeout, _ := flag.Lookup("test.timeout").Value.(flag.Getter).Get().(time.Duration)
+	if need := need(); timeout > 0 && need > timeout {
+		_, _ = fmt.Fprintf(os.Stderr, "with FOOTPRINT_RUNS=%d and FOOTPRINT_IDLE=%s the tests can take up to about %s, more than the "+
+			"timeout of %s: give make footprint a larger FOOTPRINT_TIMEOUT, or go test a larger -timeout\n", runs, idle, need, timeout)
+		os.Exit(2)
+	}
+	os.Exit(m.Run())
 }
 
-// idle is how long a phase without changes lasts: FOOTPRINT_IDLE, 5 minutes unless set.
-func idle(t *testing.T) time.Duration {
-	return setting(t, "FOOTPRINT_IDLE", 5*time.Minute, time.ParseDuration)
+func readSettings() error {
+	agentMemory = cmp.Or(os.Getenv("FOOTPRINT_AGENT_MEMORY"), agentMemory)
+	operatorMemory = cmp.Or(os.Getenv("FOOTPRINT_OPERATOR_MEMORY"), operatorMemory)
+	for name, value := range map[string]*int{"FOOTPRINT_RUNS": &runs, "FOOTPRINT_FILES": &files} {
+		if raw := os.Getenv(name); raw != "" {
+			var err error
+			if *value, err = strconv.Atoi(raw); err != nil {
+				return fmt.Errorf("%s=%q is not a number", name, raw)
+			}
+		}
+	}
+	if raw := os.Getenv("FOOTPRINT_IDLE"); raw != "" {
+		var err error
+		if idle, err = time.ParseDuration(raw); err != nil {
+			return fmt.Errorf("FOOTPRINT_IDLE=%q is not a duration, such as 30s or 5m", raw)
+		}
+	}
+	smallest := slices.MinFunc(repositories, func(a, b repository) int { return a.files - b.files })
+	switch {
+	case runs < 1:
+		return fmt.Errorf("FOOTPRINT_RUNS=%d: each measurement needs at least one run", runs)
+	case idle <= 0:
+		return fmt.Errorf("FOOTPRINT_IDLE=%s: a phase without changes needs a length", idle)
+	case files < 1 || files > smallest.files:
+		return fmt.Errorf("FOOTPRINT_FILES=%d: the pull edits that many files of every repository, so it must be from 1 to %d, "+
+			"the files of the %s one", files, smallest.files, smallest.name)
+	}
+	return nil
 }
 
-func setting[T any](t *testing.T, name string, fallback T, parse func(string) (T, error)) T {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return fallback
+// need is about the most that the tests that -run selects take with the settings: the phases without changes, a few minutes for
+// the rest of each run, which took less than one in the runs of docs/footprint.md, and the generation of each repository.
+func need() time.Duration {
+	pattern, _, _ := strings.Cut(flag.Lookup("test.run").Value.String(), "/")
+	selected := func(name string) bool {
+		matched, err := regexp.MatchString(pattern, name)
+		return matched || err != nil
 	}
-	value, err := parse(raw)
-	if err != nil {
-		t.Fatalf("%s=%q: %v", name, raw, err)
+	var total time.Duration
+	if selected("TestAgent") {
+		total += time.Duration(len(repositories)) * (2*time.Minute + time.Duration(runs)*(idle+3*time.Minute))
 	}
-	return value
+	if selected("TestOperator") {
+		total += time.Duration(len(treebindCounts)*runs) * (idle + time.Minute)
+	}
+	return total
 }
 
 // command runs a command and returns what it printed, and fails the test when it fails.
