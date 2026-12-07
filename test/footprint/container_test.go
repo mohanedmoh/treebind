@@ -246,7 +246,7 @@ type container struct {
 	name   string
 	pid    int
 	cgroup string
-	// started is when Docker started it (State.StartedAt).
+	// started is when Docker started it (State.StartedAt), with a reading of the monotonic clock.
 	started time.Time
 }
 
@@ -264,10 +264,13 @@ func startContainer(t *testing.T, name, image, memory string, options []string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, err := time.Parse(time.RFC3339Nano, state[1])
+	startedAt, err := time.Parse(time.RFC3339Nano, state[1])
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The time of Docker has no reading of the monotonic clock, on which the test takes the length of a phase, so the start is
+	// placed on it as now less the time that has passed since, which a step of the wall clock cannot then change.
+	started := time.Now().Add(-time.Since(startedAt))
 	// The cgroup of a process is one line, 0::<path>, on cgroup v2.
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
 	if err != nil {
