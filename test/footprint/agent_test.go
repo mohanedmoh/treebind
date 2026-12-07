@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/big"
 	mathrand "math/rand/v2"
 	"net"
@@ -101,6 +102,8 @@ type agentSetup struct {
 }
 
 func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
+	// Each run starts from the repository as it was generated, without what the runs before it pushed.
+	s.reset(t)
 	volume := t.TempDir()
 	endpoint := "127.0.0.1:" + strconv.Itoa(freePort(t))
 	variables := []string{
@@ -137,6 +140,9 @@ func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
 		return strings.Contains(logs, "check=Checkout outcome=Passed")
 	})
 	tab.add("first checkout", sampler.end())
+	if n := countFiles(t, volume); n != s.repo.files {
+		t.Fatalf("the first checkout has %d files, not the %d of the %s repository", n, s.repo.files, s.repo.name)
+	}
 	waitUntil(t, 2*time.Minute, "the first pull", func() bool { return get(ctx, "http://"+endpoint+status.ReadyPath, "") == 200 })
 
 	sampler.begin()
@@ -313,17 +319,19 @@ func writePasswd(t *testing.T, dir string, setup agentSetup) string {
 // markerFile is the file that a change of the remote writes, with a value of its own, to tell when the pull has brought it.
 const markerFile = "footprint-marker"
 
-// seed is the clone from which a repository is made and changed, and the bare repository that the sshd serves.
+// seed is the clone from which a repository is made and changed, the bare repository that the sshd serves, and a copy of it as it
+// was made, from which each run starts.
 type seed struct {
-	repo       repository
-	work, bare string
-	random     *mathrand.Rand
-	env        []string
+	repo                 repository
+	work, bare, pristine string
+	random               *mathrand.Rand
+	env                  []string
 }
 
 func newSeed(t *testing.T, dir string, repo repository) *seed {
 	t.Helper()
-	s := &seed{repo: repo, work: dir, bare: dir + ".git", random: mathrand.New(mathrand.NewPCG(1, uint64(repo.files))),
+	s := &seed{repo: repo, work: dir, bare: dir + ".git", pristine: dir + ".pristine.git",
+		random: mathrand.New(mathrand.NewPCG(1, uint64(repo.files))),
 		// The configuration of the user and of the machine is not read, so that a hook or a signing key never runs.
 		env: append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
 			"GIT_AUTHOR_NAME=footprint", "GIT_AUTHOR_EMAIL=footprint@example.org",
@@ -339,9 +347,45 @@ func newSeed(t *testing.T, dir string, repo repository) *seed {
 		}
 		s.commit(t)
 	}
-	command(t, "", s.env, "git", "init", "-q", "--bare", "-b", "main", s.bare)
-	command(t, s.work, s.env, "git", "push", "-q", s.bare, "main")
+	command(t, "", s.env, "git", "init", "-q", "--bare", "-b", "main", s.pristine)
+	command(t, s.work, s.env, "git", "push", "-q", s.pristine, "main")
 	return s
+}
+
+// reset makes the bare repository that the sshd serves a copy of the one that was made, and checks that it has the files and the
+// commits that the tables state.
+func (s *seed) reset(t *testing.T) {
+	t.Helper()
+	if err := os.RemoveAll(s.bare); err != nil {
+		t.Fatal(err)
+	}
+	command(t, "", nil, "cp", "-a", s.pristine, s.bare)
+	commits := command(t, "", s.env, "git", "--git-dir", s.bare, "rev-list", "--count", "main")
+	if files := s.count(t, ""); commits != strconv.Itoa(s.repo.commits+1) || files != s.repo.files {
+		t.Fatalf("the %s repository has %s commits and %d files, not %d and %d", s.repo.name, commits, files, s.repo.commits+1,
+			s.repo.files)
+	}
+}
+
+// countFiles is how many files a checkout has, without the agent's own directory.
+func countFiles(t *testing.T, dir string) int {
+	t.Helper()
+	n := 0
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir() && entry.Name() == ".treebind":
+			return filepath.SkipDir
+		case entry.Type().IsRegular():
+			n++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func (s *seed) path(i int) string {
@@ -412,11 +456,14 @@ func (s *seed) change(t *testing.T, files int) string {
 	return marker
 }
 
-// count is how many files the branch of the remote has in a directory.
+// count is how many files the branch of the remote has in a directory, or in all of it when the directory is "".
 func (s *seed) count(t *testing.T, dir string) int {
 	t.Helper()
-	out := command(t, "", s.env, "git", "--git-dir", s.bare, "ls-tree", "-r", "--name-only", "main", "--", dir+"/")
-	return len(strings.Fields(out))
+	args := []string{"--git-dir", s.bare, "ls-tree", "-r", "--name-only", "main"}
+	if dir != "" {
+		args = append(args, "--", dir+"/")
+	}
+	return len(strings.Fields(command(t, "", s.env, "git", args...)))
 }
 
 // describe says how large the repository is: its files and their bytes, and the objects and the pack of the remote.
@@ -431,7 +478,7 @@ func (s *seed) describe(t *testing.T) string {
 		total += info.Size()
 	}
 	objects := map[string]int64{}
-	for line := range strings.Lines(command(t, "", s.env, "git", "--git-dir", s.bare, "count-objects", "-v")) {
+	for line := range strings.Lines(command(t, "", s.env, "git", "--git-dir", s.pristine, "count-objects", "-v")) {
 		if key, value, ok := strings.Cut(strings.TrimSpace(line), ": "); ok {
 			objects[key], _ = strconv.ParseInt(value, 10, 64)
 		}
