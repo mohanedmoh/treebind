@@ -181,6 +181,10 @@ func TestADefaultGivesWayToSpecAgentInEveryContainer(t *testing.T) {
 		"a memory request above the default limit": {
 			set:      corev1.ResourceRequirements{Requests: quantities("memory", "256Mi")},
 			resource: corev1.ResourceMemory, request: "256Mi", limit: "256Mi"},
+		// What a node without local storage capacity isolation needs: the scheduler counts no request of 0.
+		"an ephemeral-storage request of 0": {
+			set:      corev1.ResourceRequirements{Requests: quantities("ephemeral-storage", "0")},
+			resource: corev1.ResourceEphemeralStorage, request: "0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			treebind := newTreebind(testTreebindName)
@@ -570,7 +574,8 @@ var _ = Describe("The spec.agent overrides of a Treebind", func() {
 
 	// The default request of ephemeral storage has no limit beside it, and a limit of spec.agent below it lowers it, in the
 	// sync container and in the passwd init container that takes its resources: the API server refuses a request above
-	// the limit of its resource (docs/adr/0062).
+	// the limit of its resource. A request of 0, for a node without local storage capacity isolation, which the scheduler
+	// does not count, is taken as it is (docs/adr/0062).
 	It("gives the sync pod a request of ephemeral storage that a lower limit of spec.agent lowers", func() {
 		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
@@ -591,6 +596,19 @@ var _ = Describe("The spec.agent overrides of a Treebind", func() {
 			limited := container.Resources.Limits[corev1.ResourceEphemeralStorage]
 			Expect(requested.Cmp(limit)).To(BeZero(), "request of %s: %s", container.Name, requested.String())
 			Expect(limited.Cmp(limit)).To(BeZero(), "limit of %s: %s", container.Name, limited.String())
+		}
+
+		setAgent(&treebindv1alpha1.AgentSpec{RunAsUser: &user, Resources: &corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceEphemeralStorage: resource.MustParse("0")},
+		}})
+		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		spec = statefulSet().Spec.Template.Spec
+		for _, container := range []corev1.Container{spec.Containers[0], spec.InitContainers[0]} {
+			Expect(container.Resources.Requests).To(HaveKey(corev1.ResourceEphemeralStorage), container.Name)
+			requested := container.Resources.Requests[corev1.ResourceEphemeralStorage]
+			Expect(requested.IsZero()).To(BeTrue(), "request of %s: %s", container.Name, requested.String())
+			Expect(container.Resources.Limits).NotTo(HaveKey(corev1.ResourceEphemeralStorage), container.Name)
 		}
 	})
 
