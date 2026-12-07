@@ -266,8 +266,17 @@ func (t *table) add(phase string, u usage) {
 	t.runs[phase] = append(t.runs[phase], u)
 }
 
-// print writes the table in Markdown: the median of the runs of each figure, and the least and the most in parentheses when there
-// was more than one run. A figure that is 0 in every run was not measured in that phase, and is a dash.
+// median is the middle of sorted values, or the mean of the two in the middle when there is an even number of them.
+func median(values []float64) float64 {
+	n := len(values)
+	if n%2 == 0 {
+		return (values[n/2-1] + values[n/2]) / 2
+	}
+	return values[n/2]
+}
+
+// print writes the table in Markdown: the median of the runs of each figure, each figure on its own, and the least and the most in
+// parentheses when there was more than one run. A figure that is 0 in every run was not measured in that phase, and is a dash.
 func (t *table) print(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "\n%s\n\n| Phase | Runs |", t.title)
 	for _, c := range t.columns {
@@ -289,7 +298,7 @@ func (t *table) print(w io.Writer) {
 			case len(values) == 1:
 				_, _ = fmt.Fprintf(w, " %.*f |", c.digits, values[0])
 			default:
-				_, _ = fmt.Fprintf(w, " %.*f (%.*f–%.*f) |", c.digits, values[len(values)/2], c.digits, values[0], c.digits,
+				_, _ = fmt.Fprintf(w, " %.*f (%.*f–%.*f) |", c.digits, median(values), c.digits, values[0], c.digits,
 					values[len(values)-1])
 			}
 		}
