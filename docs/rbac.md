@@ -94,13 +94,16 @@ helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <versio
   --namespace treebind-system --reuse-values --set rbac.helpers.enabled=true --set rbac.helpers.aggregate=true
 ```
 
+A version other than the installed one (the APP VERSION of `helm list --namespace treebind-system`) upgrades the whole
+operator, not only these roles: read [upgrading the operator](agent-status.md#upgrading-the-operator) first.
+
 It puts on two of the helper roles the labels by which Kubernetes
 [aggregates ClusterRoles](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#aggregated-clusterroles):
 
 | Whoever holds | May then, with Treebinds |
 | :-- | :-- |
 | `view` | Get, list and watch them, their status included |
-| `edit`, or `admin`, which includes it | The same, and create, change and delete them |
+| `edit`, or `admin`, which includes it | The same, and create, change and delete them, one at a time: the editor role has no `deletecollection` |
 
 - **For `edit` it opens no new way to the Secrets.** The `edit` role, as Kubernetes ships it, already lets its holders read
   the Secrets of the namespace and create pods in it.
