@@ -17,6 +17,10 @@ You need Docker (or another runtime that kind supports), [kind](https://kind.sig
 with the OpenSSH client. You need neither Git nor a clone of this repository: Git runs in the cluster. Work in an empty
 directory, because the commands write a key and the host key of the Git server into the current directory.
 
+On rootless Docker or Podman, kind's nodes have no local storage capacity isolation, and the sync pod of step 4 stays
+`Pending` until the Treebind requests 0 ephemeral storage ([the resources of the sync
+pod](pod-security.md#the-resources-of-the-sync-pod) says how).
+
 The chart needs Kubernetes 1.35 or later. kind v0.33 makes a cluster of Kubernetes 1.37, and `kubectl version` says which one
 a cluster has. To make one:
 

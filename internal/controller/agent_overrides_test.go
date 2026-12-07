@@ -70,7 +70,7 @@ func sameResources(a, b corev1.ResourceList) bool {
 
 func TestAgentResourcesCombineWithTheDefaults(t *testing.T) {
 	defaults := corev1.ResourceRequirements{
-		Requests: quantities("cpu", "10m", "memory", "32Mi"),
+		Requests: quantities("cpu", "10m", "memory", "32Mi", "ephemeral-storage", "128Mi"),
 		Limits:   quantities("memory", "128Mi"),
 	}
 	tests := []struct {
@@ -85,33 +85,58 @@ func TestAgentResourcesCombineWithTheDefaults(t *testing.T) {
 		{name: "a request takes the place of the default of its resource", set: &corev1.ResourceRequirements{
 			Requests: quantities("cpu", "100m"),
 		}, want: corev1.ResourceRequirements{
-			Requests: quantities("cpu", "100m", "memory", "32Mi"), Limits: quantities("memory", "128Mi"),
+			Requests: quantities("cpu", "100m", "memory", "32Mi", "ephemeral-storage", "128Mi"), Limits: quantities("memory", "128Mi"),
 		}},
 		{name: "a memory request above the default limit raises the limit to it", set: &corev1.ResourceRequirements{
 			Requests: quantities("memory", "256Mi"),
 		}, want: corev1.ResourceRequirements{
-			Requests: quantities("cpu", "10m", "memory", "256Mi"), Limits: quantities("memory", "256Mi"),
+			Requests: quantities("cpu", "10m", "memory", "256Mi", "ephemeral-storage", "128Mi"), Limits: quantities("memory", "256Mi"),
 		}},
 		{name: "a memory limit below the default request lowers the request to it", set: &corev1.ResourceRequirements{
 			Limits: quantities("memory", "16Mi"),
 		}, want: corev1.ResourceRequirements{
-			Requests: quantities("cpu", "10m", "memory", "16Mi"), Limits: quantities("memory", "16Mi"),
+			Requests: quantities("cpu", "10m", "memory", "16Mi", "ephemeral-storage", "128Mi"), Limits: quantities("memory", "16Mi"),
 		}},
 		{name: "a cpu limit below the default request lowers the request to it", set: &corev1.ResourceRequirements{
 			Limits: quantities("cpu", "5m"),
 		}, want: corev1.ResourceRequirements{
-			Requests: quantities("cpu", "5m", "memory", "32Mi"), Limits: quantities("cpu", "5m", "memory", "128Mi"),
+			Requests: quantities("cpu", "5m", "memory", "32Mi", "ephemeral-storage", "128Mi"),
+			Limits:   quantities("cpu", "5m", "memory", "128Mi"),
 		}},
 		{name: "a request above a limit, both set, is left for the API server to refuse", set: &corev1.ResourceRequirements{
 			Requests: quantities("memory", "512Mi"), Limits: quantities("memory", "64Mi"),
 		}, want: corev1.ResourceRequirements{
-			Requests: quantities("cpu", "10m", "memory", "512Mi"), Limits: quantities("memory", "64Mi"),
+			Requests: quantities("cpu", "10m", "memory", "512Mi", "ephemeral-storage", "128Mi"), Limits: quantities("memory", "64Mi"),
 		}},
-		{name: "another resource is passed on", set: &corev1.ResourceRequirements{
+		// Ephemeral storage has a default request and no default limit (docs/adr/0062).
+		{name: "an ephemeral-storage request and limit take the place of the default", set: &corev1.ResourceRequirements{
 			Requests: quantities("ephemeral-storage", "1Gi"), Limits: quantities("ephemeral-storage", "2Gi"),
 		}, want: corev1.ResourceRequirements{
 			Requests: quantities("cpu", "10m", "memory", "32Mi", "ephemeral-storage", "1Gi"),
 			Limits:   quantities("memory", "128Mi", "ephemeral-storage", "2Gi"),
+		}},
+		{name: "an ephemeral-storage request alone gets no limit", set: &corev1.ResourceRequirements{
+			Requests: quantities("ephemeral-storage", "1Gi"),
+		}, want: corev1.ResourceRequirements{
+			Requests: quantities("cpu", "10m", "memory", "32Mi", "ephemeral-storage", "1Gi"), Limits: quantities("memory", "128Mi"),
+		}},
+		{name: "an ephemeral-storage limit above the default request keeps the request", set: &corev1.ResourceRequirements{
+			Limits: quantities("ephemeral-storage", "1Gi"),
+		}, want: corev1.ResourceRequirements{
+			Requests: quantities("cpu", "10m", "memory", "32Mi", "ephemeral-storage", "128Mi"),
+			Limits:   quantities("memory", "128Mi", "ephemeral-storage", "1Gi"),
+		}},
+		{name: "an ephemeral-storage limit below the default request lowers the request to it", set: &corev1.ResourceRequirements{
+			Limits: quantities("ephemeral-storage", "16Mi"),
+		}, want: corev1.ResourceRequirements{
+			Requests: quantities("cpu", "10m", "memory", "32Mi", "ephemeral-storage", "16Mi"),
+			Limits:   quantities("memory", "128Mi", "ephemeral-storage", "16Mi"),
+		}},
+		{name: "another resource is passed on", set: &corev1.ResourceRequirements{
+			Requests: quantities("example.com/device", "1"), Limits: quantities("example.com/device", "1"),
+		}, want: corev1.ResourceRequirements{
+			Requests: quantities("cpu", "10m", "memory", "32Mi", "ephemeral-storage", "128Mi", "example.com/device", "1"),
+			Limits:   quantities("memory", "128Mi", "example.com/device", "1"),
 		}},
 		{name: "claims have no counterpart in the pod and are left out", set: &corev1.ResourceRequirements{
 			Claims: []corev1.ResourceClaim{{Name: testResourceClaim}},
@@ -129,6 +154,62 @@ func TestAgentResourcesCombineWithTheDefaults(t *testing.T) {
 			}
 			if !reflect.DeepEqual(tt.set, setCopy) {
 				t.Errorf("agentResources() changed the spec: %+v, was %+v", tt.set, setCopy)
+			}
+		})
+	}
+}
+
+// A default gives way to what spec.agent sets in the sync container and in the passwd init container, which takes the
+// sync container's resources: a limit below a default request lowers the request, and a request above a default limit
+// raises the limit. The API server refuses a container of either kind whose request is above its limit, and so does a
+// LimitRange whose default limit is below a request (docs/adr/0062).
+func TestADefaultGivesWayToSpecAgentInEveryContainer(t *testing.T) {
+	const low = "16Mi"
+	user := int64(1000)
+	for name, tt := range map[string]struct {
+		set      corev1.ResourceRequirements
+		resource corev1.ResourceName
+		request  string
+		limit    string // empty for no limit
+	}{
+		"a cpu limit below the default request": {set: corev1.ResourceRequirements{Limits: quantities("cpu", "5m")},
+			resource: corev1.ResourceCPU, request: "5m", limit: "5m"},
+		"a memory limit below the default request": {set: corev1.ResourceRequirements{Limits: quantities("memory", low)},
+			resource: corev1.ResourceMemory, request: low, limit: low},
+		"an ephemeral-storage limit below the default request": {
+			set:      corev1.ResourceRequirements{Limits: quantities("ephemeral-storage", low)},
+			resource: corev1.ResourceEphemeralStorage, request: low, limit: low},
+		"a memory request above the default limit": {
+			set:      corev1.ResourceRequirements{Requests: quantities("memory", "256Mi")},
+			resource: corev1.ResourceMemory, request: "256Mi", limit: "256Mi"},
+		// What a node without local storage capacity isolation needs: the scheduler counts no request of 0.
+		"an ephemeral-storage request of 0": {
+			set:      corev1.ResourceRequirements{Requests: quantities("ephemeral-storage", "0")},
+			resource: corev1.ResourceEphemeralStorage, request: "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			treebind := newTreebind(testTreebindName)
+			treebind.Spec.Agent = &treebindv1alpha1.AgentSpec{RunAsUser: &user, Resources: tt.set.DeepCopy()}
+			spec := mustDesiredStatefulSet(t, treebind, testImage).Spec.Template.Spec
+			if len(spec.InitContainers) != 1 {
+				t.Fatalf("init containers = %v, want the passwd one of a user other than %d", spec.InitContainers, imageUserID)
+			}
+			for _, container := range []corev1.Container{spec.Containers[0], spec.InitContainers[0]} {
+				request, requested := container.Resources.Requests[tt.resource]
+				if !requested || request.Cmp(resource.MustParse(tt.request)) != 0 {
+					t.Errorf("%s requests %s of %s, want %s", container.Name, request.String(), tt.resource, tt.request)
+				}
+				limit, limited := container.Resources.Limits[tt.resource]
+				if limited != (tt.limit != "") || limited && limit.Cmp(resource.MustParse(tt.limit)) != 0 {
+					t.Errorf("%s has the limit %s of %s (set: %v), want %q", container.Name, limit.String(), tt.resource,
+						limited, tt.limit)
+				}
+				for other, request := range container.Resources.Requests {
+					if limit, limited := container.Resources.Limits[other]; limited && request.Cmp(limit) > 0 {
+						t.Errorf("%s requests %s of %s, above its limit of %s", container.Name, request.String(), other,
+							limit.String())
+					}
+				}
 			}
 		})
 	}
@@ -490,6 +571,46 @@ var _ = Describe("The spec.agent overrides of a Treebind", func() {
 		supported := condition(treebindv1alpha1.ConditionSpecSupported)
 		Expect(supported.Status).To(Equal(metav1.ConditionTrue))
 		Expect(supported.Reason).To(Equal(treebindv1alpha1.ReasonSupported))
+	})
+
+	// The default request of ephemeral storage has no limit beside it, and a limit of spec.agent below it lowers it, in the
+	// sync container and in the passwd init container that takes its resources: the API server refuses a request above
+	// the limit of its resource. A request of 0, for a node without local storage capacity isolation, which the scheduler
+	// does not count, is taken as it is (docs/adr/0062).
+	It("gives the sync pod a request of ephemeral storage that a lower limit of spec.agent lowers", func() {
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		resources := statefulSet().Spec.Template.Spec.Containers[0].Resources
+		Expect(resources.Requests).To(HaveKeyWithValue(corev1.ResourceEphemeralStorage, resource.MustParse("128Mi")))
+		Expect(resources.Limits).NotTo(HaveKey(corev1.ResourceEphemeralStorage))
+
+		user, limit := int64(1000), resource.MustParse("16Mi")
+		setAgent(&treebindv1alpha1.AgentSpec{RunAsUser: &user, Resources: &corev1.ResourceRequirements{
+			Limits: corev1.ResourceList{corev1.ResourceEphemeralStorage: limit},
+		}})
+		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		spec := statefulSet().Spec.Template.Spec
+		Expect(spec.InitContainers).To(HaveLen(1))
+		for _, container := range []corev1.Container{spec.Containers[0], spec.InitContainers[0]} {
+			requested := container.Resources.Requests[corev1.ResourceEphemeralStorage]
+			limited := container.Resources.Limits[corev1.ResourceEphemeralStorage]
+			Expect(requested.Cmp(limit)).To(BeZero(), "request of %s: %s", container.Name, requested.String())
+			Expect(limited.Cmp(limit)).To(BeZero(), "limit of %s: %s", container.Name, limited.String())
+		}
+
+		setAgent(&treebindv1alpha1.AgentSpec{RunAsUser: &user, Resources: &corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceEphemeralStorage: resource.MustParse("0")},
+		}})
+		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		spec = statefulSet().Spec.Template.Spec
+		for _, container := range []corev1.Container{spec.Containers[0], spec.InitContainers[0]} {
+			Expect(container.Resources.Requests).To(HaveKey(corev1.ResourceEphemeralStorage), container.Name)
+			requested := container.Resources.Requests[corev1.ResourceEphemeralStorage]
+			Expect(requested.IsZero()).To(BeTrue(), "request of %s: %s", container.Name, requested.String())
+			Expect(container.Resources.Limits).NotTo(HaveKey(corev1.ResourceEphemeralStorage), container.Name)
+		}
 	})
 
 	It("says in Ready what the API server refuses of the sync pod", func() {
