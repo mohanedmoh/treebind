@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 )
 
@@ -132,8 +133,14 @@ type sampler struct {
 	stop, done         chan struct{}
 }
 
-func newSampler(pid int, cgroup string) *sampler {
-	s := &sampler{pid: pid, cgroup: cgroup, stop: make(chan struct{}), done: make(chan struct{})}
+// newSampler starts to sample a container that has just started, and begins its first phase at the start of the container, with
+// the CPU time that its cgroup and its main process have used since they were made, which is all of it. Its memory is sampled
+// only from now on, a little after the start, which the test logs.
+func newSampler(t *testing.T, c container) *sampler {
+	s := &sampler{pid: c.pid, cgroup: c.cgroup, stop: make(chan struct{}), done: make(chan struct{}), current: &usage{},
+		start: c.started}
+	t.Logf("the samples of %s begin %s after its start", c.name, time.Since(c.started).Round(time.Millisecond))
+	s.sample()
 	go func() {
 		defer close(s.done)
 		ticker := time.NewTicker(sampleEvery)

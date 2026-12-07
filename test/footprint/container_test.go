@@ -211,6 +211,8 @@ type container struct {
 	name   string
 	pid    int
 	cgroup string
+	// started is when Docker started it (State.StartedAt).
+	started time.Time
 }
 
 // startContainer starts a container with the restrictions of the sync pod and the operator's pod: a read-only root filesystem,
@@ -222,7 +224,12 @@ func startContainer(t *testing.T, name, image, memory string, options []string, 
 		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", memory, "--memory-swap", memory}
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
 	command(t, "", nil, "docker", slices.Concat(run, options, []string{image}, args)...)
-	pid, err := strconv.Atoi(command(t, "", nil, "docker", "inspect", "-f", "{{.State.Pid}}", name))
+	state := strings.Fields(command(t, "", nil, "docker", "inspect", "-f", "{{.State.Pid}} {{.State.StartedAt}}", name))
+	pid, err := strconv.Atoi(state[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := time.Parse(time.RFC3339Nano, state[1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +242,7 @@ func startContainer(t *testing.T, name, image, memory string, options []string, 
 	if !ok {
 		t.Fatalf("the container is not in a cgroup of cgroup v2, which the measurement reads: %s", data)
 	}
-	return container{name: name, pid: pid, cgroup: filepath.Join("/sys/fs/cgroup", path)}
+	return container{name: name, pid: pid, cgroup: filepath.Join("/sys/fs/cgroup", path), started: started}
 }
 
 // stop stops the container as the kubelet stops a pod, and fails the test when the main process did not end well or the kernel

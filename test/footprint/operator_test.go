@@ -133,10 +133,9 @@ func measureOperator(t *testing.T, binary, image string, count int, tab *table) 
 	// scrapes them here.
 	operator := startContainer(t, fmt.Sprintf("treebind-footprint-operator-%d", time.Now().UnixNano()), image, operatorMemory, options,
 		"--leader-elect", "--health-probe-bind-address=127.0.0.1:"+strconv.Itoa(freePort(t)), "--metrics-bind-address=0")
-	sampler := newSampler(operator.pid, operator.cgroup)
+	sampler := newSampler(t, operator)
 	defer sampler.close()
 
-	sampler.begin()
 	waitUntil(t, 5*time.Minute, "the reconcile of every Treebind", func() bool { return reconciled(ctx, t, c, count) })
 	tab.add("start, until it leads and has reconciled every Treebind", sampler.end())
 	sampler.begin()

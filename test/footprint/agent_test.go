@@ -124,14 +124,13 @@ func measureAgent(t *testing.T, setup agentSetup, s *seed, tab *table) {
 	}
 	uncache(t, setup.binary)
 	c := startContainer(t, fmt.Sprintf("treebind-footprint-agent-%d", time.Now().UnixNano()), setup.image, agentMemory, options)
-	sampler := newSampler(c.pid, c.cgroup)
+	sampler := newSampler(t, c)
 	defer sampler.close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var refused atomic.Int64
 	go visit(ctx, "http://"+endpoint, setup.token, &refused)
 
-	sampler.begin()
 	waitUntil(t, 30*time.Minute, "the first checkout", func() bool {
 		logs := c.logs(t)
 		if strings.Contains(logs, "check=Checkout outcome=Failed") {
