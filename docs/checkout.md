@@ -215,7 +215,7 @@ gains ([room on the claim](git-directory.md#room-on-the-claim)). A fetch that is
 the agent removes it, which your application, which shares the claim, cannot use meanwhile.
 
 All of it is on the claim, and none on the disk of the node: a large repository does not need more ephemeral storage for
-the sync pod, whose request of 32Mi is for its log ([the resources of the sync pod](pod-security.md#the-resources-of-the-sync-pod)).
+the sync pod, whose request of 128Mi is for its log ([the resources of the sync pod](pod-security.md#the-resources-of-the-sync-pod)).
 
 The first fetch and the checkout may each take 30 minutes, which no setting changes. A fetch that takes longer is stopped,
 and the next try starts it again from the beginning; the message says `did not finish within 30m0s`. A history that takes

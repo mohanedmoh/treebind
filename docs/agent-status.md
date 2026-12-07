@@ -318,15 +318,24 @@ at the upgrade. On a volume that applies it, the first mount of its new sync pod
 until the walk is done, and the agent then takes `.treebind` back
 ([what the volume needs](pod-security.md#what-the-volume-needs)).
 
-From the release that gives the sync container a request of 32Mi of ephemeral storage on, every sync pod is replaced once at
-the upgrade, a few at a time as above, with a pinned agent image too; at an upgrade from a release before the one that sets
-`OnRootMismatch`, that is one replacement for both. The `passwd` init container gets the request as well. A namespace whose
-LimitRange gives a default limit of ephemeral storage below 32Mi, or whose quota of `requests.ephemeral-storage` has no room
-left, refuses the new pod: the StatefulSet says `FailedCreate`, and the sync stops until the Treebind sets
-`spec.agent.resources.limits.ephemeral-storage` to fit, which lowers the request to it, or the namespace makes room. Look for
-such LimitRanges before the upgrade, with `kubectl get limitranges -A -o yaml`
-([the resources of the sync pod](pod-security.md#the-resources-of-the-sync-pod),
-[ADR 0062](adr/0062-the-sync-container-requests-ephemeral-storage-for-its-log-and-has-no-limit-of-it.md)).
+From the release that gives the sync container a request of 128Mi of ephemeral storage on, every sync pod is replaced once
+at the upgrade, a few at a time as above, with a pinned agent image too; at an upgrade from a release before the one that sets
+`OnRootMismatch`, that is one replacement for both. The `passwd` init container gets the request as well. Where the namespace
+or the node does not take the request, the new pod is not made or not placed, and the sync stops until the Treebind sets
+what [the resources of the sync pod](pod-security.md#the-resources-of-the-sync-pod) says for that case:
+
+- a ResourceQuota of `requests.ephemeral-storage` with less than 128Mi left, a LimitRange with a `min` of ephemeral storage
+  above 128Mi, or one whose `maxLimitRequestRatio` its default limit breaks: `FailedCreate` in the events of the
+  StatefulSet, and a `requests.ephemeral-storage` that fits mends it;
+- a LimitRange with a default limit or a `max` of ephemeral storage below 128Mi: `FailedCreate` as well, and a
+  `limits.ephemeral-storage` that fits mends it, which lowers the request. A limit below what the node keeps of the log, about
+  22 MiB with the kubelet's defaults, gets the pod evicted;
+- a node without local storage capacity isolation, such as one of kind on rootless Docker or Podman: the pod stays `Pending`
+  with `SyncPodUnschedulable` and `Insufficient ephemeral-storage`, and a `requests.ephemeral-storage` of `"0"` mends it.
+
+Look for such LimitRanges and quotas before the upgrade, with `kubectl get limitranges,resourcequotas -A -o yaml`. On GKE
+Autopilot, which makes the limit of ephemeral storage equal to the request, the sync pod now has 128Mi of both instead of the
+1 GiB that Autopilot gave it ([ADR 0062](adr/0062-the-sync-container-requests-ephemeral-storage-for-its-log-and-has-no-limit-of-it.md)).
 
 ## The cluster has to allow the call
 

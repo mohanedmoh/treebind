@@ -102,7 +102,7 @@ replaced once when you set or change one.
 
 | Field | What it does |
 | :-- | :-- |
-| `resources` | The requests and limits of the sync container, and of its `passwd` init container when it has one. Each one takes the place of the default of its resource (requests of `10m` CPU, `32Mi` memory and `32Mi` ephemeral storage, a limit of `128Mi` memory). A default limit below a request that you set is raised to it, and a default request above a limit that you set is lowered to it. A request above a limit, both set, is refused by the API server. `claims` is not applied. A large repository needs more memory for its first checkout: [the resources of the sync pod](#the-resources-of-the-sync-pod) |
+| `resources` | The requests and limits of the sync container, and of its `passwd` init container when it has one. Each one takes the place of the default of its resource (requests of `10m` CPU, `32Mi` memory and `128Mi` ephemeral storage, a limit of `128Mi` memory). A default limit below a request that you set is raised to it, and a default request above a limit that you set is lowered to it. A request above a limit, both set, is refused by the API server. `claims` is not applied. A large repository needs more memory for its first checkout: [the resources of the sync pod](#the-resources-of-the-sync-pod) |
 | `nodeSelector`, `tolerations`, `priorityClassName`, `imagePullSecrets` | Those of the pod, as set |
 | `labels`, `annotations` | Added to the pod. A key that the operator sets keeps the operator's value. The annotations of the deprecated security fields, `container.apparmor.security.beta.kubernetes.io/*`, `seccomp.security.alpha.kubernetes.io/*` and `container.seccomp.security.alpha.kubernetes.io/*`, are left out, so that they cannot loosen the profile of the pod |
 | `runAsUser`, `runAsGroup` | The user and the group of the pod, the init container's too. `0` is refused, and a user without a group gets group 65532 (below) |
@@ -151,7 +151,7 @@ replaced once when you set or change one.
 | :-- | :-- | :-- |
 | CPU | `10m` | none |
 | Memory | `32Mi` | `128Mi` |
-| Ephemeral storage | `32Mi` | none |
+| Ephemeral storage | `128Mi` | none |
 
 `spec.agent.resources` changes them ([the overrides](#the-overrides-of-specagent)), and the `passwd` init container has the
 same. What was measured to choose them is in
@@ -168,21 +168,44 @@ writes nothing else (above). What the kubelet counts as the ephemeral storage of
 container, a few KiB of its read-only root filesystem, the ConfigMaps and the Secret that it mounts, and the `emptyDir` of
 the `passwd` file, which may hold 1 MiB. All of that came to less than 100 KiB in a measurement, the first checkout of
 `git/git` included. The request is there for the log: with its defaults (`containerLogMaxSize: 10Mi` and
-`containerLogMaxFiles: 5`) the kubelet keeps up to about 22 MiB of it, so the sync pod stays within its request, and is among
-the last pods that the kubelet evicts when the node runs short of disk. Where the nodes keep more of a log, raise the request to
-what they keep. There is no default limit: a pod whose log takes it over its limit is evicted, whatever the node has left, and
-how much of a log the kubelet keeps is a setting of the node. A limit that you set should be above that.
+`containerLogMaxFiles: 5`) the kubelet keeps up to about 22 MiB of it, and more for a while after a burst of lines. A pod
+within its request is among the last pods that the kubelet evicts when the node runs short of disk, and the request leaves
+room for platforms that make it the limit. Where the nodes keep more of a log, raise the request to what they keep. There is
+no default limit: a pod whose log takes it over its limit is evicted, whatever the node has left, and how much of a log the
+kubelet keeps is a setting of the node.
 
-**The quotas and the LimitRanges of the namespace** see the sync pod with these values, the `passwd` init container's too:
+**When the namespace or the platform does not take the default**, set the value that it needs in `spec.agent.resources`. The
+`passwd` init container gets it too. The sync pod is then refused when it is made, which shows as `FailedCreate` in the
+events of the StatefulSet, and the Treebind has no sync pod until its spec or the namespace lets the pod in:
 
-- A ResourceQuota of `requests.ephemeral-storage` counts 32Mi for each sync pod. A quota of ephemeral storage does not ask a
-  pod to state it, but one of `limits.cpu` does, and the sync container has no CPU limit: set `limits.cpu` in
-  `spec.agent.resources` there, or the pod is refused with `must specify limits.cpu`.
-- A LimitRange whose default limit of ephemeral storage is below 32Mi, or whose `max` is when it has no default, refuses the
-  sync pod with `must be less than or equal to ephemeral-storage limit`. Set `spec.agent.resources.limits.ephemeral-storage`
-  to its value: the default request is lowered to it. Set any other default that a LimitRange does not allow the same way.
-- A pod that is refused when it is made shows as `FailedCreate` in the events of the StatefulSet, and the Treebind has no sync
-  pod until its spec or the namespace lets the pod in.
+| What refuses the sync pod | What it says | What to set |
+| :-- | :-- | :-- |
+| A ResourceQuota of `requests.ephemeral-storage` with less than 128Mi left | `exceeded quota` | Room in the quota, or a smaller `requests.ephemeral-storage` |
+| A LimitRange with a `min` of ephemeral storage above 128Mi | `minimum ephemeral-storage usage per Container is ...` | `requests.ephemeral-storage` of at least the `min` |
+| A LimitRange with a `maxLimitRequestRatio` of ephemeral storage that its default limit over 128Mi breaks | `max limit to request ratio per Container is ...` | `requests.ephemeral-storage` of at least the default limit divided by the ratio |
+| A LimitRange with a default limit of ephemeral storage below 128Mi, or a `max` below it and no default | `must be less than or equal to ephemeral-storage limit` | `limits.ephemeral-storage` of that value, which lowers the request to it |
+| A ResourceQuota of `limits.cpu` | `must specify limits.cpu` | `limits.cpu`: the sync container has no CPU limit |
+
+A limit of ephemeral storage that you set gets the sync pod evicted when its log reaches it, so keep it above what the node
+keeps of a log: about 22 MiB with the kubelet's defaults, and more for a while after a burst. A quota of ephemeral storage
+alone does not ask a pod to state its request or its limit.
+
+On **GKE Autopilot**, the limit of ephemeral storage is always the request
+([resource requests in Autopilot](https://cloud.google.com/kubernetes-engine/docs/concepts/autopilot-resource-requests)), so a
+request that you set there is also the size at which the sync pod is evicted: do not set it below what the log needs.
+
+On **a node without local storage capacity isolation** (`localStorageCapacityIsolation: false` in the kubelet's configuration),
+such as one of kind on rootless Docker or Podman, the node has no ephemeral storage to give, and a sync pod that requests any
+stays `Pending` with `Insufficient ephemeral-storage` (`SyncPodUnschedulable`). Kubernetes says not to set a request there.
+Set a request of 0, which the scheduler does not count:
+
+```yaml
+spec:
+  agent:
+    resources:
+      requests:
+        ephemeral-storage: "0"
+```
 
 ## The SSH key
 
