@@ -204,6 +204,34 @@ spec:
                     format: int64
                     minimum: 0
                     type: integer
+                  seLinuxOptions:
+                    description: |-
+                      seLinuxOptions are the SELinux options of the sync pod, which every
+                      container of it has, the passwd init container too. Usually only level is
+                      set. On a node that enforces SELinux, the container runtime gives a pod
+                      that sets no level one of its own, and the claim is labelled for the pod
+                      that mounts it: a pod with another level that uses the claim then loses
+                      access to it, or does not start beside it. Give the sync pod the level of
+                      the application's pod. Where the platform gives the pods the level of the
+                      namespace, as OpenShift's restricted-v2 does, leave it unset.
+                    properties:
+                      level:
+                        description: Level is SELinux level label that applies to
+                          the container.
+                        type: string
+                      role:
+                        description: Role is a SELinux role label that applies to
+                          the container.
+                        type: string
+                      type:
+                        description: Type is a SELinux type label that applies to
+                          the container.
+                        type: string
+                      user:
+                        description: User is a SELinux user label that applies to
+                          the container.
+                        type: string
+                    type: object
                   tolerations:
                     description: tolerations lets the sync pod run on nodes with matching
                       taints.

@@ -61,7 +61,7 @@ Type `object`, optional.
 
 agent overrides how the sync pod is scheduled and run.
 
-Fields: [`annotations`](#specagentannotations), [`fsGroup`](#specagentfsgroup), [`imagePullSecrets`](#specagentimagepullsecrets), [`labels`](#specagentlabels), [`nodeSelector`](#specagentnodeselector), [`priorityClassName`](#specagentpriorityclassname), [`resources`](#specagentresources), [`runAsGroup`](#specagentrunasgroup), [`runAsUser`](#specagentrunasuser), [`tolerations`](#specagenttolerations).
+Fields: [`annotations`](#specagentannotations), [`fsGroup`](#specagentfsgroup), [`imagePullSecrets`](#specagentimagepullsecrets), [`labels`](#specagentlabels), [`nodeSelector`](#specagentnodeselector), [`priorityClassName`](#specagentpriorityclassname), [`resources`](#specagentresources), [`runAsGroup`](#specagentrunasgroup), [`runAsUser`](#specagentrunasuser), [`seLinuxOptions`](#specagentselinuxoptions), [`tolerations`](#specagenttolerations).
 
 ### `spec.agent.annotations`
 
@@ -170,6 +170,38 @@ runAsGroup is the group ID the sync pod runs as. With a runAsUser and no runAsGr
 Type `integer`, optional, format `int64`, at least 0.
 
 runAsUser is the user ID the sync pod runs as. 0 is refused: the sync pod runs as non-root. A user other than 65532, the image's, gives the sync pod a passwd entry for it in an init container.
+
+### `spec.agent.seLinuxOptions`
+
+Type `object`, optional.
+
+seLinuxOptions are the SELinux options of the sync pod, which every container of it has, the passwd init container too. Usually only level is set. On a node that enforces SELinux, the container runtime gives a pod that sets no level one of its own, and the claim is labelled for the pod that mounts it: a pod with another level that uses the claim then loses access to it, or does not start beside it. Give the sync pod the level of the application's pod. Where the platform gives the pods the level of the namespace, as OpenShift's restricted-v2 does, leave it unset.
+
+Fields: [`level`](#specagentselinuxoptionslevel), [`role`](#specagentselinuxoptionsrole), [`type`](#specagentselinuxoptionstype), [`user`](#specagentselinuxoptionsuser).
+
+### `spec.agent.seLinuxOptions.level`
+
+Type `string`, optional.
+
+Level is SELinux level label that applies to the container.
+
+### `spec.agent.seLinuxOptions.role`
+
+Type `string`, optional.
+
+Role is a SELinux role label that applies to the container.
+
+### `spec.agent.seLinuxOptions.type`
+
+Type `string`, optional.
+
+Type is a SELinux type label that applies to the container.
+
+### `spec.agent.seLinuxOptions.user`
+
+Type `string`, optional.
+
+User is a SELinux user label that applies to the container.
 
 ### `spec.agent.tolerations`
 

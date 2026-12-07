@@ -384,6 +384,394 @@
       }
     }
   },
+  "a Treebind with every setting of the spec and the SELinux ones": {
+    "templateHash": "91602d9dbec39fcb094d1f9e3f5c0cb72e605d2180f729dc67f57a41f873a0ec",
+    "template": {
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/component": "sync-agent",
+          "app.kubernetes.io/instance": "wiki",
+          "app.kubernetes.io/managed-by": "treebind-operator",
+          "app.kubernetes.io/name": "treebind",
+          "team": "writers"
+        },
+        "annotations": {
+          "cluster-autoscaler.kubernetes.io/safe-to-evict-local-volumes": "passwd",
+          "example.com/owner": "writers"
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "data",
+            "persistentVolumeClaim": {
+              "claimName": "wiki-data"
+            }
+          },
+          {
+            "name": "status-keys",
+            "configMap": {
+              "name": "wiki-sync-keys",
+              "items": [
+                {
+                  "key": "jwks.json",
+                  "path": "jwks.json"
+                }
+              ],
+              "optional": true
+            }
+          },
+          {
+            "name": "ssh-key",
+            "secret": {
+              "secretName": "deploy-key",
+              "items": [
+                {
+                  "key": "id_ed25519",
+                  "path": "id_ed25519"
+                }
+              ],
+              "defaultMode": 292
+            }
+          },
+          {
+            "name": "token",
+            "secret": {
+              "secretName": "token",
+              "items": [
+                {
+                  "key": "token",
+                  "path": "token"
+                }
+              ],
+              "defaultMode": 292
+            }
+          },
+          {
+            "name": "known-hosts",
+            "configMap": {
+              "name": "known-hosts",
+              "items": [
+                {
+                  "key": "known_hosts",
+                  "path": "known_hosts"
+                }
+              ]
+            }
+          },
+          {
+            "name": "passwd",
+            "emptyDir": {
+              "sizeLimit": "1Mi"
+            }
+          }
+        ],
+        "initContainers": [
+          {
+            "name": "passwd",
+            "image": "ghcr.io/mohanedmoh/treebind-agent:v0.0.1",
+            "args": [
+              "write-passwd",
+              "/run/treebind/passwd"
+            ],
+            "workingDir": "/",
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "ephemeral-storage": "128Mi",
+                "memory": "32Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "passwd",
+                "mountPath": "/run/treebind"
+              }
+            ],
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "agent",
+            "image": "ghcr.io/mohanedmoh/treebind-agent:v0.0.1",
+            "workingDir": "/",
+            "ports": [
+              {
+                "name": "status",
+                "containerPort": 8080,
+                "protocol": "TCP"
+              }
+            ],
+            "env": [
+              {
+                "name": "TREEBIND_NAME",
+                "value": "wiki"
+              },
+              {
+                "name": "TREEBIND_NAMESPACE",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.namespace"
+                  }
+                }
+              },
+              {
+                "name": "TREEBIND_MOUNT_PATH",
+                "value": "/var/lib/grafana"
+              },
+              {
+                "name": "TREEBIND_SUB_PATH",
+                "value": "team-a"
+              },
+              {
+                "name": "TREEBIND_REPO_URL",
+                "value": "ssh://git@git.example.com/team/dashboards.git"
+              },
+              {
+                "name": "TREEBIND_REPO_BRANCH",
+                "value": "release-$$1"
+              },
+              {
+                "name": "TREEBIND_REPO_PATH",
+                "value": "grafana/dashboards"
+              },
+              {
+                "name": "TREEBIND_SYNC_INTERVAL",
+                "value": "1m0s"
+              },
+              {
+                "name": "TREEBIND_SYNC_SETTLE_TIME",
+                "value": "10s"
+              },
+              {
+                "name": "TREEBIND_SYNC_MAX_DELETIONS",
+                "value": "25"
+              },
+              {
+                "name": "TREEBIND_SYNC_CONFLICT_POLICY",
+                "value": "followLocal"
+              },
+              {
+                "name": "TREEBIND_SYNC_DIRECTION",
+                "value": "bidirectional"
+              },
+              {
+                "name": "TREEBIND_POD_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              },
+              {
+                "name": "TREEBIND_PATHS_INCLUDE",
+                "value": "[\"*.json\",\"a\\u0024b/**\"]"
+              },
+              {
+                "name": "TREEBIND_PATHS_EXCLUDE",
+                "value": "[\"tmp/\"]"
+              },
+              {
+                "name": "TREEBIND_COMMIT_AUTHOR_NAME",
+                "value": "Sync Bot"
+              },
+              {
+                "name": "TREEBIND_COMMIT_AUTHOR_EMAIL",
+                "value": "sync@example.com"
+              },
+              {
+                "name": "TREEBIND_COMMIT_MESSAGE_TEMPLATE",
+                "value": "sync: {{.Files}}"
+              },
+              {
+                "name": "TREEBIND_COMMIT_MAX_PER_HOUR",
+                "value": "30"
+              },
+              {
+                "name": "TREEBIND_COMMIT_SECRET_SCAN",
+                "value": "disabled"
+              },
+              {
+                "name": "TREEBIND_COMMIT_SECRET_SCAN_EXCLUDE",
+                "value": "[\"fixtures/\"]"
+              },
+              {
+                "name": "TREEBIND_SSH_KEY_FILE",
+                "value": "/etc/treebind/ssh/id_ed25519"
+              },
+              {
+                "name": "TREEBIND_KNOWN_HOSTS_FILE",
+                "value": "/etc/treebind/known-hosts/known_hosts"
+              },
+              {
+                "name": "TREEBIND_TOKEN_FILE",
+                "value": "/etc/treebind/token/token"
+              },
+              {
+                "name": "TREEBIND_STATUS_ADDR",
+                "value": ":8080"
+              },
+              {
+                "name": "TREEBIND_STATUS_ISSUER",
+                "value": "https://kubernetes.default.svc.cluster.local"
+              },
+              {
+                "name": "TREEBIND_STATUS_AUDIENCE",
+                "value": "treebind.example.org/docs/wiki"
+              },
+              {
+                "name": "TREEBIND_STATUS_SUBJECT",
+                "value": "system:serviceaccount:treebind-system:treebind-controller-manager"
+              },
+              {
+                "name": "TREEBIND_STATUS_KEYS_FILE",
+                "value": "/etc/treebind/status/jwks.json"
+              },
+              {
+                "name": "TREEBIND_TEMPLATE_HASH",
+                "value": "7d02c7c4ac0f24ba9d367d4cbfbc306d622b94bf786ea293c9853320950b5aac"
+              }
+            ],
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "ephemeral-storage": "128Mi",
+                "memory": "32Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "data",
+                "mountPath": "/var/lib/grafana"
+              },
+              {
+                "name": "status-keys",
+                "readOnly": true,
+                "mountPath": "/etc/treebind/status"
+              },
+              {
+                "name": "ssh-key",
+                "readOnly": true,
+                "mountPath": "/etc/treebind/ssh"
+              },
+              {
+                "name": "token",
+                "readOnly": true,
+                "mountPath": "/etc/treebind/token"
+              },
+              {
+                "name": "known-hosts",
+                "readOnly": true,
+                "mountPath": "/etc/treebind/known-hosts"
+              },
+              {
+                "name": "passwd",
+                "readOnly": true,
+                "mountPath": "/etc/passwd",
+                "subPath": "passwd"
+              }
+            ],
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": "status"
+              },
+              "timeoutSeconds": 2,
+              "periodSeconds": 10,
+              "failureThreshold": 3
+            },
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/readyz",
+                "port": "status"
+              },
+              "timeoutSeconds": 2,
+              "periodSeconds": 10,
+              "failureThreshold": 3
+            },
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false
+            }
+          }
+        ],
+        "nodeSelector": {
+          "disktype": "ssd"
+        },
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "seLinuxOptions": {
+            "level": "s0:c26,c5"
+          },
+          "runAsUser": 1000,
+          "runAsGroup": 1000,
+          "runAsNonRoot": true,
+          "fsGroup": 2000,
+          "fsGroupChangePolicy": "OnRootMismatch",
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "imagePullSecrets": [
+          {
+            "name": "registry-credentials"
+          }
+        ],
+        "affinity": {
+          "podAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/name": "wiki"
+                  },
+                  "matchExpressions": [
+                    {
+                      "key": "app.kubernetes.io/managed-by",
+                      "operator": "NotIn",
+                      "values": [
+                        "treebind-operator"
+                      ]
+                    }
+                  ]
+                },
+                "topologyKey": "kubernetes.io/hostname"
+              }
+            ]
+          }
+        },
+        "tolerations": [
+          {
+            "key": "dedicated",
+            "operator": "Equal",
+            "value": "sync",
+            "effect": "NoSchedule"
+          }
+        ],
+        "priorityClassName": "background"
+      }
+    }
+  },
   "the smallest Treebind": {
     "templateHash": "611aee2fd38d72419601baab8140fd1dd0db6429368cbbe5052947c2d11def55",
     "template": {

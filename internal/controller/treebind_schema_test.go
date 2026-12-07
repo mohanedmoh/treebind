@@ -103,6 +103,7 @@ func newAgentSpec() *treebindv1alpha1.AgentSpec {
 		RunAsUser:         &runAsUser,
 		RunAsGroup:        &runAsGroup,
 		FSGroup:           &fsGroup,
+		SELinuxOptions:    &corev1.SELinuxOptions{Level: testSELinuxLevel},
 	}
 }
 

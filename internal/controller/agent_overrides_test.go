@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -44,6 +45,7 @@ const (
 	testAnnotationKey   = "owner"
 	testAnnotationValue = "storage-team"
 	testResourceClaim   = "gpu"
+	testSELinuxLevel    = "s0:c123,c456"
 )
 
 func quantities(pairs ...string) corev1.ResourceList {
@@ -228,6 +230,7 @@ func TestAnAgentThatSetsNothingAppliedIsTheTemplateWithout(t *testing.T) {
 		"only what is not applied": {
 			Resources: &corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: testResourceClaim}}},
 		},
+		"SELinux options that set nothing": {SELinuxOptions: &corev1.SELinuxOptions{}},
 	} {
 		treebind := newTreebind(testTreebindName)
 		treebind.Spec.Agent = agent
@@ -272,6 +275,9 @@ func TestTheAgentOverridesReachTheSyncPod(t *testing.T) {
 	if policy := security.FSGroupChangePolicy; policy == nil || *policy != corev1.FSGroupChangeOnRootMismatch {
 		t.Errorf("fsGroupChangePolicy = %v, want OnRootMismatch, so that the kubelet does not walk the claim at every "+
 			"start (docs/adr/0061)", policy)
+	}
+	if !reflect.DeepEqual(security.SELinuxOptions, agent.SELinuxOptions) {
+		t.Errorf("seLinuxOptions = %+v, want %+v", security.SELinuxOptions, agent.SELinuxOptions)
 	}
 	if security.RunAsNonRoot == nil || !*security.RunAsNonRoot || security.SeccompProfile == nil ||
 		security.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
@@ -467,6 +473,76 @@ func groupID(id *int64) string {
 	return strconv.FormatInt(*id, 10)
 }
 
+// The SELinux options of spec.agent are those of the pod security context, so that every container of the sync pod has
+// them, the passwd init container too, and no container sets its own. They are a copy, which a later change of the
+// Treebind does not reach, and they leave the user, the group and the passwd file of the pod as they are without them
+// (docs/adr/0063).
+func TestTheSELinuxOptionsOfSpecAgentAreThoseOfThePod(t *testing.T) {
+	user := int64(1000)
+	imageSettings := agentSettings{Image: testImage, StatusIssuer: testIssuer, StatusSubject: testSubject}
+	level := func() *corev1.SELinuxOptions { return &corev1.SELinuxOptions{Level: testSELinuxLevel} }
+	for name, tt := range map[string]struct {
+		agent      *treebindv1alpha1.AgentSpec
+		settings   agentSettings
+		wantPasswd bool
+	}{
+		"a level": {agent: &treebindv1alpha1.AgentSpec{SELinuxOptions: level()}, settings: imageSettings},
+		"every option": {agent: &treebindv1alpha1.AgentSpec{SELinuxOptions: &corev1.SELinuxOptions{
+			User: "system_u", Role: "system_r", Type: "container_t", Level: testSELinuxLevel,
+		}}, settings: imageSettings},
+		"a level and another user, with the passwd init container": {
+			agent: &treebindv1alpha1.AgentSpec{SELinuxOptions: level(), RunAsUser: &user}, settings: imageSettings, wantPasswd: true,
+		},
+		"a level with any user ID": {
+			agent: &treebindv1alpha1.AgentSpec{SELinuxOptions: level()}, settings: arbitraryUserIDSettings(), wantPasswd: true,
+		},
+	} {
+		treebind := newTreebind(testTreebindName)
+		treebind.Spec.Agent = tt.agent
+		want := tt.agent.SELinuxOptions.DeepCopy()
+		statefulSet, err := desiredStatefulSet(treebind, tt.settings)
+		if err != nil {
+			t.Fatalf("%s: desiredStatefulSet() error = %v", name, err)
+		}
+		pod := statefulSet.Spec.Template.Spec
+		got := pod.SecurityContext.SELinuxOptions
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: seLinuxOptions of the pod = %+v, want %+v", name, got, want)
+		}
+		if got == tt.agent.SELinuxOptions {
+			t.Errorf("%s: the pod shares the seLinuxOptions of the Treebind, want a copy", name)
+		}
+		tt.agent.SELinuxOptions.Level = "s0:c1,c2"
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: a change of the Treebind reached the template: seLinuxOptions = %+v, want %+v", name, got, want)
+		}
+
+		if len(pod.InitContainers) == 1 != tt.wantPasswd {
+			t.Errorf("%s: %d init containers, want the passwd one: %v", name, len(pod.InitContainers), tt.wantPasswd)
+		}
+		for _, container := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
+			if container.SecurityContext == nil || container.SecurityContext.SELinuxOptions != nil {
+				t.Errorf("%s: container %s has the security context %+v, want one without seLinuxOptions, so that it "+
+					"takes those of the pod", name, container.Name, container.SecurityContext)
+			}
+		}
+
+		// The rest of the template is the one without them, but for the variable that holds its hash.
+		withoutOptions := *tt.agent
+		withoutOptions.SELinuxOptions = nil
+		treebind.Spec.Agent = &withoutOptions
+		without, err := desiredStatefulSet(treebind, tt.settings)
+		if err != nil {
+			t.Fatalf("%s: desiredStatefulSet() without seLinuxOptions error = %v", name, err)
+		}
+		rest, plain := theRestOfTheTemplate(statefulSet), theRestOfTheTemplate(without)
+		plain.Spec.SecurityContext.SELinuxOptions = rest.Spec.SecurityContext.SELinuxOptions
+		if !reflect.DeepEqual(rest, plain) {
+			t.Errorf("%s: the pod template differs from the one without seLinuxOptions in more than them", name)
+		}
+	}
+}
+
 // The annotations of the deprecated security fields would loosen the profile of the pod on a cluster that still reads
 // them, and the sync pod keeps its own (docs/adr/0044). Every other annotation is passed on.
 func TestSpecAgentAnnotationsCannotLoosenTheSecurityOfThePod(t *testing.T) {
@@ -568,6 +644,7 @@ var _ = Describe("The spec.agent overrides of a Treebind", func() {
 		Expect(*spec.SecurityContext.RunAsUser).To(Equal(int64(1000)))
 		Expect(spec.SecurityContext.FSGroup).To(HaveValue(Equal(*newAgentSpec().FSGroup)))
 		Expect(spec.SecurityContext.FSGroupChangePolicy).To(HaveValue(Equal(corev1.FSGroupChangeOnRootMismatch)))
+		Expect(spec.SecurityContext.SELinuxOptions).To(HaveValue(Equal(*newAgentSpec().SELinuxOptions)))
 		supported := condition(treebindv1alpha1.ConditionSpecSupported)
 		Expect(supported.Status).To(Equal(metav1.ConditionTrue))
 		Expect(supported.Reason).To(Equal(treebindv1alpha1.ReasonSupported))

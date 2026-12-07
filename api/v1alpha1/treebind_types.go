@@ -470,6 +470,17 @@ type AgentSpec struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	FSGroup *int64 `json:"fsGroup,omitempty"`
+
+	// seLinuxOptions are the SELinux options of the sync pod, which every
+	// container of it has, the passwd init container too. Usually only level is
+	// set. On a node that enforces SELinux, the container runtime gives a pod
+	// that sets no level one of its own, and the claim is labelled for the pod
+	// that mounts it: a pod with another level that uses the claim then loses
+	// access to it, or does not start beside it. Give the sync pod the level of
+	// the application's pod. Where the platform gives the pods the level of the
+	// namespace, as OpenShift's restricted-v2 does, leave it unset.
+	// +optional
+	SELinuxOptions *corev1.SELinuxOptions `json:"seLinuxOptions,omitempty"`
 }
 
 // TreebindSpec defines the desired state of Treebind.
