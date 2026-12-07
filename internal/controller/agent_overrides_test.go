@@ -164,6 +164,7 @@ func TestAgentResourcesCombineWithTheDefaults(t *testing.T) {
 // raises the limit. The API server refuses a container of either kind whose request is above its limit, and so does a
 // LimitRange whose default limit is below a request (docs/adr/0062).
 func TestADefaultGivesWayToSpecAgentInEveryContainer(t *testing.T) {
+	const low = "16Mi"
 	user := int64(1000)
 	for name, tt := range map[string]struct {
 		set      corev1.ResourceRequirements
@@ -173,11 +174,11 @@ func TestADefaultGivesWayToSpecAgentInEveryContainer(t *testing.T) {
 	}{
 		"a cpu limit below the default request": {set: corev1.ResourceRequirements{Limits: quantities("cpu", "5m")},
 			resource: corev1.ResourceCPU, request: "5m", limit: "5m"},
-		"a memory limit below the default request": {set: corev1.ResourceRequirements{Limits: quantities("memory", "16Mi")},
-			resource: corev1.ResourceMemory, request: "16Mi", limit: "16Mi"},
+		"a memory limit below the default request": {set: corev1.ResourceRequirements{Limits: quantities("memory", low)},
+			resource: corev1.ResourceMemory, request: low, limit: low},
 		"an ephemeral-storage limit below the default request": {
-			set:      corev1.ResourceRequirements{Limits: quantities("ephemeral-storage", "16Mi")},
-			resource: corev1.ResourceEphemeralStorage, request: "16Mi", limit: "16Mi"},
+			set:      corev1.ResourceRequirements{Limits: quantities("ephemeral-storage", low)},
+			resource: corev1.ResourceEphemeralStorage, request: low, limit: low},
 		"a memory request above the default limit": {
 			set:      corev1.ResourceRequirements{Requests: quantities("memory", "256Mi")},
 			resource: corev1.ResourceMemory, request: "256Mi", limit: "256Mi"},
