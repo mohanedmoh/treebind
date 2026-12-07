@@ -419,24 +419,38 @@ environment is the one that the operator gives a sync pod (`internal/controller/
 directions with the defaults of the CRD, and the test calls its probes every 10 seconds and its report every 30 seconds, with a
 token that it accepts, as the kubelet and the operator do. Its repository is a bare repository on the machine that an `sshd` of
 the user of the test serves on a free port of the loopback, with keys of its own; the container shares the network of the
-machine to reach it. The operator runs the same way in a container of its own base image, with the arguments of its Deployment,
-against an API server and an etcd of envtest that each run starts anew. What the processes of a container use is read from its
-cgroup and from `/proc`, so the rest of the machine does not count.
+machine to reach it. Each run starts from a copy of the repository as it was generated, and fails when the first checkout does
+not have its files. The operator runs the same way in a container of its own base image, with the arguments of its Deployment,
+against an API server and an etcd of envtest that each run starts anew, and the test calls its probes on the periods of its
+Deployment. What the processes of a container use is read from its cgroup and from `/proc`, so the rest of the machine does not
+count.
 
 | Variable | Default | What it sets |
 | :-- | :-- | :-- |
-| `FOOTPRINT_RUNS` | `3` | How many times each measurement is made. The tables give the middle run and the least and the most |
+| `FOOTPRINT_RUNS` | `3` | How many times each measurement is made, at least 1. The tables give the median of each figure on its own, the mean of the two in the middle for an even number, and the least and the most |
 | `FOOTPRINT_IDLE` | `5m` | How long a phase without changes lasts |
-| `FOOTPRINT_FILES` | `100` | How many files the pull changes and the application writes |
+| `FOOTPRINT_FILES` | `100` | How many files the pull changes and the application writes, from 1 to the 100 files of the small repository |
 | `FOOTPRINT_AGENT_MEMORY` | `128m` | The memory limit of the agent's container, which also sets how many threads Git takes ([memory](checkout.md#memory)) |
 | `FOOTPRINT_OPERATOR_MEMORY` | `128m` | The memory limit of the operator's container |
+| `FOOTPRINT_TIMEOUT` | `240m` | The `-timeout` of `go test`, for `make footprint` only |
 
 With the defaults it took 82 minutes on the machine of [the footprint](footprint.md#how-it-was-measured), 75 of them the 15 phases
-without changes, which `FOOTPRINT_RUNS` and `FOOTPRINT_IDLE` shorten. To run one part, give `go test` a `-run`, such as
-`-run TestAgent/large` or `-run TestOperator`; `TestOperator` needs `KUBEBUILDER_ASSETS`, which the target sets. The test removes
-its containers, its `sshd` and its temporary directories when it ends. While it measures the large repository, the repository
-and the volume take about 500 MiB of the temporary directory, which `TMPDIR` moves. The `sshd` runs Git through the login shell of
-the user, so a shell startup file that prints something breaks the Git protocol.
+without changes, which `FOOTPRINT_RUNS` and `FOOTPRINT_IDLE` shorten. The test checks the settings before it measures anything,
+and fails at once when they need more time than the timeout of `go test` allows, as a run that the timeout ends leaves things
+behind. To run one part, give `go test` a `-run`, such as `-run TestAgent/large` or `-run TestOperator`; `TestOperator` needs
+`KUBEBUILDER_ASSETS`, which the target sets. While it measures the large repository, its copies and the volumes of the runs,
+which stay until the last run of the repository ends, took up to 992 MiB of the temporary directory, which `TMPDIR` moves. The
+`sshd` runs Git through the login shell of the user, so a shell startup file that prints something breaks the Git protocol.
+
+The test removes its containers, its `sshd`, its API servers and its temporary directories when it ends. When it is killed or
+reaches its timeout, only its `sshd` and the commands that it runs end with it. Docker keeps its container running, envtest's
+`kube-apiserver` and `etcd` go on, and its temporary directories stay. Remove them by hand:
+
+```sh
+docker rm -f $(docker ps -aq --filter name=treebind-footprint-)
+pgrep -a -f k8s_test_framework_   # envtest's kube-apiserver and etcd: end them with kill and their process IDs
+ls -d "${TMPDIR:-/tmp}"/Test{Agent,Operator}* "${TMPDIR:-/tmp}"/k8s_test_framework_*   # then remove these directories
+```
 
 ## Make targets
 
