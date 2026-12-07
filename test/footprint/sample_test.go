@@ -162,7 +162,14 @@ func (s *sampler) close() {
 	<-s.done
 }
 
+// sample holds the lock while it reads, so that what it reads goes to the phase in which it was read.
 func (s *sampler) sample() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.current
+	if u == nil {
+		return
+	}
 	data, _ := os.ReadFile(filepath.Join(s.cgroup, "cgroup.procs"))
 	pids := strings.Fields(string(data))
 	var tree, main int64
@@ -177,13 +184,6 @@ func (s *sampler) sample() {
 	stat := keyed(filepath.Join(s.cgroup, "memory.stat"))
 	current, _ := os.ReadFile(filepath.Join(s.cgroup, "memory.current"))
 	charged, _ := strconv.ParseInt(strings.TrimSpace(string(current)), 10, 64)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	u := s.current
-	if u == nil {
-		return
-	}
 	u.Tree, u.Main = max(u.Tree, tree), max(u.Main, main)
 	u.WorkingSet, u.Anon = max(u.WorkingSet, charged-stat["inactive_file"]), max(u.Anon, stat["anon"])
 	u.Processes = max(u.Processes, len(pids))
