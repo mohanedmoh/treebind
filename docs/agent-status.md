@@ -331,7 +331,8 @@ what [the resources of the sync pod](pod-security.md#the-resources-of-the-sync-p
   `limits.ephemeral-storage` that fits mends it, which lowers the request. A limit below what the node keeps of the log, about
   22 MiB with the kubelet's defaults, gets the pod evicted;
 - a node without local storage capacity isolation, such as one of kind on rootless Docker or Podman: the pod stays `Pending`
-  with `SyncPodUnschedulable` and `Insufficient ephemeral-storage`, and a `requests.ephemeral-storage` of `"0"` mends it.
+  with `SyncPodUnschedulable` and `Insufficient ephemeral-storage`, and a `requests.ephemeral-storage` of `"0"` mends it,
+  unless a LimitRange of the namespace has a `maxLimitRequestRatio` of ephemeral storage, which refuses a request of 0.
 
 Look for such LimitRanges and quotas before the upgrade, with `kubectl get limitranges,resourcequotas -A -o yaml`. On GKE
 Autopilot, which makes the limit of ephemeral storage equal to the request, the sync pod now has 128Mi of both instead of the

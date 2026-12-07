@@ -9,7 +9,7 @@ A contributor needs a laptop, a container runtime and no cloud account.
 | :-- | :-- | :-- |
 | Go | 1.26 or later (the module declares `go 1.26.11`) | Build and test |
 | Git | A current release | The agent shells out to it only through `internal/agent/git` |
-| Docker or Podman | Any current release | Builds images and runs kind |
+| Docker or Podman | Any current release | Builds images and runs kind. On rootless Docker or Podman, kind's nodes have no local storage capacity isolation, and a sync pod stays `Pending` until its Treebind requests 0 ephemeral storage ([the resources of the sync pod](pod-security.md#the-resources-of-the-sync-pod)); the end-to-end tests do not set that |
 | kind | A current release | Local clusters for `make dev` and the end-to-end tests |
 | kubectl | Within one minor version of the cluster | Talks to the cluster |
 | ssh-keygen | Any OpenSSH client | `make dev-ssh` and the end-to-end suite make the deploy key of the ssh remote with it |

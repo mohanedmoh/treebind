@@ -95,7 +95,7 @@ change with the request of 32Mi that this record first proposed:
   server does to a request that is not set. A request of 0 is kept as it is: that is what a node without local storage
   capacity isolation needs. The `passwd` init container takes the result, as before.
 - **The defaults of CPU and memory stay.** The limit of 128Mi took the first clone of `git/git` with the agent beside it, and
-  the request of 32Mi is above what the idle pod used. 10m of CPU is about what it used, and a pod that uses more CPU than it
+  the memory request of 32Mi is above what the idle pod used. 10m of CPU is about what it used, and a pod that uses more CPU than it
   requests is not evicted for it: it gets less than the others only while the node is busy. A larger repository needs the
   memory limit that the checkout page works out, with the request set to it.
 

@@ -207,6 +207,9 @@ spec:
         ephemeral-storage: "0"
 ```
 
+A LimitRange with a `maxLimitRequestRatio` of ephemeral storage refuses a request of 0 (`no request is specified or
+request is 0`), so in a namespace that has one, on such a node, no request works: the ratio has to go from the LimitRange.
+
 ## The SSH key
 
 The Secret with the SSH key is mounted at `/etc/treebind/ssh` with mode `0444`.
