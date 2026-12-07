@@ -205,3 +205,23 @@ of the Treebinds and the Service `kubernetes`.
 - **The operator in a cluster.** Not with sync pods that run and answer its polls, not with other objects in the cluster, not
   with more than 100 Treebinds, not with its metrics scraped, not the standby replica, and not a change of many Treebinds at
   once, such as an upgrade, beyond its start.
+
+## What the numbers suggest
+
+These are targets that the numbers would support, for the maintainers to decide; nothing here changes a default. Each holds
+only as far as what was measured, and the defaults named are those of this commit.
+
+- **The memory of the sync container.** The agent and its Git held at most 21 MiB that the kernel cannot take back, in every
+  phase and with both repositories, under the request of 32 MiB: a target could be that an idle agent stays under 32 MiB of
+  anonymous memory. The working set of the large checkout, 91 to 103 MiB, was above that request, though most of it was cache
+  that the kernel takes back: either the request follows the working set of the repositories that users sync, or the docs say
+  that `kubectl top` counts the cache of the checkout. The limit is set by the first checkout of a large history
+  ([memory](checkout.md#memory)), not by these numbers.
+- **The CPU of the sync container.** Idle, the agent used 2.9 millicores with 100 files and 15.2 with 20,000, against a request
+  of 10: a target could be that an idle agent stays under its request with a small repository, and whether the request should
+  cover one of 20,000 files, or the docs say that it uses more, is open. A sync takes a burst of up to about one processor, which
+  no CPU limit holds back today.
+- **The operator.** Under envtest, idle, it used 3.1 to 22.9 millicores and a working set of 12 to 25 MiB with up to 100
+  Treebinds, against the chart's request of 10 millicores and 64 MiB and limit of 500 millicores and 128 MiB. Its memory would
+  support a target of a working set under the request with 100 Treebinds. Its CPU with 100 Treebinds was above the request, but
+  under envtest its idle work is not that of a cluster, so a target for its CPU needs a measurement with running sync pods first.
