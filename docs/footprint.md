@@ -109,7 +109,7 @@ same as at `5473f00` and at `4bcda90` of `main`.
 | Kernel | Linux 5.15.0-204-generic of Ubuntu 22.04.5, with cgroup v2 |
 | Docker | 29.1.5, with the systemd cgroup driver |
 | Go | 1.26.11 |
-| The agent's image | The binary in the base image that `.ko.yaml` pins, `cgr.dev/chainguard/git@sha256:d498c026…`: Git 2.56.1 and OpenSSH 10.6p2 |
+| The agent's image | The binary in the base image that `.ko.yaml` pinned then, `cgr.dev/chainguard/git@sha256:d498c026…`: Git 2.56.1 and OpenSSH 10.6p2 |
 | The operator's image | The binary in the base image that `.ko.yaml` pins, `gcr.io/distroless/static:nonroot@sha256:25ac8f0c…` |
 | The Git remote | A bare repository on the machine, served on the loopback by its OpenSSH 8.9p1 `sshd`, run as the user of the test, and its Git 2.34.1 |
 | The volume | A directory on the ext4 disk of the machine, mounted into the agent's container |
