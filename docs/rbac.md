@@ -29,7 +29,8 @@ the operator makes, and stay (see [deleting a Treebind](deleting-a-treebind.md))
 
 - **Read a Secret.** No role of the operator reaches Secrets, by name or through a wildcard. The SSH key or the https
   token of a repository is mounted into the sync pod by the pod spec, and the operator never sees it
-  ([credentials](credentials.md)).
+  ([credentials](credentials.md)). Whoever writes the Treebind chooses which Secret that is
+  ([what the right to create a Treebind gives](#what-the-right-to-create-a-treebind-gives)).
 - **Write a claim or a volume.** The most that any role gives on them is a read.
 - **Mint a token for any account but its own.**
 - **Change an object that it did not make.** The StatefulSet and the Service of a Treebind are named `<name>-sync`. When an
@@ -38,6 +39,35 @@ the operator makes, and stay (see [deleting a Treebind](deleting-a-treebind.md))
 
 Tests hold each of these on every role that the repository ships, in the kustomize base and in the chart, and
 hold each list above exactly, so a verb cannot be added by accident.
+
+## What the right to create a Treebind gives
+
+A Treebind names Secrets and a claim of its own namespace, and nothing checks them against the rights of the person who wrote
+it. Whoever may create a Treebind in a namespace gets the use of its Secrets and claims through the sync pod, without the
+right to read a Secret or to create a pod. Whoever may only change one chooses its repository, its Secret and its direction
+anew, and its claim stays. **Give these rights only to people and accounts that you would let read the Secrets of the
+namespace and mount its claims.**
+
+- **The value of a Secret can be sent to a server of their choice.** `auth.tokenSecretRef` may name any key of any Secret of
+  the namespace, the Git token of another Treebind too, and the agent gives its value as a password to the host of
+  `repository.url`, which the same person writes. Any value of one line without spaces, up to 16 KiB, goes that way: a
+  password, an API key, the token of a service account.
+- **A deploy key can be used.** `auth.sshKeySecretRef` may name any SSH key that a Secret of the namespace holds. The key is
+  not sent to the server, but the sync reads, and writes where the key may, a repository of their choice that the key opens.
+- **The files of a claim can be copied out and changed.** `target.claimName` may name any claim of the namespace. With a
+  repository that has no commits, a `bidirectional` Treebind commits what its directory of the claim holds and pushes it
+  there, and later commits of that repository can change and delete those files. A Treebind that is there already can be
+  pointed at an empty repository of theirs, and the sync can push its history and files there. With a repository that has
+  commits, the first checkout writes its files into an empty directory, and changes nothing in one that holds other files
+  ([ADR 0017](adr/0017-the-first-checkout-never-writes-over-data-it-did-not-put-there.md)). What the sync
+  [leaves out of a commit](local-changes.md), such as `.env` and a file with a new secret, is there against mistakes and is
+  not an access control.
+
+The limit is the namespace: a Treebind cannot name a Secret or a claim of another one. Keep what the users of Treebinds must
+not reach in a namespace where they may neither create nor change one. The built-in `edit` and `admin` roles of Kubernetes
+already read Secrets and create pods, so [adding Treebinds to them](#treebinds-in-the-built-in-edit-and-view-roles-optional)
+changes nothing of this. The helper editor and admin roles, those of the chart and those of the kustomize base and
+`install.yaml`, bound by themselves, give it to someone who holds neither.
 
 ## What a Treebind chooses for its sync pod
 
