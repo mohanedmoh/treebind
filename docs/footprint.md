@@ -45,16 +45,19 @@ What they show:
 - **The agent's process is about 20 MiB, whatever the repository.** Its resident memory was 17 to 21 MiB once the checkout was
   made, in every phase and with both repositories.
 - **Git and ssh use most of the CPU, and the files of the repository decide how much.** Idle, the container used 2.9 millicores
-  with 100 files and 15.2 with 20,000, of which the agent's own process was 0.36 and 0.59 CPU-seconds of the 5 minutes; the rest
-  is the Git and ssh processes of the pulls and the scans, which each come every 30 seconds.
+  with 100 files and 15.2 with 20,000: 0.87 and 4.55 CPU-seconds in the 5 minutes, of which the agent's own process used 0.36 and
+  0.59. The rest is the Git and ssh processes of the pulls and of the scans, which each come every 30 seconds.
 - **The memory that the kernel cannot take back stayed at 9 to 21 MiB.** The anonymous memory of the container, the agent and
   Git together, was at most 21 MiB in every phase, the first checkout of the large repository included. The resident memory of
   all processes added up is about twice that and more, because it also counts the pages of the binaries that the processes run,
   and a page that several of them share once for each.
-- **A large checkout fills the working set with page cache.** With the large repository the working set stayed at 90 to 103 MiB
-  from the first checkout on, against a limit of 128 MiB: the files and the objects that the checkout wrote and that each scan
-  reads are in the page cache, and the kernel charges them to the container. It takes them back when the container needs the
-  memory, so they did not make it fail, but they are what `kubectl top` and the kubelet count as the memory of the sync pod.
+- **A large checkout fills the working set with what the kernel caches.** With the large repository the working set was 91 to
+  103 MiB at its peak in each phase after the first checkout, against a limit of 128 MiB. In one more run, read while the agent
+  was idle, it was 87 MiB: 13 MiB of anonymous memory, 41 MiB of page cache that the kernel counted as active, because it was
+  read more than once, and 32 MiB of kernel memory that it can reclaim (`slab_reclaimable`), where it caches, among other
+  things, the names and the inodes of the files. The cgroup held 124 MiB of its 128, with 36 MiB of inactive page cache that the
+  working set leaves out. The kernel takes this memory back when the container needs it, so it did not make the agent fail, but
+  it is what `kubectl top` and the kubelet count as the memory of the sync pod.
 - **A sync takes a short burst of CPU.** The first checkout of the large repository took a little more than one processor for
   about 7 seconds. A pull of 100 edited files took 0.3 CPU-seconds with the small repository and 1.2 with the large one, and a
   commit and a push of 100 new files 0.6 and 1.5, each counting the idle work of the phase too. The sync pod has no CPU limit, so
@@ -64,7 +67,8 @@ What they show:
 
 `make footprint` ran the Go test in `test/footprint` with its defaults: each measurement 3 times, phases without changes of
 5 minutes, and 100 files in each sync. The tables give the middle of the 3 runs, and the least and the most in parentheses. The
-agent and the operator were built from `c51fe7f` of the branch that added the measurement, whose code of both is that of `main` at `5473f00`.
+agent and the operator were built from their code at `5473f00` of `main`, which the branch that added the measurement did not
+change.
 
 | | |
 | :-- | :-- |
