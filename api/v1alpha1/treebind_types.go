@@ -478,8 +478,12 @@ type AgentSpec struct {
 	// that mounts it: a pod with another level that uses the claim then loses
 	// access to it, or does not start beside it. Give the sync pod the level of
 	// the application's pod. Where the platform gives the pods the level of the
-	// namespace, as OpenShift's restricted-v2 does, leave it unset.
+	// namespace, as OpenShift's restricted-v2 does, leave it unset. Only a level
+	// and the types that the Pod Security level baseline allows are taken.
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="!has(self.user) || self.user == ''",message="seLinuxOptions.user must not be set: Pod Security baseline allows no SELinux user, and spec.agent does not loosen the sync pod"
+	// +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role == ''",message="seLinuxOptions.role must not be set: Pod Security baseline allows no SELinux role, and spec.agent does not loosen the sync pod"
+	// +kubebuilder:validation:XValidation:rule="!has(self.type) || self.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']",message="seLinuxOptions.type must be container_t, container_init_t, container_kvm_t or container_engine_t, the types that Pod Security baseline allows, or not set"
 	SELinuxOptions *corev1.SELinuxOptions `json:"seLinuxOptions,omitempty"`
 
 	// seLinuxChangePolicy is how the SELinux label of the sync pod is applied to
