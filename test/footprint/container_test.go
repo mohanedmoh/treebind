@@ -170,6 +170,8 @@ func command(t *testing.T, dir string, env []string, name string, args ...string
 
 // dieWithTheTest has the kernel kill a process that the test starts when the test ends, also when it is killed or times out and
 // runs no cleanup. The containers, which Docker runs, and the API server and etcd, which envtest starts, are not its processes.
+// The kernel ties the signal to the thread that started the process, not to the test's process; the Go runtime ends a thread only
+// when a goroutine locked to it ends, which the test does not do, so the signal comes when the test ends.
 func dieWithTheTest() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 }
