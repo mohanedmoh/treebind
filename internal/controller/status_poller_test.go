@@ -474,6 +474,7 @@ var _ = Describe("The status poller", func() {
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
 			StorageClassName: new("nfs"),
 			Capacity:         quantityOf("3Gi"),
+			Driver:           "nfs.csi.k8s.io",
 		}
 		Expect(k8sClient.Status().Update(ctx, stored)).To(Succeed())
 		kept := func() {
@@ -484,6 +485,7 @@ var _ = Describe("The status poller", func() {
 			Expect(volume.StorageClassName).To(Equal(new("nfs")))
 			Expect(volume.Capacity).NotTo(BeNil())
 			Expect(volume.Capacity.String()).To(Equal("3Gi"))
+			Expect(volume.Driver).To(Equal("nfs.csi.k8s.io"))
 		}
 
 		agents.answer(currentReport(get(), commitOne))

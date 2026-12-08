@@ -308,6 +308,7 @@ var _ = Describe("Treebind schema", func() {
 				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany},
 				StorageClassName: new(storageClass),
 				Capacity:         &capacity,
+				Driver:           csiDriver,
 			},
 		}
 		Expect(k8sClient.Status().Update(ctx, tb)).To(Succeed())
@@ -324,6 +325,7 @@ var _ = Describe("Treebind schema", func() {
 		Expect(got.Status.Volume.StorageClassName).To(HaveValue(Equal(storageClass)))
 		Expect(got.Status.Volume.Capacity).NotTo(BeNil())
 		Expect(got.Status.Volume.Capacity.String()).To(Equal("10Gi"))
+		Expect(got.Status.Volume.Driver).To(Equal(csiDriver))
 	})
 
 	It("takes in status.volume as many access modes as Kubernetes has", func() {
@@ -334,6 +336,23 @@ var _ = Describe("Treebind schema", func() {
 		tb.Status.Volume = &treebindv1alpha1.VolumeStatus{AccessModes: []corev1.PersistentVolumeAccessMode{
 			corev1.ReadWriteOnce, corev1.ReadOnlyMany, corev1.ReadWriteMany, corev1.ReadWriteOncePod,
 		}}
+		Expect(k8sClient.Status().Update(ctx, tb)).To(Succeed())
+	})
+
+	// The longest provisioner of a StorageClass that Kubernetes takes is a qualified name: a prefix of 253 characters, a
+	// slash and a name of 63.
+	It("takes in status.volume the longest driver that Kubernetes takes, and no longer one", func() {
+		tb := newTreebind("schema-volume-driver")
+		Expect(k8sClient.Create(ctx, tb)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, tb)).To(Succeed()) })
+		prefix := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("a", 61)
+		longest := prefix + "/" + strings.Repeat("b", 63)
+		Expect(longest).To(HaveLen(317))
+
+		tb.Status.Volume = &treebindv1alpha1.VolumeStatus{Driver: longest + "b"}
+		Expect(k8sClient.Status().Update(ctx, tb)).To(MatchError(ContainSubstring("status.volume.driver")))
+
+		tb.Status.Volume.Driver = longest
 		Expect(k8sClient.Status().Update(ctx, tb)).To(Succeed())
 	})
 

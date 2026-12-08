@@ -32,8 +32,11 @@ import (
 
 const volumeClaim = "grafana-data"
 
-// storageClass is the storage class of a claim of the tests of status.volume.
-const storageClass = "standard"
+// storageClass is the storage class of a claim of the tests of status.volume, and csiDriver the driver of a volume.
+const (
+	storageClass = "standard"
+	csiDriver    = "ebs.csi.aws.com"
+)
 
 // asksForBlock is what the message of BlockVolume says of the claim.
 const asksForBlock = "asks for volumeMode Block"
