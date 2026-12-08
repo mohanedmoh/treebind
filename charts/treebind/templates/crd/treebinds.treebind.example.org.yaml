@@ -961,13 +961,15 @@ spec:
                     - type: string
                     description: |-
                       capacity is the size of the volume that the claim is bound to, its
-                      status.capacity.storage. It is absent while the claim is not bound.
+                      status.capacity.storage. It is absent while the claim is not Bound.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                   storageClassName:
                     description: |-
                       storageClassName is the storage class that the claim names, its
-                      spec.storageClassName. It is empty when the claim names none.
+                      spec.storageClassName. It is absent when the claim names none, and
+                      empty when the claim names "", which binds it only to a volume that has
+                      no class.
                     maxLength: 253
                     type: string
                 type: object

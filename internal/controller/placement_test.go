@@ -575,7 +575,9 @@ var _ = Describe("The placement of the sync pod", func() {
 		statefulSet()
 		Expect(volumeReady().Status).To(Equal(metav1.ConditionFalse))
 		Expect(volumeReady().Reason).To(Equal(treebindv1alpha1.ReasonBlockVolume))
-		Expect(volumeReady().Message).To(ContainSubstring("kept and updated, so that an upgrade does not stop"))
+		Expect(volumeReady().Message).NotTo(ContainSubstring("does not stop a sync that runs"),
+			"no sync ran on such a claim")
+		Expect(volumeReady().Message).To(ContainSubstring("their sync pod cannot start on such a claim"))
 		Expect(recorded()).To(ConsistOf(HavePrefix("Warning BlockVolume VolumeReady is False: The claim")))
 	})
 
@@ -613,7 +615,7 @@ var _ = Describe("The placement of the sync pod", func() {
 
 		Expect(volumeStatus()).To(Equal(&treebindv1alpha1.VolumeStatus{
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany},
-			StorageClassName: "fast",
+			StorageClassName: new("fast"),
 		}), "a claim that is not bound has no capacity")
 
 		bindClaim("2Gi")
@@ -622,7 +624,7 @@ var _ = Describe("The placement of the sync pod", func() {
 		described := volumeStatus()
 		Expect(described.AccessModes).To(Equal(
 			[]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany}))
-		Expect(described.StorageClassName).To(Equal("fast"))
+		Expect(described.StorageClassName).To(Equal(new("fast")))
 		Expect(described.Capacity).NotTo(BeNil())
 		Expect(described.Capacity.String()).To(Equal("2Gi"))
 
@@ -641,6 +643,13 @@ var _ = Describe("The placement of the sync pod", func() {
 		Expect(volumeStatus()).To(Equal(described), "a read that failed took away what was found")
 
 		reader.err = nil
+		claim := &corev1.PersistentVolumeClaim{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: claimName, Namespace: namespace}, claim)).To(Succeed())
+		claim.Status.Phase = corev1.ClaimLost
+		Expect(k8sClient.Status().Update(ctx, claim)).To(Succeed())
+		reconcileOnce()
+		Expect(volumeStatus().Capacity).To(BeNil(), "a claim whose volume is lost keeps its old size, which is not shown")
+
 		deleteClaim()
 		reconcileOnce()
 

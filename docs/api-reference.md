@@ -734,10 +734,10 @@ accessModes are the access modes that the claim asks for, its spec.accessModes, 
 
 Type `int-or-string`, optional, matches `^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$`.
 
-capacity is the size of the volume that the claim is bound to, its status.capacity.storage. It is absent while the claim is not bound.
+capacity is the size of the volume that the claim is bound to, its status.capacity.storage. It is absent while the claim is not Bound.
 
 ### `status.volume.storageClassName`
 
 Type `string`, optional, at most 253 characters.
 
-storageClassName is the storage class that the claim names, its spec.storageClassName. It is empty when the claim names none.
+storageClassName is the storage class that the claim names, its spec.storageClassName. It is absent when the claim names none, and empty when the claim names "", which binds it only to a volume that has no class.

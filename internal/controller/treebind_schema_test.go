@@ -306,7 +306,7 @@ var _ = Describe("Treebind schema", func() {
 			LastSyncTime:       &syncTime,
 			Volume: &treebindv1alpha1.VolumeStatus{
 				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany},
-				StorageClassName: storageClass,
+				StorageClassName: new(storageClass),
 				Capacity:         &capacity,
 			},
 		}
@@ -321,7 +321,7 @@ var _ = Describe("Treebind schema", func() {
 		Expect(got.Status.Volume).NotTo(BeNil(), "the CRD dropped status.volume")
 		Expect(got.Status.Volume.AccessModes).To(Equal(
 			[]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany}))
-		Expect(got.Status.Volume.StorageClassName).To(Equal(storageClass))
+		Expect(got.Status.Volume.StorageClassName).To(HaveValue(Equal(storageClass)))
 		Expect(got.Status.Volume.Capacity).NotTo(BeNil())
 		Expect(got.Status.Volume.Capacity.String()).To(Equal("10Gi"))
 	})

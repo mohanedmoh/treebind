@@ -9,6 +9,8 @@
   [0038](0038-the-operator-records-an-event-and-a-metric-where-it-writes-a-condition-of-the-sync.md) and
   [0046](0046-the-sync-pod-runs-beside-the-application-on-a-claim-that-one-node-mounts.md), whose `ReadWriteOncePod`, `ReadOnlyMany`
   and missing claims now get no sync pod
+- Extended by: [0064](0064-status-volume-says-what-storage-a-sync-runs-on-and-a-claim-of-volumemode-block-is-refused.md),
+  which refuses a claim of volumeMode `Block` with the reason `BlockVolume` too
 
 ## Context
 

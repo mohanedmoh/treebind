@@ -199,8 +199,8 @@ For a claim of the class `standard` that is bound to a volume of 10 GiB, it prin
 | Field | What it says |
 | :-- | :-- |
 | `accessModes` | The access modes that the claim asks for, its `spec.accessModes`, each once |
-| `storageClassName` | The storage class that the claim names, its `spec.storageClassName`. It is absent when the claim names none |
-| `capacity` | The size of the volume that the claim is bound to, its `status.capacity.storage`, which can be more than the claim asks for. It is absent while the claim is not bound |
+| `storageClassName` | The storage class that the claim names, its `spec.storageClassName`. It is absent when the claim names none, and empty when it names `""`, which binds it only to a volume that has no class |
+| `capacity` | The size of the volume that the claim is bound to, its `status.capacity.storage`, which can be more than the claim asks for. It is absent while the claim is not `Bound`, as when its volume is lost |
 
 A claim that is refused is described too: `VolumeReady` says whether the claim is taken, and `status.volume` what it is.
 `status.volume` is absent while the claim is not there, and a read of the claim that fails leaves it as it was, while

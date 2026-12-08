@@ -72,9 +72,11 @@ writes nothing.
 
 - `accessModes` lists each mode once, in the order of the claim. Kubernetes checks that each mode of a claim is one that it
   knows, and not that each is there once; it knows four, and takes `ReadWriteOncePod` only alone, so the CRD takes at most four.
-- `storageClassName` is empty when the claim names no class.
+- `storageClassName` is absent when the claim names no class, and empty when it names `""`: Kubernetes gives the first the
+  default class and binds the second only to a volume without one, so the two are kept apart as the claim keeps them.
 - `capacity` is the size of the volume that the claim is bound to, which can be larger than the request and is what the sync
-  has. It is absent while the claim is not bound, and shows a resize at the next pass.
+  has. It is absent while the claim is not `Bound`, and shows a resize at the next pass. A claim whose volume is lost keeps the
+  size that it had in its status, which is not shown.
 
 **A claim that is not there** has no `status.volume`: the field says what there is, and `VolumeReady` says `ClaimNotFound`.
 
@@ -116,7 +118,8 @@ before the access modes: whatever they are, no sync pod can use such a claim.
 - At the first pass after the upgrade, every Treebind whose claim is there gets `status.volume`, which is one write of its
   status in a pass that the operator makes anyway.
 - A Treebind on a claim of volumeMode `Block` gets `VolumeReady` `False` with `BlockVolume` and a `Warning` event at the upgrade,
-  and keeps its sync objects. Delete its StatefulSet `<name>-sync` to take away the sync pod, which never ran.
+  and keeps its sync objects. Its message says that their sync pod cannot start, and not that a sync that runs is kept, because
+  none ran. Delete its StatefulSet `<name>-sync` to take away the sync pod.
 - Nothing watches the claim, so `status.volume` shows a change of it, such as a bind or a resize, at the next pass: within about
   30 seconds while no sync pod is ready, and otherwise within about 5 minutes, the refresh of the keys, or sooner when something
   else starts a pass.

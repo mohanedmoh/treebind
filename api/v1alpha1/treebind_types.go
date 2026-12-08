@@ -593,13 +593,15 @@ type VolumeStatus struct {
 	AccessModes []corev1.PersistentVolumeAccessMode `json:"accessModes,omitempty"`
 
 	// storageClassName is the storage class that the claim names, its
-	// spec.storageClassName. It is empty when the claim names none.
+	// spec.storageClassName. It is absent when the claim names none, and
+	// empty when the claim names "", which binds it only to a volume that has
+	// no class.
 	// +optional
 	// +kubebuilder:validation:MaxLength=253
-	StorageClassName string `json:"storageClassName,omitempty"`
+	StorageClassName *string `json:"storageClassName,omitempty"`
 
 	// capacity is the size of the volume that the claim is bound to, its
-	// status.capacity.storage. It is absent while the claim is not bound.
+	// status.capacity.storage. It is absent while the claim is not Bound.
 	// +optional
 	Capacity *resource.Quantity `json:"capacity,omitempty"`
 }

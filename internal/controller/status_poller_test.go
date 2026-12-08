@@ -472,7 +472,7 @@ var _ = Describe("The status poller", func() {
 		stored := get()
 		stored.Status.Volume = &treebindv1alpha1.VolumeStatus{
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
-			StorageClassName: "nfs",
+			StorageClassName: new("nfs"),
 			Capacity:         quantityOf("3Gi"),
 		}
 		Expect(k8sClient.Status().Update(ctx, stored)).To(Succeed())
@@ -481,7 +481,7 @@ var _ = Describe("The status poller", func() {
 			volume := get().Status.Volume
 			Expect(volume).NotTo(BeNil(), "the poller took status.volume away")
 			Expect(volume.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}))
-			Expect(volume.StorageClassName).To(Equal("nfs"))
+			Expect(volume.StorageClassName).To(Equal(new("nfs")))
 			Expect(volume.Capacity).NotTo(BeNil())
 			Expect(volume.Capacity.String()).To(Equal("3Gi"))
 		}

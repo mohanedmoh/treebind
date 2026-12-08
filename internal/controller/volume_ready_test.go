@@ -104,14 +104,16 @@ func TestVolumeStatusOfTheClaim(t *testing.T) {
 	written := func() *treebindv1alpha1.VolumeStatus {
 		return &treebindv1alpha1.VolumeStatus{
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
-			StorageClassName: "nfs",
+			StorageClassName: new("nfs"),
 			Capacity:         quantityOf("5Gi"),
 		}
 	}
 	bound := claimWith(corev1.ReadWriteOnce)
-	bound.storageClassName, bound.capacity = storageClass, quantityOf("10Gi")
+	bound.storageClassName, bound.capacity = new(storageClass), quantityOf("10Gi")
 	unbound := claimWith(corev1.ReadWriteOnce)
-	unbound.storageClassName = storageClass
+	unbound.storageClassName = new(storageClass)
+	noClass := claimWith(corev1.ReadWriteOnce)
+	noClass.storageClassName = new("")
 	twice := claimWith(corev1.ReadWriteOnce, corev1.ReadOnlyMany, corev1.ReadWriteOnce)
 	twice.capacity = quantityOf("1Gi")
 	tests := []struct {
@@ -123,10 +125,10 @@ func TestVolumeStatusOfTheClaim(t *testing.T) {
 	}{
 		{"a bound claim", bound, nil, &treebindv1alpha1.VolumeStatus{
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-			StorageClassName: storageClass, Capacity: quantityOf("10Gi"),
+			StorageClassName: new(storageClass), Capacity: quantityOf("10Gi"),
 		}, true},
 		{"a claim that is not bound has no capacity", unbound, written(), &treebindv1alpha1.VolumeStatus{
-			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: storageClass,
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: new(storageClass),
 		}, true},
 		{"a claim that names no storage class, and lists a mode twice", twice, nil, &treebindv1alpha1.VolumeStatus{
 			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany},
@@ -134,11 +136,15 @@ func TestVolumeStatusOfTheClaim(t *testing.T) {
 		}, true},
 		{"the same claim, whose size is written another way", bound, &treebindv1alpha1.VolumeStatus{
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-			StorageClassName: storageClass, Capacity: quantityOf("10240Mi"),
+			StorageClassName: new(storageClass), Capacity: quantityOf("10240Mi"),
 		}, &treebindv1alpha1.VolumeStatus{
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-			StorageClassName: storageClass, Capacity: quantityOf("10240Mi"),
+			StorageClassName: new(storageClass), Capacity: quantityOf("10240Mi"),
 		}, false},
+		{"a claim that names the empty class, which binds only to a volume without one", noClass, nil,
+			&treebindv1alpha1.VolumeStatus{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: new(""),
+			}, true},
 		{"a claim of volumeMode Block, which is refused, is described too", blockClaimWith(corev1.ReadWriteOnce), nil,
 			&treebindv1alpha1.VolumeStatus{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}}, true},
 		{"a claim that is gone", claimVerdict{name: volumeClaim, read: true}, written(), nil, true},

@@ -56,9 +56,9 @@ type claimVerdict struct {
 	found bool
 	modes []corev1.PersistentVolumeAccessMode
 	block bool
-	// storageClassName is the storage class that the claim names, empty when it names none, and capacity the size of
-	// the volume that it is bound to, nil while it is not bound. They are for status.volume.
-	storageClassName string
+	// storageClassName is the storage class that the claim names, nil when it names none, and capacity the size of the
+	// volume that it is bound to, nil while it is not Bound. They are for status.volume.
+	storageClassName *string
 	capacity         *resource.Quantity
 	// err is the failure of the read, but for a claim that is not there.
 	err error
@@ -68,8 +68,8 @@ type claimVerdict struct {
 // from the API server and not from the cache, so that the operator needs only get on claims and no watch of every claim
 // (docs/rbac.md). The access modes and the volume mode of a claim cannot be changed, so a pass later than the change
 // only matters for a claim that was made after its Treebind, or deleted and made again: Ready is not True then, and
-// such a pass is asked for again after about syncPodRecheck. The size of the volume changes when the claim is bound or resized, and
-// status.volume shows it at the next pass.
+// such a pass is asked for again after about syncPodRecheck. The size of the volume changes when the claim is bound or
+// resized, and status.volume shows it at the next pass.
 func (r *TreebindReconciler) readClaim(ctx context.Context, treebind *treebindv1alpha1.Treebind) claimVerdict {
 	verdict := claimVerdict{name: treebind.Spec.Target.ClaimName}
 	if r.APIReader == nil {
@@ -87,9 +87,10 @@ func (r *TreebindReconciler) readClaim(ctx context.Context, treebind *treebindv1
 	verdict.found, verdict.modes = true, claim.Spec.AccessModes
 	verdict.block = claim.Spec.VolumeMode != nil && *claim.Spec.VolumeMode == corev1.PersistentVolumeBlock
 	if claim.Spec.StorageClassName != nil {
-		verdict.storageClassName = *claim.Spec.StorageClassName
+		verdict.storageClassName = new(*claim.Spec.StorageClassName)
 	}
-	if capacity, bound := claim.Status.Capacity[corev1.ResourceStorage]; bound {
+	// A claim whose volume is lost keeps the size that it had, which is not the size of a volume any more.
+	if capacity, known := claim.Status.Capacity[corev1.ResourceStorage]; known && claim.Status.Phase == corev1.ClaimBound {
 		capacity = capacity.DeepCopy()
 		verdict.capacity = &capacity
 	}
@@ -186,7 +187,10 @@ const (
 	volumeSyncFailedMessage = "A step of the sync failed with a reason that this release of the operator does not " +
 		"define, so it cannot tell whether the volume is the cause. The log of the sync pod says more"
 	volumeAwaitingMessage = "No report of the sync agent on the volume under this spec has been received yet"
-	keptSentence          = "The sync objects that are there are kept and updated, so that an upgrade does not stop a " +
+	// keptBlockSentence takes the place of keptSentence for a claim of volumeMode Block, on which no sync pod ever started.
+	keptBlockSentence = "The sync objects that are there are kept, and their sync pod cannot start on such a claim: " +
+		"delete the StatefulSet of the Treebind, or the Treebind, once the claim is replaced"
+	keptSentence = "The sync objects that are there are kept and updated, so that an upgrade does not stop a " +
 		"sync that runs; once they are gone, none is made"
 )
 
@@ -206,7 +210,10 @@ func volumeReadyCondition(
 		return condition
 	}
 	if reason, message := claim.refusal(); reason != "" {
-		if kept {
+		switch {
+		case kept && reason == treebindv1alpha1.ReasonBlockVolume:
+			message += ". " + keptBlockSentence
+		case kept:
 			message += ". " + keptSentence
 		}
 		return set(metav1.ConditionFalse, reason, message)
