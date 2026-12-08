@@ -228,9 +228,10 @@ type checked struct {
 	// were first seen to, which is published with the checks so that a report never pairs a check with an agreement of
 	// another moment.
 	synced status.LastSynced
-	// leftOut and reachability are of the same moment as the checks.
+	// leftOut and reachability are of the same moment as the checks, and fsType is what the volume checks found.
 	leftOut      []status.LeftOut
 	reachability *status.Check
+	fsType       string
 }
 
 // Run serves the status endpoint and checks the volume until ctx is done, and then
@@ -412,7 +413,7 @@ func (a *agent) report() status.Report {
 	report.TemplateHash = a.Config.TemplateHash
 	if latest := a.checks.Load(); latest != nil {
 		report.CheckedAt, report.Checks, report.LastSynced = latest.at, latest.checks, latest.synced
-		report.LeftOut, report.Reachability = latest.leftOut, latest.reachability
+		report.LeftOut, report.Reachability, report.FSType = latest.leftOut, latest.reachability, latest.fsType
 	}
 	return report
 }
@@ -598,7 +599,18 @@ func (a *agent) publish(p *progress) {
 	if p.reachability != nil {
 		published.reachability = &status.ChecksFrom([]preflight.Result{*p.reachability})[0]
 	}
+	published.fsType = fsTypeOf(p.volume)
 	a.checks.Store(published)
+}
+
+// fsTypeOf is the type of the file system of the volume that the volume checks found, empty when they found none.
+func fsTypeOf(volume []preflight.Result) string {
+	for _, result := range volume {
+		if result.FSType != "" {
+			return result.FSType
+		}
+	}
+	return ""
 }
 
 // checkedOut is what the checkout was asked for and what it made, which the pulls that follow need.

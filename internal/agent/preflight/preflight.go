@@ -121,6 +121,10 @@ type Result struct {
 	// Message tells a reader what was found and what to do about it. It holds no
 	// credential and names no storage server.
 	Message string
+	// FSType is the type of the file system of the mount that holds the path, as
+	// the mount table shows it, such as ext4. Only the mount check sets it, once
+	// it has found the path on a mount that is not the container's own.
+	FSType string
 }
 
 // AnyFailed reports whether one of the results failed. A skipped check is not a

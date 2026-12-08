@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -687,6 +688,33 @@ func TestRateLimit(t *testing.T) {
 	clock = clock.Add(time.Minute)
 	if suppressed, ok := limit.allow(); !ok || suppressed != 3 {
 		t.Errorf("after the period: %d held back, %v, want 3 and true", suppressed, ok)
+	}
+}
+
+// The report has the type of the file system that the volume checks found, beside the checks, once they have run.
+func TestReportsTheTypeOfTheFileSystemThatTheVolumeChecksFound(t *testing.T) {
+	found := slices.Clone(passed)
+	found[0].FSType = "xfs"
+	r := start(t, func(o *Options) {
+		o.Preflight = func(context.Context, string, string) []preflight.Result { return found }
+	})
+
+	eventually(t, "the checks in the report", func() bool { return len(r.report(t).Checks) == 2 })
+
+	if got := r.report(t).FSType; got != "xfs" {
+		t.Errorf("the report has the type %q, want xfs", got)
+	}
+}
+
+// A mount check that found no type, as one that could not read the mount table, leaves it out.
+func TestReportsNoTypeOfTheFileSystemThatTheVolumeChecksDidNotFind(t *testing.T) {
+	r := start(t, nil)
+	eventually(t, "the checks in the report", func() bool { return len(r.report(t).Checks) == 2 })
+
+	_, body := r.get(t, status.Path, "Bearer "+goodToken)
+
+	if strings.Contains(body, "fsType") {
+		t.Errorf("the report says a type that no check found: %s", body)
 	}
 }
 

@@ -131,6 +131,7 @@ func checkMount(path, mountInfo string) Result {
 			Check:   CheckMount,
 			Outcome: Failed,
 			Reason:  ReasonObjectStoreVolume,
+			FSType:  entry.fsType,
 			Message: fmt.Sprintf("%s is on a volume that %s mounts, which is an object store mounted through FUSE. It "+
 				"renames a file by a copy and a delete, which another process can see halfway, and Git and the writer lock "+
 				"need a rename that is atomic, so nothing is written to it. Use a claim of block storage or of a network "+
@@ -146,6 +147,7 @@ func checkMount(path, mountInfo string) Result {
 		Check:   CheckMount,
 		Outcome: Passed,
 		Message: fmt.Sprintf("%s is on the volume mounted at %s (%s, %s)", path, entry.point, entry.fsType, mode),
+		FSType:  entry.fsType,
 	}
 }
 
