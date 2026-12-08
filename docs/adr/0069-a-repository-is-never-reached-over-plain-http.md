@@ -30,7 +30,10 @@ reached over `ssh://`, or over `https://` with a certificate of its own CA when 
 ```
 
 Its message says why and what to use instead. The other two rules on the form of the address no longer name `http://` in
-their messages. This is the one case in which a rule may become stricter within a version
+their messages. Their expressions still let it through, so that an `http://` address gets the one message that says why it is
+refused, and a test environment can serve the CRD from before by leaving out this one rule.
+
+This is the one case in which a rule may become stricter within a version
 ([ADR 0068](0068-api-compatibility-is-promised-from-v1beta1-and-removal-takes-a-new-version.md)): it refuses only a value that
 could never sync. It does not wait for the breaking release.
 
