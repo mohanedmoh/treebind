@@ -678,8 +678,13 @@ const (
 	// application cannot both. The operator makes no sync pod for it until a sync pod can
 	// run in the application's pod. VolumeReady is False.
 	ReasonReadWriteOncePodClaim = "ReadWriteOncePodClaim"
+	// ReasonBlockVolume means the claim asks for volumeMode Block, a raw device with no
+	// file system, and the sync agent works on the files of a directory. The kubelet
+	// does not start a pod that mounts such a claim as a directory, as the sync pod
+	// would. The operator makes no sync pod for it. VolumeReady is False.
+	ReasonBlockVolume = "BlockVolume"
 	// ReasonClaimUnreadable means the operator could not read the claim to look at its
-	// access modes, and tries again. VolumeReady is Unknown.
+	// access modes and its volume mode, and tries again. VolumeReady is Unknown.
 	ReasonClaimUnreadable = "ClaimUnreadable"
 
 	// ConditionSynced is the type of the condition that says whether the volume

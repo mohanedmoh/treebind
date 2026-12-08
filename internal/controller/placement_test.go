@@ -531,6 +531,54 @@ var _ = Describe("The placement of the sync pod", func() {
 			treebindv1alpha1.ReasonReadWriteOncePodClaim, "sidecar, is not implemented yet"),
 	)
 
+	// The kubelet does not start a pod that mounts a claim of volumeMode Block through volumeMounts, as the sync pod would.
+	DescribeTable("refuses a claim of volumeMode Block, makes no sync object, and still describes the claim",
+		func(accessMode corev1.PersistentVolumeAccessMode, selector *metav1.LabelSelector) {
+			createClaimOf(corev1.PersistentVolumeBlock, "", accessMode)
+			createTreebind(selector)
+
+			result := reconcileOnce()
+
+			noSyncObjects()
+			Expect(volumeReady().Status).To(Equal(metav1.ConditionFalse))
+			Expect(volumeReady().Reason).To(Equal(treebindv1alpha1.ReasonBlockVolume))
+			Expect(volumeReady().Message).To(And(ContainSubstring(claimName), ContainSubstring(asksForBlock),
+				ContainSubstring("volumeMode Filesystem")))
+			Expect(ready().Status).To(Equal(metav1.ConditionFalse))
+			Expect(ready().Message).To(Equal("No sync pod is made while VolumeReady is False: BlockVolume"))
+			Expect(result.RequeueAfter).To(BeNumerically("<=", syncPodRecheck*6/5),
+				"nothing watches the claim, so the pass has to be asked for again soon")
+			Expect(recorded()).To(ConsistOf(HavePrefix("Warning BlockVolume VolumeReady is False: The claim")))
+			Expect(volumeStatus()).To(Equal(&treebindv1alpha1.VolumeStatus{
+				AccessModes: []corev1.PersistentVolumeAccessMode{accessMode},
+			}), "a claim that is refused is described too")
+
+			reconcileOnce()
+			noSyncObjects()
+			Expect(recorded()).To(BeEmpty(), "a pass that finds what the last one found records no event")
+		},
+		Entry("ReadWriteOnce", corev1.ReadWriteOnce, nil),
+		Entry("ReadWriteOnce, with appSelector", corev1.ReadWriteOnce, appSelector()),
+		Entry("ReadWriteMany", corev1.ReadWriteMany, nil),
+	)
+
+	It("keeps the sync objects that are there when the claim turns out to be of volumeMode Block", func() {
+		createClaim(corev1.ReadWriteOnce)
+		createTreebind(nil)
+		reconcileOnce()
+		Expect(recorded()).To(BeEmpty())
+		deleteClaim()
+		createClaimOf(corev1.PersistentVolumeBlock, "", corev1.ReadWriteOnce)
+
+		reconcileOnce()
+
+		statefulSet()
+		Expect(volumeReady().Status).To(Equal(metav1.ConditionFalse))
+		Expect(volumeReady().Reason).To(Equal(treebindv1alpha1.ReasonBlockVolume))
+		Expect(volumeReady().Message).To(ContainSubstring("kept and updated, so that an upgrade does not stop"))
+		Expect(recorded()).To(ConsistOf(HavePrefix("Warning BlockVolume VolumeReady is False: The claim")))
+	})
+
 	It("makes no sync pod while the claim is not there, and follows the claim once it is", func() {
 		createTreebind(appSelector())
 

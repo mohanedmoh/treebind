@@ -51,9 +51,11 @@ type claimVerdict struct {
 	name string
 	// read says that the claim was asked for. A reconciler without a reader, as a test makes, asks for none.
 	read bool
-	// found says that the claim is there, and modes are the access modes that it asks for.
+	// found says that the claim is there, modes are the access modes that it asks for, and block says that it asks for
+	// volumeMode Block.
 	found bool
 	modes []corev1.PersistentVolumeAccessMode
+	block bool
 	// storageClassName is the storage class that the claim names, empty when it names none, and capacity the size of
 	// the volume that it is bound to, nil while it is not bound. They are for status.volume.
 	storageClassName string
@@ -62,11 +64,11 @@ type claimVerdict struct {
 	err error
 }
 
-// readClaim reads the claim of the Treebind, for its access modes and for status.volume. The claim is read from the API
-// server and not from the cache, so that the operator needs only get on claims and no watch of every claim
-// (docs/rbac.md). The access modes of a claim cannot be changed, so a pass later than the change only matters for a
-// claim that was made after its Treebind, or deleted and made again: Ready is not True then, and such a pass is asked
-// for again after about syncPodRecheck. The size of the volume changes when the claim is bound or resized, and
+// readClaim reads the claim of the Treebind, for its access modes, its volume mode and status.volume. The claim is read
+// from the API server and not from the cache, so that the operator needs only get on claims and no watch of every claim
+// (docs/rbac.md). The access modes and the volume mode of a claim cannot be changed, so a pass later than the change
+// only matters for a claim that was made after its Treebind, or deleted and made again: Ready is not True then, and
+// such a pass is asked for again after about syncPodRecheck. The size of the volume changes when the claim is bound or resized, and
 // status.volume shows it at the next pass.
 func (r *TreebindReconciler) readClaim(ctx context.Context, treebind *treebindv1alpha1.Treebind) claimVerdict {
 	verdict := claimVerdict{name: treebind.Spec.Target.ClaimName}
@@ -83,6 +85,7 @@ func (r *TreebindReconciler) readClaim(ctx context.Context, treebind *treebindv1
 		return verdict
 	}
 	verdict.found, verdict.modes = true, claim.Spec.AccessModes
+	verdict.block = claim.Spec.VolumeMode != nil && *claim.Spec.VolumeMode == corev1.PersistentVolumeBlock
 	if claim.Spec.StorageClassName != nil {
 		verdict.storageClassName = *claim.Spec.StorageClassName
 	}
@@ -128,8 +131,10 @@ func setVolumeStatus(status *treebindv1alpha1.TreebindStatus, claim claimVerdict
 
 // refusal returns the reason and the message of VolumeReady False for a claim that the operator refuses, and an empty
 // reason for one that it does not refuse, or that it could not read or did not ask for: a claim that is not there, one
-// that asks only for ReadOnlyMany, which the agent cannot write to, and one that asks for ReadWriteOncePod, which the sync
-// pod and the application cannot both use. Kubernetes takes ReadWriteOncePod with no other access mode.
+// of volumeMode Block, which the kubelet does not mount as a directory, one that asks only for ReadOnlyMany, which the
+// agent cannot write to, and one that asks for ReadWriteOncePod, which the sync pod and the application cannot both use.
+// Kubernetes takes ReadWriteOncePod with no other access mode. The volume mode comes before the access modes: whatever
+// they are, no sync pod can use such a claim.
 func (c claimVerdict) refusal() (reason, message string) {
 	switch {
 	case !c.read || c.err != nil:
@@ -137,6 +142,10 @@ func (c claimVerdict) refusal() (reason, message string) {
 	case !c.found:
 		return treebindv1alpha1.ReasonClaimNotFound, fmt.Sprintf("The claim %s is not there. The operator makes the "+
 			"sync pod once it is, and looks again about every %d seconds", c.name, int(syncPodRecheck.Seconds()))
+	case c.block:
+		return treebindv1alpha1.ReasonBlockVolume, fmt.Sprintf("The claim %s asks for volumeMode Block, a raw device "+
+			"with no file system, and the sync agent works on the files of a directory. Use a claim of volumeMode "+
+			"Filesystem, the default", c.name)
 	case slices.Contains(c.modes, corev1.ReadWriteOncePod):
 		return treebindv1alpha1.ReasonReadWriteOncePodClaim, fmt.Sprintf("The claim %s asks for the access mode "+
 			"ReadWriteOncePod, which lets only one pod use it, so the sync pod and the application cannot both. Use a "+
@@ -204,7 +213,8 @@ func volumeReadyCondition(
 	}
 	if claim.err != nil {
 		return set(metav1.ConditionUnknown, treebindv1alpha1.ReasonClaimUnreadable, fmt.Sprintf("The operator could not "+
-			"read the claim %s to look at its access modes, and tries again. Its log says why", claim.name))
+			"read the claim %s to look at its access modes and its volume mode, and tries again. Its log says why",
+			claim.name))
 	}
 	if synced == nil || synced.ObservedGeneration < generation {
 		return set(metav1.ConditionUnknown, treebindv1alpha1.ReasonAwaitingAgentReport, volumeAwaitingMessage)

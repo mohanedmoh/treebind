@@ -134,10 +134,10 @@ const awaitingReportMessage = "No report from the sync agent has been received y
 // not trigger a reconcile that writes again.
 //
 // It writes VolumeReady from the claim, which it reads at every pass, and from Synced. A Treebind whose claim it refuses,
-// one that is not there, asks only for ReadOnlyMany or asks for ReadWriteOncePod, gets no sync objects, and Ready is
-// False with VolumeNotReady; the sync objects that are there are kept, so that an upgrade does not stop a sync that runs
-// (docs/adr/0057). It describes the claim in status.volume in the same write, and a read of the claim that fails leaves
-// that as it was (docs/adr/0064).
+// one that is not there, is of volumeMode Block, asks only for ReadOnlyMany or asks for ReadWriteOncePod, gets no sync
+// objects, and Ready is False with VolumeNotReady; the sync objects that are there are kept, so that an upgrade does
+// not stop a sync that runs (docs/adr/0057). It describes the claim in status.volume in the same write, and a read of
+// the claim that fails leaves that as it was (docs/adr/0064).
 //
 // A Treebind whose repository address has the scheme http gets no sync objects, because the agent refuses it at
 // start: Ready is False with the reason UnsupportedRepositoryScheme, and no error is returned, since only a change of

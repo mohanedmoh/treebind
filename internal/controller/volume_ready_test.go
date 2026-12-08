@@ -35,9 +35,19 @@ const volumeClaim = "grafana-data"
 // storageClass is the storage class of a claim of the tests of status.volume.
 const storageClass = "standard"
 
+// asksForBlock is what the message of BlockVolume says of the claim.
+const asksForBlock = "asks for volumeMode Block"
+
 // claimWith is a claim of the name volumeClaim that was read and asks for the access modes.
 func claimWith(modes ...corev1.PersistentVolumeAccessMode) claimVerdict {
 	return claimVerdict{name: volumeClaim, read: true, found: true, modes: modes}
+}
+
+// blockClaimWith is a claim like claimWith that asks for volumeMode Block.
+func blockClaimWith(modes ...corev1.PersistentVolumeAccessMode) claimVerdict {
+	claim := claimWith(modes...)
+	claim.block = true
+	return claim
 }
 
 func TestClaimRefusal(t *testing.T) {
@@ -58,6 +68,12 @@ func TestClaimRefusal(t *testing.T) {
 			[]string{volumeClaim, string(corev1.ReadWriteOncePod), "only one pod", "spec.placement.mode", "not implemented yet"}},
 		{"a claim that is not there", claimVerdict{name: volumeClaim, read: true}, treebindv1alpha1.ReasonClaimNotFound,
 			[]string{volumeClaim, "not there", "30 seconds"}},
+		{"a claim of volumeMode Block", blockClaimWith(corev1.ReadWriteOnce), treebindv1alpha1.ReasonBlockVolume,
+			[]string{volumeClaim, asksForBlock, "no file system", "files", "volumeMode Filesystem"}},
+		{"volumeMode Block comes before the access modes", blockClaimWith(corev1.ReadWriteOncePod),
+			treebindv1alpha1.ReasonBlockVolume, []string{asksForBlock}},
+		{"volumeMode Block with ReadOnlyMany alone", blockClaimWith(corev1.ReadOnlyMany),
+			treebindv1alpha1.ReasonBlockVolume, []string{asksForBlock}},
 		{"a claim that was not read, as without a reader", claimVerdict{name: volumeClaim}, "", nil},
 		{"a claim that could not be read", claimVerdict{name: volumeClaim, read: true, err: errors.New("timeout")}, "", nil},
 	}
@@ -123,6 +139,8 @@ func TestVolumeStatusOfTheClaim(t *testing.T) {
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
 			StorageClassName: storageClass, Capacity: quantityOf("10240Mi"),
 		}, false},
+		{"a claim of volumeMode Block, which is refused, is described too", blockClaimWith(corev1.ReadWriteOnce), nil,
+			&treebindv1alpha1.VolumeStatus{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}}, true},
 		{"a claim that is gone", claimVerdict{name: volumeClaim, read: true}, written(), nil, true},
 		{"no claim, as before", claimVerdict{name: volumeClaim, read: true}, nil, nil, false},
 		{"a claim that could not be read keeps what was found", claimVerdict{
@@ -170,6 +188,9 @@ func TestVolumeReadyCondition(t *testing.T) {
 		{"a claim that is refused, whatever Synced says", claimWith(corev1.ReadOnlyMany), false,
 			syncedOf(metav1.ConditionTrue, treebindv1alpha1.ReasonInSync, generation),
 			metav1.ConditionFalse, treebindv1alpha1.ReasonReadOnlyClaim, []string{string(corev1.ReadOnlyMany)}},
+		{"a claim of volumeMode Block, whatever Synced says", blockClaimWith(corev1.ReadWriteOnce), false,
+			syncedOf(metav1.ConditionTrue, treebindv1alpha1.ReasonInSync, generation),
+			metav1.ConditionFalse, treebindv1alpha1.ReasonBlockVolume, []string{asksForBlock}},
 		{"a refused claim whose sync objects are kept says so", claimWith(corev1.ReadWriteOncePod), true,
 			syncedOf(metav1.ConditionTrue, treebindv1alpha1.ReasonInSync, generation),
 			metav1.ConditionFalse, treebindv1alpha1.ReasonReadWriteOncePodClaim, []string{"kept", "upgrade"}},
@@ -272,8 +293,8 @@ func TestTheReasonsOfTheVolumeAreThoseOfTheChecksOfTheVolume(t *testing.T) {
 func TestTheReasonsOfTheClaimAreTheOperatorsOwn(t *testing.T) {
 	for _, reason := range []string{
 		treebindv1alpha1.ReasonVolumeChecked, treebindv1alpha1.ReasonClaimNotFound, treebindv1alpha1.ReasonReadOnlyClaim,
-		treebindv1alpha1.ReasonReadWriteOncePodClaim, treebindv1alpha1.ReasonClaimUnreadable,
-		treebindv1alpha1.ReasonVolumeNotReady,
+		treebindv1alpha1.ReasonReadWriteOncePodClaim, treebindv1alpha1.ReasonBlockVolume,
+		treebindv1alpha1.ReasonClaimUnreadable, treebindv1alpha1.ReasonVolumeNotReady,
 	} {
 		if _, listed := failedStepReasons[reason]; listed {
 			t.Errorf("the operator's reason %q is also the reason of a step of the agent", reason)
