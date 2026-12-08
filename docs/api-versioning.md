@@ -46,7 +46,7 @@ reason or enum value.
 
 Not compatible: removing or renaming something, requiring a field, a stricter rule, a new immutability, and a changed
 default or meaning. One exception: a new rule may refuse a value that could never have worked, such as a repository URL
-that starts with `SSH://`, which Git refuses ([#298](https://github.com/mohanedmoh/treebind/issues/298)). Thanks to
+that starts with `SSH://`, which Git refuses. Thanks to
 [validation ratcheting](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#validation-ratcheting),
 a stored Treebind with that value can still be updated while the value stays, and a new one is refused. The rule goes on
 the field itself and has to be one that ratcheting covers.

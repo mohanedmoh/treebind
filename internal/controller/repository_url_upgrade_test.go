@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus"
+	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -94,8 +95,10 @@ var _ = Describe("A Treebind stored before the API refused the form of its addre
 		installed := withoutRepositoryURLForm(current)
 		Expect(cluster.Create(ctx, installed)).To(Succeed())
 
+		// HTTP:// is refused in Ready and gets no sync pod, and https:/// gets one, with no host to give a token to.
 		addresses := []string{
 			"HTTPS://sometoken@git.example.com/repo.git", upperSSHRepositoryURL, "ssh:///x.git", "ssh:/h/x.git",
+			"HTTP://git.internal/x.git", "https:///git.example.com/x.git",
 		}
 		stored := make([]*treebindv1alpha1.Treebind, 0, len(addresses))
 		for i, address := range addresses {
@@ -139,6 +142,13 @@ var _ = Describe("A Treebind stored before the API refused the form of its addre
 			Expect(cluster.Get(ctx, key, got)).To(Succeed())
 			Expect(meta.FindStatusCondition(got.Status.Conditions, treebindv1alpha1.ConditionReady)).NotTo(BeNil(),
 				"the operator writes the status of %s", address)
+			if address == "HTTP://git.internal/x.git" {
+				ready := meta.FindStatusCondition(got.Status.Conditions, treebindv1alpha1.ConditionReady)
+				Expect(ready.Reason).To(Equal(treebindv1alpha1.ReasonUnsupportedRepositoryScheme), address)
+				syncKey := client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-sync"}
+				Expect(apierrors.IsNotFound(cluster.Get(ctx, syncKey, &appsv1.StatefulSet{}))).To(BeTrue(),
+					"a sync pod was made for %s", address)
+			}
 
 			got.Spec.Repository.Branch = branchRelease
 			got.Spec.Sync.ConflictPolicy = treebindv1alpha1.ConflictPolicyFollowRemote

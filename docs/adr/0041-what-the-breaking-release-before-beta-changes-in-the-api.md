@@ -39,7 +39,7 @@ refuses what is accepted today, a field or a value that is taken away, and a new
 | `spec.target.mountPath` is removed | It sets where the claim is mounted inside the sync container, which no user of the volume sees, and changing it on a Treebind that has a checkout breaks the checkout, because the Git directory holds the path |
 | `spec.sync.interval` is at least 5 s (1 s today, ADR 0002) | Every pull asks the Git host. One Treebind at 1 s asks 3600 times an hour. The end-to-end tests and the chart test already use 5 s |
 | `commit` is refused with `direction: pull` (#299) | It is ignored today |
-| A repository URL needs a host, and its scheme in lower case followed by `//` (#298) | `ssh:/h/x.git`, `ssh:///x.git`, `SSH://...` and `HTTPS://...` are accepted and can never work: Git refuses a transport in capitals. The agent has the same rule, as it has for the interval |
+| A repository URL needs a host, and its scheme in lower case followed by `//` (#298) | `ssh:/h/x.git`, `ssh:///x.git`, `SSH://...` and `HTTPS://...` are accepted and can never work: Git refuses a transport in capitals. The agent has the same rule, as it has for the interval. The API got this rule before the breaking release, and the agent gets it with it; some of these addresses do work ([ADR 0067](0067-the-api-refuses-a-repository-address-with-no-host-or-a-scheme-in-capitals-now.md)) |
 
 `spec.sync.settleTime` stays at 1 s or more: it only decides when the agent looks at its own volume.
 
