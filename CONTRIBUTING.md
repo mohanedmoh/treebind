@@ -123,8 +123,10 @@ The Treebind API is the project's contract with its users.
   [the API reference](docs/api-reference.md), which `make manifests` generates
   from the CRD, so write it for a user.
 - While the API is `v1alpha1` a breaking change is allowed but needs the
-  `breaking-change` label and a release note. From phase 2 on, changes within a
-  released version must stay backward compatible.
+  `breaking-change` label and a release note. From `v1beta1` on, changes within a
+  version must stay backward compatible.
+  [API versioning and deprecation](docs/api-versioning.md) says what is covered,
+  what counts as compatible and how something is deprecated.
 
 ## Security
 
