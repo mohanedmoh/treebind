@@ -27,6 +27,8 @@ Treebind puts such a directory under Git, **in both directions**:
 - A user saves a dashboard in the application, and Treebind commits and pushes it.
 - Someone merges a change in Git, and Treebind writes it into the application's directory.
 
+Not every directory needs this: see [when to use Treebind, and when not to](docs/when-to-use.md).
+
 ## How it works
 
 <p align="center">
