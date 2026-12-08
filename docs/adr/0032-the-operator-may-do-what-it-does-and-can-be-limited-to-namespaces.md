@@ -12,6 +12,9 @@
 - Extended by: [0047](0047-the-operator-deletes-the-sync-pod-when-the-application-has-moved-to-another-node.md), which
   adds `list` and `delete` on `pods` to the manager role, for the sync pod that follows an application that moved to
   another node: the pods are listed from the API server and not watched, and only the sync pod is deleted
+- Superseded in part by: [0065](0065-status-volume-names-the-driver-of-the-volume-and-the-optional-role-that-reads-it-only-gets.md),
+  which narrows the optional role on volumes and storage classes to `get`, now that the operator reads them for the driver in
+  `status.volume`
 
 ## Context
 
