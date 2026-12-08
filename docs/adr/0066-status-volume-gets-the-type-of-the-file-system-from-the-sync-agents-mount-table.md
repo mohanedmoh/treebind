@@ -43,7 +43,8 @@ and `mount(2)` takes a type of up to a path's length
 agent of an earlier release leaves it out, which the operator takes as it takes any report with no type.
 
 **Who writes what.** The reconcile of the spec writes the fields of the claim and `driver`, and keeps the `fsType` that
-`status.volume` has. The status poller writes `fsType` and keeps the rest, in the one write that it makes of its conditions.
+`status.volume` has, but not for a claim that is `Pending` or of `volumeMode: Block`: no sync pod has a file system of such a
+claim mounted, so the type would be of a claim that this one replaced. The status poller writes `fsType` and keeps the rest, in the one write that it makes of its conditions.
 Both write the status with the `resourceVersion` that they read, so a write that the other outdated is a conflict, and tried
 again.
 
@@ -65,8 +66,8 @@ it writes it, about 30 seconds later.
 **The value is checked before it is written.** The CRD takes printable ASCII with no space, `^[!-~]+$`, of at most 263
 characters, and the poller leaves out any other value, as if the report had none, so that the write of the conditions is never
 refused for what a report holds. The table writes a space as an escape, so no type that it shows has one. 263 is `fuseblk`, a
-dot and a subtype of 255 bytes, the longest that `fsconfig(2)` makes. A longer one can be made with `mount(2)`, and is left
-out; the names in use are far shorter.
+dot and a subtype of 255 bytes, the longest that `fsconfig(2)` makes, as long as the table escapes none of them. A longer one
+can be made with `mount(2)`, and is left out; the names in use are far shorter.
 
 ## Consequences
 
@@ -76,8 +77,8 @@ out; the names in use are far shorter.
   that is the file system of the node's disk, while `driver` says `hostPath`. In a sandbox, such as a virtual machine, the
   table is that of the sandbox, which can show the file system that passes the volume in.
 - A Treebind that has no sync pod yet, as one whose claim is refused before a pod is made, has no `fsType`. A claim that is
-  deleted and made again between two passes of the reconcile shows the type of the old volume until the agent of a new sync
-  pod reports.
+  deleted and made again between two passes of the reconcile, and bound by the second, shows the type of the old volume until
+  the agent of a new sync pod reports.
 - At the upgrade every sync pod is replaced once for the new agent image, as at every release, and the pod template changes
   in nothing else, so the golden file of the templates is as it was. A Treebind gets `fsType` at the first poll of its new
   agent, which is one write of its status.

@@ -296,7 +296,7 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			"conflict", conditionSummary(conditions, treebindv1alpha1.ConditionConflict),
 			"filesLeftOut", conditionSummary(conditions, treebindv1alpha1.ConditionFilesLeftOut),
 			"gitHostReachable", conditionSummary(conditions, treebindv1alpha1.ConditionGitHostReachable),
-			"lastSyncedCommit", treebind.Status.LastSyncedCommit)
+			"lastSyncedCommit", treebind.Status.LastSyncedCommit, "fsType", fsTypeOfVolume(treebind.Status.Volume))
 	}
 	r.report(treebind, before, polled.synced)
 

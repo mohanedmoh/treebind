@@ -321,6 +321,14 @@ func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 	return changed
 }
 
+// fsTypeOfVolume is the fsType of status.volume, and empty while there is no status.volume.
+func fsTypeOfVolume(volume *treebindv1alpha1.VolumeStatus) string {
+	if volume == nil {
+		return ""
+	}
+	return volume.FSType
+}
+
 // maxFSTypeLength is the most characters of status.volume.fsType that the CRD takes: fuseblk, a dot and a subtype of 255
 // bytes (docs/adr/0066).
 const maxFSTypeLength = 263

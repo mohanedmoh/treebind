@@ -998,8 +998,9 @@ spec:
                       the mount table writes a space as \040, and at most 263 characters long.
                       Linux sets no short limit on the type of a FUSE file system, whose
                       program names the subtype: 263 is fuseblk, a dot and a subtype of 255
-                      bytes, the longest that fsconfig(2) takes. A type that is longer, or
-                      that holds another character, is left out.
+                      bytes, the longest that fsconfig(2) takes, as long as the table escapes
+                      none of them. A type that is longer, or that holds another character, is
+                      left out.
                     maxLength: 263
                     pattern: ^[!-~]+$
                     type: string

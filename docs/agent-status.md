@@ -224,9 +224,11 @@ that fails for another cause than a missing right or a missing object leaves `dr
 
 `fsType` is absent until the operator has read a report that has it, so also while no sync pod has answered yet, before the
 agent's `Mount` check has found the mounted volume, and with a sync agent of an earlier release. A report without it, and a
-sync pod that stops answering, leave it as it was, and it goes when the claim does, with the rest of `status.volume`. The
+sync pod that stops answering, leave it as it was, and it goes when the claim does, with the rest of `status.volume`. A claim
+that is `Pending` or of `volumeMode: Block` has none, since no sync pod has a file system of it mounted. The
 operator polls the agent about every 30 seconds, so it shows at the next poll. A claim that is deleted and made again between
-two passes of the operator can show the type of the old volume until the new sync pod reports. Nothing else of the mount is
+two passes of the operator, and bound again by the next one, can show the type of the old volume until the new sync pod
+reports. Nothing else of the mount is
 reported, neither its source, which can name a storage server, nor its options. A type that is not printable ASCII with no
 space, or is longer than 263 characters, is left out
 ([ADR 0066](adr/0066-status-volume-gets-the-type-of-the-file-system-from-the-sync-agents-mount-table.md)).

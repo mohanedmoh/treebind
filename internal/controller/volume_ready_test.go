@@ -158,6 +158,16 @@ func TestVolumeStatusOfTheClaim(t *testing.T) {
 				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
 				StorageClassName: new(storageClass), Capacity: quantityOf("10Gi"), FSType: fsNFS4,
 			}, true},
+		{"a claim that is not bound yet has no type of a file system, which is of a claim that it replaced",
+			func() claimVerdict {
+				claim := unbound
+				claim.phase = corev1.ClaimPending
+				return claim
+			}(), typed, &treebindv1alpha1.VolumeStatus{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: new(storageClass),
+			}, true},
+		{"nor has a claim of volumeMode Block", blockClaimWith(corev1.ReadWriteOnce), typed,
+			&treebindv1alpha1.VolumeStatus{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}}, true},
 		{"a claim that is gone", claimVerdict{name: volumeClaim, read: true}, written(), nil, true},
 		{"no claim, as before", claimVerdict{name: volumeClaim, read: true}, nil, nil, false},
 		{"a claim that could not be read keeps what was found", claimVerdict{
