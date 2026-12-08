@@ -467,6 +467,38 @@ var _ = Describe("The status poller", func() {
 		Expect(get().Status.ObservedGeneration).To(Equal(get().Generation))
 	})
 
+	// The reconcile of the spec owns status.volume, and the poller writes the whole status.
+	It("keeps status.volume as the reconcile of the spec wrote it", func() {
+		stored := get()
+		stored.Status.Volume = &treebindv1alpha1.VolumeStatus{
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+			StorageClassName: "nfs",
+			Capacity:         quantityOf("3Gi"),
+		}
+		Expect(k8sClient.Status().Update(ctx, stored)).To(Succeed())
+		kept := func() {
+			GinkgoHelper()
+			volume := get().Status.Volume
+			Expect(volume).NotTo(BeNil(), "the poller took status.volume away")
+			Expect(volume.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}))
+			Expect(volume.StorageClassName).To(Equal("nfs"))
+			Expect(volume.Capacity).NotTo(BeNil())
+			Expect(volume.Capacity.String()).To(Equal("3Gi"))
+		}
+
+		agents.answer(currentReport(get(), commitOne))
+		poll()
+		Expect(get().Status.LastSyncedCommit).To(Equal(commitOne), "the poll wrote nothing")
+		kept()
+
+		agents.set(errNoConnection)
+		poll()
+		clock.Advance(statusUnreachableAfter)
+		poll()
+		expectCondition(metav1.ConditionTrue, treebindv1alpha1.ReasonConnectionFailed)
+		kept()
+	})
+
 	It("forgets a Treebind that is gone, so that the count of a new one with its name begins at zero", func() {
 		poll() // a report was read, so a poll that reads none counts
 		agents.set(errNoConnection)

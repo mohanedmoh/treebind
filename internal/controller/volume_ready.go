@@ -23,8 +23,10 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -52,15 +54,20 @@ type claimVerdict struct {
 	// found says that the claim is there, and modes are the access modes that it asks for.
 	found bool
 	modes []corev1.PersistentVolumeAccessMode
+	// storageClassName is the storage class that the claim names, empty when it names none, and capacity the size of
+	// the volume that it is bound to, nil while it is not bound. They are for status.volume.
+	storageClassName string
+	capacity         *resource.Quantity
 	// err is the failure of the read, but for a claim that is not there.
 	err error
 }
 
-// readClaim reads the claim of the Treebind, for its access modes. The claim is read from the API server and not from
-// the cache, so that the operator needs only get on claims and no watch of every claim (docs/rbac.md). The access modes
-// of a claim cannot be changed, so a pass later than the change only matters for a claim that was made after its
-// Treebind, or deleted and made again: Ready is not True then, and such a pass is asked for again after about
-// syncPodRecheck.
+// readClaim reads the claim of the Treebind, for its access modes and for status.volume. The claim is read from the API
+// server and not from the cache, so that the operator needs only get on claims and no watch of every claim
+// (docs/rbac.md). The access modes of a claim cannot be changed, so a pass later than the change only matters for a
+// claim that was made after its Treebind, or deleted and made again: Ready is not True then, and such a pass is asked
+// for again after about syncPodRecheck. The size of the volume changes when the claim is bound or resized, and
+// status.volume shows it at the next pass.
 func (r *TreebindReconciler) readClaim(ctx context.Context, treebind *treebindv1alpha1.Treebind) claimVerdict {
 	verdict := claimVerdict{name: treebind.Spec.Target.ClaimName}
 	if r.APIReader == nil {
@@ -76,7 +83,47 @@ func (r *TreebindReconciler) readClaim(ctx context.Context, treebind *treebindv1
 		return verdict
 	}
 	verdict.found, verdict.modes = true, claim.Spec.AccessModes
+	if claim.Spec.StorageClassName != nil {
+		verdict.storageClassName = *claim.Spec.StorageClassName
+	}
+	if capacity, bound := claim.Status.Capacity[corev1.ResourceStorage]; bound {
+		capacity = capacity.DeepCopy()
+		verdict.capacity = &capacity
+	}
 	return verdict
+}
+
+// volumeStatus returns status.volume as the read of the claim found it, and whether the read says anything of it: a
+// claim that was not read, as without a reader, or that could not be read leaves status.volume as it was, so that a
+// failure of a moment does not take away what was found. A claim that is not there has none. Kubernetes takes a claim
+// that lists an access mode twice, and status.volume lists each once.
+func (c claimVerdict) volumeStatus() (volume *treebindv1alpha1.VolumeStatus, known bool) {
+	switch {
+	case !c.read || c.err != nil:
+		return nil, false
+	case !c.found:
+		return nil, true
+	}
+	var modes []corev1.PersistentVolumeAccessMode
+	for _, mode := range c.modes {
+		if !slices.Contains(modes, mode) {
+			modes = append(modes, mode)
+		}
+	}
+	return &treebindv1alpha1.VolumeStatus{
+		AccessModes: modes, StorageClassName: c.storageClassName, Capacity: c.capacity,
+	}, true
+}
+
+// setVolumeStatus sets status.volume from the read of the claim and says whether it changed. A size is compared by its
+// value and not by how it is written, so that a pass that finds the claim as it was writes nothing.
+func setVolumeStatus(status *treebindv1alpha1.TreebindStatus, claim claimVerdict) bool {
+	volume, known := claim.volumeStatus()
+	if !known || equality.Semantic.DeepEqual(volume, status.Volume) {
+		return false
+	}
+	status.Volume = volume
+	return true
 }
 
 // refusal returns the reason and the message of VolumeReady False for a claim that the operator refuses, and an empty

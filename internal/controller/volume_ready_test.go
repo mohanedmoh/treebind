@@ -18,10 +18,12 @@ package controller
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
@@ -29,6 +31,9 @@ import (
 )
 
 const volumeClaim = "grafana-data"
+
+// storageClass is the storage class of a claim of the tests of status.volume.
+const storageClass = "standard"
 
 // claimWith is a claim of the name volumeClaim that was read and asks for the access modes.
 func claimWith(modes ...corev1.PersistentVolumeAccessMode) claimVerdict {
@@ -67,6 +72,76 @@ func TestClaimRefusal(t *testing.T) {
 				if !strings.Contains(message, want) {
 					t.Errorf("the message %q does not contain %q", message, want)
 				}
+			}
+		})
+	}
+}
+
+// quantityOf is the quantity that the text says, for a pointer to it.
+func quantityOf(text string) *resource.Quantity {
+	quantity := resource.MustParse(text)
+	return &quantity
+}
+
+func TestVolumeStatusOfTheClaim(t *testing.T) {
+	// A status.volume that a pass before wrote.
+	written := func() *treebindv1alpha1.VolumeStatus {
+		return &treebindv1alpha1.VolumeStatus{
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+			StorageClassName: "nfs",
+			Capacity:         quantityOf("5Gi"),
+		}
+	}
+	bound := claimWith(corev1.ReadWriteOnce)
+	bound.storageClassName, bound.capacity = storageClass, quantityOf("10Gi")
+	unbound := claimWith(corev1.ReadWriteOnce)
+	unbound.storageClassName = storageClass
+	twice := claimWith(corev1.ReadWriteOnce, corev1.ReadOnlyMany, corev1.ReadWriteOnce)
+	twice.capacity = quantityOf("1Gi")
+	tests := []struct {
+		name    string
+		claim   claimVerdict
+		before  *treebindv1alpha1.VolumeStatus
+		want    *treebindv1alpha1.VolumeStatus
+		changed bool
+	}{
+		{"a bound claim", bound, nil, &treebindv1alpha1.VolumeStatus{
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			StorageClassName: storageClass, Capacity: quantityOf("10Gi"),
+		}, true},
+		{"a claim that is not bound has no capacity", unbound, written(), &treebindv1alpha1.VolumeStatus{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: storageClass,
+		}, true},
+		{"a claim that names no storage class, and lists a mode twice", twice, nil, &treebindv1alpha1.VolumeStatus{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany},
+			Capacity:    quantityOf("1Gi"),
+		}, true},
+		{"the same claim, whose size is written another way", bound, &treebindv1alpha1.VolumeStatus{
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			StorageClassName: storageClass, Capacity: quantityOf("10240Mi"),
+		}, &treebindv1alpha1.VolumeStatus{
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			StorageClassName: storageClass, Capacity: quantityOf("10240Mi"),
+		}, false},
+		{"a claim that is gone", claimVerdict{name: volumeClaim, read: true}, written(), nil, true},
+		{"no claim, as before", claimVerdict{name: volumeClaim, read: true}, nil, nil, false},
+		{"a claim that could not be read keeps what was found", claimVerdict{
+			name: volumeClaim, read: true, err: errors.New("timeout"),
+		}, written(), written(), false},
+		{"a claim that was not read, as without a reader, keeps it too", claimVerdict{name: volumeClaim}, written(),
+			written(), false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			status := &treebindv1alpha1.TreebindStatus{Volume: test.before}
+
+			changed := setVolumeStatus(status, test.claim)
+
+			if changed != test.changed {
+				t.Errorf("setVolumeStatus() = %t, want %t", changed, test.changed)
+			}
+			if !reflect.DeepEqual(status.Volume, test.want) {
+				t.Errorf("status.volume is %+v, want %+v", status.Volume, test.want)
 			}
 		})
 	}

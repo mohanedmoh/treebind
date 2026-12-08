@@ -319,9 +319,13 @@ var _ = Describe("The placement of the sync pod", func() {
 	key := types.NamespacedName{Name: name, Namespace: namespace}
 	syncKey := types.NamespacedName{Name: name + "-sync", Namespace: namespace}
 
-	createClaim := func(accessModes ...corev1.PersistentVolumeAccessMode) {
+	// createClaimOf makes the claim with the access modes, and the volume mode and the storage class when they are not
+	// empty.
+	createClaimOf := func(
+		volumeMode corev1.PersistentVolumeMode, storageClass string, accessModes ...corev1.PersistentVolumeAccessMode,
+	) {
 		GinkgoHelper()
-		Expect(k8sClient.Create(ctx, &corev1.PersistentVolumeClaim{
+		claim := &corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{Name: claimName, Namespace: namespace},
 			Spec: corev1.PersistentVolumeClaimSpec{
 				AccessModes: accessModes,
@@ -329,7 +333,18 @@ var _ = Describe("The placement of the sync pod", func() {
 					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
 				},
 			},
-		})).To(Succeed())
+		}
+		if volumeMode != "" {
+			claim.Spec.VolumeMode = &volumeMode
+		}
+		if storageClass != "" {
+			claim.Spec.StorageClassName = &storageClass
+		}
+		Expect(k8sClient.Create(ctx, claim)).To(Succeed())
+	}
+	createClaim := func(accessModes ...corev1.PersistentVolumeAccessMode) {
+		GinkgoHelper()
+		createClaimOf("", "", accessModes...)
 	}
 	// deleteClaim takes the claim away. envtest runs no controller that would lift the finalizer of a claim in use.
 	deleteClaim := func() {
@@ -409,6 +424,23 @@ var _ = Describe("The placement of the sync pod", func() {
 		GinkgoHelper()
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, syncKey, &appsv1.StatefulSet{}))).To(BeTrue(), "a StatefulSet was made")
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, syncKey, &corev1.Service{}))).To(BeTrue(), "a Service was made")
+	}
+	// volumeStatus is status.volume of the Treebind.
+	volumeStatus := func() *treebindv1alpha1.VolumeStatus {
+		GinkgoHelper()
+		got := &treebindv1alpha1.Treebind{}
+		Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+		return got.Status.Volume
+	}
+	// bindClaim writes the status of a claim that is bound to a volume of the size, as the controller of the volumes does.
+	bindClaim := func(size string) {
+		GinkgoHelper()
+		claim := &corev1.PersistentVolumeClaim{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: claimName, Namespace: namespace}, claim)).To(Succeed())
+		claim.Status.Phase = corev1.ClaimBound
+		claim.Status.AccessModes = claim.Spec.AccessModes
+		claim.Status.Capacity = corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(size)}
+		Expect(k8sClient.Status().Update(ctx, claim)).To(Succeed())
 	}
 	// reportSynced writes Synced as the status poller does, for the generation of the Treebind.
 	reportSynced := func(status metav1.ConditionStatus, reason string) {
@@ -523,6 +555,49 @@ var _ = Describe("The placement of the sync pod", func() {
 		reconcileOnce()
 
 		Expect(affinity()).To(Equal(besideTheApplication()))
+	})
+
+	It("describes the claim in status.volume, keeps it while the claim cannot be read, and drops it once it is gone", func() {
+		createClaimOf("", "fast", corev1.ReadWriteOnce, corev1.ReadOnlyMany)
+		createTreebind(nil)
+
+		reconcileOnce()
+
+		Expect(volumeStatus()).To(Equal(&treebindv1alpha1.VolumeStatus{
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany},
+			StorageClassName: "fast",
+		}), "a claim that is not bound has no capacity")
+
+		bindClaim("2Gi")
+		reconcileOnce()
+
+		described := volumeStatus()
+		Expect(described.AccessModes).To(Equal(
+			[]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany}))
+		Expect(described.StorageClassName).To(Equal("fast"))
+		Expect(described.Capacity).NotTo(BeNil())
+		Expect(described.Capacity.String()).To(Equal("2Gi"))
+
+		treebind := &treebindv1alpha1.Treebind{}
+		Expect(k8sClient.Get(ctx, key, treebind)).To(Succeed())
+		written := treebind.ResourceVersion
+		reconcileOnce()
+		Expect(k8sClient.Get(ctx, key, treebind)).To(Succeed())
+		Expect(treebind.ResourceVersion).To(Equal(written), "a pass that finds the same claim writes nothing")
+
+		reader.err = apierrors.NewTooManyRequests("slow down", 1)
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+
+		Expect(err).To(HaveOccurred())
+		Expect(volumeReady().Reason).To(Equal(treebindv1alpha1.ReasonClaimUnreadable), "the pass wrote the status")
+		Expect(volumeStatus()).To(Equal(described), "a read that failed took away what was found")
+
+		reader.err = nil
+		deleteClaim()
+		reconcileOnce()
+
+		Expect(volumeReady().Reason).To(Equal(treebindv1alpha1.ReasonClaimNotFound))
+		Expect(volumeStatus()).To(BeNil(), "a claim that is gone is still described")
 	})
 
 	// An upgrade must not stop a sync that runs: a Treebind that synced before this release refused its claim keeps its
