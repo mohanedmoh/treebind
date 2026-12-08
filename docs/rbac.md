@@ -208,7 +208,7 @@ a claim that is not bound yet, for its provisioner
 - **Without the role** the operator works as before, and `status.volume` has the fields of the claim and no `driver`.
   The API server answers that the read is forbidden, and the operator takes that to mean that the role is not there: it
   sets no condition, records no event and logs it only at a higher level of detail, and asks again after 5 minutes. A role
-  that is added later shows within that time.
+  that is added later shows at the first pass of each Treebind after that wait.
 
 It is off by default:
 

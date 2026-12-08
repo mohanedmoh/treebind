@@ -48,11 +48,16 @@ const (
 	// driverCacheSize is the most PersistentVolumes, and the most StorageClasses, whose driver the operator remembers.
 	driverCacheSize = 4096
 	// volumeDriverTTL is how long the driver of a PersistentVolume is remembered. The source of a volume cannot change,
-	// and a change of the annotation of CSI migration shows within it.
+	// and a change of the annotation of CSI migration shows within it. A volume that is deleted and made again under
+	// the same name, of another driver, can show the driver of the old one for as long, unless a pass sees its claim
+	// Lost in between, which forgets it.
 	volumeDriverTTL = time.Hour
 	// classDriverTTL is how long the provisioner of a StorageClass is remembered. It cannot change either, but a class
 	// can be deleted and made again under the same name.
 	classDriverTTL = 5 * time.Minute
+	// missingTTL is how long the operator remembers that a PersistentVolume or a StorageClass is not there, so that a
+	// claim that names a class that is not there costs a read a minute and not one at every pass.
+	missingTTL = time.Minute
 	// driverReadBackoff is how long the operator waits, after it was told that it may not read a PersistentVolume or a
 	// StorageClass, before it asks for one again.
 	driverReadBackoff = 5 * time.Minute
@@ -119,9 +124,15 @@ func (r *TreebindReconciler) readDriver(ctx context.Context, claim claimVerdict)
 	}
 	r.drivers.remember(r.clock)
 	switch {
+	case claim.phase == corev1.ClaimLost:
+		// The volume of a lost claim may be made again under its name, of another driver.
+		if claim.volumeName != "" {
+			r.drivers.volumes.Remove(claim.volumeName)
+		}
+		return driverVerdict{known: true}
 	case claim.phase == corev1.ClaimBound && claim.volumeName != "":
 		return r.volumeDriver(ctx, claim.volumeName)
-	case claim.phase == corev1.ClaimBound, claim.phase == corev1.ClaimLost:
+	case claim.phase == corev1.ClaimBound:
 		return driverVerdict{known: true}
 	case claim.storageClassName != nil && *claim.storageClassName != "":
 		return r.classDriver(ctx, *claim.storageClassName)
@@ -135,7 +146,10 @@ func (r *TreebindReconciler) volumeDriver(ctx context.Context, name string) driv
 		return driverVerdict{name: driver.(string), known: true}
 	}
 	volume := &corev1.PersistentVolume{}
-	if verdict, read := r.getForDriver(ctx, "PersistentVolume", name, volume); !read {
+	if verdict, read, missing := r.getForDriver(ctx, "PersistentVolume", name, volume); !read {
+		if missing {
+			r.drivers.volumes.Add(name, "", missingTTL)
+		}
 		return verdict
 	}
 	driver := driverOfVolume(volume)
@@ -150,7 +164,10 @@ func (r *TreebindReconciler) classDriver(ctx context.Context, name string) drive
 		return driverVerdict{name: driver.(string), known: true}
 	}
 	class := &storagev1.StorageClass{}
-	if verdict, read := r.getForDriver(ctx, "StorageClass", name, class); !read {
+	if verdict, read, missing := r.getForDriver(ctx, "StorageClass", name, class); !read {
+		if missing {
+			r.drivers.classes.Add(name, "", missingTTL)
+		}
 		return verdict
 	}
 	driver := ""
@@ -165,30 +182,30 @@ func (r *TreebindReconciler) classDriver(ctx context.Context, name string) drive
 // whether it was read. When it was not, the verdict says what that tells of the driver. A right that the operator does
 // not have, which the optional role gives, means no driver, and the operator asks for neither kind again until
 // driverReadBackoff has passed: it is the usual case, so it is no failure, and it is logged only at a higher level. A
-// missing object means no driver too. Any other failure says nothing, so that a failure of a moment does not take away
-// what was found.
+// missing object means no driver too, and missing says so, for the caller to remember. Any other failure says nothing,
+// so that a failure of a moment does not take away what was found.
 func (r *TreebindReconciler) getForDriver(
 	ctx context.Context, kind, name string, object client.Object,
-) (verdict driverVerdict, read bool) {
+) (verdict driverVerdict, read, missing bool) {
 	now := r.clock()
 	if r.drivers.forbidden(now) {
-		return driverVerdict{known: true}, false
+		return driverVerdict{known: true}, false, false
 	}
 	err := r.APIReader.Get(ctx, client.ObjectKey{Name: name}, object)
 	switch {
 	case err == nil:
-		return driverVerdict{}, true
+		return driverVerdict{}, true, false
 	case apierrors.IsForbidden(err):
 		r.drivers.forbid(now.Add(driverReadBackoff))
 		logf.FromContext(ctx).V(1).Info("The operator may not read PersistentVolumes and StorageClasses, so "+
 			"status.volume names no driver. It asks again after a while", "kind", kind, "name", name, "error", err.Error())
-		return driverVerdict{known: true}, false
+		return driverVerdict{known: true}, false, false
 	case apierrors.IsNotFound(err):
-		return driverVerdict{known: true}, false
+		return driverVerdict{known: true}, false, true
 	}
 	logf.FromContext(ctx).V(1).Info("Could not read the driver of the volume of the claim", "kind", kind, "name", name,
 		"error", err.Error())
-	return driverVerdict{}, false
+	return driverVerdict{}, false, false
 }
 
 // driverOfVolume returns the driver of a PersistentVolume: its CSI driver, and for a volume of a plugin that is built

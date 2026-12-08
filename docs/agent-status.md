@@ -208,12 +208,15 @@ A claim that is refused is described too: `VolumeReady` says whether the claim i
 `VolumeReady` says `ClaimUnreadable`. Nothing watches the claim, so a bind or a resize shows at the next pass of the operator:
 within about 30 seconds while no sync pod is ready, and otherwise within about 5 minutes.
 
-`driver` is absent without the optional role, and while no driver is known: a claim that names no class or the class `""`, a
+`driver` is absent without the optional role, and while no driver is known: a claim that is not bound and names no class or the
+class `""`, a
 class of `kubernetes.io/no-provisioner`, whose volumes are made by hand, a claim whose volume is lost, and a volume or a class
 that is not there. Nothing else of the PersistentVolume or the StorageClass is copied: no volume handle, attributes, server,
 path or node affinity, and no parameters of the class, because whoever may read the Treebind reads its status. The operator
-remembers the driver of a volume for an hour and the provisioner of a class for 5 minutes, so a claim that stays bound costs no
-call more than the read of the claim, and a class that is made again with another provisioner shows within 5 minutes. A read
+remembers the driver of a volume for an hour, the provisioner of a class for 5 minutes and that a volume or a class is not there
+for a minute, so a claim that stays bound costs no call more than the read of the claim, and a class that is made again with
+another provisioner shows within 5 minutes. A volume that is deleted and made again under its name, of another driver, can show
+the old driver for up to an hour, unless a pass sees its claim `Lost` in between. A read
 that fails for another cause than a missing right or a missing object leaves `driver` as it was
 ([ADR 0065](adr/0065-status-volume-names-the-driver-of-the-volume-and-the-optional-role-that-reads-it-only-gets.md)).
 

@@ -613,8 +613,9 @@ type VolumeStatus struct {
 	// nfs or hostPath. While the claim is Pending it is the provisioner of its
 	// storage class. Nothing else of the PersistentVolume or the StorageClass
 	// is copied. It is absent without the optional role that lets the operator
-	// read them, and while no driver is known: a claim that names no class, a
-	// class that provisions nothing, and a claim whose volume is lost. A read
+	// read them, and while no driver is known: a claim that is not bound and
+	// names no class, a class that provisions nothing, and a claim whose volume
+	// is lost. A read
 	// that fails for another cause leaves it as it was. It is at most 317
 	// characters long, as the provisioner of a StorageClass, which Kubernetes
 	// takes as a qualified name: a prefix of 253, a slash and a name of 63. The

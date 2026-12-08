@@ -74,8 +74,10 @@ chart and in the component, and no list or watch. No marker of the code names th
 **What is read is remembered**, in a cache of at most 4096 entries for each kind: the driver of a PersistentVolume for an hour,
 since its source cannot change and the annotation of CSI migration changes only when the migration is turned on or off, and the
 provisioner of a StorageClass for 5 minutes, since a class can be deleted and made again under its name. So a pass of a Treebind
-whose claim stays bound makes no call more than the read of the claim, as before. A volume or a class that is not there is not
-remembered, so that one that is made later shows at the next pass.
+whose claim stays bound makes no call more than the read of the claim, as before. A volume that is deleted and made again under
+its name, of another driver, can show the old driver for up to an hour, unless a pass sees its claim `Lost` in between, which
+forgets it. That a volume or a class is not there is remembered for a minute, so that a claim that names a class that is not
+there costs a read a minute and not one at every pass, and one that is made later shows within a minute.
 
 **A read that is forbidden** means that the role is not there, which is the usual case. The driver is left out, the operator
 sets no condition and records no event, logs it only at V(1), and asks for no volume and no class for 5 minutes, one wait for
@@ -89,8 +91,8 @@ remembered is used while the operator waits.
 - With the role, whoever may read a Treebind sees which driver its volume is on, with no right to read volumes or classes:
   `kubectl get treebind <name> -o jsonpath='{.status.volume.driver}'`.
 - Without it nothing changes: `status.volume` has the fields of the claim, and the operator makes at most one refused call every
-  5 minutes. A role that is added later shows within 5 minutes, and one that is taken away shows within an hour for a volume
-  that was remembered.
+  5 minutes. A role that is added later shows at the first pass of each Treebind after that wait, and one that is taken away
+  shows within an hour for a volume that was remembered.
 - The role grants `get` alone where it granted `get`, `list` and `watch`. An upgrade of the chart or of the component takes the
   verbs away, and nothing used them.
 - The pod template does not change, so no sync pod is replaced for this at the upgrade, and the golden file of the templates is as

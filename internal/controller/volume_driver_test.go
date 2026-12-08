@@ -308,11 +308,33 @@ func TestReadDriverRemembersWhatItRead(t *testing.T) {
 	test.read(t, bound, driverVerdict{csiDriver, true}, 1, 0)
 }
 
-// A missing object is not remembered: a class that is made later names its driver at the next pass.
+// A missing object is remembered for missingTTL alone: a claim that names a class that is not there costs a read a
+// minute, and a class or a volume that is made later names its driver after that.
 func TestReadDriverAsksAgainForAMissingObject(t *testing.T) {
 	test := newDriverTest()
-	test.read(t, pendingOf(new(missingObject)), driverVerdict{known: true}, 0, 1)
-	test.read(t, pendingOf(new(missingObject)), driverVerdict{known: true}, 0, 1)
+	for _, claim := range []claimVerdict{pendingOf(new(missingObject)), boundTo(missingObject)} {
+		volumes, classes := 0, 1
+		if claim.phase == corev1.ClaimBound {
+			volumes, classes = 1, 0
+		}
+		test.read(t, claim, driverVerdict{known: true}, volumes, classes)
+		test.now = test.now.Add(missingTTL - time.Second)
+		test.read(t, claim, driverVerdict{known: true}, 0, 0)
+		test.now = test.now.Add(2 * time.Second)
+		test.read(t, claim, driverVerdict{known: true}, volumes, classes)
+	}
+}
+
+// A claim that is seen Lost forgets the driver of its volume, which may be made again under its name, of another driver.
+func TestReadDriverForgetsTheVolumeOfALostClaim(t *testing.T) {
+	test := newDriverTest()
+	bound := boundTo(boundVolume)
+	test.read(t, bound, driverVerdict{csiDriver, true}, 1, 0)
+	test.read(t, bound, driverVerdict{csiDriver, true}, 0, 0)
+	lost := bound
+	lost.phase = corev1.ClaimLost
+	test.read(t, lost, driverVerdict{known: true}, 0, 0)
+	test.read(t, bound, driverVerdict{csiDriver, true}, 1, 0)
 }
 
 // Without the optional role every read is forbidden. The driver is left out, and the operator asks for no volume and no
