@@ -629,8 +629,12 @@ var _ = Describe("The placement of the sync pod", func() {
 		Expect(described.Capacity).NotTo(BeNil())
 		Expect(described.Capacity.String()).To(Equal("2Gi"))
 
+		// The status poller writes fsType from the report of the agent, as here, and the passes keep it.
 		treebind := &treebindv1alpha1.Treebind{}
 		Expect(k8sClient.Get(ctx, key, treebind)).To(Succeed())
+		treebind.Status.Volume.FSType = "ext4"
+		Expect(k8sClient.Status().Update(ctx, treebind)).To(Succeed())
+		described = volumeStatus()
 		written := treebind.ResourceVersion
 		reconcileOnce()
 		Expect(k8sClient.Get(ctx, key, treebind)).To(Succeed())

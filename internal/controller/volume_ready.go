@@ -125,8 +125,11 @@ func (c claimVerdict) volumeStatus() (volume *treebindv1alpha1.VolumeStatus, kno
 }
 
 // setVolumeStatus sets status.volume from the read of the claim and of the driver of its volume, and says whether it
-// changed. A read of the driver that says nothing keeps the driver that status.volume had. A size is compared by its
-// value and not by how it is written, so that a pass that finds the claim as it was writes nothing.
+// changed. A read of the driver that says nothing keeps the driver that status.volume had. fsType is kept, since the
+// status poller writes it from the report of the sync agent (docs/adr/0066), but not for a claim that is Pending or of
+// volumeMode Block: no sync pod has a file system of such a claim mounted, so the type is of a claim that it replaced. A
+// size is compared by its value and not by how it is written, so that a pass that finds the claim as it was writes
+// nothing.
 func setVolumeStatus(status *treebindv1alpha1.TreebindStatus, claim claimVerdict, driver driverVerdict) bool {
 	volume, known := claim.volumeStatus()
 	if !known {
@@ -134,8 +137,13 @@ func setVolumeStatus(status *treebindv1alpha1.TreebindStatus, claim claimVerdict
 	}
 	if volume != nil {
 		volume.Driver = driver.name
-		if !driver.known && status.Volume != nil {
-			volume.Driver = status.Volume.Driver
+		if status.Volume != nil {
+			if claim.phase != corev1.ClaimPending && !claim.block {
+				volume.FSType = status.Volume.FSType
+			}
+			if !driver.known {
+				volume.Driver = status.Volume.Driver
+			}
 		}
 	}
 	if equality.Semantic.DeepEqual(volume, status.Volume) {

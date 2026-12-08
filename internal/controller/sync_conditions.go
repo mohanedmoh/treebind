@@ -18,6 +18,7 @@ package controller
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -225,12 +226,14 @@ func WaitsForRepository(reason string, direction treebindv1alpha1.SyncDirection)
 
 // syncStatus is what one poll says of the sync: the Synced and Conflict conditions and the agreement that
 // status.lastSyncedCommit and status.lastSyncTime record. A condition that is nil is left as the status has it, and an
-// empty lastSyncedCommit leaves both fields as they are: they are never cleared.
+// empty lastSyncedCommit leaves both fields as they are: they are never cleared. It also holds the type of the file system
+// of the volume, for status.volume.fsType, and an empty one leaves that as it is (docs/adr/0066).
 type syncStatus struct {
 	synced, conflict, filesLeftOut, gitHostReachable *metav1.Condition
 	lastSyncedCommit                                 string
 	// lastSyncTime is in whole seconds, as the API server keeps it.
 	lastSyncTime *metav1.Time
+	fsType       string
 }
 
 // syncStatusOf returns what the poll of the agent of treebind says of the sync. report is the agent's report as the
@@ -248,7 +251,8 @@ type syncStatus struct {
 //     Unknown, or when there is no report, nothing changes: the poll says nothing of the sync.
 //   - A report of another template than the spec gives, or of none, as from an agent of the release before, says
 //     nothing of the sync of this spec: both conditions are Unknown with the reason AgentOutdated, and the agreement it
-//     reports is not taken either, because it can be of the repository or the branch of the spec before.
+//     reports is not taken either, because it can be of the repository or the branch of the spec before. Neither is the
+//     type of the file system, which can be of the claim of a Treebind that was deleted and made again under its name.
 //   - Otherwise the report is of the current spec, and the agreement it reports is taken when its commit is not the one
 //     of the status. A report with no agreement, as after a restart of the agent, and one at the commit of the status,
 //     as from a pull that found nothing new, change neither field. Synced is False when a step failed, True with InSync
@@ -256,7 +260,8 @@ type syncStatus struct {
 //     Unknown whenever Synced is, with its reason, in both directions. Otherwise it is False with NoConflict for a
 //     Treebind that only pulls, and what the Conflict check says for one that syncs in both directions: True when a
 //     conflict could not be resolved, False with ConflictResolved when the last conflict since the agent started was
-//     resolved, and False with NoConflict when none was, or when the agent has not come to the checkout.
+//     resolved, and False with NoConflict when none was, or when the agent has not come to the checkout. The type of
+//     the file system of the volume is taken from it when status.volume can hold it (fsTypeOfStatus).
 //
 // Every condition it makes carries the generation of the Treebind: the ones made from the report because the report is
 // of the current template, and the Unknown ones because they say what the operator knows of the current spec. A
@@ -277,7 +282,7 @@ func syncStatusOf(
 		return unknownSyncStatus(treebindv1alpha1.ReasonAgentOutdated, agentOutdatedMessage, generation)
 	}
 
-	var result syncStatus
+	result := syncStatus{fsType: fsTypeOfStatus(report.FSType)}
 	agreedCommit := treebind.Status.LastSyncedCommit
 	if agreed := report.LastSynced; agreed.Commit != "" && agreed.Commit != agreedCommit {
 		result.lastSyncedCommit, result.lastSyncTime = agreed.Commit, wholeSeconds(agreed.Time)
@@ -294,7 +299,9 @@ func syncStatusOf(
 
 // apply writes what the poll says into the status and reports whether that changed anything, so that the poller
 // writes the status only when it did. A condition is set as meta.SetStatusCondition sets it, which moves its
-// lastTransitionTime only when its status changes, and the two fields are written only for another commit.
+// lastTransitionTime only when its status changes, and the two fields are written only for another commit. The type of
+// the file system is written only into a status.volume that is there: the reconcile of the spec makes it and takes it
+// away with the claim.
 func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 	changed := false
 	for _, condition := range []*metav1.Condition{s.synced, s.conflict, s.filesLeftOut, s.gitHostReachable} {
@@ -307,7 +314,33 @@ func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 		st.LastSyncTime = s.lastSyncTime.DeepCopy()
 		changed = true
 	}
+	if s.fsType != "" && st.Volume != nil && s.fsType != st.Volume.FSType {
+		st.Volume.FSType = s.fsType
+		changed = true
+	}
 	return changed
+}
+
+// fsTypeOfVolume is the fsType of status.volume, and empty while there is no status.volume.
+func fsTypeOfVolume(volume *treebindv1alpha1.VolumeStatus) string {
+	if volume == nil {
+		return ""
+	}
+	return volume.FSType
+}
+
+// maxFSTypeLength is the most characters of status.volume.fsType that the CRD takes: fuseblk, a dot and a subtype of 255
+// bytes (docs/adr/0066).
+const maxFSTypeLength = 263
+
+// fsTypeOfStatus returns the type of the file system that a report gives as status.volume.fsType can hold it: printable
+// ASCII with no space, of at most maxFSTypeLength characters, as the CRD takes it. It returns nothing for any other, so
+// that the write of the status is not refused for what a report holds.
+func fsTypeOfStatus(reported string) string {
+	if len(reported) > maxFSTypeLength || strings.ContainsFunc(reported, func(c rune) bool { return c < '!' || c > '~' }) {
+		return ""
+	}
+	return reported
 }
 
 // unknownSyncStatus is the conditions Unknown with the reason, and no agreement.

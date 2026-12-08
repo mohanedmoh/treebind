@@ -56,6 +56,10 @@ const metricsServiceName = "treebind-controller-manager-metrics-service"
 // metricsRoleBindingName is the name of the RBAC that will be created to allow get the metrics data
 const metricsRoleBindingName = "treebind-metrics-binding"
 
+// volumeReadOverlay is config/default with the optional role that lets the operator get PersistentVolumes and
+// StorageClasses.
+const volumeReadOverlay = "test/e2e/testdata/volume-read"
+
 // The operator runs as two replicas that elect a leader through a Lease, and a
 // PodDisruptionBudget lets a drain evict one of them at a time (NFR-21).
 const (
@@ -249,6 +253,13 @@ var _ = Describe("Manager", Ordered, func() {
 		cmd = exec.Command("make", "deploy", fmt.Sprintf("IMG=%s", managerImage))
 		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to deploy the controller-manager")
+
+		// make deploy leaves the optional role out. It comes before the first Treebind, because an operator that was refused
+		// the read of a volume or a class asks again only after 5 minutes.
+		By("giving the operator the optional role to read volumes and storage classes, for status.volume.driver")
+		cmd = exec.Command("kubectl", "apply", "-k", volumeReadOverlay)
+		_, err = utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "Failed to add the role to read volumes and storage classes")
 	})
 
 	// After all tests have been executed, clean up by undeploying the controller, uninstalling CRDs,
@@ -256,6 +267,11 @@ var _ = Describe("Manager", Ordered, func() {
 	AfterAll(func() {
 		By("cleaning up the curl pod for metrics")
 		cmd := exec.Command("kubectl", "delete", "pod", "curl-metrics", "-n", namespace)
+		_, _ = utils.Run(cmd)
+
+		By("removing the optional role to read volumes and storage classes, which make undeploy does not know")
+		cmd = exec.Command("kubectl", "delete", "clusterrolebinding/treebind-volume-read-rolebinding",
+			"clusterrole/treebind-volume-read-role", "--ignore-not-found")
 		_, _ = utils.Run(cmd)
 
 		By("undeploying the controller-manager")

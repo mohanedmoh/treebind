@@ -283,6 +283,35 @@ func TestCheckMount(t *testing.T) {
 	})
 }
 
+// The agent reports the type of the file system of the volume, and nothing else of the mount (docs/adr/0066).
+func TestCheckMountFindsTheTypeOfTheFileSystem(t *testing.T) {
+	dir := tempDir(t)
+	for _, test := range []struct {
+		name, line string
+		outcome    Outcome
+		want       string
+	}{
+		{"a mounted volume", mountLine(dir, "rw", fsExt4), Passed, fsExt4},
+		{"a network file system, without the server that its source names",
+			fmt.Sprintf("41 36 0:40 / %s rw - nfs4 storage.internal:/exports/team rw", dir), Passed, "nfs4"},
+		{"a FUSE subtype, as the table writes it", fuseMountLine(dir, `fuse.my\040fs`, "remote"), Passed, `fuse.my\040fs`},
+		{"an object store, which is refused", fuseMountLine(dir, "fuse.s3fs", "s3fs"), Failed, "fuse.s3fs"},
+		{"the filesystem of the container, which is not the volume", "", Failed, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := checkMount(dir, mountTable(t, rootMountLine, test.line))
+
+			if result.Outcome != test.outcome || result.FSType != test.want {
+				t.Errorf("checkMount() = %s with the type %q, want %s with %q", result.Outcome, result.FSType, test.outcome,
+					test.want)
+			}
+		})
+	}
+	if result := checkMount(dir, noMountTable(t)); result.FSType != "" {
+		t.Errorf("a check that could not tell found the type %q", result.FSType)
+	}
+}
+
 // fuseMountLine builds one line of the mount table for a FUSE mount, with the source that the FUSE program gave it.
 func fuseMountLine(point, fsType, source string) string {
 	return fmt.Sprintf("52 36 0:51 / %s rw,nosuid,nodev,relatime shared:9 - %s %s rw,user_id=0,group_id=0,allow_other",

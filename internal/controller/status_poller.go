@@ -77,8 +77,9 @@ type AgentReader interface {
 // StatusPollerReconciler polls the sync agent of every Treebind and says in the
 // AgentUnreachable condition whether it can read its report (docs/adr/0015), and in
 // the Synced, Conflict, FilesLeftOut and GitHostReachable conditions, status.lastSyncedCommit and status.lastSyncTime
-// what the report says of the sync (sync_conditions.go). It is a controller of its
-// own, apart from the reconcile of the spec, so that an agent that does not answer
+// what the report says of the sync (sync_conditions.go). In status.volume.fsType it writes the type of the file system
+// of the volume that the report gives, into the status.volume of the reconcile of the spec (docs/adr/0066). It is a
+// controller of its own, apart from the reconcile of the spec, so that an agent that does not answer
 // cannot hold up the creation of anything, and it runs only on the leader like the
 // other. It changes nothing but those. It writes them in one write, with the
 // resourceVersion it read, so a copy that the reconcile of the spec has outdated
@@ -191,8 +192,8 @@ func (r *StatusPollerReconciler) recovered(key types.NamespacedName) {
 // events.k8s.io API (sync_events.go). rbac_exact_test.go holds the list.
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-// Reconcile polls the agent of one Treebind once, writes AgentUnreachable and what
-// the report says of the sync if they changed, records an event for each change of
+// Reconcile polls the agent of one Treebind once, writes AgentUnreachable, what
+// the report says of the sync and the type of the file system if they changed, records an event for each change of
 // Synced, Conflict, FilesLeftOut and GitHostReachable, updates the metrics, and asks to be called again after the
 // time of the next poll.
 func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -295,7 +296,7 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			"conflict", conditionSummary(conditions, treebindv1alpha1.ConditionConflict),
 			"filesLeftOut", conditionSummary(conditions, treebindv1alpha1.ConditionFilesLeftOut),
 			"gitHostReachable", conditionSummary(conditions, treebindv1alpha1.ConditionGitHostReachable),
-			"lastSyncedCommit", treebind.Status.LastSyncedCommit)
+			"lastSyncedCommit", treebind.Status.LastSyncedCommit, "fsType", fsTypeOfVolume(treebind.Status.Volume))
 	}
 	r.report(treebind, before, polled.synced)
 

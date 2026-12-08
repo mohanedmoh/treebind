@@ -88,6 +88,11 @@ type Report struct {
 	// (docs/adr/0058). It is a field of its own and not one of Checks, because it is no step of the sync: an operator of
 	// an earlier release makes Synced False from every check that failed.
 	Reachability *Check `json:"reachability,omitempty"`
+	// FSType is the type of the file system of the volume, as the mount table of the agent shows it, such as ext4, xfs,
+	// nfs4 or fuse.sshfs: that of the mount that the Mount check found to hold the mount path. Nothing else of the mount
+	// is reported, neither its source, which can name a storage server, nor its options. It is absent until the check has
+	// found the path on a mounted volume, and from an agent of an earlier release, which does not say (docs/adr/0066).
+	FSType string `json:"fsType,omitempty"`
 }
 
 // CheckReachability is the name of the check of the report's Reachability.

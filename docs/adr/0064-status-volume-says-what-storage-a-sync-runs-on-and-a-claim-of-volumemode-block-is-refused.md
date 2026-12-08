@@ -7,6 +7,8 @@
   #98, with that field and one more claim that the operator refuses
 - Extended by: [0065](0065-status-volume-names-the-driver-of-the-volume-and-the-optional-role-that-reads-it-only-gets.md),
   which adds `driver` to `status.volume`, read with the optional role
+- Extended by: [0066](0066-status-volume-gets-the-type-of-the-file-system-from-the-sync-agents-mount-table.md),
+  which adds `fsType` to `status.volume`, from the report of the sync agent
 
 ## Context
 

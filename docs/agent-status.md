@@ -182,18 +182,19 @@ the StatefulSet `<name>-sync` to stop that sync pod: the operator makes no new o
 ### The claim in `status.volume`
 
 `status.volume` says what storage the sync runs on, as the operator last read the claim of `spec.target.claimName`, so that
-whoever may read the Treebind sees it there. The operator writes it in the same pass and the same write as `VolumeReady`, and a
-user never sets it
+whoever may read the Treebind sees it there. The operator writes it in the same pass and the same write as `VolumeReady`, but
+for `fsType`, which it writes from the report of the sync agent when it polls it, and a user never sets it
 ([ADR 0064](adr/0064-status-volume-says-what-storage-a-sync-runs-on-and-a-claim-of-volumemode-block-is-refused.md)).
 
 ```sh
 kubectl get treebind <name> -o jsonpath='{.status.volume}'
 ```
 
-For a claim of the class `standard` that is bound to a volume of 10 GiB of the CSI driver `ebs.csi.aws.com`, it prints:
+For a claim of the class `standard` that is bound to a volume of 10 GiB of the CSI driver `ebs.csi.aws.com`, with a file
+system of ext4, it prints:
 
 ```
-{"accessModes":["ReadWriteOnce"],"capacity":"10Gi","driver":"ebs.csi.aws.com","storageClassName":"standard"}
+{"accessModes":["ReadWriteOnce"],"capacity":"10Gi","driver":"ebs.csi.aws.com","fsType":"ext4","storageClassName":"standard"}
 ```
 
 | Field | What it says |
@@ -202,6 +203,7 @@ For a claim of the class `standard` that is bound to a volume of 10 GiB of the C
 | `storageClassName` | The storage class that the claim names, its `spec.storageClassName`. It is absent when the claim names none, and empty when it names `""`, which binds it only to a volume that has no class |
 | `capacity` | The size of the volume that the claim is bound to, its `status.capacity.storage`, which can be more than the claim asks for. It is absent while the claim is not `Bound`, as when its volume is lost |
 | `driver` | The driver of the volume. For a claim that is `Bound`, the CSI driver of its PersistentVolume, `spec.csi.driver`. For a volume of a plugin that is built into Kubernetes, the CSI driver that Kubernetes marked it as migrated to, in the annotation `pv.kubernetes.io/migrated-to`, or else the kind of the volume, such as `nfs`, `hostPath` or `local`. While the claim is `Pending`, the provisioner of its storage class. It needs the optional role that lets the operator get PersistentVolumes and StorageClasses ([read volumes and storage classes](rbac.md#read-volumes-and-storage-classes-optional)) |
+| `fsType` | The type of the file system of the volume, as the mount table of the sync agent shows it, such as `ext4`, `xfs`, `nfs4` or, for a FUSE file system that gives a subtype, `fuse.sshfs`. It comes from the [report](#what-the-report-holds) of the agent, and needs no role |
 
 A claim that is refused is described too: `VolumeReady` says whether the claim is taken, and `status.volume` what it is.
 `status.volume` is absent while the claim is not there, and a read of the claim that fails leaves it as it was, while
@@ -219,6 +221,17 @@ another provisioner shows within 5 minutes. A volume that is deleted and made ag
 the old driver for up to an hour, unless a pass sees its claim `Lost` in between. A read
 that fails for another cause than a missing right or a missing object leaves `driver` as it was
 ([ADR 0065](adr/0065-status-volume-names-the-driver-of-the-volume-and-the-optional-role-that-reads-it-only-gets.md)).
+
+`fsType` is absent until the operator has read a report that has it, so also while no sync pod has answered yet, before the
+agent's `Mount` check has found the mounted volume, and with a sync agent of an earlier release. A report without it, and a
+sync pod that stops answering, leave it as it was, and it goes when the claim does, with the rest of `status.volume`. A claim
+that is `Pending` or of `volumeMode: Block` has none, since no sync pod has a file system of it mounted. The
+operator polls the agent about every 30 seconds, so it shows at the next poll. A claim that is deleted and made again between
+two passes of the operator, and bound again by the next one, can show the type of the old volume until the new sync pod
+reports. Nothing else of the mount is
+reported, neither its source, which can name a storage server, nor its options. A type that is not printable ASCII with no
+space, or is longer than 263 characters, is left out
+([ADR 0066](adr/0066-status-volume-gets-the-type-of-the-file-system-from-the-sync-agents-mount-table.md)).
 
 ### Ready
 
@@ -403,6 +416,13 @@ where it granted `get`, `list` and `watch`. An operator without the role writes 
 template does not change, so no sync pod is replaced for it
 ([ADR 0065](adr/0065-status-volume-names-the-driver-of-the-volume-and-the-optional-role-that-reads-it-only-gets.md)).
 
+From the release that writes `status.volume.fsType` on, the sync agent reports the type of the file system of its volume. A
+Treebind gets `fsType` once its sync pod runs the new agent, which the upgrade replaces a few at a time (above), and at the
+first poll of it. An agent of an earlier release, as one of a pinned `agent.image` or `AGENT_IMAGE`, reports none, and its
+Treebind has no `fsType`. An operator of an earlier release ignores the field of a newer agent. The pod template does not
+change for it
+([ADR 0066](adr/0066-status-volume-gets-the-type-of-the-file-system-from-the-sync-agents-mount-table.md)).
+
 ## The cluster has to allow the call
 
 The operator calls the sync pod on port 8080. In a namespace with a default-deny
@@ -533,11 +553,13 @@ condition says `KeysUnavailable` when that is why the agent refuses the token.
 The report lists the agent's checks, in the order the agent runs them, each with an outcome
 (`Passed`, `Failed` or `Skipped`), a reason when it did not pass, and a message. `Writable`, `GitDir`, `Checkout`, `Pull`,
 `Commit`, `Push` and `Conflict` can each fail with `InsufficientSpace`, for a volume with too little
-[room](git-directory.md#room-on-the-claim). Beside the checks, `leftOut` counts the changed files that are left out of the
-commits, by reason ([`FilesLeftOut`](#filesleftout)), and `reachability` is a check named `Reachability` that says whether the
-Git host answered, with what the probe found and the host and the address it tried ([`GitHostReachable`](#githostreachable)). It
-is a field of its own and not one of the checks, because it is no step of the sync: an operator of an earlier release would
-take it for a step that failed:
+[room](git-directory.md#room-on-the-claim). Beside the checks, `fsType` is the type of the file system of the volume, from the
+mount that the `Mount` check found, such as `ext4`, with nothing else of that mount. It is absent until the check has found the
+mounted volume, and the operator copies it into [`status.volume.fsType`](#the-claim-in-statusvolume). `leftOut` counts the
+changed files that are left out of the commits, by reason ([`FilesLeftOut`](#filesleftout)), and `reachability` is a check
+named `Reachability` that says whether the Git host answered, with what the probe found and the host and the address it tried
+([`GitHostReachable`](#githostreachable)). It is a field of its own and not one of the checks, because it is no step of the
+sync: an operator of an earlier release would take it for a step that failed:
 
 | Check | What it is | More |
 | :-- | :-- | :-- |

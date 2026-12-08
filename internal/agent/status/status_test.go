@@ -173,6 +173,27 @@ func TestReportFormatWithWhatTheAgentKnowsOfTheGitHost(t *testing.T) {
 	}
 }
 
+// The type of the file system of the volume is a field of the report and not a new version of it (docs/adr/0066): it is
+// absent without one, as TestReportFormat shows, and a reader that does not know it ignores it.
+func TestReportFormatWithTheTypeOfTheFileSystem(t *testing.T) {
+	const want = `{"version":1,"treebind":{"namespace":"apps","name":"dashboards"},` +
+		`"startedAt":"2026-11-12T09:00:00Z","time":"2026-11-12T09:30:00Z","checks":[],"fsType":"ext4"}`
+	handler := NewHandler(func() Report {
+		return Report{Treebind: sampleReport().Treebind, StartedAt: started, FSType: "ext4"}
+	}, onlyGoodToken)
+	handler.now = func() time.Time { return reported }
+
+	w := request(handler, http.MethodGet, Path, "Bearer "+goodToken)
+
+	if got := w.Body.String(); got != want {
+		t.Errorf("the report changed:\n got %s\nwant %s", got, want)
+	}
+	var report Report
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil || report.FSType != "ext4" {
+		t.Errorf("the reader gets the type %q, %v, want ext4", report.FSType, err)
+	}
+}
+
 func TestReportFormatOnceTheCheckoutAndTheBranchAgreed(t *testing.T) {
 	const commit = "0123456789abcdef0123456789abcdef01234567"
 	const want = `{"version":1,"treebind":{"namespace":"apps","name":"dashboards"},` +
