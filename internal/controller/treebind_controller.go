@@ -71,8 +71,8 @@ type TreebindReconciler struct {
 	// ready, to say whether the scheduler cannot place it, its node is not ready or its container was killed for
 	// memory; and, for a Treebind whose sync pod has the affinity of appSelector, at every pass, ready or not, with a
 	// list of the pods that the affinity selects, to see whether it has to follow the application (follow.go). It gets
-	// the claim of every Treebind at every pass, for its access modes (volume_ready.go). SetupWithManager requires it,
-	// and a reconciler without one, as a test makes, reads none of them.
+	// the claim of every Treebind at every pass, for its access modes and status.volume (volume_ready.go).
+	// SetupWithManager requires it, and a reconciler without one, as a test makes, reads none of them.
 	APIReader client.Reader
 	// Recorder records an event on the Treebind when the operator deletes its sync pod so that it follows the application
 	// to another node (follow.go), and when VolumeReady turns False or back to True (volume_ready.go). A reconciler
@@ -109,7 +109,7 @@ func (r *TreebindReconciler) clock() time.Time {
 // blockOwnerDeletion. It gets the sync pod by its name, to say why the pod is not ready. For a Treebind whose sync pod
 // has the affinity of appSelector it gets the sync pod, lists the pods that the affinity selects in the namespace, and
 // deletes the sync pod when the application has moved to another node (follow.go); it watches no pod. It gets the claim
-// of every Treebind by its name, for its access modes (volume_ready.go).
+// of every Treebind by its name, for its access modes and status.volume (volume_ready.go).
 // The ConfigMap of the keys is in statuskeys.go. rbac_exact_test.go holds each list.
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds,verbs=get;list;watch
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds/status,verbs=update
@@ -130,13 +130,14 @@ const awaitingReportMessage = "No report from the sync agent has been received y
 // spec are accepted but not implemented yet. It adds the Synced, Conflict and
 // AgentUnreachable conditions as Unknown the first time it sees a Treebind and
 // never changes them afterwards: the status poller owns them. It writes the status only when a
-// condition or the observed generation changed, so the status update it makes does
+// condition, status.volume or the observed generation changed, so the status update it makes does
 // not trigger a reconcile that writes again.
 //
 // It writes VolumeReady from the claim, which it reads at every pass, and from Synced. A Treebind whose claim it refuses,
-// one that is not there, asks only for ReadOnlyMany or asks for ReadWriteOncePod, gets no sync objects, and Ready is
-// False with VolumeNotReady; the sync objects that are there are kept, so that an upgrade does not stop a sync that runs
-// (docs/adr/0057).
+// one that is not there, is of volumeMode Block, asks only for ReadOnlyMany or asks for ReadWriteOncePod, gets no sync
+// objects, and Ready is False with VolumeNotReady; the sync objects that are there are kept, so that an upgrade does
+// not stop a sync that runs (docs/adr/0057). It describes the claim in status.volume in the same write, and a read of
+// the claim that fails leaves that as it was (docs/adr/0064).
 //
 // A Treebind whose repository address has the scheme http gets no sync objects, because the agent refuses it at
 // start: Ready is False with the reason UnsupportedRepositoryScheme, and no error is returned, since only a change of
@@ -222,6 +223,7 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	synced := meta.FindStatusCondition(treebind.Status.Conditions, treebindv1alpha1.ConditionSynced)
 	volume := volumeReadyCondition(claim, objects.kept, synced, treebind.Generation)
 	changed = meta.SetStatusCondition(&treebind.Status.Conditions, volume) || changed
+	changed = setVolumeStatus(&treebind.Status, claim) || changed
 	var ready metav1.Condition
 	switch {
 	case plainHTTP:

@@ -299,10 +299,16 @@ var _ = Describe("Treebind schema", func() {
 		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, tb)).To(Succeed()) })
 
 		syncTime := metav1.NewTime(time.Now().Truncate(time.Second))
+		capacity := resource.MustParse("10Gi")
 		tb.Status = treebindv1alpha1.TreebindStatus{
 			ObservedGeneration: tb.Generation,
 			LastSyncedCommit:   "9f2c1ab0d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9",
 			LastSyncTime:       &syncTime,
+			Volume: &treebindv1alpha1.VolumeStatus{
+				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany},
+				StorageClassName: new(storageClass),
+				Capacity:         &capacity,
+			},
 		}
 		Expect(k8sClient.Status().Update(ctx, tb)).To(Succeed())
 
@@ -312,6 +318,23 @@ var _ = Describe("Treebind schema", func() {
 		Expect(got.Status.LastSyncedCommit).To(Equal("9f2c1ab0d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9"))
 		Expect(got.Status.LastSyncTime).NotTo(BeNil())
 		Expect(got.Status.LastSyncTime.Time).To(BeTemporally("==", syncTime.Time))
+		Expect(got.Status.Volume).NotTo(BeNil(), "the CRD dropped status.volume")
+		Expect(got.Status.Volume.AccessModes).To(Equal(
+			[]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadOnlyMany}))
+		Expect(got.Status.Volume.StorageClassName).To(HaveValue(Equal(storageClass)))
+		Expect(got.Status.Volume.Capacity).NotTo(BeNil())
+		Expect(got.Status.Volume.Capacity.String()).To(Equal("10Gi"))
+	})
+
+	It("takes in status.volume as many access modes as Kubernetes has", func() {
+		tb := newTreebind("schema-volume-modes")
+		Expect(k8sClient.Create(ctx, tb)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, tb)).To(Succeed()) })
+
+		tb.Status.Volume = &treebindv1alpha1.VolumeStatus{AccessModes: []corev1.PersistentVolumeAccessMode{
+			corev1.ReadWriteOnce, corev1.ReadOnlyMany, corev1.ReadWriteMany, corev1.ReadWriteOncePod,
+		}}
+		Expect(k8sClient.Status().Update(ctx, tb)).To(Succeed())
 	})
 
 	DescribeTable("accepts an object that satisfies the schema",

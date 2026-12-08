@@ -48,7 +48,7 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 | `FilesLeftOut` from `True` to `False` | `Normal` | `NoFilesLeftOut` |
 | `GitHostReachable` to `False`, or to another reason while `False`: the sync agent's probe could not reach the Git host | `Warning` | `HostNotResolved`, `ConnectionRefused`, `NetworkUnreachable`, `ConnectionTimedOut` or `OtherReason` |
 | `GitHostReachable` from `False` to `True`: a call to the Git host got an answer again | `Normal` | `Reachable` |
-| `VolumeReady` to `False`, or to another reason while `False` | `Warning` | `ClaimNotFound`, `ReadOnlyClaim` or `ReadWriteOncePodClaim` for a claim that the operator refuses, or the reason of the check of the volume that failed: `NotWritable`, `ObjectStoreVolume`, `NoAtomicRename` and the others of [the table](agent-status.md#volumeready) |
+| `VolumeReady` to `False`, or to another reason while `False` | `Warning` | `ClaimNotFound`, `BlockVolume`, `ReadOnlyClaim` or `ReadWriteOncePodClaim` for a claim that the operator refuses, or the reason of the check of the volume that failed: `NotWritable`, `ObjectStoreVolume`, `NoAtomicRename` and the others of [the table](agent-status.md#volumeready) |
 | `VolumeReady` to `True`, as after every start of the sync pod once a step after the checks of the volume has passed or failed | `Normal` | `VolumeChecked` |
 
 - **The reason is the reason of the condition**, so a filter or an alert on events uses the words of the conditions. The
