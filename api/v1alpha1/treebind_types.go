@@ -112,13 +112,15 @@ type AuthSpec struct {
 // +kubebuilder:validation:XValidation:rule="!isURL(self.url) || url(self.url).getScheme() != 'ssh' || (has(self.auth) && has(self.auth.sshKeySecretRef) && has(self.auth.knownHostsConfigMapRef))",message="an ssh:// repository needs auth.sshKeySecretRef and auth.knownHostsConfigMapRef; host keys are always verified"
 type RepositorySpec struct {
 	// url is the address of the repository, for example
-	// ssh://git@github.com/acme/dashboards.git. The scheme must be explicit;
-	// the scp-style git@host:path shorthand is not accepted. Credentials never
-	// go in the URL: they are supplied through auth.
+	// ssh://git@github.com/acme/dashboards.git. The scheme must be explicit and
+	// in lower case, because Git refuses it in capitals, and the address has to
+	// name a host; the scp-style git@host:path shorthand is not accepted.
+	// Credentials never go in the URL: they are supplied through auth.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=2048
 	// +kubebuilder:validation:XValidation:rule="isURL(self) && url(self).getScheme() in ['ssh', 'https', 'http']",message="url must use an explicit ssh://, https:// or http:// scheme; scp-style host:path is not accepted"
+	// +kubebuilder:validation:XValidation:rule="!isURL(self) || (self.matches('^(ssh|https|http)://') && url(self).getHostname() != '')",message="url must start with ssh://, https:// or http:// in lower case and name a host"
 	// +kubebuilder:validation:XValidation:rule="!self.matches(r'[\\x00-\\x20\\x7f]')",message="url must not contain whitespace or control characters"
 	// +kubebuilder:validation:XValidation:rule="!self.matches('^[a-zA-Z][a-zA-Z0-9+.-]*://[^/@]*:[^/@]*@')",message="url must not embed a password; supply credentials through auth"
 	// +kubebuilder:validation:XValidation:rule="!self.matches('^https?://[^/]*@')",message="http and https urls must not embed credentials; supply credentials through auth"

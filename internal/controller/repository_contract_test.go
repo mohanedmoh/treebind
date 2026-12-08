@@ -144,7 +144,7 @@ func TestTheAgentAcceptsTheRepositoriesTheOperatorCanPutInThePod(t *testing.T) {
 			tb.Spec.Repository.URL = sshRepositoryURL
 			tb.Spec.Repository.Auth = newSSHAuth()
 		}},
-		{"an ssh repository in capitals, which the CRD admits", func(tb *treebindv1alpha1.Treebind) {
+		{"an ssh repository in capitals, which a Treebind stored before the CRD refused it has", func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Repository.URL = upperSSHRepositoryURL
 			tb.Spec.Repository.Auth = newSSHAuth()
 		}},
@@ -199,11 +199,13 @@ func branchCandidates() []string {
 // server and of the agent's CheckRepositoryURL.
 func repositoryURLCandidates() []string {
 	return []string{
-		httpsRepositoryURL, "HTTPS://github.com/example/dashboards.git", "https://example.com:8443/a/b",
+		httpsRepositoryURL, upperHTTPSAddress, "https://example.com:8443/a/b",
 		"https://example.com", "https://example.com/", "https://[::1]:8443/a.git", "https://example.com/a%20b.git",
 		"https://example.com/a?b=c", "https://example.com/a#b", "https://user@example.com/a.git", "https://user:pw@example.com/a.git",
 		"ssh://git@github.com/example/dashboards.git", upperSSHRepositoryURL, "ssh://git@example.com:2222/a.git",
 		"ssh://example.com/a.git", "ssh:///a.git", "ssh://git:secret@example.com/a.git", "ssh://git@[::1]/a.git", "ssh://git@example.com/~user/a.git",
+		"ssh:/h/a.git", "ssh:h/a.git", "ssh://git@/a.git", "ssh://git@:22/a.git", "ssh://git@[2001:db8::1]:2222/a.git",
+		"Ssh://git@example.com/a.git", "Https://example.com/a.git", "HTTPS://token@example.com/a.git", "https:///example.com/a.git",
 		httpRepositoryURL, "HTTP://git.internal/a.git", "http://user@git.internal/a.git",
 		"git://example.com/a.git", "file:///srv/a.git", "ftp://example.com/a.git", "ext::sh -c id", "javascript:alert(1)",
 		"git@github.com:example/dashboards.git", "github.com/example/dashboards.git", "/srv/a.git", "./a.git", "a.git", "ssh", "ssh:", "https:", "https://",
@@ -296,18 +298,34 @@ var _ = Describe("repository.url", func() {
 		Expect(refused).To(BeNumerically(">", 10))
 	})
 
-	// This is the one place where they differ, and it is a known one: the Runner refuses Git
+	// This is the one address that the API server takes and the agent refuses, and it is a known one: the Runner refuses Git
 	// over plain http (NFR-15) and the CRD still admits it. The operator makes no sync pod for
 	// it and says why in Ready (repository_scheme.go). When the CRD stops, this says so.
 	It("admits http://, which the agent refuses at start with its reason and the operator makes no sync pod for", func() {
 		ctx := context.Background()
-		for _, address := range []string{httpRepositoryURL, "HTTP://git.internal/a.git"} {
+		ok, err := created(ctx, httpRepositoryURL)
+		_, agentErr := agentconfig.CheckRepositoryURL(httpRepositoryURL)
+
+		Expect(ok).To(BeTrue(), "%v", err)
+		Expect(agentErr).To(MatchError(ContainSubstring("NFR-15")))
+		Expect(usesPlainHTTP(httpRepositoryURL)).To(BeTrue())
+	})
+
+	// The other way round they differ on purpose: the API server holds the form of the address and the agent does not. A
+	// Treebind that was stored before the rule says FetchFailed, and an agent that refused its address would exit at start
+	// for ever instead. The agent gets the rule with the breaking release (docs/adr/0067), and then this says so.
+	It("is refused by the API server for its form, which the agent still takes", func() {
+		ctx := context.Background()
+		for _, address := range []string{
+			"ssh:/h/a.git", "ssh:///a.git", "ssh://git@/a.git", "ssh:", "https://:443/a.git", upperSSHRepositoryURL,
+			upperHTTPSAddress, "Https://github.com/example/dashboards.git",
+		} {
 			ok, err := created(ctx, address)
 			_, agentErr := agentconfig.CheckRepositoryURL(address)
 
-			Expect(ok).To(BeTrue(), "%s: %v", address, err)
-			Expect(agentErr).To(MatchError(ContainSubstring("NFR-15")), address)
-			Expect(usesPlainHTTP(address)).To(BeTrue(), address)
+			Expect(ok).To(BeFalse(), address)
+			Expect(err).To(MatchError(ContainSubstring(repositoryURLForm)), address)
+			Expect(agentErr).NotTo(HaveOccurred(), address)
 		}
 	})
 })

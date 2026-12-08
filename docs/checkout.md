@@ -232,6 +232,11 @@ slows it whatever the number of threads.
   use `ssh://` or `https://`. If the Treebind had a sync pod, the operator leaves it as it is until the
   address changes. An agent that is started with such an address anyway exits at start with the reason in
   its log.
+- **An address has its scheme in lower case, then `//` and a host.** The API refuses others when the
+  Treebind is written, such as `HTTPS://host/...`, `ssh:/host/...`, `ssh:///...` and the short form
+  `git@host:path`. A Treebind that was stored with such an address before keeps it until
+  `spec.repository.url` is changed. If the address holds a token, revoke the token
+  ([ADR 0067](adr/0067-the-api-refuses-a-repository-address-with-no-host-or-a-scheme-in-capitals-now.md)).
 - **Changing the branch or the address of a Treebind replaces its sync pod.** The new pod reopens the
   checkout and refuses one that follows another branch or belongs to another repository.
 - **The repository has to answer at every start.** The agent checks that the checkout is of the same
