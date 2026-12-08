@@ -578,17 +578,17 @@ func (c Config) checkRepository() []error {
 	return problems
 }
 
-// The schemes of a repository that the agent can sync with. The CRD admits http:// too, and
-// the Runner refuses it, because Git over plain http sends everything in the clear (NFR-15).
+// The schemes of a repository that the agent can sync with. The Runner refuses http://, because Git
+// over plain http sends everything in the clear (NFR-15), and so does the CRD since docs/adr/0069.
 const (
 	SchemeSSH   = "ssh"
 	SchemeHTTPS = "https"
 )
 
 // CheckRepositoryURL returns the scheme of the address of a repository, or the reason it
-// cannot be synced with. It is not stricter than the CRD about anything but the scheme: a
-// value that the API server accepts and the agent refuses leaves a sync pod that exits at
-// start for ever, and the one value that does, http://, is the one the agent says so about.
+// cannot be synced with. It is not stricter than the CRD: a value that the API server accepts
+// and the agent refuses leaves a sync pod that exits at start for ever. It refuses http:// with
+// its reason, for a Treebind that was stored with one before the CRD refused it (docs/adr/0069).
 func CheckRepositoryURL(raw string) (string, error) {
 	for _, c := range raw {
 		if c <= ' ' || c == 0x7f {

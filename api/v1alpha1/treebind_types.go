@@ -115,12 +115,15 @@ type RepositorySpec struct {
 	// ssh://git@github.com/acme/dashboards.git. The scheme must be explicit and
 	// in lower case, because Git refuses it in capitals, and the address has to
 	// name a host; the scp-style git@host:path shorthand is not accepted.
-	// Credentials never go in the URL: they are supplied through auth.
+	// http:// is refused, because Git over plain http sends the files and any
+	// credential in the clear (docs/adr/0069). Credentials never go in the URL:
+	// they are supplied through auth.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=2048
-	// +kubebuilder:validation:XValidation:rule="isURL(self) && url(self).getScheme() in ['ssh', 'https', 'http']",message="url must use an explicit ssh://, https:// or http:// scheme; scp-style host:path is not accepted"
-	// +kubebuilder:validation:XValidation:rule="!isURL(self) || (self.matches('^(ssh|https|http)://') && url(self).getHostname() != '')",message="url must start with ssh://, https:// or http:// in lower case and name a host"
+	// +kubebuilder:validation:XValidation:rule="isURL(self) && url(self).getScheme() in ['ssh', 'https', 'http']",message="url must use an explicit ssh:// or https:// scheme; scp-style host:path is not accepted"
+	// +kubebuilder:validation:XValidation:rule="!isURL(self) || (self.matches('^(ssh|https|http)://') && url(self).getHostname() != '')",message="url must start with ssh:// or https:// in lower case and name a host"
+	// +kubebuilder:validation:XValidation:rule="!isURL(self) || url(self).getScheme() != 'http'",message="url must not use http://: Git over plain http sends the files and any credential in the clear; use ssh:// or https://"
 	// +kubebuilder:validation:XValidation:rule="!self.matches(r'[\\x00-\\x20\\x7f]')",message="url must not contain whitespace or control characters"
 	// +kubebuilder:validation:XValidation:rule="!self.matches('^[a-zA-Z][a-zA-Z0-9+.-]*://[^/@]*:[^/@]*@')",message="url must not embed a password; supply credentials through auth"
 	// +kubebuilder:validation:XValidation:rule="!self.matches('^https?://[^/]*@')",message="http and https urls must not embed credentials; supply credentials through auth"

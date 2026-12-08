@@ -10,6 +10,8 @@
   decided below
 - Extended by: [0067](0067-the-api-refuses-a-repository-address-with-no-host-or-a-scheme-in-capitals-now.md), which puts the
   rule for a repository URL (#298) into the API before the breaking release
+- Extended by: [0069](0069-a-repository-is-never-reached-over-plain-http.md), which decides that plain `http://` is never
+  allowed and refuses it in the API now
 
 ## Context
 

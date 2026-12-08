@@ -226,12 +226,12 @@ slows it whatever the number of threads.
 
 - **A volume with data in it does not sync until the directory is emptied or matches the branch.**
   That is on purpose. To back up an existing volume, point the Treebind at an empty repository.
-- **`http://` addresses are refused.** Git over plain http sends everything in the clear. The API
-  accepts the address, but the operator creates no sync pod for it: `Ready` is `False` with the reason
-  `UnsupportedRepositoryScheme` as soon as the operator has seen the Treebind, and its message says to
-  use `ssh://` or `https://`. If the Treebind had a sync pod, the operator leaves it as it is until the
-  address changes. An agent that is started with such an address anyway exits at start with the reason in
-  its log.
+- **`http://` addresses are refused.** Git over plain http sends the files and any token in the clear,
+  so the API refuses such an address when the Treebind is written, and says to use `ssh://` or `https://`
+  ([ADR 0069](adr/0069-a-repository-is-never-reached-over-plain-http.md)). A Treebind that was stored with
+  one before keeps it and gets no sync pod: `Ready` is `False` with the reason
+  `UnsupportedRepositoryScheme`. If it had a sync pod, the operator leaves it as it is until the address
+  changes. An agent that is started with such an address anyway exits at start with the reason in its log.
 - **An address has its scheme in lower case, then `//` and a host.** The API refuses others when the
   Treebind is written, such as `HTTPS://host/...`, `ssh:/host/...`, `ssh:///...` and the short form
   `git@host:path`. A Treebind that was stored with such an address before keeps it until

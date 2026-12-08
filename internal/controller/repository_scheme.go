@@ -24,12 +24,13 @@ import (
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 )
 
-// The CRD admits http:// repository addresses and the agent refuses them at start (docs/adr/0018), so a sync pod made for
-// one exits for ever, and the only sign that a person got was AgentUnreachable saying ConnectionFailed after three
-// minutes. The reconcile makes no sync pod for such a Treebind and says why in Ready, from its first pass.
+// The agent refuses an http:// repository address at start, so a sync pod made for one exits for ever, and the only sign
+// that a person got was AgentUnreachable saying ConnectionFailed after three minutes. The reconcile makes no sync pod for
+// such a Treebind and says why in Ready, from its first pass.
 //
-// Whether plain http gets supported is open (#268). If it does, or if the CRD stops admitting it, delete this file and its
-// test, and the use of usesPlainHTTP in Reconcile.
+// The CRD refuses http:// since docs/adr/0069, but a Treebind that was stored with such an address before keeps it while
+// its url stays the same (CRD validation ratcheting). This is for that Treebind, so it stays as long as one can be stored:
+// until every Treebind is created again under the new API group (docs/adr/0041).
 
 // usesPlainHTTP says whether the address of the repository has the scheme http. It reads the scheme as the agent does,
 // which takes it in any case.

@@ -10,6 +10,8 @@
 - Extended by: [0047](0047-the-operator-deletes-the-sync-pod-when-the-application-has-moved-to-another-node.md), which
   also gets the sync pod of a Treebind with the affinity of `appSelector` while it is ready, and lists the pods of the
   application, from the API server and with no watch, so that the sync pod follows an application that moved
+- Extended by: [0069](0069-a-repository-is-never-reached-over-plain-http.md), after which the API refuses `http://`, and
+  `UnsupportedRepositoryScheme` is for a Treebind that was stored with such an address before
 
 ## Context
 
