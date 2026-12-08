@@ -71,8 +71,10 @@ type TreebindReconciler struct {
 	// ready, to say whether the scheduler cannot place it, its node is not ready or its container was killed for
 	// memory; and, for a Treebind whose sync pod has the affinity of appSelector, at every pass, ready or not, with a
 	// list of the pods that the affinity selects, to see whether it has to follow the application (follow.go). It gets
-	// the claim of every Treebind at every pass, for its access modes and status.volume (volume_ready.go).
-	// SetupWithManager requires it, and a reconciler without one, as a test makes, reads none of them.
+	// the claim of every Treebind at every pass, for its access modes and status.volume (volume_ready.go), and, for the
+	// driver in status.volume, the PersistentVolume of a claim that is bound or the StorageClass of one that is not,
+	// which it remembers (volume_driver.go). SetupWithManager requires it, and a reconciler without one, as a test
+	// makes, reads none of them.
 	APIReader client.Reader
 	// Recorder records an event on the Treebind when the operator deletes its sync pod so that it follows the application
 	// to another node (follow.go), and when VolumeReady turns False or back to True (volume_ready.go). A reconciler
@@ -83,6 +85,8 @@ type TreebindReconciler struct {
 	now func() time.Time
 	// gate is what the process remembers of the replacements for a change of the operator's own (replacement.go).
 	gate replacementGate
+	// drivers is what the process remembers of the drivers of volumes, for status.volume (volume_driver.go).
+	drivers volumeDrivers
 	// wakeups asks for passes of Treebinds that wait, when a pass of another one frees or leaves a place (replacement.go).
 	// SetupWithManager makes it; a reconciler without it, as a test makes, wakes none this way.
 	wakeups chan event.GenericEvent
@@ -109,8 +113,10 @@ func (r *TreebindReconciler) clock() time.Time {
 // blockOwnerDeletion. It gets the sync pod by its name, to say why the pod is not ready. For a Treebind whose sync pod
 // has the affinity of appSelector it gets the sync pod, lists the pods that the affinity selects in the namespace, and
 // deletes the sync pod when the application has moved to another node (follow.go); it watches no pod. It gets the claim
-// of every Treebind by its name, for its access modes and status.volume (volume_ready.go).
-// The ConfigMap of the keys is in statuskeys.go. rbac_exact_test.go holds each list.
+// of every Treebind by its name, for its access modes and status.volume (volume_ready.go). It gets a PersistentVolume
+// or a StorageClass by its name, for the driver in status.volume, only with the optional role of
+// config/components/volume-read, which no marker here names, so that the manager role does not grant it
+// (volume_driver.go). The ConfigMap of the keys is in statuskeys.go. rbac_exact_test.go holds each list.
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds,verbs=get;list;watch
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds/status,verbs=update
 // +kubebuilder:rbac:groups=treebind.example.org,resources=treebinds/finalizers,verbs=update
@@ -137,7 +143,8 @@ const awaitingReportMessage = "No report from the sync agent has been received y
 // one that is not there, is of volumeMode Block, asks only for ReadOnlyMany or asks for ReadWriteOncePod, gets no sync
 // objects, and Ready is False with VolumeNotReady; the sync objects that are there are kept, so that an upgrade does
 // not stop a sync that runs (docs/adr/0057). It describes the claim in status.volume in the same write, and a read of
-// the claim that fails leaves that as it was (docs/adr/0064).
+// the claim that fails leaves that as it was (docs/adr/0064). It names the driver of the volume there too, when it may
+// read the PersistentVolume or the StorageClass (docs/adr/0065).
 //
 // A Treebind whose repository address has the scheme http gets no sync objects, because the agent refuses it at
 // start: Ready is False with the reason UnsupportedRepositoryScheme, and no error is returned, since only a change of
@@ -223,7 +230,8 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	synced := meta.FindStatusCondition(treebind.Status.Conditions, treebindv1alpha1.ConditionSynced)
 	volume := volumeReadyCondition(claim, objects.kept, synced, treebind.Generation)
 	changed = meta.SetStatusCondition(&treebind.Status.Conditions, volume) || changed
-	changed = setVolumeStatus(&treebind.Status, claim) || changed
+	// The driver of the volume is read for status.volume alone, with the optional role (volume_driver.go).
+	changed = setVolumeStatus(&treebind.Status, claim, r.readDriver(ctx, claim)) || changed
 	var ready metav1.Condition
 	switch {
 	case plainHTTP:

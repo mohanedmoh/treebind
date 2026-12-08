@@ -162,7 +162,7 @@ func TestVolumeStatusOfTheClaim(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			status := &treebindv1alpha1.TreebindStatus{Volume: test.before}
 
-			changed := setVolumeStatus(status, test.claim)
+			changed := setVolumeStatus(status, test.claim, driverVerdict{known: true})
 
 			if changed != test.changed {
 				t.Errorf("setVolumeStatus() = %t, want %t", changed, test.changed)

@@ -60,6 +60,10 @@ type claimVerdict struct {
 	// volume that it is bound to, nil while it is not Bound. They are for status.volume.
 	storageClassName *string
 	capacity         *resource.Quantity
+	// phase is the phase of the claim, and volumeName the PersistentVolume that it names. They are for the read of the
+	// driver of the volume (volume_driver.go).
+	phase      corev1.PersistentVolumeClaimPhase
+	volumeName string
 	// err is the failure of the read, but for a claim that is not there.
 	err error
 }
@@ -85,6 +89,7 @@ func (r *TreebindReconciler) readClaim(ctx context.Context, treebind *treebindv1
 		return verdict
 	}
 	verdict.found, verdict.modes = true, claim.Spec.AccessModes
+	verdict.phase, verdict.volumeName = claim.Status.Phase, claim.Spec.VolumeName
 	verdict.block = claim.Spec.VolumeMode != nil && *claim.Spec.VolumeMode == corev1.PersistentVolumeBlock
 	if claim.Spec.StorageClassName != nil {
 		verdict.storageClassName = new(*claim.Spec.StorageClassName)
@@ -119,11 +124,21 @@ func (c claimVerdict) volumeStatus() (volume *treebindv1alpha1.VolumeStatus, kno
 	}, true
 }
 
-// setVolumeStatus sets status.volume from the read of the claim and says whether it changed. A size is compared by its
+// setVolumeStatus sets status.volume from the read of the claim and of the driver of its volume, and says whether it
+// changed. A read of the driver that says nothing keeps the driver that status.volume had. A size is compared by its
 // value and not by how it is written, so that a pass that finds the claim as it was writes nothing.
-func setVolumeStatus(status *treebindv1alpha1.TreebindStatus, claim claimVerdict) bool {
+func setVolumeStatus(status *treebindv1alpha1.TreebindStatus, claim claimVerdict, driver driverVerdict) bool {
 	volume, known := claim.volumeStatus()
-	if !known || equality.Semantic.DeepEqual(volume, status.Volume) {
+	if !known {
+		return false
+	}
+	if volume != nil {
+		volume.Driver = driver.name
+		if !driver.known && status.Volume != nil {
+			volume.Driver = status.Volume.Driver
+		}
+	}
+	if equality.Semantic.DeepEqual(volume, status.Volume) {
 		return false
 	}
 	status.Volume = volume
