@@ -167,6 +167,7 @@ reads at every pass, and from `Synced`, whose reason is the one of the check of 
 | `False` | `ClaimNotFound` | The claim of `spec.target.claimName` is not there. No sync pod is made until it is, and the operator looks again about every 30 seconds | The name of the claim, and its namespace, which has to be the Treebind's |
 | `False` | `ReadOnlyClaim` | The claim asks only for `ReadOnlyMany`, and the agent writes to the volume. No sync pod is made | Use a claim that asks for `ReadWriteOnce` or `ReadWriteMany` ([access modes](storage-support.md#access-modes-and-where-the-sync-pod-runs)) |
 | `False` | `ReadWriteOncePodClaim` | The claim asks for `ReadWriteOncePod`, which lets only one pod use it, so the sync pod and the application cannot both. No sync pod is made until a sync pod can run in the application's pod (`spec.placement.mode: sidecar`, not implemented yet) | Use a claim that asks for `ReadWriteOnce` ([ReadWriteOncePod](storage-support.md#readwriteoncepod)) |
+| `False` | `BlockVolume` | The claim asks for `volumeMode: Block`, a raw device with no file system, and the agent works on the files of a directory. The kubelet does not start a pod that mounts such a claim as a directory, as the sync pod would, so no sync pod is made | Use a claim of `volumeMode: Filesystem`, the default ([storage that is refused](storage-support.md#storage-that-is-refused)) |
 | `False` | `MountPathInvalid`, `NotMounted`, `ObjectStoreVolume`, `NotWritable`, `ReadOnlyVolume`, `WriteFailed`, `InsufficientSpace`, `GitDirUnsafe`, `NoExclusiveCreate`, `NoAtomicRename`, `TimedOut` | A step of the sync failed for a cause of the volume: the reason of `Synced`, which is the one of the check that failed. `InsufficientSpace` and `GitDirUnsafe` can come from a later step too | The check of the same name in the report, and the page that [the table of reasons](recovering-from-a-conflict-or-a-rejected-push.md#which-section-deals-with-a-reason) names |
 | `Unknown` | `ClaimUnreadable` | The operator could not read the claim, and tries again | The log of the operator, and `Ready`, which says `ReconcileFailed` when no sync pod could be made for it or when the operator may not read claims |
 | `Unknown` | `SyncPending` | The agent has not got past its checks of the volume since it started, or it has and no later step has passed or failed yet | Wait, as for `Synced` |
@@ -177,6 +178,34 @@ The claim comes first: a claim that is refused makes `VolumeReady` `False` whate
 objects were made before its claim was refused, as one that synced before the upgrade to the release that refuses such a
 claim, keeps them: they are kept up to date, the message of `VolumeReady` says that they are kept, and an event warns. Delete
 the StatefulSet `<name>-sync` to stop that sync pod: the operator makes no new one while the claim is refused.
+
+### The claim in `status.volume`
+
+`status.volume` says what storage the sync runs on, as the operator last read the claim of `spec.target.claimName`, so that
+whoever may read the Treebind sees it there. The operator writes it in the same pass and the same write as `VolumeReady`, and a
+user never sets it
+([ADR 0064](adr/0064-status-volume-says-what-storage-a-sync-runs-on-and-a-claim-of-volumemode-block-is-refused.md)).
+
+```sh
+kubectl get treebind <name> -o jsonpath='{.status.volume}'
+```
+
+For a claim of the class `standard` that is bound to a volume of 10 GiB, it prints:
+
+```
+{"accessModes":["ReadWriteOnce"],"capacity":"10Gi","storageClassName":"standard"}
+```
+
+| Field | What it says |
+| :-- | :-- |
+| `accessModes` | The access modes that the claim asks for, its `spec.accessModes`, each once |
+| `storageClassName` | The storage class that the claim names, its `spec.storageClassName`. It is absent when the claim names none |
+| `capacity` | The size of the volume that the claim is bound to, its `status.capacity.storage`, which can be more than the claim asks for. It is absent while the claim is not bound |
+
+A claim that is refused is described too: `VolumeReady` says whether the claim is taken, and `status.volume` what it is.
+`status.volume` is absent while the claim is not there, and a read of the claim that fails leaves it as it was, while
+`VolumeReady` says `ClaimUnreadable`. Nothing watches the claim, so a bind or a resize shows at the next pass of the operator:
+within about 30 seconds while no sync pod is ready, and otherwise within about 5 minutes.
 
 ### Ready
 
@@ -347,6 +376,14 @@ type that the `baseline` Pod Security level does not allow, and a policy other t
 one too
 ([ADR 0063](adr/0063-the-sync-pod-takes-its-selinux-options-and-change-policy-from-spec-agent.md)).
 
+From the release that writes `status.volume` on, the operator describes the claim of every Treebind in its status at its first
+pass after the upgrade ([the claim in `status.volume`](#the-claim-in-statusvolume)). The pod template does not change, so no
+sync pod is replaced for it. The same release refuses a claim of `volumeMode: Block`, which the kubelet does not mount as a
+directory, so a sync pod made for one never started: such a Treebind gets `VolumeReady` `False` with `BlockVolume`, and an
+event warns. It keeps its sync objects, as a Treebind whose claim is refused does, and its StatefulSet `<name>-sync` can be
+deleted to take away the sync pod
+([ADR 0064](adr/0064-status-volume-says-what-storage-a-sync-runs-on-and-a-claim-of-volumemode-block-is-refused.md)).
+
 ## The cluster has to allow the call
 
 The operator calls the sync pod on port 8080. In a namespace with a default-deny
@@ -423,7 +460,7 @@ says `the loop of the agent did not beat within what it promised`, with how late
 | `Ready` is `False` with `ReconcileFailed`, and the message holds `spec.template` | The API server refused the StatefulSet for what `spec.agent` gives the pod, such as a label value that a label cannot have, or a quantity that it does not take. The message gives its words | The field that the message names, under `spec.agent` |
 | `Ready` is `False` with `ReconcileFailed`, and the message holds `spec.placement.appSelector` | The selector is one that Kubernetes does not take, such as one with an unknown operator, `In` with no value or a label value with a space. No sync pod is made or changed | The selector, as the message says ([where the sync pod runs](storage-support.md#access-modes-and-where-the-sync-pod-runs)) |
 | `Ready` is `False` with `ReconcileFailed`, and the message holds `PersistentVolumeClaim` | The operator could not read the claim of the Treebind: it may not (`forbidden`), or no sync pod was made yet and the read failed. A sync pod that there is keeps its affinity. `VolumeReady` is `Unknown` with `ClaimUnreadable` | The `get` on `persistentvolumeclaims` in the role of the operator ([permissions](rbac.md#what-it-may-do)), and what else the message says |
-| There is no sync pod, and `Ready` is `False` with `VolumeNotReady` | The operator refuses the claim: it is not there, asks only for `ReadOnlyMany` or asks for `ReadWriteOncePod`. `VolumeReady` says which | [VolumeReady](#volumeready) |
+| There is no sync pod, and `Ready` is `False` with `VolumeNotReady` | The operator refuses the claim: it is not there, is of `volumeMode: Block`, asks only for `ReadOnlyMany` or asks for `ReadWriteOncePod`. `VolumeReady` says which | [VolumeReady](#volumeready) |
 | The pod is `0/1`, and `Ready` is `False` with `VolumeNotReady` | The agent refused the volume, and checks it again with a wait that grows, or the claim was refused after the sync pod was made | `VolumeReady` and the check of the volume that failed in the report ([storage that is refused](storage-support.md#storage-that-is-refused)) |
 | The pod stays in `ContainerCreating`, `Ready` is `False` with `SyncPodNotReady`, and `kubectl describe pod` shows `FailedMount` with `conflicting SELinux labels of volume` | Another pod on the node has the claim mounted, and its SELinux level or `seLinuxChangePolicy` is not the sync pod's: where the kubelet mounts the claim with the label of the pod, they cannot use it at once | That the sync pod has the level and the policy of the application's pod ([SELinux](pod-security.md#selinux)) |
 | The pod is not there, `Ready` is `False` with `SyncPodNotReady`, and `kubectl describe statefulset <name>-sync` shows `FailedCreate` | The StatefulSet was taken, but its pod was refused when it was made: a priority class that does not exist, a quota, or the pod security admission of the namespace | What the event says. A priority class has to exist before the pod is made |

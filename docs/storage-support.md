@@ -58,10 +58,17 @@ kubectl get treebind <name> -o jsonpath='{range .status.conditions[?(@.type=="Vo
 Two kinds of storage are refused.
 
 **A claim that the sync pod cannot use.** The operator reads the claim of every Treebind and makes no sync pod for one that
-is not there (`ClaimNotFound`), that asks only for `ReadOnlyMany` (`ReadOnlyClaim`), or that asks for `ReadWriteOncePod`
-(`ReadWriteOncePodClaim`); `Ready` is `False` with `VolumeNotReady`. A sync pod that was made before the claim was refused,
-as by an earlier release, is kept and kept up to date, so that an upgrade does not stop a sync that runs: `VolumeReady` says
-that it is kept, and an event warns.
+is not there (`ClaimNotFound`), that is of `volumeMode: Block` (`BlockVolume`), that asks only for `ReadOnlyMany`
+(`ReadOnlyClaim`), or that asks for `ReadWriteOncePod` (`ReadWriteOncePodClaim`); `Ready` is `False` with `VolumeNotReady`. A
+sync pod that was made before the claim was refused, as by an earlier release, is kept and kept up to date, so that an upgrade
+does not stop a sync that runs: `VolumeReady` says that it is kept, and an event warns.
+
+A claim of `volumeMode: Block` is a raw device with no file system, which a pod takes through `volumeDevices`. The sync
+agent works on the files of a directory, and the sync pod mounts the claim through `volumeMounts`. The kubelet does not start
+the containers of a pod that names a volume of volumeMode `Block` in `volumeMounts`: once the claim is bound, it records the
+`Warning` event `FailedMount` with `volume data has volumeMode Block, but is specified in volumeMounts`, which is what a sync
+pod made for such a claim by an earlier release shows. Use a claim of `volumeMode: Filesystem`, the default
+([ADR 0064](adr/0064-status-volume-says-what-storage-a-sync-runs-on-and-a-claim-of-volumemode-block-is-refused.md)).
 
 **A volume that cannot hold a checkout.** Git and the writer lock of the volume count on two things that every local file
 system and NFS do: a file that is created exclusively is created once, and a rename over a file replaces it in one step, so
@@ -110,8 +117,8 @@ changes under a running agent is not checked again until the pod restarts.
 
 `spec.target.claimName` cannot be changed, so a Treebind is moved to other storage by a new Treebind:
 
-1. Make a claim of storage that can hold a checkout: a `ReadWriteOnce` claim of block storage, or a `ReadWriteMany` claim of
-   a network file system. The matrix above lists what has passed [the conformance suite](conformance.md); run it against the class
+1. Make a claim of storage that can hold a checkout: a `ReadWriteOnce` claim of block storage, of `volumeMode: Filesystem`,
+   or a `ReadWriteMany` claim of a network file system. The matrix above lists what has passed [the conformance suite](conformance.md); run it against the class
    that you choose before you trust it with data.
 2. Point the application at it, and copy over the files of the application that are not in the repository, if there are any.
    The agent never wrote to a volume that it refused, so there is nothing of Treebind's own to copy.
@@ -195,13 +202,14 @@ it is put right. `appSelector` is newer than 0.0.1-alpha.5. The operator reads t
 | `ReadOnlyMany` alone | None is made: the agent has to write to the volume, which such a claim does not promise, and `VolumeReady` is `False` with `ReadOnlyClaim` |
 | The claim is not there yet | None is made, and `VolumeReady` is `False` with `ClaimNotFound`, until the operator has read the claim, which it asks again about every 30 seconds |
 
-The last three hold with or without `appSelector`
-([storage that is refused](#storage-that-is-refused)). A read of the claim that fails for another reason does not move a sync
-pod that there is: it keeps its affinity, the operator tries again, and the rest of the sync objects is kept up to date
+The last three hold with or without `appSelector`, and a claim of `volumeMode: Block` gets no sync pod whatever its access
+modes ([storage that is refused](#storage-that-is-refused)). A read of the claim that fails for another reason does not move a
+sync pod that there is: it keeps its affinity, the operator tries again, and the rest of the sync objects is kept up to date
 meanwhile. `Ready` says `ReconcileFailed` only when no sync pod was made yet, or when the operator may not read the claim.
 
-Without `appSelector` the operator reads the claim only to refuse one that the sync pod cannot use, and the scheduler puts
-the sync pod anywhere, as before. That is right for a `ReadWriteMany` claim. For a `ReadWriteOnce` claim on a cluster of several nodes the sync pod can
+Without `appSelector` the operator reads the claim only to refuse one that the sync pod cannot use and to describe it in
+`status.volume` ([the claim in `status.volume`](agent-status.md#the-claim-in-statusvolume)), and the scheduler puts the sync
+pod anywhere, as before. That is right for a `ReadWriteMany` claim. For a `ReadWriteOnce` claim on a cluster of several nodes the sync pod can
 land away from the application, and one of the two cannot mount the claim.
 
 ### Choosing the selector
