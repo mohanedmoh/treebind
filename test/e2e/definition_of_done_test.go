@@ -20,6 +20,7 @@ limitations under the License.
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -27,7 +28,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 
+	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	"github.com/mohanedmoh/treebind/test/utils"
 )
 
@@ -302,6 +305,33 @@ func definitionOfDone() {
 			g.Expect(output).To(MatchRegexp(`Last Synced Commit:\s+`+pulled+`\n`), "kubectl describe does not show the commit")
 			g.Expect(output).To(MatchRegexp(`Last Sync Time:\s+`+rfc3339+`\n`), "kubectl describe does not show the time")
 		}).Should(Succeed())
+	})
+
+	// The operator writes status.volume from the claim, the driver from the PersistentVolume with the optional role that
+	// the BeforeAll of the manager adds, and fsType from the report of the agent (docs/adr/0066). The claim names no
+	// class, so Kubernetes gives it the default class of kind, standard, whose provisioner, local-path, makes hostPath
+	// volumes.
+	It("should say in status.volume what storage the sync runs on", func() {
+		output, err := utils.Run(exec.Command("kubectl", "get", "pvc", dodClaim, "-n", dodNamespace,
+			"-o", "jsonpath={.spec.storageClassName} {.status.capacity.storage}"))
+		Expect(err).NotTo(HaveOccurred(), "Failed to read the claim")
+		claim := strings.Fields(output)
+		Expect(claim).To(HaveLen(2), "the claim names no class or has no capacity: %q", output)
+
+		Eventually(func(g Gomega) {
+			output, err := utils.Run(exec.Command("kubectl", "get", "treebind", dodName, "-n", dodNamespace,
+				"-o", "jsonpath={.status.volume}"))
+			g.Expect(err).NotTo(HaveOccurred(), "Failed to read the Treebind")
+			var volume treebindv1alpha1.VolumeStatus
+			g.Expect(json.Unmarshal([]byte(output), &volume)).To(Succeed(), "status.volume is %q", output)
+			g.Expect(volume.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}))
+			g.Expect(volume.StorageClassName).To(HaveValue(Equal(claim[0])))
+			g.Expect(volume.Capacity).NotTo(BeNil())
+			g.Expect(volume.Capacity.String()).To(Equal(claim[1]))
+			g.Expect(volume.Driver).To(Equal("hostPath"))
+			// The file system of the machine that runs kind, which differs from one machine to another.
+			g.Expect(volume.FSType).NotTo(BeEmpty())
+		}, dodReportBound).Should(Succeed())
 	})
 }
 

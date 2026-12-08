@@ -1,0 +1,11 @@
+# config/default with the optional role that lets the operator get PersistentVolumes and
+# StorageClasses, for status.volume.driver (docs/rbac.md). The end-to-end suite applies it
+# over what make deploy applied, as a user adds the component to an overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../../../../config/default
+
+components:
+- ../../../../config/components/volume-read
