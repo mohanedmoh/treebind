@@ -151,8 +151,9 @@ install the kind of your architecture and nothing else changes. The scripts that
 `make test-quickstart`, `make test-upgrade`, `make test-conformance`) build both images with ko, and download the Helm that
 `release.yml` pins for linux/amd64 or linux/arm64, each checked against its own SHA-256. CI runs the suite as the job `e2e` on GitHub's amd64
 runner and as the job `e2e-arm64` on its arm64 runner (`ubuntu-24.04-arm`), both on every pull request that changes code, and the
-nightly workflow runs both on each Kubernetes version of the support window. The other kind jobs of CI and of the nightly run on
-amd64. Each job installs the kubectl of the version of its cluster when the one of the runner is more than one minor version away.
+nightly workflow runs both on each Kubernetes version of [the support window](kubernetes-support.md). The other kind jobs of CI
+and of the nightly run on amd64. Each job installs the kubectl of the version of its cluster when the one of the runner is more than
+one minor version away.
 
 The specs that cause a failure on purpose carry the Ginkgo label `failure`, and those that need several nodes the label `nodes`
 ([below](#the-end-to-end-specs-on-three-nodes)). `make test-e2e` leaves both out, and `make test-e2e-failures` runs only the
