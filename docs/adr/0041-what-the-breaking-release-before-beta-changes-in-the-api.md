@@ -10,6 +10,8 @@
   decided below
 - Extended by: [0067](0067-the-api-refuses-a-repository-address-with-no-host-or-a-scheme-in-capitals-now.md), which puts the
   rule for a repository URL (#298) into the API before the breaking release
+- Extended by: [0069](0069-a-repository-is-never-reached-over-plain-http.md), which decides that plain `http://` is never
+  allowed and refuses it in the API now
 
 ## Context
 
@@ -65,9 +67,8 @@ refuses what is accepted today, a field or a value that is taken away, and a new
 
 ### Plain `http://`
 
-This is #268 and is not decided here. It has to be decided before the breaking release. Allowing it later, with an
-opt-in, adds a field. Deciding that it is never allowed means refusing `http://` in the schema, which belongs in the
-breaking release. Until then the API accepts the address and the operator refuses it in `Ready` (ADR 0039).
+This was #268, which this record left open. [ADR 0069](0069-a-repository-is-never-reached-over-plain-http.md) decides it:
+`http://` is never allowed, and the API refuses it before the breaking release, since such an address could never sync.
 
 ## Consequences
 

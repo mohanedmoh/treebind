@@ -20,6 +20,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,7 +30,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
@@ -83,7 +86,9 @@ func TestUnsupportedRepositorySchemeConditionNamesTheProblemAndTheFix(t *testing
 	}
 }
 
-var _ = Describe("A Treebind whose repository address has the scheme http", func() {
+// The API server refuses http:// since docs/adr/0069, and a Treebind that was stored with it before still gets no sync pod.
+// This takes a test environment of its own, which serves the CRD without that rule, so that such a Treebind can be made.
+var _ = Describe("A Treebind stored with a repository address of the scheme http", Ordered, func() {
 	const (
 		name      = "scheme-resource"
 		namespace = "default"
@@ -93,7 +98,24 @@ var _ = Describe("A Treebind whose repository address has the scheme http", func
 	key := types.NamespacedName{Name: name, Namespace: namespace}
 	syncKey := types.NamespacedName{Name: name + "-sync", Namespace: namespace}
 	keysKey := types.NamespacedName{Name: name + "-sync-keys", Namespace: namespace}
-	var reconciler *TreebindReconciler
+	var (
+		reconciler *TreebindReconciler
+		cluster    client.Client
+	)
+
+	BeforeAll(func() {
+		environment := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir()}
+		config, err := environment.Start()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(environment.Stop()).To(Succeed()) })
+		cluster, err = client.New(config, client.Options{Scheme: scheme.Scheme})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cluster.Create(ctx, withoutURLRules(treebindCRD(), plainHTTPRefused))).To(Succeed())
+		// The CRD takes a moment to be served.
+		Eventually(func() error {
+			return cluster.Create(ctx, newTreebind("served"), client.DryRunAll)
+		}).WithTimeout(30 * time.Second).Should(Succeed())
+	})
 
 	reconcileOnce := func() reconcile.Result {
 		GinkgoHelper()
@@ -105,7 +127,7 @@ var _ = Describe("A Treebind whose repository address has the scheme http", func
 	get := func() *treebindv1alpha1.Treebind {
 		GinkgoHelper()
 		got := &treebindv1alpha1.Treebind{}
-		Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+		Expect(cluster.Get(ctx, key, got)).To(Succeed())
 		return got
 	}
 
@@ -120,19 +142,19 @@ var _ = Describe("A Treebind whose repository address has the scheme http", func
 		GinkgoHelper()
 		resource := get()
 		resource.Spec.Repository.URL = address
-		Expect(k8sClient.Update(ctx, resource)).To(Succeed())
+		Expect(cluster.Update(ctx, resource)).To(Succeed())
 	}
 
 	statefulSetExists := func() bool {
 		GinkgoHelper()
-		err := k8sClient.Get(ctx, syncKey, &appsv1.StatefulSet{})
+		err := cluster.Get(ctx, syncKey, &appsv1.StatefulSet{})
 		Expect(client.IgnoreNotFound(err)).To(Succeed())
 		return err == nil
 	}
 
 	serviceExists := func() bool {
 		GinkgoHelper()
-		err := k8sClient.Get(ctx, syncKey, &corev1.Service{})
+		err := cluster.Get(ctx, syncKey, &corev1.Service{})
 		Expect(client.IgnoreNotFound(err)).To(Succeed())
 		return err == nil
 	}
@@ -141,24 +163,24 @@ var _ = Describe("A Treebind whose repository address has the scheme http", func
 		metrics, err := NewMetrics(prometheus.NewRegistry())
 		Expect(err).NotTo(HaveOccurred())
 		reconciler = &TreebindReconciler{
-			Client:        k8sClient,
-			Scheme:        k8sClient.Scheme(),
+			Client:        cluster,
+			Scheme:        scheme.Scheme,
 			AgentImage:    testImage,
 			StatusIssuer:  testIssuer,
 			StatusSubject: testSubject,
 			StatusKeys:    newTestPublisher(),
 			Metrics:       metrics,
 		}
-		Expect(k8sClient.Create(ctx, newTreebind(name))).To(Succeed())
+		Expect(cluster.Create(ctx, newTreebind(name))).To(Succeed())
 	})
 
 	AfterEach(func() {
-		Expect(k8sClient.Delete(ctx, get())).To(Succeed())
+		Expect(cluster.Delete(ctx, get())).To(Succeed())
 		// envtest has no garbage collector to remove what the Treebind owns.
 		sync := metav1.ObjectMeta{Name: syncKey.Name, Namespace: namespace}
-		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &appsv1.StatefulSet{ObjectMeta: sync}))).To(Succeed())
-		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &corev1.Service{ObjectMeta: sync}))).To(Succeed())
-		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &corev1.ConfigMap{
+		Expect(client.IgnoreNotFound(cluster.Delete(ctx, &appsv1.StatefulSet{ObjectMeta: sync}))).To(Succeed())
+		Expect(client.IgnoreNotFound(cluster.Delete(ctx, &corev1.Service{ObjectMeta: sync}))).To(Succeed())
+		Expect(client.IgnoreNotFound(cluster.Delete(ctx, &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Name: keysKey.Name, Namespace: namespace},
 		}))).To(Succeed())
 	})
@@ -222,13 +244,13 @@ var _ = Describe("A Treebind whose repository address has the scheme http", func
 	It("leaves the sync pod that a Treebind had as it was, and Ready says that the spec is not applied", func() {
 		reconcileOnce()
 		before := &appsv1.StatefulSet{}
-		Expect(k8sClient.Get(ctx, syncKey, before)).To(Succeed())
+		Expect(cluster.Get(ctx, syncKey, before)).To(Succeed())
 
 		setURL(httpRepositoryURL)
 		reconcileOnce()
 
 		after := &appsv1.StatefulSet{}
-		Expect(k8sClient.Get(ctx, syncKey, after)).To(Succeed())
+		Expect(cluster.Get(ctx, syncKey, after)).To(Succeed())
 		Expect(after.ResourceVersion).To(Equal(before.ResourceVersion), "the pod template is not changed to an address that the agent refuses")
 		ready := condition(treebindv1alpha1.ConditionReady)
 		Expect(ready.Status).To(Equal(metav1.ConditionFalse))

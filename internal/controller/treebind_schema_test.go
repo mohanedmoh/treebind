@@ -58,9 +58,12 @@ const (
 	branchReleaseSlash    = "release/1.2"
 )
 
-// repositoryURLForm is what the API server says of an address that is not ssh://, https:// or http:// in lower case with
-// a host (docs/adr/0067).
-const repositoryURLForm = "url must start with ssh://, https:// or http:// in lower case and name a host"
+// repositoryURLForm is what the API server says of an address that is not ssh:// or https:// in lower case with a host
+// (docs/adr/0067), and plainHTTPRefused what it says of an http:// address (docs/adr/0069).
+const (
+	repositoryURLForm = "url must start with ssh:// or https:// in lower case and name a host"
+	plainHTTPRefused  = "url must not use http://"
+)
 
 // newSSHAuth returns the auth block an ssh:// repository needs.
 func newSSHAuth() *treebindv1alpha1.AuthSpec {
@@ -401,9 +404,6 @@ var _ = Describe("Treebind schema", func() {
 		Entry("with an https URL", func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Repository.URL = httpsRepositoryURL
 		}),
-		Entry("with an http URL", func(tb *treebindv1alpha1.Treebind) {
-			tb.Spec.Repository.URL = httpRepositoryURL
-		}),
 		Entry("with a nested repository path", func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Repository.Path = "grafana/dashboards"
 		}),
@@ -736,7 +736,22 @@ var _ = Describe("Treebind schema", func() {
 		Entry("ssh with an IPv6 host and a port", "ssh://git@[2001:db8::1]:2222/dashboards.git"),
 		Entry("https with a port and a path", "https://git.example.com:8443/acme/dashboards.git"),
 		Entry("https with an IPv6 host and a port", "https://[2001:db8::1]:8443/dashboards.git"),
-		Entry("http, for which the operator makes no sync pod", "http://git.internal:8080/dashboards.git"),
+	)
+
+	DescribeTable("refuses an http:// address, which sends the files and any credential in the clear",
+		func(address string) {
+			tb := newTreebind("schema-address-http")
+			tb.Spec.Repository.URL = address
+
+			err := k8sClient.Create(ctx, tb)
+
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
+			Expect(err).To(MatchError(ContainSubstring(plainHTTPRefused)))
+		},
+		Entry("http", httpRepositoryURL),
+		Entry("http with a port", "http://git.internal:8080/dashboards.git"),
+		Entry("http in capitals", "HTTP://git.internal/x.git"),
+		Entry("http with a user", "http://user@git.internal/x.git"),
 	)
 
 	DescribeTable("refuses a repository address without a scheme in lower case, // and a host",

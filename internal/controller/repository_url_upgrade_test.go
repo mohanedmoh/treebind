@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -49,8 +50,9 @@ func treebindCRD() *unstructured.Unstructured {
 	return crd
 }
 
-// withoutRepositoryURLForm returns the CRD as it was before the rule on the form of repository.url.
-func withoutRepositoryURLForm(crd *unstructured.Unstructured) *unstructured.Unstructured {
+// withoutURLRules returns the CRD as it was before the rules of repository.url whose messages start with the texts: the rule
+// on the form of the address (docs/adr/0067) and the one that refuses http:// (docs/adr/0069).
+func withoutURLRules(crd *unstructured.Unstructured, messages ...string) *unstructured.Unstructured {
 	GinkgoHelper()
 	earlier := crd.DeepCopy()
 	versions, _, err := unstructured.NestedSlice(earlier.Object, "spec", "versions")
@@ -71,9 +73,13 @@ func withoutRepositoryURLForm(crd *unstructured.Unstructured) *unstructured.Unst
 	before := len(rules)
 	rules = slices.DeleteFunc(rules, func(rule any) bool {
 		fields, ok := rule.(map[string]any)
-		return ok && fields["message"] == repositoryURLForm
+		if !ok {
+			return false
+		}
+		message, _ := fields["message"].(string)
+		return slices.ContainsFunc(messages, func(start string) bool { return strings.HasPrefix(message, start) })
 	})
-	Expect(rules).To(HaveLen(before-1), "the CRD has the rule once")
+	Expect(rules).To(HaveLen(before-len(messages)), "the CRD has each rule once")
 	Expect(unstructured.SetNestedSlice(version, rules, path...)).To(Succeed())
 	Expect(unstructured.SetNestedSlice(earlier.Object, versions, "spec", "versions")).To(Succeed())
 	return earlier
@@ -92,13 +98,13 @@ var _ = Describe("A Treebind stored before the API refused the form of its addre
 		Expect(err).NotTo(HaveOccurred())
 
 		current := treebindCRD()
-		installed := withoutRepositoryURLForm(current)
+		installed := withoutURLRules(current, repositoryURLForm, plainHTTPRefused)
 		Expect(cluster.Create(ctx, installed)).To(Succeed())
 
-		// HTTP:// is refused in Ready and gets no sync pod, and https:/// gets one, with no host to give a token to.
+		// http:// and HTTP:// are refused in Ready and get no sync pod, and https:/// gets one, with no host to give a token to.
 		addresses := []string{
 			"HTTPS://sometoken@git.example.com/repo.git", upperSSHRepositoryURL, "ssh:///x.git", "ssh:/h/x.git",
-			"HTTP://git.internal/x.git", "https:///git.example.com/x.git",
+			"HTTP://git.internal/x.git", "https:///git.example.com/x.git", httpRepositoryURL,
 		}
 		stored := make([]*treebindv1alpha1.Treebind, 0, len(addresses))
 		for i, address := range addresses {
@@ -142,7 +148,7 @@ var _ = Describe("A Treebind stored before the API refused the form of its addre
 			Expect(cluster.Get(ctx, key, got)).To(Succeed())
 			Expect(meta.FindStatusCondition(got.Status.Conditions, treebindv1alpha1.ConditionReady)).NotTo(BeNil(),
 				"the operator writes the status of %s", address)
-			if address == "HTTP://git.internal/x.git" {
+			if usesPlainHTTP(address) {
 				ready := meta.FindStatusCondition(got.Status.Conditions, treebindv1alpha1.ConditionReady)
 				Expect(ready.Reason).To(Equal(treebindv1alpha1.ReasonUnsupportedRepositoryScheme), address)
 				syncKey := client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-sync"}
@@ -163,7 +169,8 @@ var _ = Describe("A Treebind stored before the API refused the form of its addre
 			Expect(cluster.Update(ctx, got)).To(Succeed(), "a good address for %s", address)
 
 			got.Spec.Repository.URL = address
-			Expect(cluster.Update(ctx, got)).To(MatchError(ContainSubstring(repositoryURLForm)),
+			Expect(cluster.Update(ctx, got)).To(MatchError(Or(
+				ContainSubstring(repositoryURLForm), ContainSubstring(plainHTTPRefused))),
 				"the old address is a new one once it was changed")
 		}
 	}, SpecTimeout(2*time.Minute))

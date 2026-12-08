@@ -543,12 +543,13 @@ Validation rules:
 
 Type `string`, required, from 1 to 2048 characters.
 
-url is the address of the repository, for example ssh://git@github.com/acme/dashboards.git. The scheme must be explicit and in lower case, because Git refuses it in capitals, and the address has to name a host; the scp-style git@host:path shorthand is not accepted. Credentials never go in the URL: they are supplied through auth.
+url is the address of the repository, for example ssh://git@github.com/acme/dashboards.git. The scheme must be explicit and in lower case, because Git refuses it in capitals, and the address has to name a host; the scp-style git@host:path shorthand is not accepted. http:// is refused, because Git over plain http sends the files and any credential in the clear (docs/adr/0069). Credentials never go in the URL: they are supplied through auth.
 
 Validation rules:
 
-- url must use an explicit ssh://, https:// or http:// scheme; scp-style host:path is not accepted (`isURL(self) && url(self).getScheme() in ['ssh', 'https', 'http']`)
-- url must start with ssh://, https:// or http:// in lower case and name a host (`!isURL(self) || (self.matches('^(ssh|https|http)://') && url(self).getHostname() != '')`)
+- url must use an explicit ssh:// or https:// scheme; scp-style host:path is not accepted (`isURL(self) && url(self).getScheme() in ['ssh', 'https', 'http']`)
+- url must start with ssh:// or https:// in lower case and name a host (`!isURL(self) || (self.matches('^(ssh|https|http)://') && url(self).getHostname() != '')`)
+- url must not use http://: Git over plain http sends the files and any credential in the clear; use ssh:// or https:// (`!isURL(self) || url(self).getScheme() != 'http'`)
 - url must not contain whitespace or control characters (`!self.matches(r'[\x00-\x20\x7f]')`)
 - url must not embed a password; supply credentials through auth (`!self.matches('^[a-zA-Z][a-zA-Z0-9+.-]*://[^/@]*:[^/@]*@')`)
 - http and https urls must not embed credentials; supply credentials through auth (`!self.matches('^https?://[^/]*@')`)

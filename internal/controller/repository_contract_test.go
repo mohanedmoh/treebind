@@ -276,14 +276,15 @@ var _ = Describe("repository.url", func() {
 		return err == nil, err
 	}
 
-	// The agent takes every address that the API server takes, but one scheme, for which the operator makes no sync pod.
-	It("is taken by the agent whenever the API server takes it, but for http://", func() {
+	// The agent takes every address that the API server takes. Before docs/adr/0069 the API server took http://, which the
+	// agent refuses, and a Treebind stored with it still gets no sync pod (repository_scheme_test.go).
+	It("is taken by the agent whenever the API server takes it", func() {
 		ctx := context.Background()
 		var accepted, refused int
 		for _, address := range repositoryURLCandidates() {
 			ok, _ := created(ctx, address)
 			_, agentErr := agentconfig.CheckRepositoryURL(address)
-			if ok && agentErr != nil && !usesPlainHTTP(address) {
+			if ok && agentErr != nil {
 				Fail(fmt.Sprintf("address %q: the API server accepts it, the agent refuses it (%v): "+
 					"a value that the API server takes and the agent refuses leaves a sync pod that exits at start for ever",
 					address, agentErr))
@@ -298,17 +299,15 @@ var _ = Describe("repository.url", func() {
 		Expect(refused).To(BeNumerically(">", 10))
 	})
 
-	// This is the one address that the API server takes and the agent refuses, and it is a known one: the Runner refuses Git
-	// over plain http (NFR-15) and the CRD still admits it. The operator makes no sync pod for
-	// it and says why in Ready (repository_scheme.go). When the CRD stops, this says so.
-	It("admits http://, which the agent refuses at start with its reason and the operator makes no sync pod for", func() {
+	// Git over plain http is never allowed (NFR-15, docs/adr/0069): the API server refuses it, and so does the agent.
+	It("refuses http://, as the agent does", func() {
 		ctx := context.Background()
 		ok, err := created(ctx, httpRepositoryURL)
 		_, agentErr := agentconfig.CheckRepositoryURL(httpRepositoryURL)
 
-		Expect(ok).To(BeTrue(), "%v", err)
+		Expect(ok).To(BeFalse())
+		Expect(err).To(MatchError(ContainSubstring(plainHTTPRefused)))
 		Expect(agentErr).To(MatchError(ContainSubstring("NFR-15")))
-		Expect(usesPlainHTTP(httpRepositoryURL)).To(BeTrue())
 	})
 
 	// The other way round they differ on purpose: the API server holds the form of the address and the agent does not. A
