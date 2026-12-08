@@ -36,6 +36,9 @@ const (
 	hashOfSpec   = "1111111111111111111111111111111111111111111111111111111111111111"
 	hashOfBefore = "2222222222222222222222222222222222222222222222222222222222222222"
 
+	// A type of a file system.
+	fsNFS4 = "nfs4"
+
 	// Two commits of the repository, as the agent reports them, and as a message shows them.
 	commitOne = "0123456789abcdef0123456789abcdef01234567"
 	commitTwo = "fedcba9876543210fedcba9876543210fedcba98"
@@ -801,6 +804,72 @@ func TestApplyWritesTheAgreementOnlyForAnotherCommit(t *testing.T) {
 	if treebind.Status.LastSyncedCommit != commitTwo || !treebind.Status.LastSyncTime.Equal(&later) {
 		t.Errorf("the status agrees at %q since %v, want %q since %v",
 			treebind.Status.LastSyncedCommit, treebind.Status.LastSyncTime, commitTwo, later)
+	}
+}
+
+// The poll writes the type of the file system that a report of the current spec gives into the status.volume that the
+// reconcile of the spec made, and keeps the type that is there when the report gives none that the CRD takes.
+func TestTheTypeOfTheFileSystemOfAReport(t *testing.T) {
+	const before = "ext4"
+	longest := "fuseblk." + strings.Repeat("a", 255)
+	typed := func(fsType string) *status.Report {
+		report := syncReport(pullOnly, commitOne)
+		report.FSType = fsType
+		return report
+	}
+	outdated := typed(fsNFS4)
+	outdated.TemplateHash = hashOfBefore
+	for _, tc := range []struct {
+		name        string
+		report      *status.Report
+		unreachable metav1.ConditionStatus
+		want        string
+	}{
+		{"a report with a type", typed(fsNFS4), no, fsNFS4},
+		{"the longest type that the CRD takes", typed(longest), no, longest},
+		{"a subtype with a space, as the mount table writes it", typed(`fuse.my\040fs`), no, `fuse.my\040fs`},
+		{"a report with no type, as of an agent of an earlier release", typed(""), no, before},
+		{"a type that is too long", typed(longest + "a"), no, before},
+		{"a type with a space", typed("fuse.my fs"), no, before},
+		{"a type with a newline", typed("nfs4\n"), no, before},
+		{"a type with a control character", typed("fuse.\x1b[2J"), no, before},
+		{"a type that is not ASCII", typed("fuse.caf\u00e9"), no, before},
+		{"a report of another template", outdated, no, before},
+		{"no report", nil, no, before},
+		{"an agent that has not answered for long", nil, metav1.ConditionTrue, before},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			treebind := syncTreebind(pullOnly, treebindv1alpha1.TreebindStatus{
+				Volume: &treebindv1alpha1.VolumeStatus{Driver: csiDriver, FSType: before},
+			})
+
+			syncStatusOf(treebind, tc.report, tc.unreachable, 0, hashOfSpec).apply(&treebind.Status)
+
+			want := treebindv1alpha1.VolumeStatus{Driver: csiDriver, FSType: tc.want}
+			if got := treebind.Status.Volume; got == nil || !reflect.DeepEqual(*got, want) {
+				t.Errorf("status.volume is %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// The poll writes the status only when the type is another, and never makes a status.volume: it is there while the claim
+// is, by the reconcile of the spec.
+func TestApplyWritesTheTypeOfTheFileSystemIntoAStatusVolumeThatIsThere(t *testing.T) {
+	treebind := syncTreebind(pullOnly, treebindv1alpha1.TreebindStatus{})
+	if (syncStatus{fsType: fsNFS4}).apply(&treebind.Status) || treebind.Status.Volume != nil {
+		t.Errorf("the poll made status.volume %+v", treebind.Status.Volume)
+	}
+
+	treebind.Status.Volume = &treebindv1alpha1.VolumeStatus{}
+	if !(syncStatus{fsType: fsNFS4}).apply(&treebind.Status) || treebind.Status.Volume.FSType != fsNFS4 {
+		t.Errorf("the type was not written: %+v", treebind.Status.Volume)
+	}
+	if (syncStatus{fsType: fsNFS4}).apply(&treebind.Status) {
+		t.Errorf("the same type again changed the status, so the poller would write at every poll")
+	}
+	if (syncStatus{}).apply(&treebind.Status) || treebind.Status.Volume.FSType != fsNFS4 {
+		t.Errorf("a poll with no type changed status.volume to %+v", treebind.Status.Volume)
 	}
 }
 

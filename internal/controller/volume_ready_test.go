@@ -119,6 +119,9 @@ func TestVolumeStatusOfTheClaim(t *testing.T) {
 	noClass.storageClassName = new("")
 	twice := claimWith(corev1.ReadWriteOnce, corev1.ReadOnlyMany, corev1.ReadWriteOnce)
 	twice.capacity = quantityOf("1Gi")
+	// typed is a status.volume that the status poller has written the type of the file system into.
+	typed := written()
+	typed.FSType = fsNFS4
 	tests := []struct {
 		name    string
 		claim   claimVerdict
@@ -150,6 +153,11 @@ func TestVolumeStatusOfTheClaim(t *testing.T) {
 			}, true},
 		{"a claim of volumeMode Block, which is refused, is described too", blockClaimWith(corev1.ReadWriteOnce), nil,
 			&treebindv1alpha1.VolumeStatus{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}}, true},
+		{"a pass keeps the type of the file system, which the status poller writes", bound, typed,
+			&treebindv1alpha1.VolumeStatus{
+				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				StorageClassName: new(storageClass), Capacity: quantityOf("10Gi"), FSType: fsNFS4,
+			}, true},
 		{"a claim that is gone", claimVerdict{name: volumeClaim, read: true}, written(), nil, true},
 		{"no claim, as before", claimVerdict{name: volumeClaim, read: true}, nil, nil, false},
 		{"a claim that could not be read keeps what was found", claimVerdict{

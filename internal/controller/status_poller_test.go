@@ -503,6 +503,46 @@ var _ = Describe("The status poller", func() {
 		kept()
 	})
 
+	// The reconcile of the spec makes status.volume, and the poller writes fsType into it from the report.
+	It("writes status.volume.fsType from the report, into the status.volume that the reconcile of the spec made", func() {
+		report := func(fsType string) {
+			GinkgoHelper()
+			answer := currentReport(get(), commitOne)
+			answer.FSType = fsType
+			agents.answer(answer)
+			poll()
+		}
+
+		report(fsNFS4)
+		Expect(get().Status.LastSyncedCommit).To(Equal(commitOne), "the poll wrote nothing")
+		Expect(get().Status.Volume).To(BeNil(), "the poller made status.volume")
+
+		stored := get()
+		stored.Status.Volume = &treebindv1alpha1.VolumeStatus{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}, Driver: csiDriver,
+		}
+		Expect(k8sClient.Status().Update(ctx, stored)).To(Succeed())
+		report(fsNFS4)
+
+		want := &treebindv1alpha1.VolumeStatus{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}, Driver: csiDriver,
+			FSType: fsNFS4,
+		}
+		Expect(get().Status.Volume).To(Equal(want))
+
+		written := get().ResourceVersion
+		report(fsNFS4)
+		Expect(get().ResourceVersion).To(Equal(written), "a poll that finds the same type writes nothing")
+
+		report("")
+		Expect(get().Status.Volume).To(Equal(want), "a report with no type took it away")
+		report("a type with spaces")
+		Expect(get().Status.Volume).To(Equal(want), "a type that the CRD refuses was written")
+
+		report("ext4")
+		Expect(get().Status.Volume.FSType).To(Equal("ext4"))
+	})
+
 	It("forgets a Treebind that is gone, so that the count of a new one with its name begins at zero", func() {
 		poll() // a report was read, so a poll that reads none counts
 		agents.set(errNoConnection)
