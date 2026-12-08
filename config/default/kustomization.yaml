@@ -18,8 +18,8 @@ resources:
 - ../crd
 - ../rbac
 - ../manager
-# [VOLUME READ] To let the operator read PersistentVolumes and StorageClasses (docs/rbac.md),
-# uncomment the following two lines. Nothing reads them yet (#98).
+# [VOLUME READ] To let the operator get PersistentVolumes and StorageClasses, for the driver
+# in status.volume of a Treebind (docs/rbac.md), uncomment the following two lines.
 #components:
 #- ../components/volume-read
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in

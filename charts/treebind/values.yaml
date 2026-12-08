@@ -194,10 +194,10 @@ rbac:
   ##
   # namespaces: []
 
-  ## A read-only ClusterRole on PersistentVolumes and StorageClasses. Nothing reads
-  ## them yet: the volume details of the Treebind status will, and report the claim
-  ## alone without this role. It is a ClusterRole whatever rbac.namespaced says, because
-  ## both are cluster-scoped.
+  ## A ClusterRole that gets PersistentVolumes and StorageClasses, so that the operator
+  ## names the driver of the volume in status.volume.driver of a Treebind, and copies
+  ## nothing else of them (docs/rbac.md). Without it the driver is left out. It is a
+  ## ClusterRole whatever rbac.namespaced says, because both are cluster-scoped.
   ##
   volumeRead:
     enabled: false

@@ -44,7 +44,9 @@ import (
 //     the affinity selects in its namespace, past the cache, and a Delete of the sync pod by its UID when the
 //     application moved to another node (docs/adr/0047): get, list and delete, and no watch;
 //   - a Get of the claim of a Treebind with an appSelector by its name, past the cache, for its access modes
-//     (docs/adr/0046): get, and no list or watch.
+//     (docs/adr/0046): get, and no list or watch;
+//   - with the optional role alone, a Get of a PersistentVolume or a StorageClass by its name, past the cache, for
+//     the driver in status.volume (docs/adr/0065): get, and no list or watch.
 //
 // It deletes nothing but a sync pod, which its StatefulSet makes again: the garbage collector removes what a
 // deleted Treebind owns.
@@ -73,12 +75,12 @@ var managerGrants = map[string][]string{
 	"/" + claims:                             {verbGet},
 }
 
-// volumeReadGrants is what the optional role reads: the volumes and the storage classes that the status of a
-// Treebind will say something about, and nothing more. It never writes, which holds the operator to FR-17:
-// deleting a Treebind cannot lose a claim or its data.
+// volumeReadGrants is what the optional role reads: the volumes and the storage classes whose driver the status of a
+// Treebind names, each by its name, with no list and no watch (volume_driver.go). It never writes, which holds the
+// operator to FR-17: deleting a Treebind cannot lose a claim or its data.
 var volumeReadGrants = map[string][]string{
-	"/" + volumes:                   {verbGet, verbList, verbWatch},
-	"storage.k8s.io/storageclasses": {verbGet, verbList, verbWatch},
+	"/" + volumes:                   {verbGet},
+	"storage.k8s.io/storageclasses": {verbGet},
 }
 
 // electionGrants is what leader election needs: a Lease that it reads, creates and renews, and the events
