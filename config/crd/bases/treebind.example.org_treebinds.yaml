@@ -932,6 +932,42 @@ spec:
                   describes. A status older than metadata.generation is not up to date.
                 format: int64
                 type: integer
+              volume:
+                description: |-
+                  volume describes the claim of spec.target.claimName as the operator last
+                  read it: the access modes and the storage class that it asks for, and the
+                  size of the volume that it is bound to. It lets whoever may read the
+                  Treebind see what storage the sync runs on, with no right to read
+                  PersistentVolumes or StorageClasses, which are objects of the cluster. The
+                  operator writes it from the claim, which it reads at every pass, and a user
+                  never sets it. It is absent while the claim is not there, and a read of the
+                  claim that fails leaves it as it was.
+                properties:
+                  accessModes:
+                    description: |-
+                      accessModes are the access modes that the claim asks for, its
+                      spec.accessModes, each once and in the order of the claim.
+                    items:
+                      type: string
+                    maxItems: 4
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  capacity:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      capacity is the size of the volume that the claim is bound to, its
+                      status.capacity.storage. It is absent while the claim is not bound.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  storageClassName:
+                    description: |-
+                      storageClassName is the storage class that the claim names, its
+                      spec.storageClassName. It is empty when the claim names none.
+                    maxLength: 253
+                    type: string
+                type: object
             type: object
         required:
         - spec

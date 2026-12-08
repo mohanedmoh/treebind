@@ -648,7 +648,7 @@ Type `object`, optional.
 
 status defines the observed state of Treebind
 
-Fields: [`conditions`](#statusconditions), [`lastSyncTime`](#statuslastsynctime), [`lastSyncedCommit`](#statuslastsyncedcommit), [`observedGeneration`](#statusobservedgeneration).
+Fields: [`conditions`](#statusconditions), [`lastSyncTime`](#statuslastsynctime), [`lastSyncedCommit`](#statuslastsyncedcommit), [`observedGeneration`](#statusobservedgeneration), [`volume`](#statusvolume).
 
 ### `status.conditions`
 
@@ -715,3 +715,29 @@ lastSyncedCommit is the commit of the repository at which the sync agent last fo
 Type `integer`, optional, format `int64`.
 
 observedGeneration is the generation of the spec that the status describes. A status older than metadata.generation is not up to date.
+
+### `status.volume`
+
+Type `object`, optional.
+
+volume describes the claim of spec.target.claimName as the operator last read it: the access modes and the storage class that it asks for, and the size of the volume that it is bound to. It lets whoever may read the Treebind see what storage the sync runs on, with no right to read PersistentVolumes or StorageClasses, which are objects of the cluster. The operator writes it from the claim, which it reads at every pass, and a user never sets it. It is absent while the claim is not there, and a read of the claim that fails leaves it as it was.
+
+Fields: [`accessModes`](#statusvolumeaccessmodes), [`capacity`](#statusvolumecapacity), [`storageClassName`](#statusvolumestorageclassname).
+
+### `status.volume.accessModes`
+
+Type `[]string`, optional, at most 4 items, list type `atomic`.
+
+accessModes are the access modes that the claim asks for, its spec.accessModes, each once and in the order of the claim.
+
+### `status.volume.capacity`
+
+Type `int-or-string`, optional, matches `^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$`.
+
+capacity is the size of the volume that the claim is bound to, its status.capacity.storage. It is absent while the claim is not bound.
+
+### `status.volume.storageClassName`
+
+Type `string`, optional, at most 253 characters.
+
+storageClassName is the storage class that the claim names, its spec.storageClassName. It is empty when the claim names none.

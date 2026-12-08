@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -555,6 +556,17 @@ type TreebindStatus struct {
 	// +optional
 	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`
 
+	// volume describes the claim of spec.target.claimName as the operator last
+	// read it: the access modes and the storage class that it asks for, and the
+	// size of the volume that it is bound to. It lets whoever may read the
+	// Treebind see what storage the sync runs on, with no right to read
+	// PersistentVolumes or StorageClasses, which are objects of the cluster. The
+	// operator writes it from the claim, which it reads at every pass, and a user
+	// never sets it. It is absent while the claim is not there, and a read of the
+	// claim that fails leaves it as it was.
+	// +optional
+	Volume *VolumeStatus `json:"volume,omitempty"`
+
 	// conditions represent the current state of the Treebind resource. Each
 	// condition has a unique type. The status of each condition is one of True,
 	// False, or Unknown.
@@ -568,6 +580,28 @@ type TreebindStatus struct {
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// VolumeStatus is what the operator found of the storage that a Treebind syncs
+// on (docs/adr/0064). Each field is copied from the claim.
+type VolumeStatus struct {
+	// accessModes are the access modes that the claim asks for, its
+	// spec.accessModes, each once and in the order of the claim.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=4
+	AccessModes []corev1.PersistentVolumeAccessMode `json:"accessModes,omitempty"`
+
+	// storageClassName is the storage class that the claim names, its
+	// spec.storageClassName. It is empty when the claim names none.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	StorageClassName string `json:"storageClassName,omitempty"`
+
+	// capacity is the size of the volume that the claim is bound to, its
+	// status.capacity.storage. It is absent while the claim is not bound.
+	// +optional
+	Capacity *resource.Quantity `json:"capacity,omitempty"`
 }
 
 const (
