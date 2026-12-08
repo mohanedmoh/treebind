@@ -309,6 +309,7 @@ var _ = Describe("Treebind schema", func() {
 				StorageClassName: new(storageClass),
 				Capacity:         &capacity,
 				Driver:           csiDriver,
+				FSType:           "ext4",
 			},
 		}
 		Expect(k8sClient.Status().Update(ctx, tb)).To(Succeed())
@@ -326,6 +327,7 @@ var _ = Describe("Treebind schema", func() {
 		Expect(got.Status.Volume.Capacity).NotTo(BeNil())
 		Expect(got.Status.Volume.Capacity.String()).To(Equal("10Gi"))
 		Expect(got.Status.Volume.Driver).To(Equal(csiDriver))
+		Expect(got.Status.Volume.FSType).To(Equal("ext4"))
 	})
 
 	It("takes in status.volume as many access modes as Kubernetes has", func() {
@@ -354,6 +356,26 @@ var _ = Describe("Treebind schema", func() {
 
 		tb.Status.Volume.Driver = longest
 		Expect(k8sClient.Status().Update(ctx, tb)).To(Succeed())
+	})
+
+	// The longest type of a FUSE file system that fsconfig(2) makes is fuseblk, a dot and a subtype of 255 bytes.
+	It("takes in status.volume a type of a file system of at most 263 printable characters with no space", func() {
+		tb := newTreebind("schema-volume-fstype")
+		Expect(k8sClient.Create(ctx, tb)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, tb)).To(Succeed()) })
+		longest := "fuseblk." + strings.Repeat("a", 255)
+		Expect(longest).To(HaveLen(263))
+
+		for _, refused := range []string{longest + "a", "fuse.my fs", "ext4\n", "fuse.\x01", "fuse.caf\u00e9"} {
+			tb.Status.Volume = &treebindv1alpha1.VolumeStatus{FSType: refused}
+			Expect(k8sClient.Status().Update(ctx, tb)).To(MatchError(ContainSubstring("status.volume.fsType")),
+				"the CRD took %q", refused)
+		}
+
+		for _, taken := range []string{longest, `fuse.my\040fs`, "fuse.!~"} {
+			tb.Status.Volume = &treebindv1alpha1.VolumeStatus{FSType: taken}
+			Expect(k8sClient.Status().Update(ctx, tb)).To(Succeed(), "the CRD refused %q", taken)
+		}
 	})
 
 	DescribeTable("accepts an object that satisfies the schema",

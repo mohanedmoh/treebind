@@ -475,6 +475,7 @@ var _ = Describe("The status poller", func() {
 			StorageClassName: new("nfs"),
 			Capacity:         quantityOf("3Gi"),
 			Driver:           "nfs.csi.k8s.io",
+			FSType:           "nfs4",
 		}
 		Expect(k8sClient.Status().Update(ctx, stored)).To(Succeed())
 		kept := func() {
@@ -486,6 +487,7 @@ var _ = Describe("The status poller", func() {
 			Expect(volume.Capacity).NotTo(BeNil())
 			Expect(volume.Capacity.String()).To(Equal("3Gi"))
 			Expect(volume.Driver).To(Equal("nfs.csi.k8s.io"))
+			Expect(volume.FSType).To(Equal("nfs4"))
 		}
 
 		agents.answer(currentReport(get(), commitOne))
