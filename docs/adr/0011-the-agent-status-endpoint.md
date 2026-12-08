@@ -7,6 +7,7 @@
   adds `templateHash` and `lastSynced` to the report, and puts the hash of the pod template in it where this record
   plans the generation of the spec
 - Extended by: [0058](0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md), which adds `reachability` to the report
+- Extended by: [0066](0066-status-volume-gets-the-type-of-the-file-system-from-the-sync-agents-mount-table.md), which adds `fsType` to the report
 
 ## Context
 
