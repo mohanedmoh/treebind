@@ -52,10 +52,15 @@ const (
 	httpsRepositoryURL    = "https://github.com/example/dashboards.git"
 	httpRepositoryURL     = "http://git.internal/example/dashboards.git"
 	upperSSHRepositoryURL = "SSH://git@github.com/example/dashboards.git"
+	upperHTTPSAddress     = "HTTPS://github.com/example/dashboards.git"
 	branchMain            = "main"
 	branchRelease         = "release-1.2"
 	branchReleaseSlash    = "release/1.2"
 )
+
+// repositoryURLForm is what the API server says of an address that is not ssh://, https:// or http:// in lower case with
+// a host (docs/adr/0067).
+const repositoryURLForm = "url must start with ssh://, https:// or http:// in lower case and name a host"
 
 // newSSHAuth returns the auth block an ssh:// repository needs.
 func newSSHAuth() *treebindv1alpha1.AuthSpec {
@@ -390,10 +395,6 @@ var _ = Describe("Treebind schema", func() {
 			tb.Spec.Repository.URL = sshRepositoryURL
 			tb.Spec.Repository.Auth = newSSHAuth()
 		}),
-		Entry("with an upper-case ssh scheme, a key and known hosts", func(tb *treebindv1alpha1.Treebind) {
-			tb.Spec.Repository.URL = upperSSHRepositoryURL
-			tb.Spec.Repository.Auth = newSSHAuth()
-		}),
 		Entry("with an https URL and an unused key and known hosts", func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Repository.Auth = newSSHAuth()
 		}),
@@ -710,11 +711,59 @@ var _ = Describe("Treebind schema", func() {
 				tb.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{}
 			},
 			"spec.repository"),
+		// The rule of the credentials reads the scheme in any case, which still counts for a Treebind that was stored with
+		// such an address and has its auth taken away.
 		Entry("with an upper-case ssh scheme and no auth",
 			func(tb *treebindv1alpha1.Treebind) {
 				tb.Spec.Repository.URL = upperSSHRepositoryURL
 			},
-			"spec.repository"),
+			"an ssh:// repository needs auth.sshKeySecretRef"),
+	)
+
+	DescribeTable("accepts a repository address that has its scheme in lower case and a host",
+		func(address string) {
+			tb := newTreebind("schema-address-ok")
+			tb.Spec.Repository.URL = address
+			tb.Spec.Repository.Auth = newSSHAuth()
+
+			Expect(k8sClient.Create(ctx, tb)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, tb)).To(Succeed())
+		},
+		Entry("ssh with a user", "ssh://git@git.example.com/acme/dashboards.git"),
+		Entry("ssh without a user", "ssh://git.example.com/acme/dashboards.git"),
+		Entry("ssh with a port", "ssh://git@git.example.com:2222/acme/dashboards.git"),
+		Entry("ssh with an IPv6 host", "ssh://git@[2001:db8::1]/dashboards.git"),
+		Entry("ssh with an IPv6 host and a port", "ssh://git@[2001:db8::1]:2222/dashboards.git"),
+		Entry("https with a port and a path", "https://git.example.com:8443/acme/dashboards.git"),
+		Entry("https with an IPv6 host and a port", "https://[2001:db8::1]:8443/dashboards.git"),
+		Entry("http, for which the operator makes no sync pod", "http://git.internal:8080/dashboards.git"),
+	)
+
+	DescribeTable("refuses a repository address without a scheme in lower case, // and a host",
+		func(address string) {
+			tb := newTreebind("schema-address-form")
+			tb.Spec.Repository.URL = address
+			// The credentials of an ssh address, so that its form is what is refused.
+			tb.Spec.Repository.Auth = newSSHAuth()
+
+			err := k8sClient.Create(ctx, tb)
+
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
+			Expect(err).To(MatchError(ContainSubstring(repositoryURLForm)))
+		},
+		Entry("ssh with one slash", "ssh:/h/x.git"),
+		Entry("ssh without a host", "ssh:///x.git"),
+		Entry("ssh with a user and no host", "ssh://git@/x.git"),
+		Entry("ssh with a port and no host", "ssh://git@:22/x.git"),
+		Entry("nothing but a scheme", "ssh:"),
+		Entry("https with a port and no host", "https://:443/x.git"),
+		Entry("https with three slashes", "https:///git.example.com/x.git"),
+		Entry("SSH in capitals", upperSSHRepositoryURL),
+		Entry("HTTPS in capitals", "HTTPS://git.example.com/x.git"),
+		Entry("Https with one capital", "Https://git.example.com/x.git"),
+		Entry("HTTP in capitals", "HTTP://git.internal/x.git"),
+		Entry("a token under a scheme in capitals", "HTTPS://sometoken@git.example.com/repo.git"),
+		Entry("a token under a scheme with one slash", "https:/sometoken@git.example.com/repo.git"),
 	)
 
 	DescribeTable("accepts an appSelector that selects by a label or by an expression",

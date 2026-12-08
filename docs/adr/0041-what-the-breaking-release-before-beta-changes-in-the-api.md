@@ -8,6 +8,8 @@
   `spec.placement.appSelector` as decided below
 - Extended by: [0049](0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md), which adds `spec.repository.auth.tokenSecretRef` as
   decided below
+- Extended by: [0067](0067-the-api-refuses-a-repository-address-with-no-host-or-a-scheme-in-capitals-now.md), which puts the
+  rule for a repository URL (#298) into the API before the breaking release
 
 ## Context
 

@@ -230,11 +230,11 @@ func TestCheckRepositoryURL(t *testing.T) {
 	}{
 		{"ssh", sshURL, SchemeSSH, ""},
 		{"ssh with a port", "ssh://git@example.com:2222/acme/d.git", SchemeSSH, ""},
-		{"ssh in capitals, which the CRD admits", "SSH://git@example.com/acme/d.git", SchemeSSH, ""},
+		{"ssh in capitals, which a stored Treebind can have", "SSH://git@example.com/acme/d.git", SchemeSSH, ""},
 		{"https", repoURL, SchemeHTTPS, ""},
 		{"https in capitals", "HTTPS://example.com/acme/d.git", SchemeHTTPS, ""},
 		{"https with a port and no .git", "https://example.com:8443/acme/d", SchemeHTTPS, ""},
-		{"an ssh address without a host, which Git refuses and the CRD admits", "ssh:///acme/d.git", SchemeSSH, ""},
+		{"an ssh address without a host, which the CRD refuses and a stored Treebind can have", "ssh:///acme/d.git", SchemeSSH, ""},
 		{"http", "http://example.com/acme/d.git", "", "NFR-15"},
 		{"http in capitals", "HTTP://example.com/acme/d.git", "", "NFR-15"},
 		{"git", "git://example.com/acme/d.git", "", "ssh:// or https://"},
