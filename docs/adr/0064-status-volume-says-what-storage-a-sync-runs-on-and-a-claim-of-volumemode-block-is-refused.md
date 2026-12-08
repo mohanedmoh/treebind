@@ -5,6 +5,8 @@
 - Issue: #98
 - Extends: [ADR 0057](0057-the-treebind-refuses-a-volume-that-cannot-hold-a-checkout-safely.md), which left `status.volume` to
   #98, with that field and one more claim that the operator refuses
+- Extended by: [0065](0065-status-volume-names-the-driver-of-the-volume-and-the-optional-role-that-reads-it-only-gets.md),
+  which adds `driver` to `status.volume`, read with the optional role
 
 ## Context
 

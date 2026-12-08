@@ -191,9 +191,26 @@ namespaced variant yet.
 
 ## Read volumes and storage classes (optional)
 
-A read-only ClusterRole on `persistentvolumes` and on `storageclasses`, and nothing else. Nothing reads these
-objects yet. The volume details of the status of a Treebind will (#98), and say the claim alone when this role is
-not there. It is off by default:
+A ClusterRole that gets `persistentvolumes` and `storageclasses`, and nothing else. With it the operator names the
+driver of the volume of a Treebind in `status.volume.driver`
+([the claim in `status.volume`](agent-status.md#the-claim-in-statusvolume)): it gets the PersistentVolume that a bound
+claim names, for its CSI driver or the kind of a volume of a plugin that is built into Kubernetes, or the StorageClass of
+a claim that is not bound yet, for its provisioner
+([ADR 0065](adr/0065-status-volume-names-the-driver-of-the-volume-and-the-optional-role-that-reads-it-only-gets.md)).
+
+- **Only the name of the driver is copied into the status.** Whoever may read a Treebind reads its status, the built-in
+  `view` role too when the chart aggregates its helper roles. So no volume handle, attributes, server, path or node
+  affinity of the volume, and no parameters of the class, which can name the servers and the paths of the storage and the
+  Secrets that it uses, get there.
+- **`get` alone.** The operator gets each object by its name, from the API server, and lists and watches none. It
+  remembers what it read, the driver of a volume for an hour and the provisioner of a class for 5 minutes, so that a pass
+  of a Treebind whose claim stays bound makes no call more than the read of the claim.
+- **Without the role** the operator works as before, and `status.volume` has the fields of the claim and no `driver`.
+  The API server answers that the read is forbidden, and the operator takes that to mean that the role is not there: it
+  sets no condition, records no event and logs it only at a higher level of detail, and asks again after 5 minutes. A role
+  that is added later shows at the first pass of each Treebind after that wait.
+
+It is off by default:
 
 ```sh
 # the chart, at the version that is installed (the APP VERSION of helm list --namespace treebind-system)
@@ -213,6 +230,8 @@ kubectl auth can-i list treebinds --as=$OPERATOR -n apps      # yes, if apps is 
 kubectl auth can-i list treebinds --as=$OPERATOR -n other     # no, in a namespaced install
 kubectl auth can-i get secrets --as=$OPERATOR -n apps         # no, always
 kubectl auth can-i create events.events.k8s.io --as=$OPERATOR -n apps   # yes, if apps is served
+kubectl auth can-i get persistentvolumes --as=$OPERATOR       # yes, with the optional role to read volumes
+kubectl auth can-i list persistentvolumes --as=$OPERATOR      # no, always
 ```
 
 The log of the operator says which namespaces it serves, in one line at its start: `Serving only the Treebinds of

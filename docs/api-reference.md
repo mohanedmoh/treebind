@@ -720,9 +720,9 @@ observedGeneration is the generation of the spec that the status describes. A st
 
 Type `object`, optional.
 
-volume describes the claim of spec.target.claimName as the operator last read it: the access modes and the storage class that it asks for, and the size of the volume that it is bound to. It lets whoever may read the Treebind see what storage the sync runs on, with no right to read PersistentVolumes or StorageClasses, which are objects of the cluster. The operator writes it from the claim, which it reads at every pass, and a user never sets it. It is absent while the claim is not there, and a read of the claim that fails leaves it as it was.
+volume describes the claim of spec.target.claimName as the operator last read it: the access modes and the storage class that it asks for, and the size and the driver of the volume that it is bound to. It lets whoever may read the Treebind see what storage the sync runs on, with no right to read PersistentVolumes or StorageClasses, which are objects of the cluster. The operator writes it from the claim, which it reads at every pass, and a user never sets it. It is absent while the claim is not there, and a read of the claim that fails leaves it as it was.
 
-Fields: [`accessModes`](#statusvolumeaccessmodes), [`capacity`](#statusvolumecapacity), [`storageClassName`](#statusvolumestorageclassname).
+Fields: [`accessModes`](#statusvolumeaccessmodes), [`capacity`](#statusvolumecapacity), [`driver`](#statusvolumedriver), [`storageClassName`](#statusvolumestorageclassname).
 
 ### `status.volume.accessModes`
 
@@ -735,6 +735,12 @@ accessModes are the access modes that the claim asks for, its spec.accessModes, 
 Type `int-or-string`, optional, matches `^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$`.
 
 capacity is the size of the volume that the claim is bound to, its status.capacity.storage. It is absent while the claim is not Bound.
+
+### `status.volume.driver`
+
+Type `string`, optional, at most 317 characters.
+
+driver is the name of the driver of the volume. For a claim that is Bound it is the CSI driver of its PersistentVolume. For a volume of a plugin that is built into Kubernetes it is the CSI driver that Kubernetes marked the volume as migrated to, or else the kind of the volume, such as nfs or hostPath. While the claim is Pending it is the provisioner of its storage class. Nothing else of the PersistentVolume or the StorageClass is copied. It is absent without the optional role that lets the operator read them, and while no driver is known: a claim that is not bound and names no class, a class that provisions nothing, and a claim whose volume is lost. A read that fails for another cause leaves it as it was. It is at most 317 characters long, as the provisioner of a StorageClass, which Kubernetes takes as a qualified name: a prefix of 253, a slash and a name of 63. The name of a CSI driver is at most 63.
 
 ### `status.volume.storageClassName`
 

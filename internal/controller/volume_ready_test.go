@@ -32,8 +32,11 @@ import (
 
 const volumeClaim = "grafana-data"
 
-// storageClass is the storage class of a claim of the tests of status.volume.
-const storageClass = "standard"
+// storageClass is the storage class of a claim of the tests of status.volume, and csiDriver the driver of a volume.
+const (
+	storageClass = "standard"
+	csiDriver    = "ebs.csi.aws.com"
+)
 
 // asksForBlock is what the message of BlockVolume says of the claim.
 const asksForBlock = "asks for volumeMode Block"
@@ -159,7 +162,7 @@ func TestVolumeStatusOfTheClaim(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			status := &treebindv1alpha1.TreebindStatus{Volume: test.before}
 
-			changed := setVolumeStatus(status, test.claim)
+			changed := setVolumeStatus(status, test.claim, driverVerdict{known: true})
 
 			if changed != test.changed {
 				t.Errorf("setVolumeStatus() = %t, want %t", changed, test.changed)

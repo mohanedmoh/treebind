@@ -30,6 +30,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -655,6 +656,60 @@ var _ = Describe("The placement of the sync pod", func() {
 
 		Expect(volumeReady().Reason).To(Equal(treebindv1alpha1.ReasonClaimNotFound))
 		Expect(volumeStatus()).To(BeNil(), "a claim that is gone is still described")
+	})
+
+	// The test environment runs no controller of the volumes, so the test binds the claim to the volume by hand, as that
+	// controller does.
+	It("names the driver in status.volume: the provisioner of the class, and the CSI driver once the claim is bound", func() {
+		className, volumeName := fmt.Sprintf("placement-class-%d", claimCount), fmt.Sprintf("placement-pv-%d", claimCount)
+		class := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: className}, Provisioner: provisioner}
+		Expect(k8sClient.Create(ctx, class)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, class))).To(Succeed()) })
+		createClaimOf("", className, corev1.ReadWriteOnce)
+		createTreebind(nil)
+
+		reconcileOnce()
+
+		Expect(volumeStatus().Driver).To(Equal(provisioner), "a claim that is not bound names its provisioner")
+
+		volume := &corev1.PersistentVolume{
+			ObjectMeta: metav1.ObjectMeta{Name: volumeName},
+			Spec: corev1.PersistentVolumeSpec{
+				Capacity:         corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				StorageClassName: className,
+				PersistentVolumeSource: corev1.PersistentVolumeSource{
+					CSI: &corev1.CSIPersistentVolumeSource{Driver: csiDriver, VolumeHandle: volumeHandle},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, volume)).To(Succeed())
+		DeferCleanup(func() {
+			// Nothing lifts the finalizer that the API server gives a volume.
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, volume))).To(Succeed())
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(volume), volume); err == nil {
+				volume.Finalizers = nil
+				Expect(client.IgnoreNotFound(k8sClient.Update(ctx, volume))).To(Succeed())
+			}
+		})
+		claim := &corev1.PersistentVolumeClaim{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: claimName, Namespace: namespace}, claim)).To(Succeed())
+		claim.Spec.VolumeName = volumeName
+		Expect(k8sClient.Update(ctx, claim)).To(Succeed())
+		bindClaim("1Gi")
+
+		reconcileOnce()
+
+		described := volumeStatus()
+		Expect(described.Driver).To(Equal(csiDriver), "a bound claim names the CSI driver of its volume")
+		Expect(described.Capacity).NotTo(BeNil())
+		Expect(described.Capacity.String()).To(Equal("1Gi"))
+		treebind := &treebindv1alpha1.Treebind{}
+		Expect(k8sClient.Get(ctx, key, treebind)).To(Succeed())
+		written := treebind.ResourceVersion
+		reconcileOnce()
+		Expect(k8sClient.Get(ctx, key, treebind)).To(Succeed())
+		Expect(treebind.ResourceVersion).To(Equal(written), "a pass that finds the same volume writes nothing")
 	})
 
 	// An upgrade must not stop a sync that runs: a Treebind that synced before this release refused its claim keeps its
