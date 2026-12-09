@@ -257,7 +257,8 @@ func main() {
 		// These configurations ensure that only authorized users and service accounts
 		// can access the metrics endpoint. The RBAC are configured in 'config/rbac/kustomization.yaml'. More info:
 		// https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/metrics/filters#WithAuthenticationAndAuthorization
-		metricsServerOptions.FilterProvider = filters.WithAuthenticationAndAuthorization
+		// The wrapper answers a token that the API server does not accept with 401, where the filter has 500 and an error.
+		metricsServerOptions.FilterProvider = controller.WithBadTokenUnauthorized(filters.WithAuthenticationAndAuthorization)
 	}
 
 	// If the certificate is not specified, controller-runtime will automatically
