@@ -6,7 +6,7 @@ that says so, the test that holds it, and what is left. The review behind this v
 the code of `main` before v0.1.0 (#66).
 
 A change to the API, to the writer lock, or to code that a row of this page names updates the page in the same pull
-request: a new row, a new test, or a new status. A finding that is fixed moves from [Findings](#findings) to the table.
+request: a new row, a new test, or a new status. A finding that is made later is added to [Findings](#findings), and to its row.
 
 ## What is protected
 
@@ -38,7 +38,7 @@ between it and what it should not reach.
 | The claim | The application (1) and the sync container | Files | The agent reads and writes the synced files through a root that does not follow a link out of it, Git runs with a fixed configuration, and the Git directory is checked before every command ([ADR 0013](adr/0013-git-runs-only-through-a-runner-with-a-fixed-configuration.md), [ADR 0019](adr/0019-the-agent-refuses-a-git-directory-that-holds-more-than-it-put-there.md)) |
 | `.treebind` | The synced files and the agent's state | Nothing, with a `subPath` that the application mounts alone | The `subPath` ([Git directory](git-directory.md)); without one, mode 0700 and the checks above |
 | The Git connection | The agent and the Git host (5) | The branch, the commits, the credential | ssh with a mandatory `known_hosts`, https with the image's certificate authorities, a token only for the origin of the URL ([host keys](host-keys.md), [ADR 0049](adr/0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md)) |
-| The Treebind | The person who writes it (3) and the operator | A pod spec, references to a claim and to Secrets | The CRD's rules, the operator's own narrow roles ([RBAC](rbac.md)). Not the rights of the person: see [F-3](#findings) |
+| The Treebind | The person who writes it (3) and the operator | A pod spec, references to a claim and to Secrets | The CRD's rules, the operator's own narrow roles ([RBAC](rbac.md)). Not the rights of the person who writes it: see [T-2](#a-person-who-may-create-or-change-a-treebind-3) |
 | The status endpoint | The operator and the agent; other pods (4) | The report | A token of the operator for the audience of that one Treebind, checked by the agent ([ADR 0011](adr/0011-the-agent-status-endpoint.md), [ADR 0015](adr/0015-the-operator-reads-the-agents-status.md)) |
 | The release | The project and the people who install it (6) | Images, chart, `install.yaml` | Pinned actions, approved runs, keyless signatures and digests ([releasing](releasing.md)) |
 
@@ -53,7 +53,7 @@ where it is documented.
 | ID | Threat | What stops it | Test that holds it | What is left | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | A-1 | A config key, a hook or an attribute file planted in `.treebind/git` makes Git run a program | Fixed settings on every command line, an empty environment, `GIT_ATTR_SOURCE` of an empty tree, and a look at the Git directory before every command ([ADR 0013](adr/0013-git-runs-only-through-a-runner-with-a-fixed-configuration.md), [ADR 0019](adr/0019-the-agent-refuses-a-git-directory-that-holds-more-than-it-put-there.md)) | `TestPlantedTrapsDoNotSpring` (`internal/agent/git/harden_test.go`), `TestVerifyGitDirRefusesWhatTheAgentDoesNotWrite` (`internal/agent/git/gitdir_test.go`) | Without a `subPath`, an application of the agent's user or root can write between the look and the start of Git ([Git directory](git-directory.md#without-a-subpath)) | Accepted without a `subPath`; Held with one |
-| A-2 | A link in the synced directory makes the agent read or write outside the claim | Reads and writes of synced files go through `os.Root`; a link is committed as a link; the scan for secrets reads the link, not its target | `TestALinkToAFileOutsideTheClaimIsCommittedAsALinkAndItsTargetIsNotRead`, `TestALinkToASecretIsLeftOut` (`internal/agent/commit/secrets_test.go`) | A few checks of a file's type or size join paths and follow a link on the way (F-6) | Held |
+| A-2 | A link in the synced directory makes the agent read or write outside the claim | Reads and writes of synced files go through `os.Root`; a link is committed as a link; the scan for secrets reads the link, not its target | `TestALinkToAFileOutsideTheClaimIsCommittedAsALinkAndItsTargetIsNotRead`, `TestALinkToASecretIsLeftOut` (`internal/agent/commit/secrets_test.go`), `TestLstatWorkTreeLooksAtAFileOfTheSyncedDirectoryAndNotBeyondALinkOutOfIt` (`internal/agent/layout/lstatworktree_test.go`) | None known | Held |
 | A-3 | A link or a file in place of `.treebind`, `.treebind/git` or a directory on the way to the synced directory | The agent refuses a link, a file, another owner or an open mode, and follows no link inside `.treebind` | `TestPrepareRefusesALinkWhereADirectoryShouldBe`, `TestPrepareRefusesADirectoryThatIsSwappedForALinkAfterItWasLookedAt` (`internal/agent/layout/prepare_test.go`) | The way to the synced directory is looked at once, at start | Held |
 | A-4 | A pipe or a device in place of a file makes the commit hang | The commit looks at a file again before it reads it, opens it without waiting for a writer, and reads only a regular file | `TestAPipeThatTookThePlaceOfAFileDoesNotHoldTheCommit` (`internal/agent/commit/verify_test.go`) | None known | Held |
 | A-5 | The application writes a workflow or `.gitmodules` that the agent would push | The filter leaves out `.github`, `.gitlab`, `.gitlab-ci.yml`, `.gitea`, `.forgejo` and `.gitmodules` at the top of the synced directory, and the push refuses a commit that adds one ([ADR 0053](adr/0053-the-agent-pushes-only-commits-that-change-what-the-treebind-syncs.md)) | `TestFilterLeavesOutWhatTheHostOrACloneRuns` (`internal/agent/paths/filter_test.go`), `TestAPlantedCommitThatAddsAWorkflowIsNotPushed` (`internal/agent/push/scope_test.go`) | A Treebind whose `spec.repository.path` is such a directory writes into it on purpose | Held |
@@ -78,12 +78,12 @@ where it is documented.
 | ID | Threat | What stops it | Test that holds it | What is left | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | T-1 | The operator reads a Secret for them | No role of the operator reaches Secrets ([RBAC](rbac.md)) | `TestNoRoleOfTheOperatorReachesSecrets` (`internal/controller/rbac_exact_test.go`) | None in the operator | Held |
-| T-2 | The sync pod sends a Secret of the namespace to a host they choose, or syncs a claim of the namespace to a repository they choose | Nothing checks the references of a Treebind against the rights of the person who wrote it | None | Any Secret whose value is a single word, and any claim of the namespace (F-3, #300) | Open |
+| T-2 | The sync pod sends a Secret of the namespace to a host they choose, or syncs a claim of the namespace to a repository they choose | A Treebind can name only a Secret and a claim of its own namespace. Nothing checks them against the rights of the person who wrote it, and [RBAC](rbac.md#what-the-right-to-create-a-treebind-gives) says so | None for the rights of the person; `internal/controller/statefulset_test.go` holds the limit of the namespace (T-6) | Whoever may create a Treebind may use the Secrets and the claims of its namespace through the sync pod, and has to be trusted with them (F-3) | Accepted |
 | T-3 | `spec.target.mountPath` puts the claim over a directory of the agent image | A rule of the CRD refuses `/`, a `//` or `.` segment, and a path on or above the directories of the image ([RBAC](rbac.md#what-a-treebind-chooses-for-its-sync-pod)) | `The mountPath of a Treebind` (`internal/controller/mount_path_schema_test.go`) | The list is of the directories of today's image. [ADR 0041](adr/0041-what-the-breaking-release-before-beta-changes-in-the-api.md) removes the field | Held |
 | T-4 | A Treebind named so that its sync objects take the name of an existing StatefulSet or Service | The operator changes an object of that name only when the Treebind controls it; otherwise the reconcile fails and `Ready` says `ReconcileFailed` ([RBAC](rbac.md#what-it-can-never-do)) | `Objects of the name of the sync objects that the Treebind did not make` (`internal/controller/foreign_objects_test.go`), `internal/controller/statuskeys_test.go` for the ConfigMap | None known | Held |
 | T-5 | `spec.agent` gives the sync pod what a pod author chooses | User 0 is refused; seccomp, no privilege escalation and dropped capabilities stay ([pod security](pod-security.md#the-overrides-of-specagent), [ADR 0044](adr/0044-the-operator-applies-spec-agent-to-the-sync-pod-except-fsgroup.md)) | `internal/controller/agent_overrides_test.go` | Priority, tolerations, labels and annotations are theirs to choose, as [RBAC](rbac.md#what-a-treebind-chooses-for-its-sync-pod) lists | Accepted |
 | T-6 | A reference to another namespace | References are names in the Treebind's namespace | `internal/controller/statefulset_test.go` | None known | Held |
-| T-7 | A URL with a password, a `file://`, `git://` or `ext::` transport | CRD rules, `protocol.allow=never` with ssh and https only, `GIT_ALLOW_PROTOCOL` | `internal/controller/treebind_schema_test.go`, `TestOnlySSHAndHTTPSCanBeUsed` (`internal/agent/git/transport_test.go`) | Plain `http://` is admitted and is not safe for a token (#268) | Partly held |
+| T-7 | A URL with a password, a `file://`, `git://` or `ext::` transport | CRD rules: an address starts with `ssh://` or `https://` in lower case, names a host, holds no password and does not use `http://` ([ADR 0067](adr/0067-the-api-refuses-a-repository-address-with-no-host-or-a-scheme-in-capitals-now.md), [ADR 0069](adr/0069-a-repository-is-never-reached-over-plain-http.md)); `protocol.allow=never` with ssh and https only, `GIT_ALLOW_PROTOCOL` | `internal/controller/treebind_schema_test.go`, `A Treebind stored with a repository address of the scheme http` (`internal/controller/repository_scheme_test.go`), `TestOnlySSHAndHTTPSCanBeUsed` (`internal/agent/git/transport_test.go`) | A Treebind with an `http://` address that was stored before the rule stays in the API, and never syncs: `Ready` says `UnsupportedRepositoryScheme` | Held |
 
 ### Another pod of the cluster (4)
 
@@ -91,7 +91,7 @@ where it is documented.
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | P-1 | Reads the report of an agent: paths, host names, error text | A token of the operator, for the audience of that Treebind, checked without a call to the API server; the same answer for every refusal | `TestHandlerRefusesCallersItDoesNotAccept` (`internal/agent/status/status_test.go`), `TestVerifyRefusesTokensThatAreNotWhatTheyClaim` (`internal/agent/auth/auth_test.go`) | A pod that receives the operator's call, by labels that match the Service, can replay its token to that one agent only | Held |
 | P-2 | Floods the status endpoint | Header and body limits, timeouts, a cap on requests in flight, a limit on reads of the key file | `TestHandlerTurnsAwayRequestsBeyondTheCap` (`internal/agent/status/status_test.go`), `internal/agent/auth/auth_test.go` | None known | Held |
-| P-3 | Reads or floods the operator's metrics | `metrics.secure`: TokenReview and SubjectAccessReview for `/metrics`, by the filter of controller-runtime | None in this repository; seen on kind for this review (no token: `401`) | A bad token gives `500` and an `ERROR` line with a stack trace for each request (F-5). The chart's `networkPolicy.enabled` limits who reaches the port, and is off by default | Partly held |
+| P-3 | Reads or floods the operator's metrics | `metrics.secure`: TokenReview and SubjectAccessReview for `/metrics`, by the filter of controller-runtime | `The metrics endpoint with the authentication of the operator` (`internal/controller/metrics_auth_test.go`): no token and a bad token give `401`, a token without the right gives `403` | A pod that reaches the port can still make the operator review tokens. The chart's `networkPolicy.enabled` limits who reaches the port, and is off by default | Partly held |
 
 ### The network and the Git host (5)
 
@@ -115,23 +115,22 @@ where it is documented.
 
 ## Findings
 
-The review found these. None was filed when this page was written; the numbers of the issues are added here when they
-are.
+The review found six. Five were fixed in pull requests, without issues, before this page was published. One was settled as
+the behaviour that [RBAC](rbac.md#what-the-right-to-create-a-treebind-gives) describes.
 
-| ID | Severity | Party | What | Row |
-| :-- | :-- | :-- | :-- | :-- |
-| F-3 | Critical | 3 | The references of a Treebind are not checked against the rights of its author: any Secret of the namespace can be sent to a host they choose, and any claim synced to or from a repository they choose. #300 covers the use of a deploy key | T-2 |
-| F-5 | Low | 4 | A bad token at the metrics endpoint gives `500` and an `ERROR` log with a stack trace for each request | P-3 |
-| F-6 | Low | 1 | Some checks of the type or the size of a synced file join paths and follow a link in a directory on the way | A-2 |
+| ID | Severity | Party | What | Result | Row |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| F-1 | High | 3 | A Treebind took over a StatefulSet or a Service named `<name>-sync` that it did not make | Fixed (#349) | T-4 |
+| F-2 | Critical | 3 | `spec.target.mountPath` could put the claim over the agent's programs, Git or the certificate authorities | Fixed (#350) | T-3 |
+| F-3 | Critical | 3 | The references of a Treebind are not checked against the rights of its author: any Secret of the namespace can be sent to a host they choose, and any claim of the namespace synced to or from a repository they choose | Accepted as designed: creating a Treebind is the right to use the Secrets and the claims of its namespace, and RBAC says so (#300, #386). Nothing ships to check it | T-2 |
+| F-4 | High | 1 | A pull wrote back a file that the application had removed, and replaced a link that it had put in place of a directory | Fixed (#351) | A-7 |
+| F-5 | Low | 4 | A bad token at the metrics endpoint gave `500` and an `ERROR` log with a stack trace for each request | Fixed (#398) | P-3 |
+| F-6 | Low | 1 | Four checks of a synced file followed a link in a directory on the way | Fixed (#397) | A-2 |
 
-Fixed after the review, before this page was published: **F-1**, a Treebind took over a StatefulSet or a Service named
-`<name>-sync` that it did not make (#349); **F-2**, `spec.target.mountPath` could put the claim over the agent's programs, Git
-or the certificate authorities (#350); and **F-4**, a pull wrote back a file that the application had removed (#351). Their
-rows are in the table above.
-
-Issues that were open before the review and that it touches: #88 (signed commits, which nothing checks today), #268
-(plain `http://`), #293 (a review of changes to the API, the lock and security), #297 (Treebinds in the built-in roles:
-with F-3 open, adding them to `edit` is safe and adding them to `view` is not needed), #300 (the use of deploy keys).
+An issue that was open before the review and that it touches: #88 (signed commits, which nothing checks today). Decided
+after it, and covered in the rows above: #268 (plain `http://` is refused, T-7), #293 (no review from another account is
+required to merge, [governance](../GOVERNANCE.md#while-there-is-one-maintainer)), and #297 and #300 (Treebinds in the built-in
+roles and the use of deploy keys, [RBAC](rbac.md)).
 
 ## What the review did not cover
 
