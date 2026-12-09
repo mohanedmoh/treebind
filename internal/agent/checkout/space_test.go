@@ -27,6 +27,7 @@ import (
 
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/mohanedmoh/treebind/internal/agent/layout"
 )
 
 // withRoom is a Probe of a volume that has the reserve and the bytes more, whichever it says when it is asked.
@@ -250,5 +251,33 @@ func TestWritesSaysWhatItCouldNotCount(t *testing.T) {
 	}
 	if _, uncounted = Writes(context.Background(), runner, l, "", tip); uncounted != "" {
 		t.Errorf("a listing that worked says %q", uncounted)
+	}
+}
+
+// A file that is behind a link out of the claim is not a file of the claim, so removing it gives nothing back, whatever the
+// directory that the link leads to holds.
+func TestWhatAFileBehindALinkToADirectoryOutsideTheClaimWouldGiveBackIsNotCounted(t *testing.T) {
+	l, err := layout.New(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	away := t.TempDir()
+	for dir, name := range map[string]string{l.WorkTree: "here.bin", away: "big.bin"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Repeat("x", 1<<16)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(away, filepath.Join(l.WorkTree, "out")); err != nil {
+		t.Fatal(err)
+	}
+
+	lstat, done := l.LstatWorkTree()
+	defer done()
+
+	if bytes, inode, there := given(lstat, "here.bin"); bytes < 1<<16 || inode != 1 || !there {
+		t.Errorf("a file of the claim gives back %d bytes and %d inode, there = %t", bytes, inode, there)
+	}
+	if bytes, inode, there := given(lstat, "out/big.bin"); bytes != 0 || inode != 0 || there {
+		t.Errorf("a file behind a link out of the claim gives back %d bytes and %d inode, there = %t, want nothing", bytes, inode, there)
 	}
 }

@@ -18,8 +18,7 @@ package checkout
 
 import (
 	"context"
-	"os"
-	"path/filepath"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,6 +43,8 @@ import (
 func Writes(ctx context.Context, runner *git.Runner, l layout.Layout, from, to string) (diskspace.Need, string) {
 	var freed, files int64
 	var paths []string
+	lstat, done := l.LstatWorkTree()
+	defer done()
 	if from != "" {
 		out, err := runner.Run(ctx, "diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to)
 		if err != nil {
@@ -56,7 +57,7 @@ func Writes(ctx context.Context, runner *git.Runner, l layout.Layout, from, to s
 				paths = append(paths, name)
 				continue
 			}
-			if bytes, inode, there := given(l, name); there {
+			if bytes, inode, there := given(lstat, name); there {
 				freed, files = freed+bytes, files-inode
 			}
 		}
@@ -76,7 +77,7 @@ func Writes(ctx context.Context, runner *git.Runner, l layout.Layout, from, to s
 			// A link that is short is kept in its inode, and a longer one is counted as nothing too, which is the side of too little.
 			grows = 0
 		}
-		bytes, inode, there := given(l, entry.path)
+		bytes, inode, there := given(lstat, entry.path)
 		if !there {
 			inode = 0
 		}
@@ -148,8 +149,9 @@ const modeLink = "120000"
 // given is the room and the inode that what the work tree has at the path gives back when Git removes it, and false when it has
 // nothing there that is not a directory: a directory that a file replaces is removed with the files below it, which the update
 // removes too. A file that has another name gives nothing back.
-func given(l layout.Layout, name string) (bytes, inode int64, there bool) {
-	info, err := os.Lstat(filepath.Join(l.WorkTree, filepath.FromSlash(name)))
+func given(lstat func(name string) (fs.FileInfo, error), name string) (bytes, inode int64, there bool) {
+	// A path that cannot be looked at, as one behind a link out of the directory, has nothing there that gives anything back.
+	info, err := lstat(name)
 	if err != nil || info.IsDir() {
 		return 0, 0, false
 	}

@@ -20,8 +20,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -47,10 +45,12 @@ const batch = 64 << 10
 // copied, or whose mode changed is not written again, however small.
 func (c *Committer) room(ctx context.Context, changes []scan.Change, room diskspace.Room) error {
 	var files []scan.Change
+	lstat, done := c.o.Layout.LstatWorkTree()
+	defer done()
 	for _, change := range changes {
 		// A deletion, a directory and a link are counted as nothing: a link is a short content, which a file is kept for all the same,
-		// and the reserve is for it.
-		if info, err := os.Lstat(filepath.Join(c.o.Layout.WorkTree, filepath.FromSlash(change.Path))); err == nil && info.Mode().IsRegular() {
+		// and the reserve is for it. So is a path that cannot be looked at, as one behind a link out of the directory.
+		if info, err := lstat(change.Path); err == nil && info.Mode().IsRegular() {
 			files = append(files, change)
 		}
 	}

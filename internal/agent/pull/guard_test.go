@@ -104,6 +104,30 @@ func TestPullAppliesAnUpdateThatRemovesNoMoreFilesThanTheCap(t *testing.T) {
 	})
 }
 
+// A directory that the application replaced by a link out of the claim is not looked through: the files of the update behind it
+// cannot be looked at, so they count as there, and not as gone because the directory that the link leads to has none of them.
+func TestPullCountsTheFilesBehindALinkToADirectoryOutsideTheClaimAsThereForTheCap(t *testing.T) {
+	eachLayout(t, func(t *testing.T, sub string) {
+		w := newWorldOf(t, sub, map[string]string{"d/one": contentA, "d/two": contentB, fileC: contentC}, capped(1))
+		dir := filepath.Join(w.l.WorkTree, "d")
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(gittest.TempDir(t), dir); err != nil {
+			t.Fatal(err)
+		}
+		w.f.Publish(branchMain, gone("d/one", "d/two"))
+
+		_, err := w.pull(t)
+
+		got := errorOf(t, err, ReasonTooManyDeletions)
+		if !strings.Contains(got.Message, "2 file(s)") {
+			t.Errorf("message = %q, want the two files counted", got.Message)
+		}
+		w.wantAt(t, w.tip)
+	})
+}
+
 func TestPullRefusesAnUpdateThatRemovesMoreFilesThanTheCapAndWritesNothing(t *testing.T) {
 	eachLayout(t, func(t *testing.T, sub string) {
 		var fenced int
