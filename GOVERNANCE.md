@@ -32,10 +32,14 @@ credit and can return.
 
 The `main` ruleset requires zero approvals, because GitHub does not let an
 author approve their own pull request. CI, the DCO check and resolved
-conversations are the gate. Even so:
+conversations are the gate, together with the maintainer's own review of the
+change. No review from another account is a condition of merging, and until
+now none has happened.
 
-- Changes to the API, the lock protocol and anything security-related are
-  reviewed by a contributor before they merge.
+- Review from anyone is welcome on every pull request, and most wanted on
+  changes to the API, the lock protocol and anything security-related. A
+  review from another account shows on the pull request like any other, and the
+  maintainer answers it.
 - The maintainer opens pull requests for their own changes too, so CI and the
   history stay uniform, and does not push to `main`.
 - When a second maintainer joins, required approvals go up to 1 and code owner
