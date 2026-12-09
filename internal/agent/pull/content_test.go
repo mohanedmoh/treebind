@@ -83,7 +83,7 @@ func TestPullWritesALinkOfTheRepositoryThatPointsOutOfTheClaimAsALinkAndNothingT
 
 func TestPullDoesNotWriteThroughALinkThatTheApplicationPutInPlaceOfADirectory(t *testing.T) {
 	eachLayout(t, func(t *testing.T, sub string) {
-		w := newWorldOf(t, sub, map[string]string{"d/file": contentA})
+		w := newWorldOf(t, sub, map[string]string{fileInDir: contentA})
 		outside := gittest.TempDir(t)
 		dir := filepath.Join(w.l.WorkTree, "d")
 		if err := os.RemoveAll(dir); err != nil {
@@ -92,7 +92,7 @@ func TestPullDoesNotWriteThroughALinkThatTheApplicationPutInPlaceOfADirectory(t 
 		if err := os.Symlink(outside, dir); err != nil {
 			t.Fatal(err)
 		}
-		w.f.Publish(branchMain, map[string]string{"d/file": aChanged, fileB: contentB})
+		w.f.Publish(branchMain, map[string]string{fileInDir: aChanged, fileB: contentB})
 
 		// What the pull does with the link of the application is the subject of another test: here only that nothing is
 		// written where it points.
