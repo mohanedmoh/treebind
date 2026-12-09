@@ -144,50 +144,136 @@ func checkNames(t *testing.T, r *running) string {
 	return strings.Join(names, ",")
 }
 
-// holderOf returns the holder in the last slot of the lock.
-func holderOf(t *testing.T, lockDir string) string {
-	t.Helper()
-	entries, err := os.ReadDir(lockDir)
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("the lock directory holds no slot: %v", err)
-	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	slices.Sort(names)
-	data, err := os.ReadFile(filepath.Join(lockDir, names[len(names)-1]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var record struct{ Holder string }
-	if err := json.Unmarshal(data, &record); err != nil {
-		t.Fatalf("the last slot is not a record: %v: %q", err, data)
-	}
-	return record.Holder
+// slotRecord is what a test reads of a slot of the lock.
+type slotRecord struct {
+	Holder   string
+	Released bool
 }
 
-// lastSlotReleased says whether the last slot of the lock is a release.
+// lastRecord is the record of the last slot of the lock that has one. A slot is made before its record is written (makeSlot
+// in the lock package), so the last may be empty for a moment, and the holder removes the slots before the one that it made
+// last, so a slot that was listed may be gone when it is read. A reader of the lock expects both, and so does this: it takes
+// the slot before an empty one, and lists again after one that is gone. A lock with no record at all gives the zero record.
+func lastRecord(t *testing.T, lockDir string) slotRecord {
+	t.Helper()
+	for range 100 {
+		entries, err := os.ReadDir(lockDir)
+		if err != nil || len(entries) == 0 {
+			t.Fatalf("the lock directory holds no slot: %v", err)
+		}
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		slices.Sort(names)
+		gone := false
+		for _, name := range slices.Backward(names) {
+			data, err := os.ReadFile(filepath.Join(lockDir, name))
+			if errors.Is(err, fs.ErrNotExist) {
+				gone = true
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(data) == 0 {
+				continue
+			}
+			var record slotRecord
+			if err := json.Unmarshal(data, &record); err != nil {
+				t.Fatalf("the slot %s is not a record: %v: %q", name, err, data)
+			}
+			return record
+		}
+		if !gone {
+			return slotRecord{}
+		}
+	}
+	t.Fatal("the slots of the lock were removed under every look at them")
+	return slotRecord{}
+}
+
+// holderOf returns the holder in the last slot of the lock that has a record.
+func holderOf(t *testing.T, lockDir string) string {
+	t.Helper()
+	return lastRecord(t, lockDir).Holder
+}
+
+// lastSlotReleased says whether the last slot of the lock that has a record is a release.
 func lastSlotReleased(t *testing.T, lockDir string) bool {
 	t.Helper()
-	entries, err := os.ReadDir(lockDir)
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("the lock directory holds no slot: %v", err)
+	return lastRecord(t, lockDir).Released
+}
+
+// slotFile is the path of slot n of the lock, as the lock names it.
+func slotFile(lockDir string, n uint64) string {
+	return filepath.Join(lockDir, fmt.Sprintf("slot-%020d", n))
+}
+
+// A slot is made before its record is written, so the last one is empty for a moment, and a holder that goes on with its
+// heartbeat is neither giving the lock up then nor writing what is not a record.
+func TestTheLastSlotOfTheLockThatHasNoRecordYetIsNeitherARecordNorARelease(t *testing.T) {
+	_, lockDir := claimWithState(t)
+	const heartbeat = `{"holder":"a-holder","released":false}` + "\n"
+	for n, content := range map[uint64]string{1: heartbeat, 2: ""} {
+		if err := os.WriteFile(slotFile(lockDir, n), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		names = append(names, e.Name())
+
+	if lastSlotReleased(t, lockDir) {
+		t.Error("the lock was taken for given up, with a slot that has no record yet as its last")
 	}
-	slices.Sort(names)
-	data, err := os.ReadFile(filepath.Join(lockDir, names[len(names)-1]))
-	if err != nil {
+	if got := holderOf(t, lockDir); got != "a-holder" {
+		t.Errorf("the holder was %q, want the one of the last slot that has a record", got)
+	}
+}
+
+// The holder makes the next slot and then removes the ones before it, and a test that looks at the lock while it does so
+// reads a slot that was listed and is gone, or one that is not written yet.
+func TestTheLastSlotOfTheLockIsReadWhileTheHolderMakesTheNextAndRemovesTheOnesBefore(t *testing.T) {
+	_, lockDir := claimWithState(t)
+	const heartbeat = `{"holder":"a-holder","released":false}` + "\n"
+	if err := os.WriteFile(slotFile(lockDir, 1), []byte(heartbeat), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var record struct{ Released bool }
-	if err := json.Unmarshal(data, &record); err != nil {
-		t.Fatalf("the last slot is not a record: %v: %q", err, data)
+	stop, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for n := uint64(2); ; n++ {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			file, err := os.OpenFile(slotFile(lockDir, n), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				done <- err
+				return
+			}
+			_, err = file.WriteString(heartbeat)
+			if closeErr := file.Close(); err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				done <- err
+				return
+			}
+			_ = os.Remove(slotFile(lockDir, n-1))
+		}
+	}()
+	defer func() {
+		close(stop)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+
+	for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); {
+		if lastSlotReleased(t, lockDir) {
+			t.Fatal("the lock was taken for given up, and the holder never gives it up")
+		}
 	}
-	return record.Released
 }
 
 func TestTakesTheLockBeforeTheCheckoutAndReportsIt(t *testing.T) {
@@ -738,8 +824,12 @@ func TestGivesUpALockThatWasMadeInTheInstantOfTheStop(t *testing.T) {
 // killed in the middle of an update. It returns when the test says.
 type slowToStop struct {
 	began, stopping, finish chan struct{}
-	once                    sync.Once
+	once, ended             sync.Once
 }
+
+// end lets the pull return. A test calls it when the pull is to end, and again from its cleanup, so that a test that fails
+// before that does not leave the agent waiting for a pull that never returns.
+func (s *slowToStop) end() { s.ended.Do(func() { close(s.finish) }) }
 
 func (s *slowToStop) Pull(ctx context.Context) (pull.Result, error) {
 	s.once.Do(func() { close(s.began) })
@@ -758,6 +848,7 @@ func TestGivesTheLockUpOnlyOnceAPullThatIsStoppingHasEnded(t *testing.T) {
 		change(o)
 		o.NewPuller = func(pull.Options) (Puller, error) { return s, nil }
 	})
+	t.Cleanup(s.end) // after start, so that it runs before the cleanup of start, which waits for the agent
 	<-s.began
 
 	r.cancel()
@@ -779,7 +870,7 @@ func TestGivesTheLockUpOnlyOnceAPullThatIsStoppingHasEnded(t *testing.T) {
 		break
 	}
 
-	close(s.finish)
+	s.end()
 	if err := r.waitStopped(t); err != nil {
 		t.Fatal(err)
 	}
@@ -820,6 +911,7 @@ func TestKeepsTheHeartbeatOfTheLockWhileAPullThatIsStoppingHasNotEnded(t *testin
 		change(o)
 		o.NewPuller = func(pull.Options) (Puller, error) { return s, nil }
 	})
+	t.Cleanup(s.end) // after start, so that it runs before the cleanup of start, which waits for the agent
 	<-s.began
 
 	r.cancel()
@@ -836,7 +928,7 @@ func TestKeepsTheHeartbeatOfTheLockWhileAPullThatIsStoppingHasNotEnded(t *testin
 	if lastSlotReleased(t, lockDir) {
 		t.Error("the lock was given up while the pull was still stopping")
 	}
-	close(s.finish)
+	s.end()
 	if err := r.waitStopped(t); err != nil {
 		t.Fatal(err)
 	}
