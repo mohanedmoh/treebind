@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
+	"github.com/mohanedmoh/treebind/internal/agent/scan"
 )
 
 // withFiles is a volume that has the reserve and the bytes more, and room for the files more, whichever it says when it is asked.
@@ -330,6 +331,25 @@ func TestACommitThatAFullVolumeRefusedIsNotTriedAgainAtEachScan(t *testing.T) {
 	w.write("small.txt", "smaller\n")
 	if got := w.commit(); got.Outcome != Committed {
 		t.Errorf("with room: %+v", got)
+	}
+}
+
+// A file that is behind a link out of the claim is not a file of the claim, whatever the directory that the link leads to holds.
+func TestAFileBehindALinkToADirectoryOutsideTheClaimIsNotCountedForTheRoom(t *testing.T) {
+	w := newWorld(t, "", base)
+	link(w, outside(t, "big.bin"), "out")
+	w.write("here.bin", bigContent("here"))
+	// A volume with the reserve and no room for one file more.
+	tight := diskspace.Room{Bytes: 1 << 30}
+
+	err := w.committer.room(context.Background(), []scan.Change{{Path: "here.bin", Kind: scan.Added}}, tight)
+	if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != ReasonInsufficientSpace {
+		t.Fatalf("a new file of the claim with no room for it: %v, want it refused", err)
+	}
+	err = w.committer.room(context.Background(), []scan.Change{{Path: "out/big.bin", Kind: scan.Added}}, tight)
+
+	if err != nil {
+		t.Errorf("a file that is behind a link out of the claim was counted: %v", err)
 	}
 }
 

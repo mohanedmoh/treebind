@@ -179,6 +179,21 @@ func (l Layout) MakeWorkTree() error {
 	return nil
 }
 
+// LstatWorkTree returns lstat, which does for a file of the synced directory what os.Lstat does (the file is named by its path from
+// the directory, with slashes), and done, which ends it. The directory is opened once, and each lstat goes through it, so a link on
+// the way that leads out of the directory is not followed: os.Lstat of the joined path would follow it and describe what is outside.
+// An lstat that would leave the directory gives an error that is not fs.ErrNotExist, which the caller takes for a file that it
+// cannot tell about. When the directory cannot be opened, each lstat gives that error, and for a directory that is not there it is
+// fs.ErrNotExist, as os.Lstat of a file of it was.
+func (l Layout) LstatWorkTree() (lstat func(name string) (fs.FileInfo, error), done func()) {
+	root, err := os.OpenRoot(l.WorkTree)
+	if err != nil {
+		return func(string) (fs.FileInfo, error) { return nil, err }, func() {}
+	}
+	return func(name string) (fs.FileInfo, error) { return root.Lstat(filepath.FromSlash(name)) },
+		func() { _ = root.Close() }
+}
+
 // privateDir makes the directory in parent if it is not there, checks it, and returns
 // it opened. parentPath is where parent is, for the words of an error.
 func (l Layout) privateDir(parent *os.Root, parentPath, name string) (*os.Root, error) {

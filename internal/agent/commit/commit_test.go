@@ -365,6 +365,46 @@ func TestAPathThatWasRemovedBeforeTheCommitIsLeftOutAndTheRestIsCommitted(t *tes
 	w.wantCommitted("A "+fileNew, "M "+fileA)
 }
 
+// A directory that the application replaced by a link out of the claim is not looked through: a file behind it is not gone because
+// the directory that the link leads to has no such file, and it is not there because that one has.
+func TestAnAddedFileBehindALinkToADirectoryOutsideTheClaimIsNotTakenForGone(t *testing.T) {
+	w := newWorld(t, "", base)
+	link(w, outside(t, "has.txt"), "has")
+	link(w, t.TempDir(), "hasnot")
+	changes := []scan.Change{{Path: "has/has.txt", Kind: scan.Added}, {Path: "hasnot/gone.txt", Kind: scan.Added}}
+
+	given, gone, err := w.committer.pathsOf(changes)
+
+	if err != nil || gone != 0 || !slices.Equal(given, changes) {
+		t.Errorf("given = %+v, gone = %d, %v, want both given and none gone: a file that cannot be looked at is not undone", given, gone, err)
+	}
+}
+
+// A file behind a link is not taken for gone, and Git takes nothing behind a link: the commit goes on without it, for the
+// directory that the link leads to has the file and for one that has not.
+func TestAnAddedFileBehindALinkToADirectoryOutsideTheClaimDoesNotFailTheCommitOfTheRest(t *testing.T) {
+	for name, target := range map[string]func(*testing.T) string{
+		"a directory with the file":    func(t *testing.T) string { return outside(t, "x.txt") },
+		"a directory without the file": func(t *testing.T) string { return t.TempDir() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "", base)
+			w.write(fileNew, "new\n")
+			link(w, target(t), "d")
+			changes := append(w.changes(), scan.Change{Path: "d/x.txt", Kind: scan.Added})
+
+			got, err := w.committer.Commit(context.Background(), changes)
+
+			if err != nil || got.Outcome != Committed {
+				t.Fatalf("result = %+v, %v, want the rest committed", got, err)
+			}
+			if slices.Contains(w.committed(), "A d/x.txt") {
+				t.Errorf("the commit took a file from behind a link: %q", w.committed())
+			}
+		})
+	}
+}
+
 func TestAFileThatWasRemovedAfterTheScanWaitsToSettleAsRemoved(t *testing.T) {
 	w := newWorld(t, "", base)
 	w.write(fileA, "changed\n")

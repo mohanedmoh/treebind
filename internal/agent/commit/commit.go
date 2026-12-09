@@ -386,6 +386,8 @@ func (c *Committer) allow(ctx context.Context) error {
 // pathsOf is the changes that have something to stage, and how many were left out because the file is gone. A path
 // that is not a clean path of the synced directory is refused, because it is not what a scan lists.
 func (c *Committer) pathsOf(changes []scan.Change) (given []scan.Change, gone int, err error) {
+	lstat, done := c.o.Layout.LstatWorkTree()
+	defer done()
 	for _, change := range changes {
 		p := change.Path
 		if p == "" || strings.ContainsRune(p, 0) || path.IsAbs(p) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
@@ -393,8 +395,9 @@ func (c *Committer) pathsOf(changes []scan.Change) (given []scan.Change, gone in
 		}
 		if change.Kind == scan.Added {
 			// A file that was added and is gone has nothing in the index to match, and Git refuses the whole list
-			// for it. A file that the commit has is matched by the index even when it is gone: it is a removal.
-			if _, err := os.Lstat(filepath.Join(c.o.Layout.WorkTree, filepath.FromSlash(p))); errors.Is(err, fs.ErrNotExist) {
+			// for it. A file that the commit has is matched by the index even when it is gone: it is a removal. A path behind a
+			// link out of the directory cannot be looked at, so its file is not taken for gone: it is given, and not undone.
+			if _, err := lstat(p); errors.Is(err, fs.ErrNotExist) {
 				gone++
 				continue
 			}

@@ -20,8 +20,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -59,10 +57,13 @@ func (p *Puller) checkDeletions(ctx context.Context, from, to string) error {
 		return p.fail(ReasonPullFailed, "the files that the update removes cannot be listed: %v", err)
 	}
 	var present []string
+	lstat, done := p.o.Layout.LstatWorkTree()
+	defer done()
 	for _, name := range listed {
-		// Only a file that is not there is not counted. One that cannot be looked at may be, and an update that
-		// is refused for it is tried again at the next interval, where one that is applied is not undone.
-		_, err := os.Lstat(filepath.Join(p.o.Layout.WorkTree, filepath.FromSlash(name)))
+		// Only a file that is not there is not counted. One that cannot be looked at may be, as one behind a link out of
+		// the directory, and an update that is refused for it is tried again at the next interval, where one that is
+		// applied is not undone.
+		_, err := lstat(name)
 		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			present = append(present, name)
 		}
