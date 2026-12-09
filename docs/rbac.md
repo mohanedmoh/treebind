@@ -110,7 +110,8 @@ path with `//` or a `.` segment, and a path on or above a directory of the agent
 the claim would otherwise take the place of the programs, the certificates and the credentials of the sync container.
 
 The pod security admission and quotas of the namespace hold for the sync pod as for any other: it is made in that
-namespace, by the StatefulSet controller.
+namespace, by the StatefulSet controller. What else a person who may create a Treebind can reach through it is in the
+[threat model](threat-model.md#a-person-who-may-create-or-change-a-treebind-3).
 
 ## Treebinds in the built-in edit and view roles (optional)
 

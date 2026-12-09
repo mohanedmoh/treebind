@@ -570,3 +570,39 @@ func TestAFileThatTookTheNameOfADirectoryAndIsWrittenAgainDoesNotFailTheCommit(t
 	}
 	w.wantCommitted("A "+dirName, "D "+dirFile)
 }
+
+// TestAPipeThatTookThePlaceOfAFileDoesNotHoldTheCommit holds that the application cannot stop the commits by putting a named
+// pipe where a file was seen: the commit looks at the file again before it reads it and takes a pipe for a change that has
+// not settled, and it opens a file without waiting for a writer.
+func TestAPipeThatTookThePlaceOfAFileDoesNotHoldTheCommit(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write(fileA, "a, changed\n")
+	listed := w.changes()
+	if err := os.Remove(w.path(fileA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(w.path(fileA), 0o644); err != nil {
+		t.Skipf("no named pipe here: %v", err)
+	}
+
+	type outcome struct {
+		result Result
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		got, err := w.committer.Commit(context.Background(), listed)
+		done <- outcome{got, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("the commit failed: %v", got.err)
+		}
+		if got.result.Outcome == Committed {
+			t.Errorf("the commit = %+v, want the pipe left until it settles", got.result)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the commit waits on the pipe")
+	}
+}

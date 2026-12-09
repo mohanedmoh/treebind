@@ -193,3 +193,69 @@ func TestARealSSHAgainstKnownHosts(t *testing.T) {
 		}
 	}
 }
+
+// The lines of known_hosts that decide trust in other ways than a key per host: none of them makes ssh accept a host
+// that the file does not vouch for (docs/host-keys.md, ADR 0005). An empty file and one that is not there trust nothing, a
+// key that is marked @revoked is refused even beside the same key unmarked, a @cert-authority line does not vouch for a
+// host that offers a plain key, and a hashed line is the line it hashes.
+func TestARealSSHTrustsOnlyWhatKnownHostsVouchesFor(t *testing.T) {
+	server := startSSHServer(t)
+	r := newRepo(t, outsideWork)
+	program, err := exec.LookPath(sshName)
+	if err != nil {
+		t.Skip("ssh is not installed")
+	}
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen is not installed")
+	}
+	known := filepath.Join(r.root, "known_hosts")
+	runner := r.runner(func(o *Options) { o.SSH = SSH{Program: program, KnownHostsFile: known} })
+	authority := newKey(t, keygen, filepath.Join(r.root, "authority"), "ed25519")
+
+	// connect writes the file, or removes it when content is nil, hashes it when asked, and asks the server.
+	connect := func(content []string, hashed bool) error {
+		t.Helper()
+		if content == nil {
+			if err := os.Remove(known); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(known, []byte(strings.Join(content, "")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if hashed {
+			if out, err := exec.Command(keygen, "-H", "-f", known).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+		}
+		_, err := r.run(runner, cmdLsRemote, "--", server.url)
+		if err == nil {
+			t.Fatal("a server that lets no one in let the command through")
+		}
+		return err
+	}
+	line := func(prefix, key string) string { return prefix + server.name + " " + key + "\n" }
+
+	for name, c := range map[string]struct {
+		content []string
+		hashed  bool
+		// accepted is true when ssh accepts the key of the host, which the refused login shows.
+		accepted bool
+	}{
+		"an empty file":                          {content: []string{}},
+		"no file":                                {content: nil},
+		"the key marked revoked":                 {content: []string{line("@revoked ", server.ed25519)}},
+		"the key marked revoked, and plain too":  {content: []string{line("@revoked ", server.ed25519), line("", server.ed25519)}},
+		"an authority for a host with plain key": {content: []string{line("@cert-authority ", authority)}},
+		"the key, hashed":                        {content: []string{line("", server.ed25519)}, hashed: true, accepted: true},
+	} {
+		err := connect(c.content, c.hashed)
+		_, refused := HostKeyRefused(err)
+		switch {
+		case c.accepted && (refused || !AuthenticationFailed(err)):
+			t.Errorf("%s: %v, want ssh to accept the host and the host to refuse the login", name, err)
+		case !c.accepted && AuthenticationFailed(err):
+			t.Errorf("%s: %v, want ssh to refuse the host before it logs in", name, err)
+		}
+	}
+}

@@ -38,3 +38,6 @@ Treebind runs a sync agent that holds Git credentials and works on a shared
 volume, so reports about credential handling, path traversal out of the volume
 root, hostile repository content, and privilege escalation through the
 operator are especially welcome.
+
+The [threat model](docs/threat-model.md) says what Treebind protects, from whom, what holds each protection, and what is
+left.

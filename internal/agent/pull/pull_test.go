@@ -36,6 +36,7 @@ const (
 	fileA      = "a.json"
 	fileB      = "b.json"
 	fileC      = "c.json"
+	fileInDir  = "d/file"
 	contentA   = "a\n"
 	contentB   = "b\n"
 	contentC   = "c\n"

@@ -4,7 +4,8 @@ The sync agent checks the key of an `ssh://` Git host against the known hosts in
 `spec.repository.auth.knownHostsConfigMapRef` names, and against nothing else. The check is strict: no key is trusted on
 first use, no other known hosts file is read, and no setting turns the check off
 ([ADR 0005](adr/0005-ssh-repositories-require-known-hosts.md)). A host that changes its key stops the sync until you put
-the new key in the ConfigMap. This page says how to do that safely.
+the new key in the ConfigMap. This page says how to do that safely. The [threat model](threat-model.md#the-network-and-the-git-host-5)
+lists the tests that hold the check.
 
 ## What the status says
 

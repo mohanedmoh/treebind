@@ -73,7 +73,8 @@ Git command, and refuses to start Git when it finds a config key, a hook or anot
 did not put there (see below), so what such an application plants there stops the sync instead
 of being run. A change made between that look and the start of Git is not ruled out: the look
 narrows the gap for such an application and does not close it. A `subPath` cannot be `.treebind`
-or start with it.
+or start with it. The [threat model](threat-model.md#the-application-1) has the rest of what the application can and
+cannot reach.
 
 ## What the agent checks
 
