@@ -456,6 +456,8 @@ pgrep -a -f 'git-(upload|receive)-pack .*/TestAgent'   # a fetch or a push of th
 ls -d "${TMPDIR:-/tmp}"/Test{Agent,Operator}* "${TMPDIR:-/tmp}"/k8s_test_framework_*   # then remove these directories
 ```
 
+The 14-day soak, which runs one Treebind for two weeks on a kind cluster and records what happens, has [a page of its own](soak-test.md).
+
 ## Make targets
 
 | Target | What it does | Status |

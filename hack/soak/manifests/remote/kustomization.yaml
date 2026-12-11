@@ -1,0 +1,9 @@
+# The Git remote of the soak test in the cluster (SOAK_REMOTE=local): the throwaway ssh remote of config/dev-ssh, which keeps
+# /srv/sample.git in an emptyDir, with its repository and its host key on a claim of their own, so that the repository and the
+# key survive the deletion of its pod. config/dev-ssh is used as it is and is not changed. Like hack/dev-ssh.sh, hack/soak/up.sh
+# replaces the namespace treebind-dev of these objects with its own.
+resources:
+- ../../../../config/dev-ssh
+- pvc.yaml
+patches:
+- path: deployment-patch.yaml

@@ -1,0 +1,30 @@
+# The claim, and the Treebind that syncs one directory of it with the branch in both directions. Every setting that is not
+# here is the default of the CRD. hack/soak/up.sh adds spec.commit.maxPerHour at the end when SOAK_MAX_COMMITS_PER_HOUR is set.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: soak-claim
+  namespace: "@SOAK_NAMESPACE@"
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: "@SOAK_CLAIM_SIZE@"
+---
+apiVersion: treebind.example.org/v1alpha1
+kind: Treebind
+metadata:
+  name: soak
+  namespace: "@SOAK_NAMESPACE@"
+spec:
+  repository:
+    url: "@SOAK_REPO_URL@"
+    branch: "@SOAK_BRANCH@"
+    auth:
+      sshKeySecretRef: {name: "@SOAK_KEY_SECRET@", key: id_ed25519}
+      knownHostsConfigMapRef: {name: "@SOAK_HOSTS_CONFIGMAP@", key: known_hosts}
+  target:
+    claimName: soak-claim
+    subPath: "@SOAK_SUBPATH@"
+  sync:
+    direction: bidirectional

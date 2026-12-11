@@ -1,0 +1,66 @@
+# The remote writer: a clone of the branch that gets a commit every SOAK_REMOTE_INTERVAL seconds under remote/, pushed over ssh
+# with the deploy key and the known hosts of the Treebind (the same Secret and ConfigMap). alpine:3.22 is the image that
+# config/dev-ssh uses. The pod installs git and openssh-client from Alpine's packages when it starts, as root, so the cluster
+# has to reach the internet; the clone is in an emptyDir and is made again at every start.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: soak-remote-writer
+  namespace: "@SOAK_NAMESPACE@"
+  labels:
+    app.kubernetes.io/name: soak-remote-writer
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: soak-remote-writer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: soak-remote-writer
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+      - name: writer
+        image: alpine:3.22
+        command: [sh, -ec]
+        args:
+        - |
+          apk add --no-cache --quiet git openssh-client
+          exec sh /soak/scripts/remote-writer.sh
+        env:
+        - {name: SOAK_REPO_URL, value: "@SOAK_REPO_URL@"}
+        - {name: SOAK_BRANCH, value: "@SOAK_BRANCH@"}
+        - {name: SOAK_CREATE_BRANCH, value: "@SOAK_CREATE_BRANCH@"}
+        - {name: SOAK_SSH_KEY, value: /etc/soak/ssh/id_ed25519}
+        - {name: SOAK_KNOWN_HOSTS_FILE, value: /etc/soak/known-hosts/known_hosts}
+        - {name: SOAK_WORK, value: /work/repo}
+        - {name: SOAK_SEED, value: "@SOAK_SEED@"}
+        - {name: SOAK_MIN_FILES, value: "@SOAK_MIN_FILES@"}
+        - {name: SOAK_MAX_FILES, value: "@SOAK_MAX_FILES@"}
+        - {name: SOAK_MAX_KIB, value: "@SOAK_MAX_KIB@"}
+        - {name: SOAK_BINARY_ONE_IN, value: "@SOAK_BINARY_ONE_IN@"}
+        - {name: SOAK_REMOTE_INTERVAL, value: "@SOAK_REMOTE_INTERVAL@"}
+        - {name: SOAK_REMOTE_BURST_EVERY, value: "@SOAK_REMOTE_BURST_EVERY@"}
+        - {name: SOAK_HEARTBEAT, value: "@SOAK_HEARTBEAT@"}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 512Mi}
+        volumeMounts:
+        - {name: ssh-key, mountPath: /etc/soak/ssh, readOnly: true}
+        - {name: known-hosts, mountPath: /etc/soak/known-hosts, readOnly: true}
+        - {name: scripts, mountPath: /soak/scripts, readOnly: true}
+        - {name: work, mountPath: /work}
+      volumes:
+      - name: ssh-key
+        secret:
+          secretName: "@SOAK_KEY_SECRET@"
+          defaultMode: 0400
+      - name: known-hosts
+        configMap: {name: "@SOAK_HOSTS_CONFIGMAP@"}
+      - name: scripts
+        configMap: {name: soak-remote-writer-scripts}
+      - name: work
+        emptyDir: {}

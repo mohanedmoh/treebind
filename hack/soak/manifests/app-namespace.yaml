@@ -1,0 +1,10 @@
+# The namespace of the Treebind, its claim, the application and the remote writer. Baseline is enforced, because the remote
+# writer installs Git and OpenSSH as root when it starts. The sync pod and the application are written for restricted, which is
+# what the pod security page of the docs says the sync pod meets.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: "@SOAK_NAMESPACE@"
+  labels:
+    app.kubernetes.io/name: treebind-soak
+    pod-security.kubernetes.io/enforce: baseline
