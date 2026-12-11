@@ -1,0 +1,44 @@
+# The start of config/dev-ssh/git-remote-ssh.yaml with two changes: the host key is made once and kept in /srv/ssh, and the
+# bare repository is made only when it is not there. /srv is the claim git-remote-data, so a new pod has both.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: git-remote-ssh
+  namespace: treebind-dev
+spec:
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      containers:
+      - name: sshd
+        command:
+        - sh
+        - -ec
+        - |
+          apk add --no-cache --quiet openssh-server git
+          adduser -D -h /home/git -s /bin/sh git
+          # Alpine leaves the account locked, and sshd refuses a locked account even for a key.
+          sed -i 's/^git:!:/git:*:/' /etc/shadow
+          mkdir -p /home/git/.ssh
+          cp /etc/dev-authorized/authorized_keys /home/git/.ssh/authorized_keys
+          chmod 700 /home/git/.ssh
+          chmod 600 /home/git/.ssh/authorized_keys
+          # The host key stays the same when the pod is replaced, so the known hosts of the Treebind stay good.
+          mkdir -p /srv/ssh
+          [ -f /srv/ssh/ssh_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N "" -f /srv/ssh/ssh_host_ed25519_key
+          chmod 700 /srv/ssh
+          cp /srv/ssh/ssh_host_ed25519_key /srv/ssh/ssh_host_ed25519_key.pub /etc/ssh/
+          [ -d /srv/sample.git ] || git init --bare --initial-branch=main /srv/sample.git
+          chown -R git:git /home/git /srv/sample.git
+          exec /usr/sbin/sshd -D -e -p 2222 -h /etc/ssh/ssh_host_ed25519_key \
+            -o PasswordAuthentication=no -o AuthenticationMethods=publickey -o PermitRootLogin=no
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: data
+        emptyDir: null
+        persistentVolumeClaim:
+          claimName: git-remote-data

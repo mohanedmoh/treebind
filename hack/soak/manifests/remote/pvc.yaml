@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: git-remote-data
+  namespace: treebind-dev
+  labels:
+    app.kubernetes.io/name: treebind
+    app.kubernetes.io/component: git-remote-ssh
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: "@SOAK_REMOTE_SIZE@"

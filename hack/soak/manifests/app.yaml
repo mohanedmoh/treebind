@@ -1,0 +1,85 @@
+# The application of the soak test, and the measurer, in one pod.
+#
+# The application mounts only the synced directory of the claim, as an application of a real cluster does, so it never sees
+# the .treebind directory of the agent (docs/git-directory.md). The measurer mounts the whole claim, read-only, and does nothing
+# but sleep: hack/soak/sample.sh and hack/soak/compare.sh run du, find and sha256sum in it.
+#
+# Both images are busybox:1.38, which has sh, du, find, df and sha256sum. The users are numbers that the claim allows
+# (docs/pod-security.md): the agent is user 65532 in group 65532 and its files are group-writable, so the application is a
+# user of its own in group 65532 with a umask of 0002, and the measurer is user 65532, because .treebind is closed to every
+# other user (mode 0700). The pod has the fsGroup 65532 of the sync pod's group, with OnRootMismatch, as that page says.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: soak-app
+  namespace: "@SOAK_NAMESPACE@"
+  labels:
+    app.kubernetes.io/name: soak-app
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: soak-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: soak-app
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: app
+        image: busybox:1.38
+        command: [sh, /soak/scripts/app-writer.sh]
+        env:
+        - {name: SOAK_APP_ROOT, value: /data/app}
+        - {name: SOAK_STATE_DIR, value: /state}
+        - {name: SOAK_SEED, value: "@SOAK_SEED@"}
+        - {name: SOAK_MIN_FILES, value: "@SOAK_MIN_FILES@"}
+        - {name: SOAK_MAX_FILES, value: "@SOAK_MAX_FILES@"}
+        - {name: SOAK_MAX_KIB, value: "@SOAK_MAX_KIB@"}
+        - {name: SOAK_BINARY_ONE_IN, value: "@SOAK_BINARY_ONE_IN@"}
+        - {name: SOAK_APP_INTERVAL, value: "@SOAK_APP_INTERVAL@"}
+        - {name: SOAK_APP_BURST_EVERY, value: "@SOAK_APP_BURST_EVERY@"}
+        - {name: SOAK_HEARTBEAT, value: "@SOAK_HEARTBEAT@"}
+        securityContext:
+          runAsUser: 10001
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
+          limits: {memory: 128Mi}
+        volumeMounts:
+        - {name: claim, mountPath: /data, subPath: "@SOAK_SUBPATH@"}
+        - {name: state, mountPath: /state}
+        - {name: scripts, mountPath: /soak/scripts, readOnly: true}
+      - name: measurer
+        image: busybox:1.38
+        command: [sh, -c, 'trap "exit 0" TERM; sleep infinity & wait']
+        securityContext:
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        resources:
+          requests: {cpu: 5m, memory: 8Mi}
+          limits: {memory: 128Mi}
+        volumeMounts:
+        - {name: claim, mountPath: /claim, readOnly: true}
+      volumes:
+      - name: claim
+        persistentVolumeClaim: {claimName: soak-claim}
+      - name: state
+        emptyDir: {}
+      - name: scripts
+        configMap: {name: soak-app-scripts}
