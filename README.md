@@ -18,6 +18,13 @@ Declare a `Treebind`. It pulls changes from Git, commits what your application w
 
 </div>
 
+<p align="center">
+  <img src="docs/images/demo.gif" alt="Treebind demo: a file written in a pod becomes a commit in Git, and a commit pushed to Git appears in the pod" width="860">
+</p>
+<p align="center">
+  <sub>Recorded on a local kind cluster with <code>interval: 2s</code> and <code>settleTime: 1s</code>. The defaults are 30s and 5s. Re-record it with <code>hack/demo.sh</code>.</sub>
+</p>
+
 ## Why Treebind
 
 Many applications keep their state as plain files: dashboards, workflow definitions, site content, settings. People edit them in the application's own UI, so the edits have no history, no review and no rollback. GitOps tools deploy your manifests, but they do not follow the files an application writes while it runs.
