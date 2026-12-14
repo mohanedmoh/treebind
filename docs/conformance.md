@@ -153,8 +153,9 @@ interrupted. The report is written in each of those cases too.
 
 Each run makes two namespaces with a random suffix, `treebind-conformance-<id>` and `treebind-conformance-<id>-remote`, both
 with the label `treebind.example.org/conformance-run`. In them: a claim of the class and the mode (`1Gi`), the pod of an
-application that mounts it with a `subPath`, a Treebind that syncs the claim in both directions, its sync pod, and the ssh remote
-with a repository of one commit. The checks of failure add a pod that lists the writer lock, and a second Treebind on the claim with
+application that mounts it with a `subPath` and with `fsGroup: 65532`, as [what the volume needs](pod-security.md#what-the-volume-needs)
+asks of an application, a Treebind that syncs the claim in both directions, its sync pod, and the ssh remote with a repository of
+one commit. The checks of failure add a pod that lists the writer lock, and a second Treebind on the claim with
 its sync pod, and remove them when each check ends; on `ReadWriteMany` the two pods of the clients mount the claim too. The remote
 has a namespace of its own, so a run does not take the remote away from a
 development cluster that is using it ([local development](development.md)), or from another run.
