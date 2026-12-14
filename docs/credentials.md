@@ -127,4 +127,6 @@ These are not `AuthenticationFailed`, because Git cannot tell them apart from ot
 - A `403` of a fetch: `FetchFailed`. It can be a token that the host forbids, and it can as well be a rate limit, an abuse block, an
   allow list of addresses or a firewall, which a new token would not put right. The message has the host's words.
 - A host key that the known hosts do not have: `HostKeyMismatch` or `HostKeyUnknown` ([host keys](host-keys.md)).
+- A certificate of an `https://` host that does not verify: `CertificateNotTrusted`, and no credential is sent
+  ([reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority)).
 - A push with an ssh key that has no write access on another host than GitHub: what that host says, `PushRejected` or `PushFailed`.

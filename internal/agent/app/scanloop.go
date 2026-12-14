@@ -409,7 +409,7 @@ func pushResult(result push.Result, err error) (preflight.Result, string) {
 func backsOffPush(reason string) bool {
 	switch reason {
 	case push.ReasonPushFailed, push.ReasonAuthenticationFailed, push.ReasonHostKeyMismatch, push.ReasonHostKeyUnknown,
-		push.ReasonInsufficientSpace:
+		push.ReasonCertificateNotTrusted, push.ReasonInsufficientSpace:
 		return true
 	}
 	return false

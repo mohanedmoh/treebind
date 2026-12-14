@@ -928,6 +928,12 @@ const (
 	// the name that ssh looks up: the host of the repository url in lower case, and
 	// [host]:port for a port other than 22.
 	ReasonHostKeyUnknown = "HostKeyUnknown"
+	// ReasonCertificateNotTrusted means Git did not talk to the https:// host because its
+	// certificate does not verify against the certificate authorities, or does not name the
+	// host, or because the CA bundle of spec.agent.network.caBundleConfigMapRef holds no
+	// certificate that can be read. A person names the authority that signed the certificate,
+	// or puts the certificate right. It is the reason of the checkout, the pull and the push.
+	ReasonCertificateNotTrusted = "CertificateNotTrusted"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
 	// ReasonPathNotFound means the branch has no directory at spec.repository.path, or has

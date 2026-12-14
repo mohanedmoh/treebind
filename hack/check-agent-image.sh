@@ -86,7 +86,7 @@ esac
 docker run -d --name "$sshd" --network "$network" -v "$keys:/keys" -v "$claim:/claim" \
   "$sshd_image" sh -ec '
     chmod 0777 /claim
-    for try in 1 2 3 4; do apk add --no-cache --quiet openssh-server git && break; [ "$try" = 4 ] && exit 1; sleep 10; done
+    for try in 1 2 3 4; do apk add --no-cache --quiet openssh-server git openssl && break; [ "$try" = 4 ] && exit 1; sleep 10; done
     adduser -D -h /home/git -s /bin/sh git
     sed -i "s/^git:!:/git:*:/" /etc/shadow
     ssh-keygen -q -t ed25519 -N "" -C check -f /keys/id_ed25519
@@ -105,6 +105,9 @@ docker run -d --name "$sshd" --network "$network" -v "$keys:/keys" -v "$claim:/c
     git -c user.name=check -c user.email=check@example.com commit -q -m check
     git push -q origin main
     chown -R git:git /home/git /srv
+    openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=check -addext subjectAltName=DNS:'"$sshd"' \
+      -keyout /tmp/tls.key -out /tmp/tls.crt 2> /dev/null
+    openssl s_server -quiet -www -accept 8443 -cert /tmp/tls.crt -key /tmp/tls.key < /dev/null > /dev/null 2>&1 &
     touch /ready
     exec /usr/sbin/sshd -D -e -p 2222 -o PasswordAuthentication=no -o AuthenticationMethods=publickey' > /dev/null
 for _ in $(seq 120); do
@@ -190,3 +193,26 @@ for reason in HostKeyMismatch HostKeyUnknown; do
 done
 
 echo "ok: $image reports a changed and an unknown host key with their own reasons"
+
+# It reads its reason for a certificate that it refuses from the words of the libcurl of its image (docs/adr/0071),
+# which an update of the base image can change: the certificate of the server above is of no authority that it knows.
+docker run -d --name "$agent" "${pod[@]}" "${passwd_mount[@]}" --tmpfs /work:mode=1777 \
+  -e TREEBIND_NAME=check -e TREEBIND_NAMESPACE=check -e TREEBIND_POD_NAME=check-sync-0 \
+  -e TREEBIND_MOUNT_PATH=/work -e TREEBIND_SYNC_DIRECTION=pull \
+  -e "TREEBIND_REPO_URL=https://$sshd:8443/check.git" -e TREEBIND_REPO_BRANCH=main \
+  -e TREEBIND_STATUS_ADDR=:8080 -e TREEBIND_STATUS_ISSUER=https://kubernetes.default.svc \
+  -e TREEBIND_STATUS_AUDIENCE=treebind.example.org/check/check \
+  -e TREEBIND_STATUS_SUBJECT=system:serviceaccount:treebind-system:treebind-controller-manager \
+  "$image" > /dev/null
+line=""
+for _ in $(seq 60); do
+  line="$(docker logs "$agent" 2>&1 | grep -m 1 'check=Checkout outcome=')" && break
+  sleep 1
+done
+case "$line" in
+  *"outcome=Failed reason=CertificateNotTrusted "*) ;;
+  *) fail "a certificate of an unknown authority is not reported as CertificateNotTrusted: $(docker logs "$agent" 2>&1 | tail -n 5)" ;;
+esac
+docker rm -f "$agent" > /dev/null
+
+echo "ok: $image reports a certificate that it does not trust with its own reason"

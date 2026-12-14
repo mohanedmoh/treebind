@@ -66,6 +66,9 @@ const (
 	// write, or asked for a credential that the agent does not have for it. It is the reason of the checkout and the
 	// pull for the same cause (docs/adr/0049). The agent tries again with a growing wait.
 	ReasonAuthenticationFailed = checkout.ReasonAuthenticationFailed
+	// ReasonCertificateNotTrusted means that Git refused the certificate of the https:// host, as for
+	// checkout.ReasonCertificateNotTrusted.
+	ReasonCertificateNotTrusted = checkout.ReasonCertificateNotTrusted
 	// ReasonHostKeyMismatch and ReasonHostKeyUnknown mean that ssh did not accept the key of the Git host, as for
 	// the checkout (docs/adr/0056). Nothing was sent.
 	ReasonHostKeyMismatch = checkout.ReasonHostKeyMismatch
@@ -429,6 +432,9 @@ func (p *Pusher) fail(err error, format string, args ...any) *Error {
 	}
 	if git.AuthenticationFailed(err) {
 		return &Error{Reason: ReasonAuthenticationFailed, Message: fmt.Sprintf(format, args...) + checkout.AuthenticationHint, Err: err}
+	}
+	if git.CertificateNotTrusted(err) {
+		return &Error{Reason: ReasonCertificateNotTrusted, Message: fmt.Sprintf(format, args...) + checkout.CertificateHint, Err: err}
 	}
 	reason := ReasonPushFailed
 	if diskspace.Exhausted(err) {

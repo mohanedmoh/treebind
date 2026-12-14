@@ -131,9 +131,10 @@ runs the first before it publishes:
   container does, and clones over ssh from a throwaway server started from
   `alpine`, which installs OpenSSH from the network. Against the same server it
   checks that a changed and an unknown host key are reported as
-  `HostKeyMismatch` and `HostKeyUnknown`, because the agent reads them from the
-  words of the image's ssh. `make check-agent-image` builds the image and runs
-  it.
+  `HostKeyMismatch` and `HostKeyUnknown`, and a certificate of an unknown
+  authority as `CertificateNotTrusted`, because the agent reads them from the
+  words of the image's ssh and libcurl. `make check-agent-image` builds the image
+  and runs it.
 
 ### When Git ships a security release
 
