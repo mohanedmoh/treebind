@@ -25,12 +25,12 @@ import (
 )
 
 func TestAPullFromAHostWhoseCertificateIsRefusedSaysWhy(t *testing.T) {
-	refused := &git.Error{Subcommand: "ls-remote", ExitCode: 128, Certificate: true}
-	p := &Puller{o: Options{Branch: "main"}}
+	refused := &git.Error{ExitCode: 128, Certificate: true}
+	p := &Puller{o: Options{Branch: branchMain}}
 
 	for name, got := range map[string]*Error{
-		"ls-remote": p.fail(ReasonFetchFailed, "the repository cannot be asked for the branch main: %v", refused),
-		"fetch":     p.fetchFailed(refused),
+		"the listing": p.fail(ReasonFetchFailed, "the repository cannot be asked for the branch: %v", refused),
+		"the fetch":   p.fetchFailed(refused),
 	} {
 		if got.Reason != ReasonCertificateNotTrusted || !strings.HasSuffix(got.Message, checkout.CertificateHint) ||
 			got.Unwrap() != error(refused) {

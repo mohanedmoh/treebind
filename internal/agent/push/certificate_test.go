@@ -25,9 +25,9 @@ import (
 )
 
 func TestAPushToAHostWhoseCertificateIsRefusedSaysWhy(t *testing.T) {
-	refused := &git.Error{Subcommand: "push", ExitCode: 128, Certificate: true}
+	refused := &git.Error{ExitCode: 128, Certificate: true}
 
-	got := (&Pusher{}).fail(refused, "the branch %s was not pushed", "main")
+	got := (&Pusher{}).fail(refused, "the branch %s was not pushed", branchMain)
 
 	if got.Reason != ReasonCertificateNotTrusted || !strings.HasSuffix(got.Message, checkout.CertificateHint) ||
 		got.Unwrap() != error(refused) {

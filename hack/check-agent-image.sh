@@ -107,6 +107,8 @@ docker run -d --name "$sshd" --network "$network" -v "$keys:/keys" -v "$claim:/c
     chown -R git:git /home/git /srv
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=check -addext subjectAltName=DNS:'"$sshd"' \
       -keyout /tmp/tls.key -out /tmp/tls.crt 2> /dev/null
+    cp /tmp/tls.crt /keys/server.pem
+    echo "not a certificate" > /keys/garbage.pem
     openssl s_server -quiet -www -accept 8443 -cert /tmp/tls.crt -key /tmp/tls.key < /dev/null > /dev/null 2>&1 &
     touch /ready
     exec /usr/sbin/sshd -D -e -p 2222 -o PasswordAuthentication=no -o AuthenticationMethods=publickey' > /dev/null
@@ -216,3 +218,32 @@ esac
 docker rm -f "$agent" > /dev/null
 
 echo "ok: $image reports a certificate that it does not trust with its own reason"
+
+# A file of certificate authorities is used in place of the system's (docs/adr/0071). With the certificate of the server
+# above as that file it verifies, and the server then answers as no Git server does. A file that libcurl cannot read as
+# certificates has words of its own.
+for ca in server.pem garbage.pem; do
+  docker run -d --name "$agent" "${pod[@]}" "${passwd_mount[@]}" --tmpfs /work:mode=1777 \
+    -v "$keys:/etc/treebind/ca:ro" -e "TREEBIND_CA_BUNDLE_FILE=/etc/treebind/ca/$ca" \
+    -e TREEBIND_NAME=check -e TREEBIND_NAMESPACE=check -e TREEBIND_POD_NAME=check-sync-0 \
+    -e TREEBIND_MOUNT_PATH=/work -e TREEBIND_SYNC_DIRECTION=pull \
+    -e "TREEBIND_REPO_URL=https://$sshd:8443/check.git" -e TREEBIND_REPO_BRANCH=main \
+    -e TREEBIND_STATUS_ADDR=:8080 -e TREEBIND_STATUS_ISSUER=https://kubernetes.default.svc \
+    -e TREEBIND_STATUS_AUDIENCE=treebind.example.org/check/check \
+    -e TREEBIND_STATUS_SUBJECT=system:serviceaccount:treebind-system:treebind-controller-manager \
+    "$image" > /dev/null
+  line=""
+  for _ in $(seq 60); do
+    line="$(docker logs "$agent" 2>&1 | grep -m 1 'check=Checkout outcome=')" && break
+    sleep 1
+  done
+  case "$ca $line" in
+    "server.pem "*"reason=CertificateNotTrusted "*) fail "the certificate of the given authority is not trusted: $line" ;;
+    "server.pem "*"outcome=Failed reason="*) ;;
+    "garbage.pem "*"outcome=Failed reason=CertificateNotTrusted "*) ;;
+    *) fail "the agent with the authorities of $ca: $(docker logs "$agent" 2>&1 | tail -n 5)" ;;
+  esac
+  docker rm -f "$agent" > /dev/null
+done
+
+echo "ok: $image takes the certificate authorities that it is given"

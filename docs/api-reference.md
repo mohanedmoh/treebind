@@ -53,6 +53,10 @@ Type `object`, required.
 
 spec defines the desired state of Treebind
 
+Validation rules:
+
+- agent.network.caBundleConfigMapRef needs an https:// url: ssh checks the host key of known\_hosts, not a certificate (`!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.caBundleConfigMapRef) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')`)
+
 Fields: [`agent`](#specagent), [`commit`](#speccommit), [`paths`](#specpaths), [`placement`](#specplacement), [`repository`](#specrepository), [`sync`](#specsync), [`target`](#spectarget).
 
 ### `spec.agent`
@@ -61,7 +65,7 @@ Type `object`, optional.
 
 agent overrides how the sync pod is scheduled and run.
 
-Fields: [`annotations`](#specagentannotations), [`fsGroup`](#specagentfsgroup), [`imagePullSecrets`](#specagentimagepullsecrets), [`labels`](#specagentlabels), [`nodeSelector`](#specagentnodeselector), [`priorityClassName`](#specagentpriorityclassname), [`resources`](#specagentresources), [`runAsGroup`](#specagentrunasgroup), [`runAsUser`](#specagentrunasuser), [`seLinuxChangePolicy`](#specagentselinuxchangepolicy), [`seLinuxOptions`](#specagentselinuxoptions), [`tolerations`](#specagenttolerations).
+Fields: [`annotations`](#specagentannotations), [`fsGroup`](#specagentfsgroup), [`imagePullSecrets`](#specagentimagepullsecrets), [`labels`](#specagentlabels), [`network`](#specagentnetwork), [`nodeSelector`](#specagentnodeselector), [`priorityClassName`](#specagentpriorityclassname), [`resources`](#specagentresources), [`runAsGroup`](#specagentrunasgroup), [`runAsUser`](#specagentrunasuser), [`seLinuxChangePolicy`](#specagentselinuxchangepolicy), [`seLinuxOptions`](#specagentselinuxoptions), [`tolerations`](#specagenttolerations).
 
 ### `spec.agent.annotations`
 
@@ -100,6 +104,34 @@ Name of the referent. This field is effectively required, but due to backwards c
 Type `map[string]string`, optional, at most 32 entries.
 
 labels are added to the sync pod. A label that the operator sets keeps the operator's value.
+
+### `spec.agent.network`
+
+Type `object`, optional.
+
+network says how the sync agent reaches and trusts the Git host.
+
+Fields: [`caBundleConfigMapRef`](#specagentnetworkcabundleconfigmapref).
+
+### `spec.agent.network.caBundleConfigMapRef`
+
+Type `object`, optional.
+
+caBundleConfigMapRef points to the ConfigMap key that holds, in PEM form, the certificate authorities that the agent trusts for the Git host, in the place of the public ones of its image: give it what signed the certificate of the host. The agent reads a changed ConfigMap without a restart. Only with an https:// url.
+
+Fields: [`key`](#specagentnetworkcabundleconfigmaprefkey), [`name`](#specagentnetworkcabundleconfigmaprefname).
+
+### `spec.agent.network.caBundleConfigMapRef.key`
+
+Type `string`, required, from 1 to 253 characters.
+
+key is the key inside the Secret or ConfigMap that holds the value.
+
+### `spec.agent.network.caBundleConfigMapRef.name`
+
+Type `string`, required, from 1 to 253 characters.
+
+name is the name of the Secret or ConfigMap.
 
 ### `spec.agent.nodeSelector`
 

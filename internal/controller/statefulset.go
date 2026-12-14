@@ -51,6 +51,8 @@ const (
 	sshMountPath        = "/etc/treebind/ssh"
 	knownHostsMountPath = "/etc/treebind/known-hosts"
 	tokenMountPath      = "/etc/treebind/token"
+	// The certificate authorities of the Git host, when the Treebind names them (docs/adr/0071).
+	caBundleMountPath = "/etc/treebind/ca"
 
 	// managedByLabel is on every object that the operator makes, the sync pod included, with managedByOperator.
 	managedByLabel    = "app.kubernetes.io/managed-by"
@@ -60,6 +62,7 @@ const (
 	dataVolumeName       = "data"
 	sshVolumeName        = "ssh-key"
 	knownHostsVolumeName = "known-hosts"
+	caBundleVolumeName   = "ca-bundle"
 	tokenVolumeName      = "token"
 
 	// The status endpoint of the agent (docs/adr/0011). The probes and the
@@ -168,6 +171,14 @@ func desiredService(treebind *treebindv1alpha1.Treebind) *corev1.Service {
 			PublishNotReadyAddresses: true,
 		},
 	}
+}
+
+// caBundleRef is the ConfigMap key of the certificate authorities that the Treebind names, or nil.
+func caBundleRef(treebind *treebindv1alpha1.Treebind) *treebindv1alpha1.KeySelector {
+	if agent := treebind.Spec.Agent; agent != nil && agent.Network != nil {
+		return agent.Network.CABundleConfigMapRef
+	}
+	return nil
 }
 
 // desiredStatefulSet returns the StatefulSet that runs the single sync pod of
@@ -330,6 +341,18 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 		}
 	}
 
+	if ref := caBundleRef(treebind); ref != nil {
+		// Never with a subPath, so that the kubelet updates the file when the ConfigMap changes.
+		volumes = append(volumes, corev1.Volume{
+			Name: caBundleVolumeName,
+			VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: ref.Name},
+				Items:                []corev1.KeyToPath{{Key: ref.Key, Path: ref.Key}},
+			}},
+		})
+		mounts = append(mounts, corev1.VolumeMount{Name: caBundleVolumeName, MountPath: caBundleMountPath, ReadOnly: true})
+	}
+
 	env := []corev1.EnvVar{
 		{Name: agentconfig.EnvName, Value: treebind.Name},
 		{Name: agentconfig.EnvNamespace, ValueFrom: &corev1.EnvVarSource{
@@ -408,6 +431,9 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 		if ref := auth.TokenSecretRef; ref != nil {
 			env = append(env, corev1.EnvVar{Name: agentconfig.EnvTokenFile, Value: path.Join(tokenMountPath, ref.Key)})
 		}
+	}
+	if ref := caBundleRef(treebind); ref != nil {
+		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCABundleFile, Value: path.Join(caBundleMountPath, ref.Key)})
 	}
 	env = append(env,
 		corev1.EnvVar{Name: agentconfig.EnvStatusAddr, Value: fmt.Sprintf(":%d", statusPort)},

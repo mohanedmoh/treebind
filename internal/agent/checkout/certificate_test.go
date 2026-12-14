@@ -24,7 +24,7 @@ import (
 )
 
 func TestAFirstCheckoutFromAHostWhoseCertificateIsRefusedSaysWhy(t *testing.T) {
-	refused := &git.Error{Subcommand: "ls-remote", ExitCode: 128, Certificate: true}
+	refused := &git.Error{ExitCode: 128, Certificate: true}
 
 	got := fail(ReasonFetchFailed, "the repository cannot be asked for its branches: %v", refused)
 

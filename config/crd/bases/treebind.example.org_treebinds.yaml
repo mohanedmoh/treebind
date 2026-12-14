@@ -113,6 +113,33 @@ spec:
                       operator's value.
                     maxProperties: 32
                     type: object
+                  network:
+                    description: network says how the sync agent reaches and trusts
+                      the Git host.
+                    properties:
+                      caBundleConfigMapRef:
+                        description: |-
+                          caBundleConfigMapRef points to the ConfigMap key that holds, in PEM form, the
+                          certificate authorities that the agent trusts for the Git host, in the place of the
+                          public ones of its image: give it what signed the certificate of the host. The agent
+                          reads a changed ConfigMap without a restart. Only with an https:// url.
+                        properties:
+                          key:
+                            description: key is the key inside the Secret or ConfigMap
+                              that holds the value.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          name:
+                            description: name is the name of the Secret or ConfigMap.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                    type: object
                   nodeSelector:
                     additionalProperties:
                       type: string
@@ -845,6 +872,12 @@ spec:
             - sync
             - target
             type: object
+            x-kubernetes-validations:
+            - message: 'agent.network.caBundleConfigMapRef needs an https:// url:
+                ssh checks the host key of known_hosts, not a certificate'
+              rule: '!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.caBundleConfigMapRef)
+                || (isURL(self.repository.url) && url(self.repository.url).getScheme()
+                == ''https'')'
           status:
             description: status defines the observed state of Treebind
             properties:

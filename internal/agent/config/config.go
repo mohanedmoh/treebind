@@ -57,6 +57,9 @@ const (
 	// set when the Treebind names the Secret and the ConfigMap they come from.
 	EnvSSHKeyFile     = "TREEBIND_SSH_KEY_FILE"
 	EnvKnownHostsFile = "TREEBIND_KNOWN_HOSTS_FILE"
+	// EnvCABundleFile is the file, in the pod, of the certificate authorities that the agent trusts for an https://
+	// repository in place of those of its image (docs/adr/0071). Empty means those of the image.
+	EnvCABundleFile = "TREEBIND_CA_BUNDLE_FILE"
 	// EnvTokenFile is the file, in the pod, of the token for an https:// repository: the mount path of the Secret of
 	// auth.tokenSecretRef and its key (docs/adr/0049). It is a path and never the token, and it is not set when the
 	// Treebind has no token, so that a pod template that never had it does not change.
@@ -177,6 +180,8 @@ type Config struct {
 	// SSHKeyFile and KnownHostsFile are the files of the SSH key and of the trusted host
 	// keys. Both are set for an ssh:// repository. They are ignored for an https:// one.
 	SSHKeyFile, KnownHostsFile string
+	// CABundleFile is the file of the certificate authorities of an https:// repository.
+	CABundleFile string
 	// TokenFile is the file of the token for an https:// repository, or empty when there is none. The agent never reads
 	// it: Git asks the agent's binary, started as its credential helper, which reads it at every question.
 	TokenFile string
@@ -250,6 +255,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		RepoPath:       getenv(EnvRepoPath),
 		SSHKeyFile:     get(EnvSSHKeyFile),
 		KnownHostsFile: get(EnvKnownHostsFile),
+		CABundleFile:   get(EnvCABundleFile),
 		TokenFile:      get(EnvTokenFile),
 		SyncInterval:   interval,
 		SettleTime:     settleTime,
@@ -561,6 +567,15 @@ func (c Config) checkRepository() []error {
 		}
 		if ssh && file.value == "" {
 			problems = append(problems, fmt.Errorf("%s is not set, and an ssh:// repository needs it: host keys are always verified", file.env))
+		}
+	}
+	if c.CABundleFile != "" {
+		if !cleanAbsolute(c.CABundleFile) {
+			problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvCABundleFile))
+		}
+		if !strings.HasPrefix(strings.ToLower(c.RepoURL), SchemeHTTPS+"://") {
+			problems = append(problems, fmt.Errorf("%s is set, and only an https:// repository has a certificate that it "+
+				"is used for", EnvCABundleFile))
 		}
 	}
 	if c.TokenFile != "" {

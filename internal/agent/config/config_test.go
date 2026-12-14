@@ -166,6 +166,12 @@ func TestFromEnvRefusesARepositoryThatCannotBeSyncedWith(t *testing.T) {
 		{"an ssh repository in capitals without a key", map[string]string{
 			EnvRepoURL: "SSH://git@example.com/acme/dashboards.git", EnvKnownHostsFile: hostFile,
 		}, EnvSSHKeyFile + " is not set"},
+		{"a relative CA bundle", map[string]string{
+			EnvRepoURL: "https://example.com/acme/dashboards.git", EnvCABundleFile: "ca.crt",
+		}, EnvCABundleFile + " must be an absolute path"},
+		{"a CA bundle for an ssh repository", map[string]string{
+			EnvRepoURL: sshURL, EnvSSHKeyFile: keyFile, EnvKnownHostsFile: hostFile, EnvCABundleFile: caFile,
+		}, EnvCABundleFile + " is set, and only an https:// repository"},
 		{"a relative key file", map[string]string{EnvSSHKeyFile: "id_ed25519"}, EnvSSHKeyFile + " must be an absolute path"},
 		{"a key file that climbs out", map[string]string{EnvSSHKeyFile: "/etc/treebind/../id"}, EnvSSHKeyFile + " must be an absolute path"},
 		{"relative host keys", map[string]string{EnvKnownHostsFile: "known_hosts"}, EnvKnownHostsFile + " must be an absolute path"},
@@ -860,5 +866,22 @@ func TestFromEnvTakesATokenFileOnlyForAnHTTPSRepository(t *testing.T) {
 				t.Errorf("FromEnv = %v, want a problem that names %s", err, EnvTokenFile)
 			}
 		})
+	}
+}
+
+const caFile = "/etc/treebind/ca/ca.crt"
+
+func TestFromEnvTakesTheCertificateAuthoritiesOfAnHTTPSRepository(t *testing.T) {
+	env := complete()
+	env[EnvRepoURL] = "https://example.com/acme/dashboards.git"
+	env[EnvCABundleFile] = caFile
+
+	config, err := fromMap(env)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.CABundleFile != caFile {
+		t.Errorf("CABundleFile = %q, want %q", config.CABundleFile, caFile)
 	}
 }
