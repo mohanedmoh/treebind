@@ -248,6 +248,11 @@ For a claim that your application wrote to first:
 - Files your application wrote must be writable by UID 65532 or GID 65532, or the
   agent cannot update them when the remote changes.
 
+Set it on both pods of a new volume, the application's and, as `spec.agent.fsGroup`, the sync pod. On some volumes, a
+`local` PersistentVolume for one, Kubernetes does not apply the `fsGroup` of a pod to a volume that another pod of the node
+has mounted already, and gives the event `AlreadyMountedVolume`: a sync pod that mounted first, without the group, then
+keeps the agent from writing.
+
 For your application's pod:
 
 - Run it with `fsGroup: 65532`, or with the `spec.agent.fsGroup` of the Treebind when you give the sync pod one. Kubernetes

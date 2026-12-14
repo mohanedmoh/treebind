@@ -41,6 +41,7 @@ apiVersion: treebind.example.org/v1alpha1
 kind: Treebind
 metadata: {name: site, namespace: demo}
 spec:
+  agent: {fsGroup: 65532}
   repository:
     url: ssh://git@git-server.git-server.svc.cluster.local/srv/git/site.git
     branch: main
@@ -58,6 +59,7 @@ apiVersion: v1
 kind: Pod
 metadata: {name: site-web, namespace: demo}
 spec:
+  securityContext: {fsGroup: 65532, fsGroupChangePolicy: OnRootMismatch}
   containers:
   - name: nginx
     image: nginx:1.30-alpine

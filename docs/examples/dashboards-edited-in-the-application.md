@@ -44,6 +44,7 @@ apiVersion: treebind.example.org/v1alpha1
 kind: Treebind
 metadata: {name: dashboards, namespace: demo}
 spec:
+  agent: {fsGroup: 65532}
   repository:
     url: ssh://git@git-server.git-server.svc.cluster.local/srv/git/dashboards.git
     branch: main
@@ -69,6 +70,7 @@ apiVersion: v1
 kind: Pod
 metadata: {name: dashboards-app, namespace: demo}
 spec:
+  securityContext: {fsGroup: 65532, fsGroupChangePolicy: OnRootMismatch}
   containers:
   - name: app
     image: busybox:1.38

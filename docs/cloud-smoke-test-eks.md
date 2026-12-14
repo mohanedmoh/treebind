@@ -51,11 +51,12 @@ says that on a cluster of Auto Mode you do not install the EBS CSI controller an
 ([EBS CSI driver](https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html)). A claim of a class whose driver is missing never
 binds. Look at `kubectl get csidriver` before the run.
 
-**A new EBS volume belongs to root.** The sync agent cannot write to it, and refuses it with `NotWritable`, until Kubernetes gives it
-the agent's group: set `fsGroup: 65532` and `fsGroupChangePolicy: OnRootMismatch` on the application's pod
-([what the volume needs](pod-security.md#what-the-volume-needs)). The suite of v0.0.1-alpha.8 does not set it on its own pod, so a run
-of that release fails on EBS unless something adds it, as an admission rule did in [the run of the maintainers](https://github.com/mohanedmoh/treebind/issues/409). The suite sets
-it from the release after that one.
+**A new EBS volume belongs to root.** The sync agent cannot write to it, and refuses it with `NotWritable`, until Kubernetes
+gives it the agent's group: set `fsGroup: 65532` and `fsGroupChangePolicy: OnRootMismatch` on the application's pod, and the
+same `fsGroup` as `spec.agent.fsGroup` of the Treebind ([what the volume needs](pod-security.md#what-the-volume-needs)). The
+suite of v0.0.1-alpha.8 does not set it on its own pod, so a run of that release fails on EBS unless something adds it, as an
+admission rule did in [the run of the maintainers](https://github.com/mohanedmoh/treebind/issues/409). The suite sets it from
+the release after that one.
 
 **An EBS volume is in one Availability Zone.** A volume and the instance that it is attached to have to be in the same zone
 ([Amazon EBS volumes](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volumes.html)), and the volume is `ReadWriteOnce`: AWS's
