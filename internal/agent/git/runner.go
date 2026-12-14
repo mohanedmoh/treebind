@@ -780,6 +780,7 @@ func classify(ctx context.Context, sub string, timeout time.Duration, stdout *bo
 			// Git runs in another process, so a full volume reaches the agent only as the words of its message.
 			e.Errno = volumeErrno(stderr)
 			e.Auth = authenticationFailed(sub, stderr)
+			e.Certificate = certificateRefused(stderr)
 		}
 	}
 	return e

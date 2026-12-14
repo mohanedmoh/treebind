@@ -65,6 +65,9 @@ type Error struct {
 	// Auth is set when a command that failed says that the host refused its credentials, or asked for credentials
 	// that it was not given (see AuthenticationFailed).
 	Auth bool
+	// Certificate is set when a command that failed says that the certificate of an https:// host does not verify, or
+	// that the file of certificate authorities could not be used (see CertificateNotTrusted).
+	Certificate bool
 	// HostKey is set when ssh ended the connection of a command because of the host key (see HostKeyRefused).
 	HostKey *HostKey
 	// Replied is set when a command that asks the repository failed after it wrote to its standard output, which Git
@@ -192,6 +195,45 @@ func volumeErrno(stderr string) syscall.Errno {
 func AuthenticationFailed(err error) bool {
 	e, ok := errors.AsType[*Error](err)
 	return ok && e.Auth
+}
+
+// CertificateNotTrusted reports whether err is the Error of a command that did not talk to the host because its
+// certificate does not verify against the certificate authorities, or does not name the host, or because the file of
+// the authorities cannot be read or holds none.
+func CertificateNotTrusted(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	return ok && e.Certificate
+}
+
+// certificateWords are how the words of Git about a certificate that it refused begin, after the address. They differ
+// with the TLS library of libcurl: the agent image has OpenSSL, and a Git of Debian or Ubuntu has GnuTLS. A new base
+// image of the agent has to be checked against them (docs/releasing.md).
+var certificateWords = []string{
+	"SSL certificate OpenSSL verify result:",
+	"SSL certificate problem:",
+	"SSL: no alternative certificate subject name",
+	"error adding trust anchors from file:",
+	"server certificate verification failed.",
+	"SSL: certificate subject name",
+	"Problem with the SSL CA cert",
+}
+
+// certificateRefused says whether the standard error holds the line in which Git says, with LC_ALL=C, that it refused
+// the certificate of the host. Only a line that Git starts about the address is read, and only what follows the
+// address, so that neither a repository nor an address can make this reason appear.
+func certificateRefused(stderr string) bool {
+	for line := range strings.Lines(stderr) {
+		if !strings.HasPrefix(line, "fatal: unable to access '") {
+			continue
+		}
+		words := line[strings.LastIndex(line, "': ")+len("': "):]
+		for _, begin := range certificateWords {
+			if strings.HasPrefix(words, begin) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // readOnlyKey is what GitHub says over ssh to a push with a deploy key that has no access to write. ssh passes it on

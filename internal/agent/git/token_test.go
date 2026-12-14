@@ -570,6 +570,13 @@ func TestACertificateThatIsNotTrustedGetsNoRequest(t *testing.T) {
 	if AuthenticationFailed(err) {
 		t.Errorf("a certificate that is not trusted is an authentication failure: %v", err)
 	}
+	if !CertificateNotTrusted(err) {
+		t.Errorf("CertificateNotTrusted(%v) = false", err)
+	}
+	// The connection was made: there is nothing for a probe of the host to find.
+	if got := AnswerOf(err); got != HostAnswered {
+		t.Errorf("AnswerOf = %v, want HostAnswered", got)
+	}
 	if n := len(f.server.seen()); n != 0 {
 		t.Errorf("the server got %d requests through a certificate that is not trusted", n)
 	}
