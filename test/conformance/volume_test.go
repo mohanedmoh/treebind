@@ -62,6 +62,11 @@ metadata:
 spec:
   # sleep does not end at SIGTERM, and a pod that waits out the default grace period holds up the removal of the namespace.
   terminationGracePeriodSeconds: 1
+  # A new volume of many classes belongs to root, and the sync agent cannot write to it. The documentation asks the pod of an
+  # application for the agent's group (docs/pod-security.md), so this one has it.
+  securityContext:
+    fsGroup: 65532
+    fsGroupChangePolicy: OnRootMismatch
   containers:
   - name: app
     image: %[7]s
