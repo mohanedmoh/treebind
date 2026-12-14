@@ -176,6 +176,7 @@ apiVersion: treebind.example.org/v1alpha1
 kind: Treebind
 metadata: {name: quickstart, namespace: demo}
 spec:
+  agent: {fsGroup: 65532}
   repository:
     url: ssh://git@git-server.git-server.svc.cluster.local/srv/git/quickstart.git
     branch: main
@@ -194,6 +195,7 @@ apiVersion: v1
 kind: Pod
 metadata: {name: app, namespace: demo}
 spec:
+  securityContext: {fsGroup: 65532, fsGroupChangePolicy: OnRootMismatch}
   containers:
   - name: app
     image: busybox:1.38
@@ -216,6 +218,12 @@ What the Treebind says:
 - **`sync`** is `bidirectional`: the agent pulls what the repository gains and commits and pushes what the application writes.
   It asks the repository for new commits every `interval`, 30 seconds when it is not set, and commits a file once it has not
   changed for `settleTime`, 5 seconds when it is not set. The short values here make the page quick.
+
+The Treebind and the pod ask for the same `fsGroup`, 65532, the group of the sync agent. A new volume of many storage
+classes, such as a new block volume of a cloud, belongs to `root`, and the agent cannot write to it until Kubernetes gives it
+that group. The `local-path` storage of kind does not need it. Give your application's pod and your Treebind the same, except
+on a platform that assigns the IDs itself, such as OpenShift, where you leave both out
+([what the volume needs](pod-security.md#what-the-volume-needs)).
 
 Every field that a Treebind can have, with its type, its default and the values that the API server accepts, is in
 [the API reference](api-reference.md).
