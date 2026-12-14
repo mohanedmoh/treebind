@@ -1,12 +1,12 @@
 # Trying Treebind on EKS, AKS or GKE
 
-**The maintainers have not run Treebind on a managed cloud cluster.** They have not run it on Amazon EKS, Azure AKS or Google GKE, and
-not on any storage that these clouds offer. These pages do not say that Treebind works there, that it is supported there, or what a
-run there gives. They are a way to find out, and to send what you find to the project. Until a report is accepted, the rows of these
-clouds in [the storage support matrix](storage-support.md#storage-support-matrix) say `Not tested`, and that is all the project claims.
+**The maintainers have run Treebind on one managed cloud, once:** the conformance suite of v0.0.1-alpha.8 on Amazon EKS, with Amazon
+EBS and with Amazon EFS. They have not run it on Azure AKS or Google GKE, or on any storage of those two. These pages claim nothing
+beyond the rows of [the storage support matrix](storage-support.md#storage-support-matrix): where a row says `Not tested`, that is all
+the project knows. They are a way to find out, and to send what you find to the project.
 
 The pages for the three clouds are [EKS](cloud-smoke-test-eks.md), [AKS](cloud-smoke-test-aks.md) and
-[GKE](cloud-smoke-test-gke.md). This page has what they share. Each of them starts with a list of what has not been tried.
+[GKE](cloud-smoke-test-gke.md). This page has what they share. Each of them starts with what has and has not been tried.
 
 ## What these pages are
 

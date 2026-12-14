@@ -1,17 +1,18 @@
 # Trying Treebind on Amazon EKS
 
-**The maintainers have not run Treebind on Amazon EKS.** They have not tried it with Amazon EBS or Amazon EFS, on any kind of EKS node,
-or with any of the ways that EKS repairs and upgrades nodes, and this page does not say that any of it works. It is a way to find out,
-and the matrix says what is known: nothing, for this cloud. The steps that the three clouds share are on
+**The maintainers have run Treebind on Amazon EKS once,** on 2026-12-14: the conformance suite of v0.0.1-alpha.8 with Amazon EBS and
+with Amazon EFS, on a managed node group of two nodes. They have not tried EKS Auto Mode, self-managed nodes, or any of the ways that
+EKS repairs and upgrades nodes. [The matrix](storage-support.md#storage-support-matrix) says what is known, and this page is a way to
+find out more. The steps that the three clouds share are on
 [the common page](cloud-smoke-test.md), which you need to read first. Everything below that says what AWS documents was read in the
 page that is linked beside it and was not tried, and AWS changes its pages.
 
 | What | Access mode | Status ([the matrix](storage-support.md#storage-support-matrix) has a row for the storage only) |
 | :-- | :-- | :-- |
-| Amazon EBS, through the EBS CSI driver of an EKS cluster with managed node groups | `ReadWriteOnce` | Not tested |
+| Amazon EBS, through the EBS CSI driver of an EKS cluster with managed node groups | `ReadWriteOnce` | `Supported` on v0.0.1-alpha.8, with `fsGroup: 65532` on the application's pod ([report](https://github.com/mohanedmoh/treebind/issues/409)) |
 | Amazon EBS, through the block storage of EKS Auto Mode | `ReadWriteOnce` | Not tested |
-| Amazon EFS, through the EFS CSI driver | `ReadWriteMany` | Not tested |
-| Managed node groups, EKS Auto Mode, self-managed nodes | | Not tested |
+| Amazon EFS, through the EFS CSI driver | `ReadWriteMany` | `Supported` on v0.0.1-alpha.8 ([report](https://github.com/mohanedmoh/treebind/issues/408)) |
+| EKS Auto Mode, self-managed nodes | | Not tested: the two runs above were on a managed node group |
 | Automatic node repair, the update of a managed node group, the replacement of Auto Mode nodes | | Not tested |
 | Pod security rules of EKS, and the SELinux of the nodes of Auto Mode | | Not tested |
 | Other AWS storage: FSx file systems, S3 file systems, Amazon File Cache, the instance store | | Not tested, and not on the list below |
@@ -50,6 +51,12 @@ says that on a cluster of Auto Mode you do not install the EBS CSI controller an
 ([EBS CSI driver](https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html)). A claim of a class whose driver is missing never
 binds. Look at `kubectl get csidriver` before the run.
 
+**A new EBS volume belongs to root.** The sync agent cannot write to it, and refuses it with `NotWritable`, until Kubernetes gives it
+the agent's group: set `fsGroup: 65532` and `fsGroupChangePolicy: OnRootMismatch` on the application's pod
+([what the volume needs](pod-security.md#what-the-volume-needs)). The suite of v0.0.1-alpha.8 does not set it on its own pod, so a run
+of that release fails on EBS unless something adds it, as an admission rule did in [the run of the maintainers](https://github.com/mohanedmoh/treebind/issues/409). The suite sets
+it from the release after that one.
+
 **An EBS volume is in one Availability Zone.** A volume and the instance that it is attached to have to be in the same zone
 ([Amazon EBS volumes](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volumes.html)), and the volume is `ReadWriteOnce`: AWS's
 example of a claim of Auto Mode says "Volume can be mounted by one node at a time"
@@ -72,16 +79,16 @@ mount target in the subnets of the nodes ([make a file system for EKS](https://g
 mount option `nconnect` ([EFS quotas and limits](https://docs.aws.amazon.com/efs/latest/ug/limits.html)). It gives close-to-open
 consistency, and its page warns that an application that wants atomic operations has to know the semantics of NFS
 ([features of EFS](https://docs.aws.amazon.com/efs/latest/ug/features.html)). What decides for Treebind is the exclusive create and the
-rename that the suite races from two nodes ([what a class has to do](cloud-smoke-test.md#what-a-class-has-to-do)). The only NFS
-setup in the matrix is the kernel server of kind, with `nfsvers=4.1`, which says nothing of this one.
+rename that the suite races from two nodes ([what a class has to do](cloud-smoke-test.md#what-a-class-has-to-do)). The run of the
+maintainers passed those checks on EFS, mounted as NFS 4.1: it says what one run measured, on one setup.
 
 **Who the pods are on EFS.** With dynamic provisioning, user identity enforcement "is always applied", and then "Amazon EFS replaces
 the NFS client's user and group IDs with the identity configured on the access point for all file system operations": the identity is
 the `uid` and `gid` of the class, or a group from a range that the driver uses, and `directoryPerms` is a required parameter of the
 class ([the parameters](https://github.com/kubernetes-sigs/aws-efs-csi-driver/blob/master/docs/parameters.md)). So the owner of the root of
 the volume and what the agent and the application can write are set in the class, which
-[what the volume needs](pod-security.md#what-the-volume-needs) asks for, and not by `fsGroup`. Which values to use has not been
-tried: put the ones that you used in the report. Deleting an access point does not delete its root directory or what is in it, unless
+[what the volume needs](pod-security.md#what-the-volume-needs) asks for, and not by `fsGroup`. The run of the maintainers used `uid` and `gid`
+`65532` and `directoryPerms: "0770"`, and no other values have been tried: put the ones that you used in the report. Deleting an access point does not delete its root directory or what is in it, unless
 the driver is told to (`delete-access-point-root-dir`, on the same page), so the data of a test stays on the file system until you
 delete the file system.
 

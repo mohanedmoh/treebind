@@ -4,9 +4,10 @@ Treebind syncs files through a PVC, so how well it works depends on the storage
 behind that PVC: locking, atomic rename, file events and the executable bit all
 differ between local disks, NFS and cloud file systems.
 
-**Status: little measured yet.** Two setups have a result, both of kind on one
-machine: `local-path` on a cluster of one node, and NFS from the server of the
-Linux kernel on a cluster of three. No other is listed as supported. The matrix
+**Status: little measured yet.** Four setups have a result: two of kind on one
+machine, `local-path` on a cluster of one node and NFS from the server of the
+Linux kernel on a cluster of three, and two of Amazon EKS, EBS and EFS, each
+from one run. No other is listed as supported. The matrix
 below fills in as people [report results](#report-a-result) of
 [the conformance suite](conformance.md).
 
@@ -15,7 +16,8 @@ below fills in as people [report results](#report-a-result) of
 | local-path (`rancher.io/local-path`) | ReadWriteOnce | Supported | v0.0.1-alpha.7 | 2026-12-03 | Kubernetes 1.37.0, kind, 1 node | [#359](https://github.com/mohanedmoh/treebind/issues/359) |
 | NFS, Linux kernel server (`nfs.csi.k8s.io`), `nfsvers=4.1`, `mountPermissions: "0777"` | ReadWriteMany | Supported | v0.0.1-alpha.7 | 2026-12-03 | Kubernetes 1.37.0, kind, 3 nodes | [#363](https://github.com/mohanedmoh/treebind/issues/363) |
 | CephFS / RBD | | Not tested | | | | |
-| AWS EFS / EBS | | Not tested | | | | |
+| AWS EBS (`ebs.csi.aws.com`), `gp3`, ext4, `fsGroup: 65532` on the application's pod | ReadWriteOnce | Supported | v0.0.1-alpha.8 | 2026-12-14 | Kubernetes 1.37.1, Amazon EKS with a managed node group, 2 nodes | [#409](https://github.com/mohanedmoh/treebind/issues/409) |
+| AWS EFS (`efs.csi.aws.com`), access points with `uid` and `gid` `65532` | ReadWriteMany | Supported | v0.0.1-alpha.8 | 2026-12-14 | Kubernetes 1.37.1, Amazon EKS with a managed node group, 2 nodes | [#408](https://github.com/mohanedmoh/treebind/issues/408) |
 | Azure Files / Disk | | Not tested | | | | |
 | GCP Filestore / PD | | Not tested | | | | |
 
@@ -135,7 +137,7 @@ Run [the conformance suite](conformance.md) (`make conformance STORAGE_CLASS=<na
 [storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml).
 Please remove credentials and private hostnames from the output first. On EKS, AKS or GKE, start from
 [the guides for the clouds](cloud-smoke-test.md): they say what to try, what a cloud adds to a report, and how to clean up, and they
-claim nothing, as none of those clouds has been tried.
+claim nothing beyond what the matrix lists.
 
 Community results arrive through that form.
 
