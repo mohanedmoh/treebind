@@ -46,7 +46,7 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 | `Conflict` from `True` or `ConflictResolved` to `NoConflict` | `Normal` | `NoConflict` |
 | `FilesLeftOut` to `True`, or to another reason while `True` | `Warning` | `SecretFound`, `FileUnreadable`, `FileBlocked`, `DatabaseInUse` or `OtherReason` |
 | `FilesLeftOut` from `True` to `False` | `Normal` | `NoFilesLeftOut` |
-| `GitHostReachable` to `False`, or to another reason while `False`: the sync agent's probe could not reach the Git host | `Warning` | `HostNotResolved`, `ConnectionRefused`, `NetworkUnreachable`, `ConnectionTimedOut` or `OtherReason` |
+| `GitHostReachable` to `False`, or to another reason while `False`: the sync agent's probe could not reach the Git host | `Warning` | `HostNotResolved`, `ConnectionRefused`, `NetworkUnreachable`, `ConnectionTimedOut`, `ProxyRefused` or `OtherReason` |
 | `GitHostReachable` from `False` to `True`: a call to the Git host got an answer again | `Normal` | `Reachable` |
 | `VolumeReady` to `False`, or to another reason while `False` | `Warning` | `ClaimNotFound`, `BlockVolume`, `ReadOnlyClaim` or `ReadWriteOncePodClaim` for a claim that the operator refuses, or the reason of the check of the volume that failed: `NotWritable`, `ObjectStoreVolume`, `NoAtomicRename` and the others of [the table](agent-status.md#volumeready) |
 | `VolumeReady` to `True`, as after every start of the sync pod once a step after the checks of the volume has passed or failed | `Normal` | `VolumeChecked` |

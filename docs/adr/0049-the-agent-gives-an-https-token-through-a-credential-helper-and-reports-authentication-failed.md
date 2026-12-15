@@ -87,7 +87,8 @@ that needs no token; the second host never sees a login. A redirect to `http://`
 `ssh:https` (ADR 0013).
 
 `http.sslVerify=true` stays among the fixed settings, `GIT_SSL_NO_VERIFY` of the agent's environment never reaches Git, and nothing
-that this change adds turns either off. The tests trust their authority through `CABundle`, an option that the agent does not set.
+that this change adds turns either off. The tests trust their authority through `CABundle`, an option that the agent sets only when the Treebind names a CA bundle
+([ADR 0071](0071-a-treebind-names-the-certificate-authorities-of-its-git-host.md)).
 
 ### What the claim can reach
 

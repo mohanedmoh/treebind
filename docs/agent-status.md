@@ -142,9 +142,13 @@ condition says why the step could not reach the host
 | `False` | `ConnectionRefused` | A connection to the port was refused: nothing listens on it at the address that the name resolved to | The port in `spec.repository.url`, and whether the host is up |
 | `False` | `NetworkUnreachable` | The sync pod has no route to the address, as for an IPv6 address in a cluster of IPv4 | The address of the host and the network of the cluster |
 | `False` | `ConnectionTimedOut` | A connection to the port got no answer within 5 seconds: a network policy, a firewall or a host that is down drops it | That the sync pod may reach the host on the port ([network policies](network-policies.md#the-git-host)) |
+| `False` | `ProxyRefused` | Only for a Treebind with `spec.agent.network.httpsProxy`: the proxy answered the request to open a connection to the host with anything but success, or with no answer line | The proxy's own log and rules, and the log of the sync pod, which has the line that it answered ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)) |
 | `False` | `OtherReason` | The agent is of another release than the operator and found a cause that the operator does not know | The log of the sync pod |
 | `Unknown` | `SyncPending` | No call to the host has ended since the agent started, or the probe could not tell, or the agent is of a release that does not say | Wait for the first call, which comes with the checkout or the first pull |
 | `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+
+For a Treebind with `spec.agent.network.httpsProxy` the probe asks the proxy for the host, so the four causes above are the
+proxy's, and the messages say "the proxy".
 
 The message names neither the host nor its address, because everyone who can read the Treebind reads it: the `reachability`
 of [the report](#what-the-report-holds) and the log of the sync pod do. The probe runs only after a try that failed, so no

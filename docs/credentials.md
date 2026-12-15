@@ -129,4 +129,6 @@ These are not `AuthenticationFailed`, because Git cannot tell them apart from ot
 - A host key that the known hosts do not have: `HostKeyMismatch` or `HostKeyUnknown` ([host keys](host-keys.md)).
 - A certificate of an `https://` host that does not verify: `CertificateNotTrusted`, and no credential is sent
   ([reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority)).
+- A proxy of the Treebind sees the name of the https host and not the token: Git asks it to open a connection with `CONNECT`,
+  and TLS runs from the agent to the host through it ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)).
 - A push with an ssh key that has no write access on another host than GitHub: what that host says, `PushRejected` or `PushFailed`.
