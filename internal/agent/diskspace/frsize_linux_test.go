@@ -17,6 +17,7 @@ limitations under the License.
 package diskspace
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -96,5 +97,30 @@ func TestAFileTakesTheBlocksThatItHas(t *testing.T) {
 	}
 	if got := Blocks(1); got != 4096 {
 		t.Errorf("Blocks(1) = %d", got)
+	}
+}
+
+// The size of the file system is counted in the same units as what is free, and a file system that says none has none.
+func TestTheSizeOfTheFileSystemIsCountedInTheUnitOfTheFreeBlocks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		st   syscall.Statfs_t
+		want int64
+	}{
+		"a fragment size":         {syscall.Statfs_t{Blocks: 100, Bavail: 10, Bsize: 4096, Frsize: 512}, 51200},
+		"no fragment size":        {syscall.Statfs_t{Blocks: 100, Bavail: 10, Bsize: 4096}, 409600},
+		"a file system with none": {syscall.Statfs_t{Bavail: 10, Bsize: 4096}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := freeOf(&tc.st); got.Size != tc.want {
+				t.Errorf("Size = %d, want %d", got.Size, tc.want)
+			}
+		})
+	}
+}
+
+func TestTheSizeOfAFileSystemThatDoesNotFitIsTheMostThatTheCountHolds(t *testing.T) {
+	st := syscall.Statfs_t{Blocks: ^uint64(0) >> 1, Bavail: 1, Bsize: 4096}
+	if got := freeOf(&st); got.Size != math.MaxInt64 {
+		t.Errorf("Size = %d, want the largest int64, not a negative number", got.Size)
 	}
 }

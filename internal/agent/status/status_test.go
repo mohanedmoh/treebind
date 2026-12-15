@@ -194,6 +194,44 @@ func TestReportFormatWithTheTypeOfTheFileSystem(t *testing.T) {
 	}
 }
 
+func TestReportFormatWithTheRoomOfTheClaim(t *testing.T) {
+	const want = `{"version":1,"treebind":{"namespace":"apps","name":"dashboards"},` +
+		`"startedAt":"2026-11-12T09:00:00Z","time":"2026-11-12T09:30:00Z","checks":[],` +
+		`"volume":{"sizeBytes":10737418240,"freeBytes":1073741824,"gitDirBytes":52428800}}`
+	handler := NewHandler(func() Report {
+		return Report{Treebind: sampleReport().Treebind, StartedAt: started,
+			Volume: &Volume{SizeBytes: 10 << 30, FreeBytes: 1 << 30, GitDirBytes: 50 << 20}}
+	}, onlyGoodToken)
+	handler.now = func() time.Time { return reported }
+
+	w := request(handler, http.MethodGet, Path, "Bearer "+goodToken)
+
+	if got := w.Body.String(); got != want {
+		t.Errorf("the report changed:\n got %s\nwant %s", got, want)
+	}
+	var report Report
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil || report.Volume == nil || report.Volume.FreeBytes != 1<<30 {
+		t.Errorf("the reader gets the volume %+v, %v, want the free room of 1 GiB", report.Volume, err)
+	}
+}
+
+func TestReportFormatWithNoRoomIsWithoutTheKeyAndAnOlderOneHasNone(t *testing.T) {
+	handler := NewHandler(func() Report {
+		return Report{Treebind: sampleReport().Treebind, StartedAt: started}
+	}, onlyGoodToken)
+	handler.now = func() time.Time { return reported }
+
+	w := request(handler, http.MethodGet, Path, "Bearer "+goodToken)
+
+	if strings.Contains(w.Body.String(), "volume") {
+		t.Errorf("the report of an agent that measured nothing has a volume: %s", w.Body.String())
+	}
+	var report Report
+	if err := json.Unmarshal([]byte(`{"version":1,"checks":[]}`), &report); err != nil || report.Volume != nil {
+		t.Errorf("a report of an earlier release has the volume %+v, %v, want none", report.Volume, err)
+	}
+}
+
 func TestReportFormatOnceTheCheckoutAndTheBranchAgreed(t *testing.T) {
 	const commit = "0123456789abcdef0123456789abcdef01234567"
 	const want = `{"version":1,"treebind":{"namespace":"apps","name":"dashboards"},` +
