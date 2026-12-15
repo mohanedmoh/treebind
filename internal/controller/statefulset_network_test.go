@@ -72,3 +72,37 @@ func TestTheAgentIsGivenTheCertificateAuthoritiesOfItsGitHost(t *testing.T) {
 		t.Errorf("an empty spec.agent.network changes the pod template: %+v", got)
 	}
 }
+
+func TestTheAgentIsGivenTheProxyOfItsGitHostAndNothingElse(t *testing.T) {
+	plain := newTreebind(testTreebindName)
+	plain.Spec.Repository.URL = httpsRepositoryURL
+	plain.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef()}
+	proxied := plain.DeepCopy()
+	proxied.Spec.Agent = &treebindv1alpha1.AgentSpec{Network: &treebindv1alpha1.NetworkSpec{HTTPSProxy: testProxyAddress}}
+
+	config, env, err := agentConfigOf(t, proxied)
+
+	if err != nil {
+		t.Fatalf("the agent refuses the environment of its own pod: %v", err)
+	}
+	if config.HTTPSProxy != testProxyAddress || env[agentconfig.EnvHTTPSProxy] != testProxyAddress {
+		t.Errorf("the agent is given the proxy %q, want %q", config.HTTPSProxy, testProxyAddress)
+	}
+	if _, env, _ := agentConfigOf(t, plain); env[agentconfig.EnvHTTPSProxy] != "" {
+		t.Errorf("%s is set for a Treebind without a proxy", agentconfig.EnvHTTPSProxy)
+	}
+	// The proxy is one variable: no volume, no mount, no other variable, and with a token the token is unchanged.
+	without := mustDesiredStatefulSet(t, plain, testImage).Spec.Template.Spec
+	with := mustDesiredStatefulSet(t, proxied, testImage).Spec.Template.Spec
+	if !reflect.DeepEqual(with.Volumes, without.Volumes) ||
+		!reflect.DeepEqual(with.Containers[0].VolumeMounts, without.Containers[0].VolumeMounts) {
+		t.Errorf("a proxy adds a volume or a mount: %+v", with.Volumes)
+	}
+	// The hash of the template is of the whole pod, so it changes with any variable.
+	extra := slices.DeleteFunc(slices.Clone(with.Containers[0].Env), func(e corev1.EnvVar) bool {
+		return e.Name == agentconfig.EnvTemplateHash || slices.ContainsFunc(without.Containers[0].Env, func(w corev1.EnvVar) bool { return reflect.DeepEqual(e, w) })
+	})
+	if want := []corev1.EnvVar{{Name: agentconfig.EnvHTTPSProxy, Value: testProxyAddress}}; !reflect.DeepEqual(extra, want) {
+		t.Errorf("a proxy adds the variables %+v, want only %+v", extra, want)
+	}
+}

@@ -162,6 +162,7 @@ func knownValues() map[string][]string {
 		treebindv1alpha1.ReasonReadOnlyClaim, treebindv1alpha1.ReasonReadWriteOncePodClaim, treebindv1alpha1.ReasonBlockVolume,
 		treebindv1alpha1.ReasonClaimUnreadable, treebindv1alpha1.ReasonOtherReason, treebindv1alpha1.ReasonReachable)
 	reasons = append(reasons, slices.Collect(maps.Keys(unreachableSentences))...)
+	reasons = append(reasons, treebindv1alpha1.ReasonProxyRefused)
 	return map[string][]string{
 		labelCondition: {
 			treebindv1alpha1.ConditionReady, treebindv1alpha1.ConditionSpecSupported, treebindv1alpha1.ConditionSynced,

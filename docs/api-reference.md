@@ -55,6 +55,7 @@ spec defines the desired state of Treebind
 
 Validation rules:
 
+- agent.network.httpsProxy needs an https:// url: ssh does not go through a proxy (`!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.httpsProxy) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')`)
 - agent.network.caBundleConfigMapRef needs an https:// url: ssh checks the host key of known\_hosts, not a certificate (`!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.caBundleConfigMapRef) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')`)
 
 Fields: [`agent`](#specagent), [`commit`](#speccommit), [`paths`](#specpaths), [`placement`](#specplacement), [`repository`](#specrepository), [`sync`](#specsync), [`target`](#spectarget).
@@ -111,7 +112,7 @@ Type `object`, optional.
 
 network says how the sync agent reaches and trusts the Git host.
 
-Fields: [`caBundleConfigMapRef`](#specagentnetworkcabundleconfigmapref).
+Fields: [`caBundleConfigMapRef`](#specagentnetworkcabundleconfigmapref), [`httpsProxy`](#specagentnetworkhttpsproxy).
 
 ### `spec.agent.network.caBundleConfigMapRef`
 
@@ -132,6 +133,16 @@ key is the key inside the Secret or ConfigMap that holds the value.
 Type `string`, required, from 1 to 253 characters.
 
 name is the name of the Secret or ConfigMap.
+
+### `spec.agent.network.httpsProxy`
+
+Type `string`, optional, at most 300 characters.
+
+httpsProxy is the proxy that the sync agent reaches the Git host through, as http://host:port: the port is required, and there is no user, password or path. Git asks the proxy to open a connection to the host with CONNECT, so TLS runs from the agent to the host and the proxy sees the name of the host and not the token. A proxy that asks for a login, a proxy that is spoken to over TLS and SOCKS are not supported. Only with an https:// url.
+
+Validation rules:
+
+- httpsProxy has to be http://host:port, with a port and with no user, password or path (`self.matches('^http://([[][0-9A-Fa-f:.]+[]]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):[0-9]{1,5}$') && int(self.substring(self.lastIndexOf(':') + 1)) >= 1 && int(self.substring(self.lastIndexOf(':') + 1)) <= 65535`)
 
 ### `spec.agent.nodeSelector`
 

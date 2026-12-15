@@ -294,7 +294,7 @@ func syncStatusOf(
 	synced := syncedConditionOf(report, direction, agreedCommit, generation)
 	conflict := conflictConditionOf(report, direction, treebind.Spec.Sync.ConflictPolicy, synced, generation)
 	leftOut := filesLeftOutConditionOf(report, direction, generation)
-	reachable := gitHostReachableConditionOf(report, generation)
+	reachable := gitHostReachableConditionOf(report, generation, httpsProxyOf(treebind) != "")
 	result.synced, result.conflict, result.filesLeftOut, result.gitHostReachable = &synced, &conflict, &leftOut, &reachable
 	return result
 }

@@ -166,6 +166,10 @@ func TestEveryReasonOfTheAgentIsNamedByTheAPIWithTheSameSpelling(t *testing.T) {
 	for reason := range unreachableSentences {
 		known[reason] = true
 	}
+	// ProxyRefused is one of a Treebind that has a proxy, and its sentences are held to the same reasons.
+	for reason := range proxyUnreachableSentences {
+		known[reason] = true
+	}
 	for reason, constants := range agent {
 		if !known[reason] {
 			t.Errorf("the agent gives the reason %q (%s) and the API has no constant for it: add one to api/v1alpha1 and to "+
