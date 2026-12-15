@@ -901,3 +901,68 @@ func TestTheCommitterScansForSecretsAsTheSpecSays(t *testing.T) {
 		}
 	}
 }
+
+func TestTheCommitterLeavesOutAFileAsLargeAsTheSpecSays(t *testing.T) {
+	for _, c := range []struct {
+		mode string
+		mib  int
+		want int64
+	}{
+		{config.LargeFilesLeaveOut, config.DefaultLargeFileMiB, 100 << 20},
+		{config.LargeFilesLeaveOut, 1, 1 << 20},
+		{config.LargeFilesLeaveOut, 1024, 1 << 30},
+		{config.LargeFilesDisabled, 250, 0},
+	} {
+		w := newWorld()
+		start(t, w.with(func(o *Options) { o.Config.LargeFiles, o.Config.MaxFileMiB = c.mode, c.mib }))
+		var options commit.Options
+		select {
+		case options = <-w.commitOpt:
+		case <-time.After(10 * time.Second):
+			t.Fatal("no committer was made")
+		}
+		if options.MaxFileBytes != c.want {
+			t.Errorf("%s with %d MiB: the committer leaves out above %d bytes, want %d", c.mode, c.mib, options.MaxFileBytes, c.want)
+		}
+	}
+}
+
+func TestNamesTheFilesLeftOutForTheirSizeWithTheLimitWhileTheyAreChanges(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1,
+			Large: []commit.LargeFile{{Path: fileTwo, Size: 3 << 20}}, LargeLimit: 1 << 20}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1), changed(fileTwo, scan.Modified, 1))
+
+	done := "committed 1 file as " + shortOf(testCommit)
+	want := done + "; 1 file that had settled is larger than 1 MiB and is not committed: " + fileTwo + " (3.0 MiB)"
+	if got, _ := commitCheck(t, r); got.Message != want {
+		t.Errorf("message = %q, want %q", got.Message, want)
+	}
+	w.next(t, found())
+	if got, _ := commitCheck(t, r); got.Message != done {
+		t.Errorf("message = %q once the file is no change, want it without the file", got.Message)
+	}
+}
+
+// A file one byte above the limit is said to be above it: the size is rounded up, so that it never shows as the limit itself.
+func TestTheSizeOfAFileThatIsLeftOutForItsSizeIsRoundedUp(t *testing.T) {
+	const limit = 100 << 20
+	for _, c := range []struct {
+		size int64
+		want string
+	}{
+		{limit + 1, "big.bin (100.1 MiB)"},
+		{3 << 20, "big.bin (3.0 MiB)"},
+		{3<<20 + 1, "big.bin (3.1 MiB)"},
+		{1024 << 20, "big.bin (1024.0 MiB)"},
+	} {
+		got := largeNote([]commit.LargeFile{{Path: "big.bin", Size: c.size}}, limit)
+		if want := "1 file that had settled is larger than 100 MiB and is not committed: " + c.want; got != want {
+			t.Errorf("size %d: note = %q, want %q", c.size, got, want)
+		}
+	}
+}

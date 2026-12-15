@@ -43,7 +43,8 @@ kubectl describe treebind <name>
   directory names it in `spec.repository.path`. Then `spec.paths.include`
   and `spec.paths.exclude`, and the `.gitignore` files of your directory, which hide the files that are not in
   the repository. See [ADR 0022](adr/0022-the-agent-decides-what-it-syncs-with-gitignore-patterns-of-its-own.md).
-  It also leaves out [a SQLite database while it is in use](#sqlite-databases), and the files beside it.
+  It also leaves out [a SQLite database while it is in use](#sqlite-databases), and the files beside it, and
+  [a file that is larger than a limit](#it-leaves-out-a-file-that-is-larger-than-a-limit), 100 MiB unless you say otherwise.
 
 ## It commits only what had settled
 
@@ -95,6 +96,51 @@ spec:
       mode: leaveOut      # the default; disabled commits every file without a scan
       exclude:
         - "testdata/**"   # patterns as those of spec.paths
+```
+
+A file that is left out keeps an edit that is not committed, so a pull that changes it is refused until it is committed or put
+back, as for any [local edit](pull.md).
+
+## It leaves out a file that is larger than a limit
+
+A Git host refuses a push that holds a file above its limit, GitHub above 100 MiB. A commit that holds such a file cannot be
+pushed, and a later commit that removes the file does not help, because the host reads every commit of the push
+([the recovery page](recovering-from-a-conflict-or-a-rejected-push.md)). So the agent does not commit a changed file that is
+larger than `spec.commit.largeFiles.maxMiB`, 100 by default, and commits and pushes the others. It looks at the size that the
+scan saw and does not read the file. A file of exactly the limit is committed.
+See [ADR 0073](adr/0073-the-agent-leaves-out-of-its-commits-a-file-larger-than-a-limit.md).
+
+- **What tells you.** The `Commit` check and the log of the sync pod name the file and its size, the condition
+  [`FilesLeftOut`](agent-status.md#filesleftout) is `True` with the reason `FileTooLarge`, and every commit made while the
+  file is left out ends with a line for it. None of them is read from the file:
+
+  ```
+  treebind: sync 3 file(s)
+
+  Treebind-Left-Out: "exports/dump.json" (larger than 100 MiB)
+  ```
+
+- **What to do.** Make the file smaller, or move it out of the synced directory, or name it in `spec.paths.exclude` when
+  it is not meant to be in the repository, such as a log or an export. The next scan commits what is left. When your Git
+  host takes larger files, give its limit in `maxMiB` (up to 1024), or set `mode: disabled` to commit every file whatever its size.
+  To find the limit of a host, read what it says when it refuses a push: the message of `PushRejected` has its words.
+- **A file that the repository holds already**, and that grew past the limit, is left out too, and the repository keeps the
+  version that it has. A file that is removed is committed as a removal, whatever its size was. So a file above the limit that
+  your application **renames or rotates** is removed under its old name in the repository and left out under the new one:
+  the repository, and every Treebind that pulls from it, no longer has the file, and your volume still does.
+- **From the release that brings it**, every Treebind has the limit, 100 MiB, whether it says so or not. If yours syncs files
+  above that to a host that takes them, set `maxMiB` or `mode: disabled` before you update.
+- **A commit that was made before** and holds a file that the host refuses is not rewritten: the setting keeps the file out
+  of the commits to come. See [the recovery page](recovering-from-a-conflict-or-a-rejected-push.md) for the commits that wait.
+- **What it does not do.** It does not limit what a pull brings in, it does not count the size of the repository, and it
+  does not use Git LFS.
+
+```yaml
+spec:
+  commit:
+    largeFiles:
+      mode: leaveOut   # the default; disabled commits every file, whatever its size
+      maxMiB: 100      # the default; from 1 to 1024
 ```
 
 A file that is left out keeps an edit that is not committed, so a pull that changes it is refused until it is committed or put
@@ -223,6 +269,7 @@ It is after `Changes`, and it says what came of the last commit, until the next 
 | `Passed` | | `nothing was committed; 1 file that had settled changed before it could be committed and waits to settle again: app.log`. Nothing is wrong. If it says so again and again for a file, your application writes it again and again: [rename it into place](#write-your-files-in-one-step), set a longer `settleTime`, or exclude it |
 | `Passed` | | `1 file that had settled was left out because of a SQLite database that is in use: app.db`. The file did not change: a database came into use after the scan. See [SQLite databases](#sqlite-databases) |
 | `Passed` | | `1 file that had settled holds what looks like a secret and is not committed: config/app.yaml (github-pat)`. Take the secret out of the file, or name the file in `spec.commit.secretScan.exclude` when it is not one. See [the secret scan](#it-leaves-out-a-file-that-holds-a-new-secret) |
+| `Passed` | | `1 file that had settled is larger than 100 MiB and is not committed: exports/dump.json (150.0 MiB)`. Make the file smaller, move it out of the directory, or name it in `spec.paths.exclude`; or raise `spec.commit.largeFiles.maxMiB` when your host takes it. See [the limit on a file](#it-leaves-out-a-file-that-is-larger-than-a-limit) |
 | `Passed` | | `committed 1 file as 1a2b3c4d5e6f; 1 file is committed without a scan for secrets, because it is larger than 10 MiB: exports/dump.json`. Nothing is wrong, and the commit says so too |
 | `Passed` | | `1 file that had settled cannot be read by the agent and is not committed: secret.dat`. Give the user of the sync pod read access to it, or leave it out with `spec.paths.exclude` ([pod security](pod-security.md)) |
 | `Passed` | | `not committed while the repository holds a file under the same name that the Treebind does not sync: dir (dir/private.txt)`. A file has taken the name of a directory in which the repository still holds a file that you left out, and its commit would remove that file, which the push refuses. Give your file another name, or sync the other file, for example by taking its pattern out of `spec.paths.exclude`. Removing it from the repository alone does not help: the pull is then refused, because the volume has removed it too |

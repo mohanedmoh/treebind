@@ -606,6 +606,16 @@ func commitEnv(commit *treebindv1alpha1.CommitSpec) ([]corev1.EnvVar, error) {
 			env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitSecretScanExclude, Value: value})
 		}
 	}
+	// The limit on the size of a file is on by default, at 100 MiB, and its variables are left out for the defaults
+	// (docs/adr/0073).
+	if large := commit.LargeFiles; large != nil {
+		if large.Mode == treebindv1alpha1.LargeFilesDisabled {
+			env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitLargeFiles, Value: agentconfig.LargeFilesDisabled})
+		}
+		if large.MaxMiB != nil && int(*large.MaxMiB) != agentconfig.DefaultLargeFileMiB {
+			env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitMaxFileMiB, Value: strconv.FormatInt(int64(*large.MaxMiB), 10)})
+		}
+	}
 	return env, nil
 }
 

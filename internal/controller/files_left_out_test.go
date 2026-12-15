@@ -84,6 +84,24 @@ func TestFilesLeftOutSaysHowManyAndWhyAndNamesNoFile(t *testing.T) {
 			message: "6 changed files are not committed: 3 that hold what looks like a secret, 2 that the sync agent may not " +
 				"read, 1 SQLite database that has been in use for minutes. " + readMoreSentence,
 		},
+		"one file that is too large": {
+			report: leftOutReport(status.LeftOut{Reason: status.LeftOutLarge, Count: 1}),
+			status: metav1.ConditionTrue, reason: treebindv1alpha1.ReasonFileTooLarge,
+			message: "1 changed file is not committed: 1 that is larger than the limit of spec.commit.largeFiles. " + readMoreSentence,
+		},
+		"a secret first, then the files that are too large": {
+			report: leftOutReport(database, status.LeftOut{Reason: status.LeftOutLarge, Count: 2}, secret, unreadable),
+			status: metav1.ConditionTrue, reason: treebindv1alpha1.ReasonSecretFound,
+			message: "8 changed files are not committed: 3 that hold what looks like a secret, 2 that are larger than the limit of " +
+				"spec.commit.largeFiles, 2 that the sync agent may not read, 1 SQLite database that has been in use for minutes. " +
+				readMoreSentence,
+		},
+		"files that are too large before the ones that may not be read": {
+			report: leftOutReport(unreadable, status.LeftOut{Reason: status.LeftOutLarge, Count: 2}),
+			status: metav1.ConditionTrue, reason: treebindv1alpha1.ReasonFileTooLarge,
+			message: "4 changed files are not committed: 2 that are larger than the limit of spec.commit.largeFiles, 2 that the sync " +
+				"agent may not read. " + readMoreSentence,
+		},
 		"a reason of another release": {
 			report: leftOutReport(status.LeftOut{Reason: "<script>", Count: 3}),
 			status: metav1.ConditionTrue, reason: treebindv1alpha1.ReasonOtherReason,

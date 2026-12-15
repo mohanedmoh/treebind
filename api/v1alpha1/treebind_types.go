@@ -300,6 +300,46 @@ type CommitSpec struct {
 	// so. The settings come from the Treebind only, never from the repository or a comment in a file (docs/adr/0055).
 	// +optional
 	SecretScan *SecretScanSpec `json:"secretScan,omitempty"`
+
+	// largeFiles limits the size of a file that the agent commits, which is on unless it says otherwise. A changed file that
+	// is larger than maxMiB is left out of the commits, and the other files are committed and pushed: a Git host refuses a
+	// push that holds a file above its limit, and a later commit that removes the file does not help. The agent only looks at
+	// the size of the file and does not read it. The FilesLeftOut condition counts such a file with the reason FileTooLarge,
+	// the log of the sync pod and its report name the file and its size, and every commit made meanwhile ends with a line
+	// that names the file and the limit. A file that the repository holds already and that grew past the limit is left out
+	// too, and the repository keeps the version that it has. A file that is renamed or rotated above the limit is removed
+	// under its old name in the repository and left out under the new one. A file is committed again once it is not larger
+	// than the limit and has settled, and one that spec.paths leaves out is not synced at all (docs/adr/0073).
+	// +optional
+	LargeFiles *LargeFilesSpec `json:"largeFiles,omitempty"`
+}
+
+// LargeFilesMode says what the agent does with a changed file that is larger than the limit.
+// +kubebuilder:validation:Enum=leaveOut;disabled
+type LargeFilesMode string
+
+const (
+	// LargeFilesLeaveOut leaves a file that is larger than the limit out of the commits.
+	LargeFilesLeaveOut LargeFilesMode = "leaveOut"
+	// LargeFilesDisabled commits every file, whatever its size.
+	LargeFilesDisabled LargeFilesMode = "disabled"
+)
+
+// LargeFilesSpec limits the size of a file that the agent commits (docs/adr/0073).
+type LargeFilesSpec struct {
+	// mode is leaveOut, the default, to leave a file that is larger than maxMiB out of the commits, or disabled, to commit
+	// every file whatever its size, for a Git host that takes large files.
+	// +optional
+	// +kubebuilder:default=leaveOut
+	Mode LargeFilesMode `json:"mode,omitempty"`
+
+	// maxMiB is the size, in MiB, above which a file is left out: a file of exactly that size is committed. The default of 100
+	// is where GitHub refuses a push, and hosts differ, so give the limit of yours.
+	// +optional
+	// +kubebuilder:default=100
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1024
+	MaxMiB *int32 `json:"maxMiB,omitempty"`
 }
 
 // SecretScanMode says what the agent does with a changed file that holds what looks like a secret.
@@ -794,6 +834,11 @@ const (
 	// there are several kinds of file left out, as the first that a person has to act
 	// on.
 	ReasonSecretFound = "SecretFound"
+	// ReasonFileTooLarge means that a changed file is larger than the limit of
+	// spec.commit.largeFiles, so the agent does not commit it. The condition is True. It
+	// is the reason before FileUnreadable, FileBlocked and DatabaseInUse when several
+	// kinds of file are left out, and after SecretFound.
+	ReasonFileTooLarge = "FileTooLarge"
 	// ReasonFileUnreadable means that the agent may not read a changed file. The
 	// condition is True.
 	ReasonFileUnreadable = "FileUnreadable"

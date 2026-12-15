@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -194,7 +195,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 				Layout: l, Git: done.options.Git, Fence: a.fence,
 				AuthorName: a.Config.CommitAuthorName, AuthorEmail: a.Config.CommitAuthorEmail,
 				MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate, Filter: filter, Now: a.Now,
-				Secrets: secrets, SecretScanExclude: a.Config.SecretScanExclude,
+				Secrets: secrets, SecretScanExclude: a.Config.SecretScanExclude, MaxFileBytes: a.maxFileBytes(),
 			})
 		}
 		if err != nil {
@@ -480,7 +481,7 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 		s.p.leftOut = s.out.report(s.scannedAt)
 	}
 	s.reportCommit(checked)
-	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Secrets) > 0 {
+	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Secrets)+len(result.Large) > 0 {
 		s.last = &lastCommit{result: result, cleared: cleared}
 	}
 	// A file that is to settle again is seen again at the next scan, and its quiet period begins there. The files that a
@@ -513,11 +514,12 @@ func (s *scans) refreshCommit(found scan.Result) {
 	})
 	unreadable := slices.DeleteFunc(slices.Clone(s.last.result.Unreadable), func(p string) bool { return !waiting[p] })
 	secrets := slices.DeleteFunc(slices.Clone(s.last.result.Secrets), func(secret commit.Secret) bool { return !waiting[secret.Path] })
-	checked := commitResultNoting(s.last.result, nil, s.last.cleared, noted{unsettled, forDatabase, unreadable, secrets})
+	large := slices.DeleteFunc(slices.Clone(s.last.result.Large), func(file commit.LargeFile) bool { return !waiting[file.Path] })
+	checked := commitResultNoting(s.last.result, nil, s.last.cleared, noted{unsettled, forDatabase, unreadable, secrets, large})
 	if s.p.commit != nil && *s.p.commit != checked {
 		s.putCommit(checked)
 	}
-	if len(unsettled)+len(forDatabase)+len(unreadable)+len(secrets) == 0 {
+	if len(unsettled)+len(forDatabase)+len(unreadable)+len(secrets)+len(large) == 0 {
 		s.last = nil
 	}
 }
@@ -538,14 +540,15 @@ func (s *scans) putCommit(result preflight.Result) {
 // commitResult turns what a commit did, or why it could not, into the result of the check, with the lock files
 // that were removed before it.
 func commitResult(result commit.Result, err error, cleared []string) preflight.Result {
-	return commitResultNoting(result, err, cleared, noted{result.Unsettled, result.LeftForDatabase, result.Unreadable, result.Secrets})
+	return commitResultNoting(result, err, cleared, noted{result.Unsettled, result.LeftForDatabase, result.Unreadable, result.Secrets, result.Large})
 }
 
 // noted are the files of a commit that the Commit check names for as long as they are changes: those that wait to settle
-// again, are left out for a database, may not be read, or hold what looks like a secret.
+// again, are left out for a database, may not be read, hold what looks like a secret, or are larger than the limit.
 type noted struct {
 	unsettled, forDatabase, unreadable []string
 	secrets                            []commit.Secret
+	large                              []commit.LargeFile
 }
 
 // commitResultNoting is commitResult that names the files that are given as noted, which are the files of the result, and
@@ -570,11 +573,14 @@ func commitResultNoting(result commit.Result, err error, cleared []string, n not
 			checked.Message = fmt.Sprintf("committed %s as %s", plural(result.Files, "file", "files"), shortOf(result.Commit))
 		default:
 			checked.Message = "the files that had settled came to nothing to commit: they were changed back, or are gone"
-			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Left)+len(result.Secrets)+result.Rest > 0 {
+			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Left)+len(result.Secrets)+len(result.Large)+result.Rest > 0 {
 				checked.Message = "nothing was committed"
 			}
 		}
 		if note := secretNote(n.secrets); note != "" {
+			checked.Message += "; " + note
+		}
+		if note := largeNote(n.large, result.LargeLimit); note != "" {
 			checked.Message += "; " + note
 		}
 		if note := notScannedNote(result.NotScanned); note != "" {
@@ -632,6 +638,25 @@ func secretNote(secrets []commit.Secret) string {
 		verb = "holds what looks like a secret and is not committed"
 	}
 	return fmt.Sprintf("%s that had settled %s: %s", plural(len(secrets), "file", "files"), verb, firstOf(files))
+}
+
+// largeNote says which of the files that had settled are larger than the limit and are left out, with their sizes, or nothing
+// when none is (docs/adr/0073).
+func largeNote(large []commit.LargeFile, limit int64) string {
+	if len(large) == 0 {
+		return ""
+	}
+	files := make([]string, len(large))
+	for i, file := range large {
+		// Rounded up, so that a file one byte above the limit does not show as the limit.
+		files[i] = fmt.Sprintf("%s (%.1f MiB)", file.Path, math.Ceil(float64(file.Size)*10/(1<<20))/10)
+	}
+	verb := "are larger than"
+	rest := "and are not committed"
+	if len(large) == 1 {
+		verb, rest = "is larger than", "and is not committed"
+	}
+	return fmt.Sprintf("%s that had settled %s %s %s: %s", plural(len(large), "file", "files"), verb, commit.SizeText(limit), rest, firstOf(files))
 }
 
 // notScannedNote says which files of the commit were committed without a scan for secrets, for their size.
@@ -796,6 +821,15 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// maxFileBytes is the size above which the committer leaves a file out, as the spec says: zero, which is no limit, when the
+// limit is disabled or the settings give none.
+func (a *agent) maxFileBytes() int64 {
+	if a.Config.LargeFiles == config.LargeFilesDisabled {
+		return 0
+	}
+	return int64(a.Config.MaxFileMiB) << 20
 }
 
 // secretScanner is what scans the commits for secrets, as the spec says: nil when it is disabled.

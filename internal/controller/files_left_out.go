@@ -47,6 +47,12 @@ var leftOutReasons = []struct {
 		}
 		return fmt.Sprintf("%d that hold what looks like a secret", count)
 	}},
+	{status.LeftOutLarge, treebindv1alpha1.ReasonFileTooLarge, func(count int) string {
+		if count == 1 {
+			return "1 that is larger than the limit of spec.commit.largeFiles"
+		}
+		return fmt.Sprintf("%d that are larger than the limit of spec.commit.largeFiles", count)
+	}},
 	{status.LeftOutUnreadable, treebindv1alpha1.ReasonFileUnreadable, func(count int) string {
 		return fmt.Sprintf("%d that the sync agent may not read", count)
 	}},

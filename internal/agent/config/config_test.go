@@ -84,6 +84,7 @@ func TestFromEnvReadsTheSettingsAndFillsTheDefaults(t *testing.T) {
 		Namespace: "apps", Name: "dashboards", MountPath: DefaultMountPath, RepoURL: repoURL,
 		SyncInterval: DefaultSyncInterval, SettleTime: DefaultSettleTime, SyncDirection: DirectionBidirectional, PodName: podName,
 		ConflictPolicy: DefaultConflictPolicy, CommitMaxPerHour: DefaultCommitMaxPerHour, SecretScan: DefaultSecretScan,
+		LargeFiles: DefaultLargeFiles, MaxFileMiB: DefaultLargeFileMiB,
 		StatusAddr:     DefaultStatusAddr,
 		StatusIssuer:   issuer,
 		StatusAudience: audience,
@@ -930,5 +931,78 @@ func TestFromEnvTakesTheProxyOfAnHTTPSRepository(t *testing.T) {
 	}
 	if config.HTTPSProxy != proxyAddress {
 		t.Errorf("HTTPSProxy = %q, want %q", config.HTTPSProxy, proxyAddress)
+	}
+}
+
+func TestFromEnvReadsTheLimitOfAFileThatIsCommittedAndDefaultsToLeavingOutAbove100MiB(t *testing.T) {
+	config, err := fromMap(complete())
+	if err != nil || config.LargeFiles != LargeFilesLeaveOut || config.MaxFileMiB != 100 || DefaultLargeFileMiB != 100 {
+		t.Fatalf("LargeFiles = %q, MaxFileMiB = %d, %v, want leaveOut and 100, the defaults of the CRD, when the operator does not set them",
+			config.LargeFiles, config.MaxFileMiB, err)
+	}
+
+	env := complete()
+	env[EnvCommitLargeFiles] = LargeFilesDisabled
+	env[EnvCommitMaxFileMiB] = " 250\n"
+	config, err = fromMap(env)
+
+	if err != nil || config.LargeFiles != LargeFilesDisabled || config.MaxFileMiB != 250 {
+		t.Errorf("LargeFiles = %q, MaxFileMiB = %d, %v, want disabled and 250", config.LargeFiles, config.MaxFileMiB, err)
+	}
+}
+
+func TestFromEnvSaysABadLimitOfAFileWithTheOtherProblems(t *testing.T) {
+	env := complete()
+	env[EnvCommitLargeFiles] = "warn"
+	env[EnvCommitMaxFileMiB] = notANumber
+	env[EnvNamespace] = ""
+
+	_, err := fromMap(env)
+
+	for _, want := range []string{EnvCommitLargeFiles + " must be leaveOut or disabled", EnvCommitMaxFileMiB + " " + problemMaxDeletionsInteger,
+		EnvNamespace + " is not set"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v, want %q among the problems", err, want)
+		}
+	}
+}
+
+func TestCheckLargeFiles(t *testing.T) {
+	for _, ok := range []string{LargeFilesLeaveOut, LargeFilesDisabled} {
+		if err := CheckLargeFiles(ok); err != nil {
+			t.Errorf("CheckLargeFiles(%q) = %v", ok, err)
+		}
+	}
+	for _, refused := range []string{"", "warn", "LeaveOut", " leaveOut", "off"} {
+		if err := CheckLargeFiles(refused); err == nil {
+			t.Errorf("CheckLargeFiles(%q) was accepted", refused)
+		}
+	}
+}
+
+func TestCheckMaxFileMiB(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want int
+		err  string
+	}{
+		{"", DefaultLargeFileMiB, ""},
+		{"1", 1, ""},
+		{"100", 100, ""},
+		{"1024", 1024, ""},
+		{"0", 0, "must be at least 1"},
+		{"1025", 0, "must be at most 1024"},
+		{"99999999999", 0, "must be at most 1024"},
+		{"-1", 0, problemMaxDeletionsInteger},
+		{"+5", 0, problemMaxDeletionsInteger},
+		{"1e2", 0, problemMaxDeletionsInteger},
+		{"0x10", 0, problemMaxDeletionsInteger},
+		{"1_0", 0, problemMaxDeletionsInteger},
+		{"ten", 0, problemMaxDeletionsInteger},
+	} {
+		got, err := CheckMaxFileMiB(tc.raw)
+		if tc.err == "" && (err != nil || got != tc.want) || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
+			t.Errorf("CheckMaxFileMiB(%q) = %d, %v, want %d, %q", tc.raw, got, err, tc.want, tc.err)
+		}
 	}
 }

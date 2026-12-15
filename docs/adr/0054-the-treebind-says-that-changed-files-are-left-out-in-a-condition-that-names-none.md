@@ -7,6 +7,7 @@
   with a third condition from the report, [ADR 0038](0038-the-operator-records-an-event-and-a-metric-where-it-writes-a-condition-of-the-sync.md),
   with its events, and [ADR 0052](0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md),
   whose database in use the status now says
+- Extended by: [ADR 0073](0073-the-agent-leaves-out-of-its-commits-a-file-larger-than-a-limit.md), which gives it the reason `FileTooLarge`, for a changed file larger than `spec.commit.largeFiles.maxMiB`
 
 ## Context
 
