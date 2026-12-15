@@ -102,6 +102,10 @@ func TestAFileThatACommitCannotTakeCountsAtOnceAndUntilItIsNoChange(t *testing.T
 			result: commit.Result{Outcome: commit.NothingToCommit, Blocked: []commit.Blocked{{Path: fileOne, By: fileTwo}}},
 			reason: status.LeftOutBlocked,
 		},
+		"it is larger than the limit": {
+			result: commit.Result{Outcome: commit.NothingToCommit, Large: []commit.LargeFile{{Path: fileOne, Size: 3 << 20}}},
+			reason: status.LeftOutLarge,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld()
@@ -205,4 +209,26 @@ func TestASecretIsTheFirstReasonOfTheReport(t *testing.T) {
 
 	w.next(t, found(changed(fileOne, scan.Modified, 1), changed(fileTwo, scan.Modified, 1)))
 	wantLeftOut(t, r, "after a commit that took the file", status.LeftOut{Reason: status.LeftOutUnreadable, Count: 1})
+}
+
+// TestAFileThatIsTooLargeIsTheSecondReasonOfTheReport holds that a file left out for its size comes after a secret and before
+// a file that may not be read, and that a commit that no longer lists it ends its count.
+func TestAFileThatIsTooLargeIsTheSecondReasonOfTheReport(t *testing.T) {
+	w := newWorld()
+	first := commit.Result{Outcome: commit.NothingToCommit, Unreadable: []string{fileTwo},
+		Large: []commit.LargeFile{{Path: fileOne, Size: 3 << 20}}, Secrets: []commit.Secret{{Path: "key.pem", Rules: []string{"x"}}}}
+	w.committer.answer = func(call int, _ []scan.Change) (commit.Result, error) {
+		if call == 1 {
+			return first, nil
+		}
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1, Unreadable: []string{fileTwo}}, nil
+	}
+	r := start(t, w.with())
+
+	w.settle(t, changed(fileOne, scan.Modified, 1), changed(fileTwo, scan.Modified, 1), changed("key.pem", scan.Added, 1))
+	wantLeftOut(t, r, "after the commit", status.LeftOut{Reason: status.LeftOutSecret, Count: 1},
+		status.LeftOut{Reason: status.LeftOutLarge, Count: 1}, status.LeftOut{Reason: status.LeftOutUnreadable, Count: 1})
+
+	w.next(t, found(changed(fileOne, scan.Modified, 1), changed(fileTwo, scan.Modified, 1)))
+	wantLeftOut(t, r, "after a commit that does not list the file any more", status.LeftOut{Reason: status.LeftOutUnreadable, Count: 1})
 }

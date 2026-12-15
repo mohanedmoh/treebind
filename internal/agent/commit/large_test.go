@@ -48,8 +48,8 @@ func TestAFileLargerThanTheLimitIsLeftOutAndTheOthersAreCommitted(t *testing.T) 
 		t.Fatalf("the commit = %+v, want the file of exactly the limit and the small one", got)
 	}
 	w.wantCommitted("A "+atLimit, "M "+fileB)
-	if want := []LargeFile{{Path: bigFile, Size: limit + 1}}; !slices.Equal(got.Large, want) {
-		t.Errorf("Large = %+v, want %+v", got.Large, want)
+	if want := []LargeFile{{Path: bigFile, Size: limit + 1}}; !slices.Equal(got.Large, want) || got.LargeLimit != limit {
+		t.Errorf("Large = %+v with the limit %d, want %+v with %d", got.Large, got.LargeLimit, want, limit)
 	}
 	want := "treebind: sync 2 file(s)\n\nTreebind-Left-Out: \"big.bin\" (larger than 1 KiB)"
 	if message := w.message(); message != want {

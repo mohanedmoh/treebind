@@ -155,6 +155,8 @@ type Result struct {
 	// and not committed, are looked at again at every commit, and a commit that is made names them in its message. A removal is
 	// not one of them: it holds no content.
 	Large []LargeFile
+	// LargeLimit is Options.MaxFileBytes, set when Large is not empty, for the message that names the files.
+	LargeLimit int64
 	// NotScanned are the files of the commit that it holds without a scan for secrets, because they are larger than
 	// MaxScanned. The message of the commit names them.
 	NotScanned []string
@@ -356,7 +358,7 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	held, settled, unsettled, unreadable, rest := looked.held, looked.settled, looked.unsettled, looked.unreadable, looked.rest
 	if len(settled) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled, Unreadable: unreadable, Rest: len(rest),
-			Secrets: looked.secrets, Large: looked.large}, nil
+			Secrets: looked.secrets, Large: looked.large, LargeLimit: c.largeLimit(looked.large)}, nil
 	}
 	if c.o.Fence != nil {
 		if err := c.o.Fence(ctx); err != nil {
@@ -378,7 +380,16 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	slices.Sort(result.Unsettled)
 	result.Secrets = looked.secrets
 	result.Large = looked.large
+	result.LargeLimit = c.largeLimit(looked.large)
 	return result, nil
+}
+
+// largeLimit is the limit that the files of a result were left out for, or zero when there are none.
+func (c *Committer) largeLimit(large []LargeFile) int64 {
+	if len(large) == 0 {
+		return 0
+	}
+	return c.o.MaxFileBytes
 }
 
 // allow asks the breaker whether a commit may be made. A hold is the reason TooManyCommits, with the words of the breaker, and

@@ -106,6 +106,8 @@ const (
 	// LeftOutSecret is a file that holds what looks like a secret that the committed version of the file does not hold
 	// (docs/adr/0055).
 	LeftOutSecret = "SecretFound"
+	// LeftOutLarge is a file that is larger than the limit of spec.commit.largeFiles (docs/adr/0073).
+	LeftOutLarge = "FileTooLarge"
 	// LeftOutUnreadable is a file that the agent may not read.
 	LeftOutUnreadable = "FileUnreadable"
 	// LeftOutBlocked is a file that took the name of a directory in which the repository holds a file that is not synced.

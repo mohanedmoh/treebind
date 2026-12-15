@@ -103,6 +103,11 @@ const (
 	// strings (docs/adr/0055). Each is not set for the default, so that a pod template that never had it does not change.
 	EnvCommitSecretScan        = "TREEBIND_COMMIT_SECRET_SCAN"
 	EnvCommitSecretScanExclude = "TREEBIND_COMMIT_SECRET_SCAN_EXCLUDE"
+	// EnvCommitLargeFiles is spec.commit.largeFiles.mode, and EnvCommitMaxFileMiB its maxMiB, as a whole number
+	// (docs/adr/0073). Each is not set for the default, so that a pod template that never had it does not change, and the agent
+	// has the defaults of the CRD for them.
+	EnvCommitLargeFiles = "TREEBIND_COMMIT_LARGE_FILES"
+	EnvCommitMaxFileMiB = "TREEBIND_COMMIT_MAX_FILE_MIB"
 	// EnvTemplateHash is the hash of the pod template that the agent runs in, which the operator computes over the
 	// template without this variable, so that it is a function of the rest of it. The agent only reports it, so that the
 	// operator can tell which template a report is of. A pod from before the operator set it does not have it.
@@ -140,6 +145,20 @@ const (
 	DefaultCommitMaxPerHour = breaker.DefaultLimit
 	MinCommitMaxPerHour     = breaker.MinLimit
 	MaxCommitMaxPerHour     = breaker.MaxLimit
+	// DefaultLargeFileMiB is the default of spec.commit.largeFiles.maxMiB, which a test holds to the default that the API server
+	// fills in, and MinLargeFileMiB and MaxLargeFileMiB are the least and the most that the CRD admits.
+	DefaultLargeFileMiB = 100
+	MinLargeFileMiB     = 1
+	MaxLargeFileMiB     = 1024
+)
+
+// The modes of the limit on the size of a file that is committed, as the CRD names them (docs/adr/0073). leaveOut is the
+// default of the CRD and of the agent.
+const (
+	LargeFilesLeaveOut = "leaveOut"
+	LargeFilesDisabled = "disabled"
+	// DefaultLargeFiles is the mode of a Treebind that does not say, which a test holds to the default of the CRD.
+	DefaultLargeFiles = LargeFilesLeaveOut
 )
 
 // The modes of the scan for secrets, as the CRD names them (docs/adr/0055). leaveOut is the default of the CRD and of the
@@ -221,6 +240,10 @@ type Config struct {
 	// none (docs/adr/0055).
 	SecretScan        string
 	SecretScanExclude []string
+	// LargeFiles says whether the agent leaves out of its commits a file larger than MaxFileMiB: leaveOut, the default, or
+	// disabled, which commits every file whatever its size (docs/adr/0073).
+	LargeFiles string
+	MaxFileMiB int
 	// TemplateHash is the hash of the pod template that the agent runs in, as the operator computed it, or empty for a pod
 	// that was started without one.
 	TemplateHash string
@@ -245,6 +268,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	settleTime, settleTimeErr := CheckSettleTime(get(EnvSyncSettleTime))
 	maxDeletions, maxDeletionsErr := CheckMaxDeletions(get(EnvSyncMaxDeletions))
 	commitMaxPerHour, commitMaxPerHourErr := CheckCommitMaxPerHour(get(EnvCommitMaxPerHour))
+	maxFileMiB, maxFileMiBErr := CheckMaxFileMiB(get(EnvCommitMaxFileMiB))
 	include, includeErr := readPatterns(EnvPathsInclude, get(EnvPathsInclude))
 	exclude, excludeErr := readPatterns(EnvPathsExclude, get(EnvPathsExclude))
 	notScanned, notScannedErr := readPatterns(EnvCommitSecretScanExclude, get(EnvCommitSecretScanExclude))
@@ -279,6 +303,8 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		CommitMessageTemplate: getenv(EnvCommitMessageTemplate),
 		CommitMaxPerHour:      commitMaxPerHour,
 		SecretScan:            orDefault(get(EnvCommitSecretScan), DefaultSecretScan),
+		LargeFiles:            orDefault(get(EnvCommitLargeFiles), DefaultLargeFiles),
+		MaxFileMiB:            maxFileMiB,
 		SecretScanExclude:     notScanned,
 		TemplateHash:          get(EnvTemplateHash),
 		StatusAddr:            orDefault(get(EnvStatusAddr), DefaultStatusAddr),
@@ -299,6 +325,9 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	}
 	if commitMaxPerHourErr != nil {
 		err = errors.Join(fmt.Errorf("%s %w", EnvCommitMaxPerHour, commitMaxPerHourErr), err)
+	}
+	if maxFileMiBErr != nil {
+		err = errors.Join(fmt.Errorf("%s %w", EnvCommitMaxFileMiB, maxFileMiBErr), err)
 	}
 	return config, errors.Join(err, includeErr, excludeErr, notScannedErr)
 }
@@ -336,6 +365,9 @@ func (c Config) validate() error {
 	}
 	if err := CheckSecretScan(c.SecretScan); err != nil {
 		problems = append(problems, fmt.Errorf("%s %w", EnvCommitSecretScan, err))
+	}
+	if err := CheckLargeFiles(c.LargeFiles); err != nil {
+		problems = append(problems, fmt.Errorf("%s %w", EnvCommitLargeFiles, err))
 	}
 
 	if !cleanAbsolute(c.MountPath) {
@@ -503,6 +535,39 @@ func CheckCommitMaxPerHour(raw string) (int, error) {
 		return 0, fmt.Errorf("must be at least %d", MinCommitMaxPerHour)
 	case value > MaxCommitMaxPerHour:
 		return 0, fmt.Errorf("must be at most %d", MaxCommitMaxPerHour)
+	}
+	return int(value), nil
+}
+
+// CheckLargeFiles returns the reason when a value cannot be spec.commit.largeFiles.mode, and nil when it can. The values are the
+// ones of the CRD, and a test holds the two together.
+func CheckLargeFiles(mode string) error {
+	switch mode {
+	case LargeFilesLeaveOut, LargeFilesDisabled:
+		return nil
+	}
+	return fmt.Errorf("must be %s or %s", LargeFilesLeaveOut, LargeFilesDisabled)
+}
+
+// CheckMaxFileMiB returns the value of spec.commit.largeFiles.maxMiB that the text is, and the reason when it cannot be one. The
+// rules are the ones that the CRD puts on it: a whole number from MinLargeFileMiB to MaxLargeFileMiB. A test holds the two
+// together, because a value that the API server accepts and the agent refuses would leave a sync pod that exits at start for ever.
+func CheckMaxFileMiB(raw string) (int, error) {
+	if raw == "" {
+		return DefaultLargeFileMiB, nil
+	}
+	// Digits and nothing else, as the operator writes the number. 31 bits is far more than the most, and a number that does not fit
+	// in them is too large.
+	value, err := strconv.ParseUint(raw, 10, 31)
+	switch {
+	case errors.Is(err, strconv.ErrRange):
+		return 0, fmt.Errorf("must be at most %d", MaxLargeFileMiB)
+	case err != nil:
+		return 0, errors.New("must be a whole number")
+	case value < MinLargeFileMiB:
+		return 0, fmt.Errorf("must be at least %d", MinLargeFileMiB)
+	case value > MaxLargeFileMiB:
+		return 0, fmt.Errorf("must be at most %d", MaxLargeFileMiB)
 	}
 	return int(value), nil
 }
