@@ -570,8 +570,9 @@ func TestACertificateThatIsNotTrustedGetsNoRequest(t *testing.T) {
 	if AuthenticationFailed(err) {
 		t.Errorf("a certificate that is not trusted is an authentication failure: %v", err)
 	}
-	if !CertificateNotTrusted(err) {
-		t.Errorf("CertificateNotTrusted(%v) = false", err)
+	if !CertificateNotTrusted(err) || CertificateFileUnusable(err) {
+		t.Errorf("CertificateNotTrusted(%v) = %v, CertificateFileUnusable = %v, want true and false",
+			err, CertificateNotTrusted(err), CertificateFileUnusable(err))
 	}
 	// The connection was made: there is nothing for a probe of the host to find.
 	if got := AnswerOf(err); got != HostAnswered {
@@ -579,6 +580,23 @@ func TestACertificateThatIsNotTrustedGetsNoRequest(t *testing.T) {
 	}
 	if n := len(f.server.seen()); n != 0 {
 		t.Errorf("the server got %d requests through a certificate that is not trusted", n)
+	}
+}
+
+func TestAFileOfAuthoritiesThatIsNotThereIsToldFromACertificateThatIsNotTrusted(t *testing.T) {
+	f := newTokenFixture(t)
+	missing := filepath.Join(t.TempDir(), "ca.pem")
+	runner := f.runner(func(o *Options) { o.CABundle = missing })
+
+	err := f.run(runner, cmdLsRemote, "--", f.url())
+
+	wantGitFailure(t, err, "")
+	if !CertificateNotTrusted(err) || !CertificateFileUnusable(err) {
+		t.Errorf("CertificateNotTrusted = %v, CertificateFileUnusable = %v for a file that is not there: %v",
+			CertificateNotTrusted(err), CertificateFileUnusable(err), err)
+	}
+	if n := len(f.server.seen()); n != 0 {
+		t.Errorf("the server got %d requests without authorities to check its certificate with", n)
 	}
 }
 

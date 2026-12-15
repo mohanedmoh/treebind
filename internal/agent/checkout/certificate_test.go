@@ -32,3 +32,13 @@ func TestAFirstCheckoutFromAHostWhoseCertificateIsRefusedSaysWhy(t *testing.T) {
 		t.Errorf("fail = %+v, want CertificateNotTrusted with the hint", got)
 	}
 }
+
+func TestAFirstCheckoutWithAFileOfAuthoritiesThatGitCannotUseNamesTheFile(t *testing.T) {
+	refused := &git.Error{ExitCode: 128, Certificate: true, CertificateFile: true}
+
+	got := fail(ReasonFetchFailed, "the repository cannot be asked for its branches: %v", refused)
+
+	if got.Reason != ReasonCertificateNotTrusted || !strings.HasSuffix(got.Message, CAFileHint) || strings.Contains(got.Message, CertificateHint) {
+		t.Errorf("fail = %+v, want CertificateNotTrusted with the hint about the file", got)
+	}
+}

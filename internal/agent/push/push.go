@@ -434,7 +434,7 @@ func (p *Pusher) fail(err error, format string, args ...any) *Error {
 		return &Error{Reason: ReasonAuthenticationFailed, Message: fmt.Sprintf(format, args...) + checkout.AuthenticationHint, Err: err}
 	}
 	if git.CertificateNotTrusted(err) {
-		return &Error{Reason: ReasonCertificateNotTrusted, Message: fmt.Sprintf(format, args...) + checkout.CertificateHint, Err: err}
+		return &Error{Reason: ReasonCertificateNotTrusted, Message: fmt.Sprintf(format, args...) + checkout.CertificateHintOf(err), Err: err}
 	}
 	reason := ReasonPushFailed
 	if diskspace.Exhausted(err) {

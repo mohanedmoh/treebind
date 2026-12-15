@@ -888,7 +888,7 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 		} else if git.AuthenticationFailed(e.Err) {
 			e.Reason, e.Message = ReasonAuthenticationFailed, e.Message+checkout.AuthenticationHint
 		} else if git.CertificateNotTrusted(e.Err) {
-			e.Reason, e.Message = ReasonCertificateNotTrusted, e.Message+checkout.CertificateHint
+			e.Reason, e.Message = ReasonCertificateNotTrusted, e.Message+checkout.CertificateHintOf(e.Err)
 		}
 	}
 	return e

@@ -38,3 +38,18 @@ func TestAPullFromAHostWhoseCertificateIsRefusedSaysWhy(t *testing.T) {
 		}
 	}
 }
+
+func TestAPullWithAFileOfAuthoritiesThatGitCannotUseNamesTheFile(t *testing.T) {
+	refused := &git.Error{ExitCode: 128, Certificate: true, CertificateFile: true}
+	p := &Puller{o: Options{Branch: branchMain}}
+
+	for name, got := range map[string]*Error{
+		"the listing": p.fail(ReasonFetchFailed, "the repository cannot be asked for the branch: %v", refused),
+		"the fetch":   p.fetchFailed(refused),
+	} {
+		if got.Reason != ReasonCertificateNotTrusted || !strings.HasSuffix(got.Message, checkout.CAFileHint) ||
+			strings.Contains(got.Message, checkout.CertificateHint) {
+			t.Errorf("%s = %+v, want CertificateNotTrusted with the hint about the file", name, got)
+		}
+	}
+}

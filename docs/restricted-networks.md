@@ -26,6 +26,8 @@ spec:
   after the other. A host with a certificate of a public authority needs no field, and setting one for another authority
   makes it refused.
 - **The certificate has to name the host** of `spec.repository.url`, and not be expired.
+- **A file that holds no certificate in PEM form** (a DER file, a key, an empty file) gets the same reason, and the log of
+  the sync pod says that the file holds no certificate that Git can read.
 - **A change of the ConfigMap** is read at the next try, with no restart, once the kubelet has updated the file. A missing
   ConfigMap or key keeps the sync pod from starting, as for the known hosts.
 - **Only for `https://`.** Over `ssh://` the agent checks the host key instead ([host keys](host-keys.md)), and the API

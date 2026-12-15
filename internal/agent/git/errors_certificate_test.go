@@ -46,3 +46,22 @@ func TestCertificateRefusalsAreReadFromGitsWords(t *testing.T) {
 		}
 	}
 }
+
+func TestAFileOfAuthoritiesThatGitCannotUseIsToldFromACertificateItRefused(t *testing.T) {
+	const access = "fatal: unable to access 'https://h/x.git/': "
+	for name, c := range map[string]struct {
+		stderr string
+		want   bool
+	}{
+		"the image, a file with no certificate":  {access + "error adding trust anchors from file: /etc/treebind/ca/ca.crt", true},
+		"GnuTLS, a CA file that is not there":    {access + "Problem with the SSL CA cert (path? access rights?)", true},
+		"the image, an authority not known":      {access + "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)", false},
+		"the image, an expired certificate":      {access + "SSL certificate OpenSSL verify result: certificate has expired (10)", false},
+		"GnuTLS, an authority that is not known": {access + "server certificate verification failed. CAfile: /x CRLfile: none", false},
+		"said by the repository":                 {"remote: " + access + "error adding trust anchors from file: /x", false},
+	} {
+		if got := certificateFileRefused(c.stderr); got != c.want {
+			t.Errorf("%s: certificateFileRefused(%q) = %v, want %v", name, c.stderr, got, c.want)
+		}
+	}
+}

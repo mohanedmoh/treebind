@@ -68,6 +68,9 @@ type Error struct {
 	// Certificate is set when a command that failed says that the certificate of an https:// host does not verify, or
 	// that the file of certificate authorities could not be used (see CertificateNotTrusted).
 	Certificate bool
+	// CertificateFile is set with Certificate when what Git could not use is the file of certificate authorities and
+	// not the certificate of the host (see CertificateFileUnusable).
+	CertificateFile bool
 	// HostKey is set when ssh ended the connection of a command because of the host key (see HostKeyRefused).
 	HostKey *HostKey
 	// Replied is set when a command that asks the repository failed after it wrote to its standard output, which Git
@@ -205,6 +208,20 @@ func CertificateNotTrusted(err error) bool {
 	return ok && e.Certificate
 }
 
+// CertificateFileUnusable reports whether err is a CertificateNotTrusted whose cause is the file of the certificate
+// authorities, which is missing or holds no certificate that libcurl can read, and not the certificate of the host.
+func CertificateFileUnusable(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	return ok && e.Certificate && e.CertificateFile
+}
+
+// certificateFileWords are how the words of Git begin, after the address, when the file of the authorities is the
+// cause: the image says the first, and a Git with GnuTLS the second.
+var certificateFileWords = []string{
+	"error adding trust anchors from file:",
+	"Problem with the SSL CA cert",
+}
+
 // certificateWords are how the words of Git about a certificate that it refused begin, after the address. They differ
 // with the TLS library of libcurl: the agent image has OpenSSL, and a Git of Debian or Ubuntu has GnuTLS. A new base
 // image of the agent has to be checked against them (docs/releasing.md).
@@ -222,13 +239,24 @@ var certificateWords = []string{
 // the certificate of the host. Only a line that Git starts about the address is read, and only what follows the
 // address, so that neither a repository nor an address can make this reason appear.
 func certificateRefused(stderr string) bool {
+	return refusedWith(stderr, certificateWords)
+}
+
+// certificateFileRefused says whether the line that certificateRefused reads is one in which the file of the
+// authorities is what Git could not use.
+func certificateFileRefused(stderr string) bool {
+	return refusedWith(stderr, certificateFileWords)
+}
+
+// refusedWith says whether a line that Git starts about an address goes on, after the address, with one of the words.
+func refusedWith(stderr string, words []string) bool {
 	for line := range strings.Lines(stderr) {
 		if !strings.HasPrefix(line, "fatal: unable to access '") {
 			continue
 		}
-		words := line[strings.LastIndex(line, "': ")+len("': "):]
-		for _, begin := range certificateWords {
-			if strings.HasPrefix(words, begin) {
+		after := line[strings.LastIndex(line, "': ")+len("': "):]
+		for _, begin := range words {
+			if strings.HasPrefix(after, begin) {
 				return true
 			}
 		}

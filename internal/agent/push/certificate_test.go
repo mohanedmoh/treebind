@@ -34,3 +34,14 @@ func TestAPushToAHostWhoseCertificateIsRefusedSaysWhy(t *testing.T) {
 		t.Errorf("fail = %+v, want CertificateNotTrusted with the hint", got)
 	}
 }
+
+func TestAPushWithAFileOfAuthoritiesThatGitCannotUseNamesTheFile(t *testing.T) {
+	refused := &git.Error{ExitCode: 128, Certificate: true, CertificateFile: true}
+
+	got := (&Pusher{}).fail(refused, "the branch %s was not pushed", branchMain)
+
+	if got.Reason != ReasonCertificateNotTrusted || !strings.HasSuffix(got.Message, checkout.CAFileHint) ||
+		strings.Contains(got.Message, checkout.CertificateHint) {
+		t.Errorf("fail = %+v, want CertificateNotTrusted with the hint about the file", got)
+	}
+}

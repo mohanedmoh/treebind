@@ -674,7 +674,7 @@ func fail(reason, format string, args ...any) *Error {
 			return &Error{Reason: why, Message: e.Message + hint, Err: e.Err}
 		}
 		if git.CertificateNotTrusted(e.Err) {
-			return &Error{Reason: ReasonCertificateNotTrusted, Message: e.Message + CertificateHint, Err: e.Err}
+			return &Error{Reason: ReasonCertificateNotTrusted, Message: e.Message + CertificateHintOf(e.Err), Err: e.Err}
 		}
 		return Unauthenticated(e)
 	}
@@ -718,6 +718,20 @@ func RefusedHostKey(err error) (reason, hint string, refused bool) {
 const CertificateHint = "; the certificate that the Git host offered is not trusted or does not name the host: name " +
 	"the authority that signed it in spec.agent.network.caBundleConfigMapRef, and check that the certificate has not " +
 	"expired and names the host of spec.repository.url; the next try reads a changed ConfigMap, with no restart"
+
+// CAFileHint is what the message of a CertificateNotTrusted adds when the cause is the file of the authorities, which
+// is missing or holds no certificate in a form that Git reads, and not the certificate of the host.
+const CAFileHint = "; the file of spec.agent.network.caBundleConfigMapRef holds no certificate that Git can read: put the " +
+	"certificate of the authority, in PEM form, in the key that the field names; the next try reads a changed ConfigMap, " +
+	"with no restart"
+
+// CertificateHintOf returns what the message of a CertificateNotTrusted for err adds to the words of Git.
+func CertificateHintOf(err error) string {
+	if git.CertificateFileUnusable(err) {
+		return CAFileHint
+	}
+	return CertificateHint
+}
 
 // AuthenticationHint is what the message of an AuthenticationFailed adds to the words of Git. It covers the three causes
 // that the words of Git tell apart only by the host they name: a credential that the host refused, a repository that

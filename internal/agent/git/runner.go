@@ -781,6 +781,7 @@ func classify(ctx context.Context, sub string, timeout time.Duration, stdout *bo
 			e.Errno = volumeErrno(stderr)
 			e.Auth = authenticationFailed(sub, stderr)
 			e.Certificate = certificateRefused(stderr)
+			e.CertificateFile = e.Certificate && certificateFileRefused(stderr)
 		}
 	}
 	return e

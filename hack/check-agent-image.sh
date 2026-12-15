@@ -240,7 +240,7 @@ for ca in server.pem garbage.pem; do
   case "$ca $line" in
     "server.pem "*"reason=CertificateNotTrusted "*) fail "the certificate of the given authority is not trusted: $line" ;;
     "server.pem "*"outcome=Failed reason="*) ;;
-    "garbage.pem "*"outcome=Failed reason=CertificateNotTrusted "*) ;;
+    "garbage.pem "*"outcome=Failed reason=CertificateNotTrusted "*"holds no certificate that Git can read"*) ;;
     *) fail "the agent with the authorities of $ca: $(docker logs "$agent" 2>&1 | tail -n 5)" ;;
   esac
   docker rm -f "$agent" > /dev/null
