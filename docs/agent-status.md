@@ -11,7 +11,7 @@ service account. The decisions behind this are in
 Whether the operator can read the report is the condition `AgentUnreachable`. It is
 about the operator's view of the agent, not about the sync, so it never changes
 `Ready`: the sync can work while the operator cannot read it. What the report says of
-the sync is in the conditions `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` and in `status.lastSyncedCommit`
+the sync is in the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` and in `status.lastSyncedCommit`
 and `status.lastSyncTime`, which [a section of their own](#what-synced-and-conflict-say)
 describes.
 
@@ -160,6 +160,23 @@ more often than the agent asks the host, and never while a call runs: a call tha
 proxy for the host. A certificate that the agent does
 not trust is not a cause of the probe: the connection opens, the condition is `True`, and the check of the step says why the
 call failed. The agent keeps what it knows in memory, so after a restart it says `SyncPending` until the first call.
+
+### VolumeRoomLow
+
+Whether the claim is filling up. It is the warning that comes before `InsufficientSpace`, and it changes neither `Synced` nor
+`Ready`: a claim with little room left is syncing, and an application that writes to it fails before the sync does
+([ADR 0074](adr/0074-the-treebind-says-that-the-claim-has-little-room-left-in-a-condition-of-its-own.md)).
+
+| Status | Reason | Means | What to check |
+| :-- | :-- | :-- | :-- |
+| `True` | `RoomLow` | Less than 10% of the file system of the claim is free. The sync stops when 4 MiB are left | [Make the claim larger or free room on it](git-directory.md#knowing-that-the-claim-is-filling-up). The metrics have the numbers, and say how much of the claim is the history of the Git directory |
+| `False` | `RoomEnough` | 12% or more of the claim is free, or it was and has not come below 10% | Nothing |
+| `Unknown` | `SyncPending` | The agent has not measured since it started, it is of a release that does not, or the file system of the claim does not say its size | Wait for the first pull. A network file system that says no size stays `Unknown`, and `InsufficientSpace` is what says that it is full |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+
+The message is a fixed sentence and holds no number, so that the status is written when the condition changes and not at every
+poll: the numbers are the metrics `treebind_volume_size_bytes`, `treebind_volume_free_bytes` and `treebind_git_directory_bytes`
+and the log of the sync pod. The agent measures at every pull, so a change shows within an interval and a poll.
 
 ### VolumeReady
 
@@ -567,7 +584,10 @@ mounted volume, and the operator copies it into [`status.volume.fsType`](#the-cl
 changed files that are left out of the commits, by reason ([`FilesLeftOut`](#filesleftout)), and `reachability` is a check
 named `Reachability` that says whether the Git host answered, with what the probe found and the host and the address it tried
 ([`GitHostReachable`](#githostreachable)). It is a field of its own and not one of the checks, because it is no step of the
-sync: an operator of an earlier release would take it for a step that failed:
+sync: an operator of an earlier release would take it for a step that failed. `volume` is what the agent measured of the claim
+at its last pull, its `sizeBytes`, its `freeBytes` and the `gitDirBytes` of the objects of its Git directory, from which the
+operator makes [`VolumeRoomLow`](#volumeroomlow) and the metrics. It is absent until the agent has measured, when the file
+system says no size, and from an agent of an earlier release:
 
 | Check | What it is | More |
 | :-- | :-- | :-- |
@@ -584,5 +604,5 @@ sync: an operator of an earlier release would take it for a step that failed:
 
 A check that cannot be tried because one before it failed, or that waits, is `Skipped`, with the reason
 `NotChecked` and the check that failed in the message. The operator shows what the checks say of the
-sync as the conditions `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` ([above](#what-synced-and-conflict-say)). The checks themselves,
+sync as the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` ([above](#what-synced-and-conflict-say)). The checks themselves,
 with their messages, which name files and quote the Git host, are in the report and in the agent's log.

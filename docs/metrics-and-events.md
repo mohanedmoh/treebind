@@ -1,7 +1,7 @@
 # Metrics and events: seeing the outcome of a sync
 
 Every outcome of a sync is a condition, an event and a metric (NFR-6). The operator makes all three in the one place where
-the outcome changes: when it writes `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` from the report of the sync agent
+the outcome changes: when it writes `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` from the report of the sync agent
 ([the status page](agent-status.md#what-synced-and-conflict-say)), and `VolumeReady` from the claim and `Synced`
 ([VolumeReady](agent-status.md#volumeready)). An event says that something changed and when, the
 metrics let Prometheus keep the history and alert on it, and the conditions say what holds now. The decisions are in
@@ -14,7 +14,7 @@ sees, not every pull and push of the agent.
 ## Events
 
 The operator records an event on the Treebind, in its namespace, for each change of the status or the reason of `Synced`,
-`Conflict`, `FilesLeftOut`, `GitHostReachable` or `VolumeReady` that it writes, except where the list below says that there is none,
+`Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` or `VolumeReady` that it writes, except where the list below says that there is none,
 and for what it does to the sync pod by itself ([below](#the-event-of-a-sync-pod-that-follows-the-application)). A poll that finds what the last one found records none, so a push that the host refuses at every
 interval for an hour is one event, at the start.
 
@@ -48,6 +48,8 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 | `FilesLeftOut` from `True` to `False` | `Normal` | `NoFilesLeftOut` |
 | `GitHostReachable` to `False`, or to another reason while `False`: the sync agent's probe could not reach the Git host | `Warning` | `HostNotResolved`, `ConnectionRefused`, `NetworkUnreachable`, `ConnectionTimedOut`, `ProxyRefused` or `OtherReason` |
 | `GitHostReachable` from `False` to `True`: a call to the Git host got an answer again | `Normal` | `Reachable` |
+| `VolumeRoomLow` to `True`: less than 10% of the claim is free | `Warning` | `RoomLow` |
+| `VolumeRoomLow` from `True` to `False`: 12% or more is free again | `Normal` | `RoomEnough` |
 | `VolumeReady` to `False`, or to another reason while `False` | `Warning` | `ClaimNotFound`, `BlockVolume`, `ReadOnlyClaim` or `ReadWriteOncePodClaim` for a claim that the operator refuses, or the reason of the check of the volume that failed: `NotWritable`, `ObjectStoreVolume`, `NoAtomicRename` and the others of [the table](agent-status.md#volumeready) |
 | `VolumeReady` to `True`, as after every start of the sync pod once a step after the checks of the volume has passed or failed | `Normal` | `VolumeChecked` |
 
@@ -66,7 +68,7 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 - **No event for a newer commit alone.** A busy Treebind agrees at a new commit at almost every poll, which
   `status.lastSyncedCommit` and the metric `treebind_last_synced_commit_timestamp_seconds` say.
 - **The events are of the `events.k8s.io` API**, from the reporting controller `treebind-operator`, and their action is the
-  condition that changed: `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` or `VolumeReady`. `kubectl get events` shows them too. The API server keeps an event for an
+  condition that changed: `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` or `VolumeReady`. `kubectl get events` shows them too. The API server keeps an event for an
   hour by default (its flag `--event-ttl`), so the history is for Prometheus.
 
 ### The event of a sync pod that follows the application

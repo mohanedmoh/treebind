@@ -351,3 +351,43 @@ killed leaves in `objects/pack`: a `.tmp-*` file, and the `.pack`, `.rev`, `.bit
 which Git does not read. It follows no link, and leaves a `.keep` and a `.promisor`. It does the same behind the writer lock
 before each repack, and after one that failed. The
 objects that a fetch wrote in full stay: free room on the claim, and the next pull fetches the rest.
+
+## Knowing that the claim is filling up
+
+`InsufficientSpace` says that the claim is full, when a step is refused. The claim fills before that, and an application that
+writes to it fails before the sync does, because the agent keeps 4 MiB and 256 files free for itself. The condition
+[`VolumeRoomLow`](agent-status.md#volumeroomlow) says it earlier: it is `True` with `RoomLow` when less than 10% of the claim is
+free, and `False` with `RoomEnough` when 12% or more is. Between the two it keeps what it said, so that a claim that is at the
+line does not make an event at every pull. See
+[ADR 0074](adr/0074-the-treebind-says-that-the-claim-has-little-room-left-in-a-condition-of-its-own.md).
+
+**What the agent measures**, at every pull, whatever the direction of the Treebind: the size of the file system of the claim and
+what is free of it for a user who is not root, as `statfs` says, and, at most once a minute, the size of the objects of its Git
+directory, which it reads from the `objects` directory as the repack does and does not follow a link out of. A file system that
+says no size, as some network file systems do not, leaves the condition `Unknown`.
+
+**What the objects of the Git directory are.** They are the history of what the agent synced: every version of every file that it
+committed, packed. They only grow, and the agent never rewrites them. Your files are the rest of the claim. The metrics say both:
+
+| Metric | What it is |
+| :-- | :-- |
+| `treebind_volume_size_bytes` | The size of the file system of the claim |
+| `treebind_volume_free_bytes` | What is free of it |
+| `treebind_git_directory_bytes` | The objects of the Git directory, which are inside the claim |
+
+The share of the claim that the history takes, and the free share, as expressions to alert on
+([the metrics](metrics-and-events.md#metrics)):
+
+```
+treebind_git_directory_bytes / treebind_volume_size_bytes
+treebind_volume_free_bytes / treebind_volume_size_bytes < 0.10
+```
+
+**What to do** when it is `True`: make the claim larger, or free room on it with files that the Treebind does not sync, as for
+`InsufficientSpace` above. When it is the history that grows, because the application rewrites large files that the agent commits,
+take them out of what is synced with `spec.paths.exclude`, or [leave out the files that are too
+large](local-changes.md#it-leaves-out-a-file-that-is-larger-than-a-limit). The history that is there stays: it is made smaller by
+a new claim and a new checkout, and the agent does not rewrite it.
+
+It changes neither `Synced` nor `Ready`: a claim with little room left is syncing. The condition is the warning, and
+`InsufficientSpace` is the failure that follows when nobody acts.

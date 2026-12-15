@@ -15,7 +15,7 @@
   kernel killed for memory, too, and to a first checkout whose Git was killed after its fetch, whose next try fetches again from
   an empty Git directory, and takes such a first checkout back. A checkout that is opened again and is killed after a fetch that
   finished keeps what it fetched and has the usual wait. No room that the claim gains ends the longer wait early
-
+- Extended by: [0074](0074-the-treebind-says-that-the-claim-has-little-room-left-in-a-condition-of-its-own.md), which says that the claim has little room left, in a condition of its own, before a step is refused with `InsufficientSpace`
 
 ## Context
 

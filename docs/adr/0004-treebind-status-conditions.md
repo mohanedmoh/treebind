@@ -27,6 +27,7 @@
   `CertificateNotTrusted` for a certificate of the Git host that Git refused, which makes `Ready` `False` with `NotSynced`
 - Extended by: [0072](0072-a-treebind-names-the-https-proxy-of-its-git-host.md), which gives `GitHostReachable` the reason
   `ProxyRefused` for a Treebind that has a proxy
+- Extended by: [0074](0074-the-treebind-says-that-the-claim-has-little-room-left-in-a-condition-of-its-own.md), which gives the operator a condition `VolumeRoomLow`, with the reasons `RoomLow` and `RoomEnough`, for a claim that is filling up
 
 ## Context
 
