@@ -19,17 +19,23 @@ limitations under the License.
 // A probe looks up the name of the host and opens a TCP connection to the port of the repository's address, sends
 // nothing and closes it. Each of the two steps has a limit of its own. The causes come from the errors of Go, which
 // are the same for ssh and for https, and not from the words of Git, which tell a closed port from a missing route
-// only over ssh, and say nothing of packets that are dropped. The probe goes straight to the host, as Git does: the
-// agent sends nothing through a proxy.
+// only over ssh, and say nothing of packets that are dropped. Without a proxy the probe goes straight to the host, as Git
+// does. With the proxy of a Treebind (Prober.Proxy) it does what Git does: it connects to the proxy, asks it for the host
+// with CONNECT, reads the status line of its answer, sends nothing more and closes the connection, because a proxy that
+// answers 403 or 502 would make a host that it does not reach look reachable to a probe that only connected to it.
 package reach
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -39,8 +45,14 @@ const (
 	// StepTimeout is how long the lookup of the name may take, and then how long the connection to the addresses that
 	// it found may take.
 	StepTimeout = 5 * time.Second
-	// Timeout is the longest that a probe takes: both steps.
-	Timeout = 2 * StepTimeout
+	// Timeout is the longest that a probe takes: the lookup, the connection and, through a proxy, the wait for its answer.
+	Timeout = 3 * StepTimeout
+	// maxStatusLine is how much of the answer of a proxy the probe reads to find the end of its status line.
+	maxStatusLine = 512
+	// maxShown is how much of that line a message quotes.
+	maxShown = 100
+	// stoppedMessage is what a probe says when the caller ended it.
+	stoppedMessage = "the probe was stopped"
 	// minPerAddress is the least time that a connection to one of several addresses gets, out of what is left of its
 	// step, as Go's dialer gives it.
 	minPerAddress = 2 * time.Second
@@ -61,6 +73,10 @@ const (
 	// ReasonConnectionTimedOut means that the connection got no answer in time, as when a network policy or a
 	// firewall drops the packets.
 	ReasonConnectionTimedOut = "ConnectionTimedOut"
+	// ReasonProxyRefused means that the proxy answered the request to open a connection to the host with anything but
+	// success, or with something that is no answer, or closed the connection with none. It is only a reason of a probe
+	// through a proxy.
+	ReasonProxyRefused = "ProxyRefused"
 )
 
 // Result is what a probe found.
@@ -79,6 +95,24 @@ type Prober struct {
 	Resolver *net.Resolver
 	// StepTimeout is the limit of each step. The constant StepTimeout when it is zero.
 	StepTimeout time.Duration
+	// Proxy is the proxy of the Treebind, http://host:port (see ProxyTarget), or empty for none. The probe then connects
+	// to it and asks it for the host.
+	Proxy string
+}
+
+// proxyAddress is the one form of address that a proxy has: http://, a name, an IPv4 address or an IPv6 address in
+// brackets, and a port. The API has the same expression in its rule.
+var proxyAddress = regexp.MustCompile(`^http://([[][0-9A-Fa-f:.]+[]]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):([0-9]{1,5})$`)
+
+// ProxyTarget returns the host and the port of the address of a proxy, which is http://host:port and nothing more: no
+// user, password, path, query or fragment, and a port from 1 to 65535. The host has no brackets around an IPv6 address.
+func ProxyTarget(address string) (host, port string, err error) {
+	if match := proxyAddress.FindStringSubmatch(address); match != nil {
+		if n, err := strconv.Atoi(match[3]); err == nil && n >= 1 && n <= 65535 {
+			return strings.Trim(match[1], "[]"), strconv.Itoa(n), nil
+		}
+	}
+	return "", "", fmt.Errorf("the address of the proxy has to be http://host:port, with a port and with no user, password or path")
 }
 
 // Probe probes the Git host of the repository's address.
@@ -110,12 +144,21 @@ func Target(address string) (host, port string, err error) {
 }
 
 // Probe looks up the host of the repository's address and opens a connection to its port, at each address that the
-// lookup gave in turn until one opens. It returns at the latest when both steps have had their time, and leaves
-// nothing behind that goes on after it. A context that ends first gives a result with no reason.
+// lookup gave in turn until one opens. It returns at the latest when its steps have had their time, and leaves
+// nothing behind that goes on after it. A context that ends first gives a result with no reason. With a proxy it is
+// the proxy that is looked up and connected to, and a connection that opens is then asked for the host.
 func (p Prober) Probe(ctx context.Context, address string) Result {
 	host, port, err := Target(address)
 	if err != nil {
 		return Result{Message: err.Error()}
+	}
+	// Where the connection is made, and how a message names it.
+	dialHost, dialPort, name := host, port, "the name "+host
+	if p.Proxy != "" {
+		if dialHost, dialPort, err = ProxyTarget(p.Proxy); err != nil {
+			return Result{Message: err.Error()}
+		}
+		name = "the proxy " + dialHost
 	}
 	step := p.StepTimeout
 	if step <= 0 {
@@ -127,10 +170,10 @@ func (p Prober) Probe(ctx context.Context, address string) Result {
 	}
 
 	lookup, cancel := context.WithTimeout(ctx, step)
-	addresses, err := resolver.LookupIPAddr(lookup, host)
+	addresses, err := resolver.LookupIPAddr(lookup, dialHost)
 	cancel()
 	if stopped(ctx) {
-		return Result{Message: "the probe was stopped"}
+		return Result{Message: stoppedMessage}
 	}
 	if err != nil || len(addresses) == 0 {
 		why := "it has no address"
@@ -138,28 +181,106 @@ func (p Prober) Probe(ctx context.Context, address string) Result {
 			why = err.Error()
 		}
 		return Result{Reason: ReasonHostNotResolved, Message: fmt.Sprintf(
-			"the name %s did not resolve within %s: %s", host, step, why)}
+			"%s did not resolve within %s: %s", name, step, why)}
 	}
 
 	connect, cancel := context.WithTimeout(ctx, step)
 	defer cancel()
+	where := dialHost
+	if p.Proxy != "" {
+		where = name
+	}
 	var failures []error
 	for i, ip := range addresses {
-		target := net.JoinHostPort(ip.String(), port)
+		target := net.JoinHostPort(ip.String(), dialPort)
 		conn, err := dial(connect, target, len(addresses)-i)
 		if err == nil {
+			if p.Proxy != "" {
+				return tunnel(ctx, conn, net.JoinHostPort(dialHost, dialPort), net.JoinHostPort(host, port), step)
+			}
 			_ = conn.Close()
 			return Result{Reason: ReasonReachable, Message: fmt.Sprintf(
 				"a TCP connection to port %s of %s (%s) was opened", port, host, ip.String())}
 		}
 		if stopped(ctx) {
-			return Result{Message: "the probe was stopped"}
+			return Result{Message: stoppedMessage}
 		}
 		failures = append(failures, err)
 	}
 	reason := worst(failures)
 	return Result{Reason: reason, Message: fmt.Sprintf("a TCP connection to port %s of %s (%s) could not be opened within %s: %s",
-		port, host, addressList(addresses), step, errors.Join(failures...))}
+		dialPort, where, addressList(addresses), step, errors.Join(failures...))}
+}
+
+// statusLine is the start of the line in which a proxy answers: the version of HTTP and a code of three digits.
+var statusLine = regexp.MustCompile(`^HTTP/1\.[01] ([0-9]{3})(?: |$)`)
+
+// tunnel asks the proxy at the other end of conn for the host, with the request that Git sends and no more of it, reads
+// the status line of its answer within a step, and closes conn. A 2xx opens a tunnel: the host can be reached.
+// proxy and target are host:port, with brackets around an IPv6 address.
+func tunnel(ctx context.Context, conn net.Conn, proxy, target string, step time.Duration) Result {
+	defer func() { _ = conn.Close() }()
+	via := "the proxy " + proxy
+	ask := "the request to open a connection to " + target
+	_ = conn.SetDeadline(time.Now().Add(step))
+	// A context that ends makes the read that waits for the answer fail at once.
+	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })()
+
+	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
+		return refusalOf(ctx, err, via, ask, step)
+	}
+	line, err := bufio.NewReaderSize(io.LimitReader(conn, maxStatusLine), maxStatusLine).ReadString('\n')
+	switch {
+	case err == nil:
+	case stopped(ctx):
+		return Result{Message: stoppedMessage}
+	case len(line) >= maxStatusLine:
+		return Result{Reason: ReasonProxyRefused, Message: fmt.Sprintf(
+			"%s answered %s with a line of more than %d bytes: %q", via, ask, maxStatusLine, shown(line))}
+	case timedOut(err):
+		return refusalOf(ctx, err, via, ask, step)
+	default:
+		return Result{Reason: ReasonProxyRefused, Message: fmt.Sprintf(
+			"%s closed the connection after %s, with %d bytes of an answer and no status line", via, ask, len(line))}
+	}
+	line = strings.TrimRight(line, "\r\n")
+	match := statusLine.FindStringSubmatch(line)
+	if match == nil {
+		return Result{Reason: ReasonProxyRefused, Message: fmt.Sprintf(
+			"%s answered %s with something that is not a status line: %q", via, ask, shown(line))}
+	}
+	if match[1][0] != '2' {
+		return Result{Reason: ReasonProxyRefused, Message: fmt.Sprintf("%s answered %s with %q", via, ask, shown(line))}
+	}
+	return Result{Reason: ReasonReachable, Message: fmt.Sprintf("%s opened a tunnel to %s", via, target)}
+}
+
+// refusalOf is the result of a request that the proxy did not take or answer in time. It has no reason when the caller
+// stopped it.
+func refusalOf(ctx context.Context, err error, via, ask string, step time.Duration) Result {
+	if stopped(ctx) {
+		return Result{Message: stoppedMessage}
+	}
+	if timedOut(err) {
+		return Result{Reason: ReasonConnectionTimedOut, Message: fmt.Sprintf("%s did not answer %s within %s", via, ask, step)}
+	}
+	return Result{Reason: ReasonProxyRefused, Message: fmt.Sprintf("%s broke the connection after %s: %v", via, ask, err)}
+}
+
+// shown is what a message quotes of a line that a proxy sent: the first 100 characters, with every byte that is not
+// printable ASCII turned into a question mark, so that a proxy cannot write control sequences or a second line into the
+// log of the agent.
+func shown(line string) string {
+	out := []byte(line)
+	for i, c := range out {
+		if c < 0x20 || c > 0x7e {
+			out[i] = '?'
+		}
+	}
+	if len(out) > maxShown {
+		out = out[:maxShown]
+	}
+	return string(out)
 }
 
 // stopped says whether the caller's context has ended. A context that ends at a deadline can have ended a connection at
