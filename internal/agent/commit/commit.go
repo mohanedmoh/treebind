@@ -151,6 +151,10 @@ type Result struct {
 	// rules that found it (docs/adr/0055). They are not committed, are looked at again at every commit, and a commit that is
 	// made names them in its message.
 	Secrets []Secret
+	// Large are the given files that are larger than Options.MaxFileBytes, with their sizes (docs/adr/0073). They are not read
+	// and not committed, are looked at again at every commit, and a commit that is made names them in its message. A removal is
+	// not one of them: it holds no content.
+	Large []LargeFile
 	// NotScanned are the files of the commit that it holds without a scan for secrets, because they are larger than
 	// MaxScanned. The message of the commit names them.
 	NotScanned []string
@@ -164,6 +168,12 @@ type Result struct {
 type Secret struct {
 	Path  string
 	Rules []string
+}
+
+// LargeFile is a given file that is left out because it is larger than the limit, with the size that the scan saw.
+type LargeFile struct {
+	Path string
+	Size int64
 }
 
 // Blocked is a given file that took the name of a directory in which the repository holds a file that is not synced.
@@ -218,6 +228,9 @@ type Options struct {
 	// SecretScanExclude are the patterns of the files that are committed without a scan, as spec.commit.secretScan.exclude
 	// gives them. A pattern that paths.Check refuses is an error of New.
 	SecretScanExclude []string
+	// MaxFileBytes is the largest file that is committed: a file whose size the scan saw is larger than this is left out,
+	// without a read (docs/adr/0073). Zero is no limit.
+	MaxFileBytes int64
 }
 
 // Committer commits into one checkout. It is not safe for concurrent use: the agent commits one at a time,
@@ -343,7 +356,7 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	held, settled, unsettled, unreadable, rest := looked.held, looked.settled, looked.unsettled, looked.unreadable, looked.rest
 	if len(settled) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone, Unsettled: unsettled, Unreadable: unreadable, Rest: len(rest),
-			Secrets: looked.secrets}, nil
+			Secrets: looked.secrets, Large: looked.large}, nil
 	}
 	if c.o.Fence != nil {
 		if err := c.o.Fence(ctx); err != nil {
@@ -364,6 +377,7 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	result.Unsettled = append(result.Unsettled, unsettled...)
 	slices.Sort(result.Unsettled)
 	result.Secrets = looked.secrets
+	result.Large = looked.large
 	return result, nil
 }
 
@@ -443,7 +457,7 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 	notScanned := slices.DeleteFunc(slices.Clone(looked.notScanned), func(p string) bool {
 		return slices.Contains(taken, p) || slices.Contains(unsettled, p) || slices.Contains(forDatabase, p)
 	})
-	message = commitmsg.WithNotes(message, c.notes(looked.secrets, notScanned))
+	message = commitmsg.WithNotes(message, c.notes(looked.secrets, looked.large, notScanned))
 	if _, err := c.git.Run(ctx, "commit", "--quiet", "--cleanup=verbatim", "--message="+message); err != nil {
 		return Result{}, err
 	}

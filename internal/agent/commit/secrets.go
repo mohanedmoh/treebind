@@ -103,12 +103,15 @@ func (c *Committer) fresh(ctx context.Context, p string, found secretscan.Findin
 	return found.NotIn(old.Close())
 }
 
-// notes are the lines of the message of a commit for the files that were left out for a secret and those of the commit
-// that were not scanned.
-func (c *Committer) notes(secrets []Secret, notScanned []string) []commitmsg.FileNote {
-	notes := make([]commitmsg.FileNote, 0, len(secrets)+len(notScanned))
+// notes are the lines of the message of a commit for the files that were left out for a secret or for their size and those
+// of the commit that were not scanned.
+func (c *Committer) notes(secrets []Secret, large []LargeFile, notScanned []string) []commitmsg.FileNote {
+	notes := make([]commitmsg.FileNote, 0, len(secrets)+len(large)+len(notScanned))
 	for _, s := range secrets {
 		notes = append(notes, commitmsg.FileNote{Key: commitmsg.TrailerLeftOut, Path: s.Path, Why: "secret: " + strings.Join(s.Rules, ", ")})
+	}
+	for _, f := range large {
+		notes = append(notes, commitmsg.FileNote{Key: commitmsg.TrailerLeftOut, Path: f.Path, Why: "larger than " + SizeText(c.o.MaxFileBytes)})
 	}
 	for _, p := range notScanned {
 		notes = append(notes, commitmsg.FileNote{Key: commitmsg.TrailerNotScanned, Path: p, Why: "larger than " + SizeText(c.maxScanned)})

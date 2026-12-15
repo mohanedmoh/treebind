@@ -201,6 +201,12 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 		}
 	}
 	for _, change := range c.inOrder(changes) {
+		// A file that is larger than the limit is not read and does not take a place: what is committed is what the scan saw, and
+		// a file that grew since is not what it was judged settled as, which the read finds.
+		if c.tooLarge(change) {
+			l.large = append(l.large, LargeFile{Path: change.Path, Size: change.Seen.Size})
+			continue
+		}
 		switch {
 		case holdsContent(change.Seen):
 			if got.full(c, change.Seen.Size) {
@@ -262,7 +268,14 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 		l.secrets = append(l.secrets, Secret{Path: p, Rules: secrets[p].rules})
 	}
 	slices.Sort(l.notScanned)
+	slices.SortFunc(l.large, func(a, b LargeFile) int { return strings.Compare(a.Path, b.Path) })
 	return l, nil
+}
+
+// tooLarge says whether the file of the change is larger than the limit, by the size that the scan saw. A removal and a
+// file of exactly the limit are not.
+func (c *Committer) tooLarge(change scan.Change) bool {
+	return c.o.MaxFileBytes > 0 && holdsContent(change.Seen) && change.Seen.Size > c.o.MaxFileBytes
 }
 
 // looked is what look found of the changes.
@@ -276,6 +289,8 @@ type looked struct {
 	// secrets are left out for what they hold, and notScanned are among the settled ones and were not scanned for their size.
 	secrets    []Secret
 	notScanned []string
+	// large are the changes that are left out for their size.
+	large []LargeFile
 }
 
 // readWithin is read in the time that a file of the size is given.
