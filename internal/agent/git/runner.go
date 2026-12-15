@@ -41,6 +41,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/reach"
 )
 
 const (
@@ -117,6 +119,11 @@ type Options struct {
 	// keep the bundle that a repository config names out of use.
 	CABundle string
 
+	// HTTPSProxy is the proxy that every command that asks an https:// host goes through, as http://host:port (see
+	// reach.ProxyTarget), or empty for none: nothing else sends a command through a proxy, whatever the environment of the
+	// agent or the config of the repository names (docs/adr/0072).
+	HTTPSProxy string
+
 	// Timeout is how long a command may run. DefaultTimeout when it is zero.
 	Timeout time.Duration
 
@@ -188,6 +195,7 @@ type Runner struct {
 	token     Token
 	origin    string
 	caBundle  string
+	proxy     string
 	cgroup    cgroup
 	timeout   time.Duration
 	maxOutput int64
@@ -223,6 +231,18 @@ func systemCABundle() string {
 		}
 	}
 	return ""
+}
+
+// checkProxy refuses an address that is not one that a proxy has (see reach.ProxyTarget): it is put in a command line
+// of Git, and nothing but the address of a proxy may reach it.
+func checkProxy(address string) error {
+	if address == "" {
+		return nil
+	}
+	if _, _, err := reach.ProxyTarget(address); err != nil {
+		return fmt.Errorf("git: HTTPSProxy %q is not usable: %w", address, err)
+	}
+	return nil
 }
 
 // resolve returns the path with the symbolic links in it followed as far as it
@@ -274,6 +294,9 @@ func New(o Options) (*Runner, error) {
 			return nil, err
 		}
 	}
+	if err := checkProxy(o.HTTPSProxy); err != nil {
+		return nil, err
+	}
 	var origin string
 	if o.Token != (Token{}) {
 		if o.Token.File == "" || o.Token.Helper == "" {
@@ -304,6 +327,7 @@ func New(o Options) (*Runner, error) {
 		token:     o.Token,
 		origin:    origin,
 		caBundle:  o.CABundle,
+		proxy:     o.HTTPSProxy,
 		cgroup:    cgroup(o.Cgroup),
 		timeout:   o.Timeout,
 		maxOutput: o.MaxOutput,

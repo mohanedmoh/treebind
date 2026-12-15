@@ -184,7 +184,9 @@ func agentOptions(settings config.Config, verifier status.Verifier, logger *slog
 	return app.Options{
 		Config: settings, Verifier: verifier, Logger: logger, AcquireLock: acquireLock, Checkout: openCheckout,
 		NewPuller: newPuller, NewScanner: newScanner, NewWatcher: newWatcher, NewCommitter: newCommitter,
-		NewPusher: newPusher, NewMaintainer: newMaintainer, Probe: reach.Probe, Cgroup: cgroupDir,
+		NewPusher: newPusher, NewMaintainer: newMaintainer, Cgroup: cgroupDir,
+		// Through the proxy of the Treebind when it names one, as Git goes (docs/adr/0072).
+		Probe: reach.Prober{Proxy: settings.HTTPSProxy}.Probe,
 	}
 }
 

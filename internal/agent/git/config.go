@@ -152,6 +152,11 @@ func (r *Runner) configArgs() []string {
 	for _, s := range fixedSettings {
 		args = append(args, "-c", s.key+"="+s.value)
 	}
+	if r.proxy != "" {
+		// After the empty http.proxy of the fixed settings, which it beats: the only proxy that a command goes
+		// through is the one of the Treebind.
+		args = append(args, "-c", "http.proxy="+r.proxy)
+	}
 	if r.origin != "" {
 		// After the empty credential.helper of the fixed settings, which drops every helper that a config names, so
 		// that this is the only one. Git runs it through the shell with the operation after it: the path of the
