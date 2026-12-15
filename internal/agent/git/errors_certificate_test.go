@@ -30,6 +30,7 @@ func TestCertificateRefusalsAreReadFromGitsWords(t *testing.T) {
 		"the image, a name not in the certificate":  {access + "SSL: no alternative certificate subject name matches target hostname 'h'", true},
 		"the image, a file with no certificate":     {access + "error adding trust anchors from file: /etc/treebind/ca/ca.crt", true},
 		"GnuTLS, an authority that is not known":    {access + "server certificate verification failed. CAfile: /x CRLfile: none", true},
+		"GnuTLS of a newer libcurl, not known":      {access + "SSL certificate verification failed: certificate signer not trusted. (CAfile: /x CRLfile: none)", true},
 		"GnuTLS, a name not in the certificate":     {access + "SSL: certificate subject name (server) does not match target host name 'h'", true},
 		"GnuTLS, a CA file that is not there":       {access + "Problem with the SSL CA cert (path? access rights?)", true},
 		"after another line":                        {"warning: x\n" + access + "SSL certificate problem: x\n", true},

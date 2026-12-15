@@ -231,6 +231,7 @@ var certificateWords = []string{
 	"SSL: no alternative certificate subject name",
 	"error adding trust anchors from file:",
 	"server certificate verification failed.",
+	"SSL certificate verification failed:",
 	"SSL: certificate subject name",
 	"Problem with the SSL CA cert",
 }
