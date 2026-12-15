@@ -33,7 +33,7 @@ that is not printable ASCII is made a question mark. A probe that only connected
 while the proxy answers `403` or `502`. The longest a probe takes grows from two steps to three.
 
 **`ProxyRefused` is a reason of `GitHostReachable` and not of `Synced`.** `Synced` stays `FetchFailed`, with the words of Git
-(`Received HTTP code 403 from proxy after CONNECT`). A Treebind with no proxy has no proxy to refuse, so the operator
+(`CONNECT tunnel failed, response 403` in the agent image). A Treebind with no proxy has no proxy to refuse, so the operator
 writes `OtherReason` for it from an agent of another release.
 
 Not chosen:
