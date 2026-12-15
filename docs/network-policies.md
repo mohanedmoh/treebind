@@ -11,6 +11,7 @@ Git host and the namespaces of your cluster put in. The chart installs none of t
 | :-- | :-- | :-- | :-- |
 | The sync pod | The cluster's DNS | 53, UDP and TCP | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `HostNotResolved` |
 | The sync pod | The Git host | 22 for ssh, 443 for https and for ssh over 443 | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `ConnectionTimedOut` |
+| The sync pod | The proxy of `spec.agent.network.httpsProxy`, instead of the Git host | The proxy's port | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `ConnectionTimedOut`, in a message that says the proxy ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)) |
 | The operator | The sync pod | 8080, TCP | `AgentUnreachable` is `Unknown` with `PollFailing`, and `True` with `ConnectionFailed` after 3 minutes of failed polls |
 
 A blocked connection of the sync pod stops the sync, and the operator still reads the agent's report, which says what failed. A
@@ -58,6 +59,8 @@ The host is an address outside the cluster, and the rule names it as an `ipBlock
 `spec.repository.url`: 22 for `ssh://git@host/...` and 443 for `https://host/...`. A host that offers ssh over port 443, such as
 `ssh.github.com`, is `ssh://git@ssh.github.com:443/<owner>/<repository>.git`, and needs port 443 only
 ([GitHub's page](https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port)).
+A Treebind with `spec.agent.network.httpsProxy` connects to the proxy only, so the rule is for the proxy's address and port, and
+none is needed for the Git host ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)).
 List only the ports that the Treebinds of the namespace use. The known hosts of a host on port 443 have the entry `[ssh.github.com]:443`,
 which `ssh-keyscan -p 443` writes ([host keys](host-keys.md)).
 

@@ -515,9 +515,21 @@ type NetworkSpec struct {
 	// reads a changed ConfigMap without a restart. Only with an https:// url.
 	// +optional
 	CABundleConfigMapRef *KeySelector `json:"caBundleConfigMapRef,omitempty"`
+
+	// httpsProxy is the proxy that the sync agent reaches the Git host through, as
+	// http://host:port: the port is required, and there is no user, password or path. Git asks
+	// the proxy to open a connection to the host with CONNECT, so TLS runs from the agent to
+	// the host and the proxy sees the name of the host and not the token. A proxy that asks
+	// for a login, a proxy that is spoken to over TLS and SOCKS are not supported. Only with
+	// an https:// url.
+	// +optional
+	// +kubebuilder:validation:MaxLength=300
+	// +kubebuilder:validation:XValidation:rule="self.matches('^http://((?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.](?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.](?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.](?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9]))|(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?[.])*[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?)|(?:[[][0-9A-Fa-f.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*[]])):([0-9]{1,5})$') && int(self.substring(self.lastIndexOf(':') + 1)) >= 1 && int(self.substring(self.lastIndexOf(':') + 1)) <= 65535",message="httpsProxy has to be http://host:port, with a port and with no user, password or path"
+	HTTPSProxy string `json:"httpsProxy,omitempty"`
 }
 
 // TreebindSpec defines the desired state of Treebind.
+// +kubebuilder:validation:XValidation:rule="!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.httpsProxy) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')",message="agent.network.httpsProxy needs an https:// url: ssh does not go through a proxy"
 // +kubebuilder:validation:XValidation:rule="!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.caBundleConfigMapRef) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')",message="agent.network.caBundleConfigMapRef needs an https:// url: ssh checks the host key of known_hosts, not a certificate"
 type TreebindSpec struct {
 	// repository is the Git repository to sync with.
@@ -828,6 +840,10 @@ const (
 	// answer in time, as when a network policy or a firewall drops it. The condition is
 	// False.
 	ReasonConnectionTimedOut = "ConnectionTimedOut"
+	// ReasonProxyRefused means that the proxy of spec.agent.network.httpsProxy answered the
+	// request to open a connection to the Git host with an error and not with success. The
+	// condition is False. It is only a reason of a Treebind that has a proxy.
+	ReasonProxyRefused = "ProxyRefused"
 
 	// ReasonAwaitingAgentReport means the sync agent has not reported yet, so the
 	// condition is Unknown.

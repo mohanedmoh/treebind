@@ -173,6 +173,14 @@ func desiredService(treebind *treebindv1alpha1.Treebind) *corev1.Service {
 	}
 }
 
+// httpsProxyOf is the proxy of the Git host that the Treebind names, or "".
+func httpsProxyOf(treebind *treebindv1alpha1.Treebind) string {
+	if agent := treebind.Spec.Agent; agent != nil && agent.Network != nil {
+		return agent.Network.HTTPSProxy
+	}
+	return ""
+}
+
 // caBundleRef is the ConfigMap key of the certificate authorities that the Treebind names, or nil.
 func caBundleRef(treebind *treebindv1alpha1.Treebind) *treebindv1alpha1.KeySelector {
 	if agent := treebind.Spec.Agent; agent != nil && agent.Network != nil {
@@ -434,6 +442,9 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 	}
 	if ref := caBundleRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCABundleFile, Value: path.Join(caBundleMountPath, ref.Key)})
+	}
+	if proxy := httpsProxyOf(treebind); proxy != "" {
+		env = append(env, corev1.EnvVar{Name: agentconfig.EnvHTTPSProxy, Value: proxy})
 	}
 	env = append(env,
 		corev1.EnvVar{Name: agentconfig.EnvStatusAddr, Value: fmt.Sprintf(":%d", statusPort)},

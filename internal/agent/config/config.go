@@ -35,6 +35,7 @@ import (
 
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
+	"github.com/mohanedmoh/treebind/internal/agent/reach"
 )
 
 // The names of the environment variables.
@@ -60,6 +61,9 @@ const (
 	// EnvCABundleFile is the file, in the pod, of the certificate authorities that the agent trusts for an https://
 	// repository in place of those of its image (docs/adr/0071). Empty means those of the image.
 	EnvCABundleFile = "TREEBIND_CA_BUNDLE_FILE"
+	// EnvHTTPSProxy is the proxy that Git and the probe of the Git host go through for an https:// repository, as
+	// http://host:port (docs/adr/0072). Empty means none.
+	EnvHTTPSProxy = "TREEBIND_HTTPS_PROXY"
 	// EnvTokenFile is the file, in the pod, of the token for an https:// repository: the mount path of the Secret of
 	// auth.tokenSecretRef and its key (docs/adr/0049). It is a path and never the token, and it is not set when the
 	// Treebind has no token, so that a pod template that never had it does not change.
@@ -182,6 +186,8 @@ type Config struct {
 	SSHKeyFile, KnownHostsFile string
 	// CABundleFile is the file of the certificate authorities of an https:// repository.
 	CABundleFile string
+	// HTTPSProxy is the proxy of an https:// repository, or empty when there is none.
+	HTTPSProxy string
 	// TokenFile is the file of the token for an https:// repository, or empty when there is none. The agent never reads
 	// it: Git asks the agent's binary, started as its credential helper, which reads it at every question.
 	TokenFile string
@@ -256,6 +262,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		SSHKeyFile:     get(EnvSSHKeyFile),
 		KnownHostsFile: get(EnvKnownHostsFile),
 		CABundleFile:   get(EnvCABundleFile),
+		HTTPSProxy:     get(EnvHTTPSProxy),
 		TokenFile:      get(EnvTokenFile),
 		SyncInterval:   interval,
 		SettleTime:     settleTime,
@@ -576,6 +583,14 @@ func (c Config) checkRepository() []error {
 		if !strings.HasPrefix(strings.ToLower(c.RepoURL), SchemeHTTPS+"://") {
 			problems = append(problems, fmt.Errorf("%s is set, and only an https:// repository has a certificate that it "+
 				"is used for", EnvCABundleFile))
+		}
+	}
+	if c.HTTPSProxy != "" {
+		if _, _, err := reach.ProxyTarget(c.HTTPSProxy); err != nil {
+			problems = append(problems, fmt.Errorf("%s must be http://host:port, with a port and with no user, password or path", EnvHTTPSProxy))
+		}
+		if !strings.HasPrefix(strings.ToLower(c.RepoURL), SchemeHTTPS+"://") {
+			problems = append(problems, fmt.Errorf("%s is set, and only an https:// repository goes through a proxy", EnvHTTPSProxy))
 		}
 	}
 	if c.TokenFile != "" {

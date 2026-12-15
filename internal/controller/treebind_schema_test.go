@@ -115,7 +115,7 @@ func newAgentSpec() *treebindv1alpha1.AgentSpec {
 		SELinuxOptions:    &corev1.SELinuxOptions{Level: testSELinuxLevel},
 		// Not the default of Kubernetes, so that the template changes with it.
 		SELinuxChangePolicy: new(corev1.SELinuxChangePolicyRecursive),
-		Network:             caBundleNetwork(),
+		Network:             networkOfTheTests(),
 	}
 }
 
@@ -886,6 +886,77 @@ var _ = Describe("Treebind schema", func() {
 		Entry("an empty network for ssh", "schema-network-empty", sshRepositoryURL, &treebindv1alpha1.NetworkSpec{}, ""),
 	)
 
+	DescribeTable("takes an HTTPS proxy only for an https repository",
+		func(name, url string, network *treebindv1alpha1.NetworkSpec, refusal string) {
+			tb := newTreebind(name)
+			tb.Spec.Repository.URL = url
+			if url == sshRepositoryURL {
+				tb.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{
+					SSHKeySecretRef: sshKeyRef(), KnownHostsConfigMapRef: knownHostsRef(),
+				}
+			}
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{Network: network}
+
+			err := k8sClient.Create(ctx, tb)
+			if refusal == "" {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Delete(ctx, tb)).To(Succeed())
+				return
+			}
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
+			Expect(err).To(MatchError(ContainSubstring(refusal)))
+		},
+		Entry("a proxy for https", "schema-proxy-https", httpsRepositoryURL, proxyNetwork(testProxyAddress), ""),
+		Entry("a proxy and a CA bundle for https", "schema-proxy-ca-https", httpsRepositoryURL, networkOfTheTests(), ""),
+		Entry("a proxy for ssh", "schema-proxy-ssh", sshRepositoryURL, proxyNetwork(testProxyAddress),
+			"agent.network.httpsProxy needs an https:// url"),
+		Entry("a proxy for an ssh repository without auth", "schema-proxy-ssh-bare", "ssh://git@git.example.com/a.git",
+			proxyNetwork(testProxyAddress), "agent.network.httpsProxy needs an https:// url"),
+		Entry("an IPv4 proxy at port 1", "schema-proxy-v4", httpsRepositoryURL, proxyNetwork("http://10.0.0.1:1"), ""),
+		Entry("an IPv6 proxy at the last port", "schema-proxy-v6", httpsRepositoryURL, proxyNetwork("http://[::1]:65535"), ""),
+		Entry("a proxy with no port", "schema-proxy-noport", httpsRepositoryURL, proxyNetwork("http://proxy.corp.example"),
+			proxyRefusal),
+		Entry("a proxy with a path", "schema-proxy-path", httpsRepositoryURL, proxyNetwork("http://proxy.corp.example:3128/x"),
+			proxyRefusal),
+		Entry("a proxy with a trailing slash", "schema-proxy-slash", httpsRepositoryURL,
+			proxyNetwork("http://proxy.corp.example:3128/"), proxyRefusal),
+		Entry("a proxy with a login", "schema-proxy-login", httpsRepositoryURL,
+			proxyNetwork("http://user:secret@proxy.corp.example:3128"), proxyRefusal),
+		Entry("a proxy with a query", "schema-proxy-query", httpsRepositoryURL,
+			proxyNetwork("http://proxy.corp.example:3128?x=1"), proxyRefusal),
+		Entry("a proxy that is spoken to over TLS", "schema-proxy-tls", httpsRepositoryURL,
+			proxyNetwork("https://proxy.corp.example:3128"), proxyRefusal),
+		Entry("a proxy with no scheme", "schema-proxy-scheme", httpsRepositoryURL, proxyNetwork("proxy.corp.example:3128"),
+			proxyRefusal),
+		Entry("a proxy at port 0", "schema-proxy-zero", httpsRepositoryURL, proxyNetwork("http://proxy.corp.example:0"),
+			proxyRefusal),
+		Entry("a proxy beyond the last port", "schema-proxy-high", httpsRepositoryURL,
+			proxyNetwork("http://proxy.corp.example:65536"), proxyRefusal),
+		Entry("a proxy by a dotted quad with a leading zero", "schema-proxy-octal", httpsRepositoryURL,
+			proxyNetwork("http://010.0.0.1:3128"), proxyRefusal),
+		Entry("a proxy by a single number", "schema-proxy-number", httpsRepositoryURL,
+			proxyNetwork("http://2130706433:3128"), proxyRefusal),
+		Entry("a proxy by a short dotted number", "schema-proxy-short", httpsRepositoryURL,
+			proxyNetwork("http://127.1:3128"), proxyRefusal),
+		Entry("a proxy by a hexadecimal number", "schema-proxy-hex", httpsRepositoryURL,
+			proxyNetwork("http://0x7f000001:3128"), proxyRefusal),
+		Entry("a proxy by an address beyond 255", "schema-proxy-256", httpsRepositoryURL,
+			proxyNetwork("http://256.1.1.1:3128"), proxyRefusal),
+		Entry("a proxy name with an empty part", "schema-proxy-empty-part", httpsRepositoryURL,
+			proxyNetwork("http://a..b:3128"), proxyRefusal),
+		Entry("a proxy in brackets that is no IPv6 address", "schema-proxy-brackets", httpsRepositoryURL,
+			proxyNetwork("http://[:]:3128"), proxyRefusal),
+		Entry("a proxy by the name of a service", "schema-proxy-service", httpsRepositoryURL,
+			proxyNetwork("http://squid-1.proxy.svc.cluster.local:3128"), ""),
+		Entry("a proxy by the last IPv4 address", "schema-proxy-last-v4", httpsRepositoryURL,
+			proxyNetwork("http://255.255.255.255:80"), ""),
+		Entry("a proxy with no host", "schema-proxy-nohost", httpsRepositoryURL, proxyNetwork("http://:3128"), proxyRefusal),
+		Entry("a proxy with a space in its name", "schema-proxy-space", httpsRepositoryURL,
+			proxyNetwork("http://proxy corp:3128"), proxyRefusal),
+		Entry("a proxy address that is too long", "schema-proxy-long", httpsRepositoryURL,
+			proxyNetwork("http://"+strings.Repeat("a", 300)+":3128"), "Too long"),
+	)
+
 	It("tells the user what an ssh repository is missing", func() {
 		tb := newTreebind("schema-ssh-message")
 		tb.Spec.Repository.URL = sshRepositoryURL
@@ -916,4 +987,21 @@ var _ = Describe("Treebind schema", func() {
 
 func caBundleNetwork() *treebindv1alpha1.NetworkSpec {
 	return &treebindv1alpha1.NetworkSpec{CABundleConfigMapRef: &treebindv1alpha1.KeySelector{Name: testCAName, Key: "ca.crt"}}
+}
+
+// testProxyAddress is a proxy that the tests name.
+const testProxyAddress = "http://proxy.corp.example:3128"
+
+// proxyRefusal is what the API server says of an address that is not http://host:port.
+const proxyRefusal = "httpsProxy has to be http://host:port, with a port and with no user, password or path"
+
+func proxyNetwork(address string) *treebindv1alpha1.NetworkSpec {
+	return &treebindv1alpha1.NetworkSpec{HTTPSProxy: address}
+}
+
+// networkOfTheTests sets every field of the network block.
+func networkOfTheTests() *treebindv1alpha1.NetworkSpec {
+	network := caBundleNetwork()
+	network.HTTPSProxy = testProxyAddress
+	return network
 }

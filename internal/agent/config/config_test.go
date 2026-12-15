@@ -33,7 +33,7 @@ const (
 	subject  = "system:serviceaccount:treebind-system:treebind-controller-manager"
 	issuer   = "https://kubernetes.default.svc.cluster.local"
 	audience = "treebind.example.org/apps/dashboards"
-	repoURL  = "https://example.com/acme/dashboards.git"
+	repoURL  = httpsRepoURL
 	sshURL   = "ssh://git@example.com/acme/dashboards.git"
 	keyFile  = "/etc/treebind/ssh/id_ed25519"
 	hostFile = "/etc/treebind/known-hosts/known_hosts"
@@ -167,11 +167,38 @@ func TestFromEnvRefusesARepositoryThatCannotBeSyncedWith(t *testing.T) {
 			EnvRepoURL: "SSH://git@example.com/acme/dashboards.git", EnvKnownHostsFile: hostFile,
 		}, EnvSSHKeyFile + " is not set"},
 		{"a relative CA bundle", map[string]string{
-			EnvRepoURL: "https://example.com/acme/dashboards.git", EnvCABundleFile: "ca.crt",
+			EnvRepoURL: httpsRepoURL, EnvCABundleFile: "ca.crt",
 		}, EnvCABundleFile + " must be an absolute path"},
 		{"a CA bundle for an ssh repository", map[string]string{
 			EnvRepoURL: sshURL, EnvSSHKeyFile: keyFile, EnvKnownHostsFile: hostFile, EnvCABundleFile: caFile,
 		}, EnvCABundleFile + " is set, and only an https:// repository"},
+		{"a proxy for an ssh repository", map[string]string{
+			EnvRepoURL: sshURL, EnvSSHKeyFile: keyFile, EnvKnownHostsFile: hostFile, EnvHTTPSProxy: proxyAddress,
+		}, EnvHTTPSProxy + " is set, and only an https:// repository"},
+		{"a proxy with no port", map[string]string{
+			EnvRepoURL: httpsRepoURL, EnvHTTPSProxy: "http://proxy.example",
+		}, EnvHTTPSProxy + " must be http://host:port"},
+		{"a proxy with an https scheme", map[string]string{
+			EnvRepoURL: httpsRepoURL, EnvHTTPSProxy: "https://proxy.example:3128",
+		}, EnvHTTPSProxy + " must be http://host:port"},
+		{"a proxy with a password", map[string]string{
+			EnvRepoURL: httpsRepoURL, EnvHTTPSProxy: "http://user:secret@proxy.example:3128",
+		}, EnvHTTPSProxy + " must be http://host:port"},
+		{"a proxy with a path", map[string]string{
+			EnvRepoURL: httpsRepoURL, EnvHTTPSProxy: "http://proxy.example:3128/x",
+		}, EnvHTTPSProxy + " must be http://host:port"},
+		{"a proxy with a trailing slash", map[string]string{
+			EnvRepoURL: httpsRepoURL, EnvHTTPSProxy: "http://proxy.example:3128/",
+		}, EnvHTTPSProxy + " must be http://host:port"},
+		{"a proxy at port zero", map[string]string{
+			EnvRepoURL: httpsRepoURL, EnvHTTPSProxy: "http://proxy.example:0",
+		}, EnvHTTPSProxy + " must be http://host:port"},
+		{"a proxy beyond the last port", map[string]string{
+			EnvRepoURL: httpsRepoURL, EnvHTTPSProxy: "http://proxy.example:65536",
+		}, EnvHTTPSProxy + " must be http://host:port"},
+		{"a proxy with no scheme", map[string]string{
+			EnvRepoURL: httpsRepoURL, EnvHTTPSProxy: "proxy.example:3128",
+		}, EnvHTTPSProxy + " must be http://host:port"},
 		{"a relative key file", map[string]string{EnvSSHKeyFile: "id_ed25519"}, EnvSSHKeyFile + " must be an absolute path"},
 		{"a key file that climbs out", map[string]string{EnvSSHKeyFile: "/etc/treebind/../id"}, EnvSSHKeyFile + " must be an absolute path"},
 		{"relative host keys", map[string]string{EnvKnownHostsFile: "known_hosts"}, EnvKnownHostsFile + " must be an absolute path"},
@@ -873,7 +900,7 @@ const caFile = "/etc/treebind/ca/ca.crt"
 
 func TestFromEnvTakesTheCertificateAuthoritiesOfAnHTTPSRepository(t *testing.T) {
 	env := complete()
-	env[EnvRepoURL] = "https://example.com/acme/dashboards.git"
+	env[EnvRepoURL] = httpsRepoURL
 	env[EnvCABundleFile] = caFile
 
 	config, err := fromMap(env)
@@ -883,5 +910,25 @@ func TestFromEnvTakesTheCertificateAuthoritiesOfAnHTTPSRepository(t *testing.T) 
 	}
 	if config.CABundleFile != caFile {
 		t.Errorf("CABundleFile = %q, want %q", config.CABundleFile, caFile)
+	}
+}
+
+const (
+	proxyAddress = "http://proxy.example:3128"
+	httpsRepoURL = "https://example.com/acme/dashboards.git"
+)
+
+func TestFromEnvTakesTheProxyOfAnHTTPSRepository(t *testing.T) {
+	env := complete()
+	env[EnvRepoURL] = httpsRepoURL
+	env[EnvHTTPSProxy] = proxyAddress
+
+	config, err := fromMap(env)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.HTTPSProxy != proxyAddress {
+		t.Errorf("HTTPSProxy = %q, want %q", config.HTTPSProxy, proxyAddress)
 	}
 }

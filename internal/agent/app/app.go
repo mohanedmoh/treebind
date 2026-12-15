@@ -767,8 +767,10 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 			Token: token,
 			// The authorities of the Git host, when the Treebind names them, in place of those of the image.
 			CABundle: a.Config.CABundleFile,
-			Cgroup:   a.Cgroup,
-			Running:  a.running,
+			// The proxy of the Git host, when the Treebind names one, which the Runners send https:// commands through.
+			HTTPSProxy: a.Config.HTTPSProxy,
+			Cgroup:     a.Cgroup,
+			Running:    a.running,
 			// Every Runner tells the agent how its calls to the repository ended (docs/adr/0058).
 			Asked: a.calls.asked,
 		},

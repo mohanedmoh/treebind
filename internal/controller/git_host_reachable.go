@@ -51,11 +51,31 @@ var unreachableSentences = map[string]string{
 		"network policy, a firewall or a host that is down drops it",
 }
 
-// gitHostReachableConditionOf is the GitHostReachable condition for a report of the current template. The message is a
+// proxyUnreachableSentences are the sentences of a Treebind that has a proxy (spec.agent.network.httpsProxy): the probe
+// then asks the proxy for the host, so each cause is the proxy's, and the proxy can refuse. The reasons are the ones of
+// unreachableSentences and ProxyRefused. A test holds them to the reasons of the probe.
+var proxyUnreachableSentences = map[string]string{
+	treebindv1alpha1.ReasonHostNotResolved: "The name of the proxy did not resolve in the sync pod: DNS gave no " +
+		"answer in time, answered with an error, or said that there is no such name. A network policy that keeps the " +
+		"sync pod from the cluster's DNS, or a host in spec.agent.network.httpsProxy that does not exist, does this",
+	treebindv1alpha1.ReasonConnectionRefused: "A connection to the port of the proxy was refused: nothing listens " +
+		"on it at the address that its name resolved to. A port in spec.agent.network.httpsProxy that is not the " +
+		"proxy's, or a proxy that is down, does this",
+	treebindv1alpha1.ReasonNetworkUnreachable: "The sync pod has no route to the address of the proxy",
+	treebindv1alpha1.ReasonConnectionTimedOut: "The proxy did not answer in time: a network policy, a firewall or a " +
+		"proxy that is down drops the connection, or the proxy took too long to answer the request to open a " +
+		"connection to the Git host",
+	treebindv1alpha1.ReasonProxyRefused: "The proxy answered the request to open a connection to the Git host with an " +
+		"error and not with success: it may not allow the host or the port, may ask for a login, which is not " +
+		"supported, or may not reach the host. The log of the sync pod has its answer",
+}
+
+// gitHostReachableConditionOf is the GitHostReachable condition for a report of the current template, of a Treebind that
+// has a proxy when viaProxy is set. The message is a
 // fixed sentence for the reason: it names neither the host nor an address, and holds nothing that the agent wrote,
 // because everyone who can read the Treebind reads it (docs/adr/0037, docs/adr/0058). It does not depend on Synced: the
 // host is known not to answer before any step has passed, as while the first checkout fails.
-func gitHostReachableConditionOf(report *status.Report, generation int64) metav1.Condition {
+func gitHostReachableConditionOf(report *status.Report, generation int64, viaProxy bool) metav1.Condition {
 	condition := metav1.Condition{Type: treebindv1alpha1.ConditionGitHostReachable, ObservedGeneration: generation}
 	set := func(value metav1.ConditionStatus, reason, message string) metav1.Condition {
 		condition.Status, condition.Reason, condition.Message = value, reason, message
@@ -68,7 +88,11 @@ func gitHostReachableConditionOf(report *status.Report, generation int64) metav1
 	case check.Outcome == string(preflight.Passed):
 		return set(metav1.ConditionTrue, treebindv1alpha1.ReasonReachable, reachableMessage)
 	case check.Outcome == string(preflight.Failed):
-		reason, sentence := check.Reason, unreachableSentences[check.Reason]
+		sentences := unreachableSentences
+		if viaProxy {
+			sentences = proxyUnreachableSentences
+		}
+		reason, sentence := check.Reason, sentences[check.Reason]
 		if sentence == "" {
 			reason, sentence = treebindv1alpha1.ReasonOtherReason, otherUnreachableSentence
 		}

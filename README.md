@@ -133,7 +133,7 @@ Treebind is alpha, and its releases are pre-releases. Do not use it with data yo
 
 | Topic | Page |
 | :-- | :-- |
-| Get started | [Quickstart](docs/quickstart.md) · [Credentials](docs/credentials.md) · [A host with your own certificate authority](docs/restricted-networks.md) · [Examples](#examples) |
+| Get started | [Quickstart](docs/quickstart.md) · [Credentials](docs/credentials.md) · [Reaching a Git host: your own authority, a proxy, port 443](docs/restricted-networks.md) · [Examples](#examples) |
 | Writing a Treebind | [API reference](docs/api-reference.md): every field, with its type, default and validation · [API versioning and deprecation](docs/api-versioning.md): what may change, and how you are told |
 | How the sync behaves | [Pulling](docs/pull.md) · [Local changes and commits](docs/local-changes.md) · [Conflicts](docs/conflicts.md) · [Deletion guard](docs/deletion-guard.md) · [Echo loops](docs/echo-loops.md) |
 | When something is wrong | [Recovering from a conflict or a rejected push](docs/recovering-from-a-conflict-or-a-rejected-push.md) · [Reading the agent's status](docs/agent-status.md) · [A drained or lost node](docs/node-loss-and-drain.md) · [Host keys and their rotation](docs/host-keys.md) · [Network policies and service meshes](docs/network-policies.md) |

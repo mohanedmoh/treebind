@@ -42,7 +42,8 @@ The Runner tells the agent how each command that asks the repository ended, `ls-
 calls to the host that the checkout, the pulls and the pushes make (`git.Options.Asked`). What the end says of the host:
 
 - **It answered**: the command succeeded; the host refused the credential (`AuthenticationFailed`, ADR 0049); ssh did not
-  accept the key that the host offered (`HostKeyMismatch`, `HostKeyUnknown`, ADR 0056); the command wrote more than its limit;
+  accept the key that the host offered (`HostKeyMismatch`, `HostKeyUnknown`, ADR 0056); Git refused its certificate
+  (`CertificateNotTrusted`, ADR 0071); the command wrote more than its limit;
   or it failed after it wrote to its standard output, which Git does only once the repository has answered: the refs of
   `ls-remote`, and the status of the refs of a push that a protected branch, a hook or a rule refused, or that was not a
   fast-forward. A connection was made for each of them.
@@ -87,7 +88,8 @@ address, can reach it.
 of a try beside what the host was before it. Never beside a call: a call that hangs is ended by its own deadline first, and
 the probe follows it. Once for each try that failed, and a try that failed for the host waits longer before the next (ADR
 0024), so the probe never asks the host more often than the agent does already (R-19). Before it the loop promises the
-liveness probe the 10 seconds that it may take, as it promises a Git command its timeout (ADR 0030). It returns when its
+liveness probe the 15 seconds that it may take (`reach.Timeout`: 10 for the lookup and the connection, and 5 more for the
+answer of a proxy), as it promises a Git command its timeout (ADR 0030). It returns when its
 steps have had their time, and nothing that it started writes to the report afterwards.
 
 ### The report: a field of its own
@@ -170,13 +172,15 @@ one, and Helm.
 
 - A host that cannot be reached shows in `kubectl describe treebind` with its cause, and an alert can match on
   `treebind_status_condition{condition="GitHostReachable", status="False"}`.
-- The cause comes within 10 seconds of the end of the call that failed. The call itself ends when Git gives up or at its
+- The cause comes within 10 seconds of the end of the call that failed, or 15 through a proxy. The call itself ends when Git gives up or at its
   deadline: about 30 seconds for ssh to a host whose packets are dropped, and the 2 minutes of `ls-remote` for https.
 - A host that accepts the connection and then says nothing is `Reachable`, with a `FetchFailed` whose message says that Git
   timed out. A certificate that the agent does not trust is `Reachable` too: the connection opens, and the check of the step
-  says why the call failed; the CA bundle of #116 is what cures it.
-- The probe goes straight to the host, as Git does: the Runner sends nothing through a proxy. When #116 adds a proxy, it has
-  to point the probe at the proxy as well, or the probe would say `ConnectionTimedOut` for a host that the proxy reaches.
+  says why the call failed, `CertificateNotTrusted` ([ADR 0071](0071-a-treebind-names-the-certificate-authorities-of-its-git-host.md)),
+  and the CA bundle that the Treebind names is what cures it.
+- Without a proxy the probe goes straight to the host, as Git does. With the proxy of a Treebind it connects to the proxy and
+  asks it for the host with `CONNECT`, because it would otherwise say `ConnectionTimedOut` for a host that the proxy reaches
+  ([ADR 0072](0072-a-treebind-names-the-https-proxy-of-its-git-host.md)).
 - A name that resolves to several addresses is reachable when one of them opens, which is what ssh and Go's dialer do; the
   message of the report lists the addresses.
 - An agent of a release before this one sends no `reachability`, and the condition stays `Unknown` with `SyncPending` until

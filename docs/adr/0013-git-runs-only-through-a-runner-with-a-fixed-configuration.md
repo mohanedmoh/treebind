@@ -20,6 +20,10 @@
   git-credential` after the empty one, two variables that name the token's file and origin, and `http.followRedirects=initial`
   among the fixed settings
 - Extended by: [0058](0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md), which adds the hook `Asked`, told of the end of each call to the repository
+- Extended by: [0071](0071-a-treebind-names-the-certificate-authorities-of-its-git-host.md), which has the agent give the Runner
+  a CA file (`Options.CABundle`, `GIT_SSL_CAINFO`) when the Treebind names one, in the place of the system's
+- Extended by: [0072](0072-a-treebind-names-the-https-proxy-of-its-git-host.md), which adds `-c http.proxy=<the Treebind's proxy>`
+  after the empty one when the Treebind names a proxy
 - Extended by: #50, on 2026-12-05, which adds `pack.windowMemory=32m` to the fixed settings, so that a push searches for
   deltas within 32 MiB as the repack does, and a `pack.threads` of each Runner's own, so that index-pack does not resolve the
   deltas of a fetch in half the processors of the node, each with a cache of its own and the file that it builds: one thread
