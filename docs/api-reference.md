@@ -308,7 +308,7 @@ Validation rules:
 
 - authorName and authorEmail must be set together (`has(self.authorName) == has(self.authorEmail)`)
 
-Fields: [`authorEmail`](#speccommitauthoremail), [`authorName`](#speccommitauthorname), [`maxPerHour`](#speccommitmaxperhour), [`messageTemplate`](#speccommitmessagetemplate), [`secretScan`](#speccommitsecretscan).
+Fields: [`authorEmail`](#speccommitauthoremail), [`authorName`](#speccommitauthorname), [`largeFiles`](#speccommitlargefiles), [`maxPerHour`](#speccommitmaxperhour), [`messageTemplate`](#speccommitmessagetemplate), [`secretScan`](#speccommitsecretscan).
 
 ### `spec.commit.authorEmail`
 
@@ -332,6 +332,26 @@ Validation rules:
 
 - authorName must not contain '\<', '\>' or a control character such as a newline (`!self.matches(r'[<>\x00-\x1f\x7f]')`)
 - authorName must not start or end with a space or one of . , : ; " ' \\, which Git drops (`!self.matches(r'^[\x00-\x20.,:;\x22\x27\x5c]|[\x00-\x20.,:;\x22\x27\x5c]$')`)
+
+### `spec.commit.largeFiles`
+
+Type `object`, optional.
+
+largeFiles limits the size of a file that the agent commits, which is on unless it says otherwise. A changed file that is larger than maxMiB is left out of the commits, and the other files are committed and pushed: a Git host refuses a push that holds a file above its limit, and a later commit that removes the file does not help. The agent only looks at the size of the file and does not read it. The FilesLeftOut condition counts such a file with the reason FileTooLarge, and the log of the sync pod, its report and the message of every commit made meanwhile name the file and its size. A file that the repository holds already and that grew past the limit is left out too, and the repository keeps the version that it has. The file is committed by the next scan once it is not larger than the limit, is removed or is left out by spec.paths (docs/adr/0073).
+
+Fields: [`maxMiB`](#speccommitlargefilesmaxmib), [`mode`](#speccommitlargefilesmode).
+
+### `spec.commit.largeFiles.maxMiB`
+
+Type `integer`, optional, default `100`, format `int32`, from 1 to 1024.
+
+maxMiB is the size, in MiB, above which a file is left out: a file of exactly that size is committed. The default of 100 is where GitHub refuses a push, and hosts differ, so give the limit of yours.
+
+### `spec.commit.largeFiles.mode`
+
+Type `string`, optional, default `"leaveOut"`, one of `"leaveOut"`, `"disabled"`.
+
+mode is leaveOut, the default, to leave a file that is larger than maxMiB out of the commits, or disabled, to commit every file whatever its size, for a Git host that takes large files.
 
 ### `spec.commit.maxPerHour`
 

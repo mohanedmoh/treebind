@@ -381,6 +381,36 @@ spec:
                     - message: 'authorName must not start or end with a space or one
                         of . , : ; " '' \, which Git drops'
                       rule: '!self.matches(r''^[\x00-\x20.,:;\x22\x27\x5c]|[\x00-\x20.,:;\x22\x27\x5c]$'')'
+                  largeFiles:
+                    description: |-
+                      largeFiles limits the size of a file that the agent commits, which is on unless it says otherwise. A changed file that
+                      is larger than maxMiB is left out of the commits, and the other files are committed and pushed: a Git host refuses a
+                      push that holds a file above its limit, and a later commit that removes the file does not help. The agent only looks at
+                      the size of the file and does not read it. The FilesLeftOut condition counts such a file with the reason FileTooLarge,
+                      and the log of the sync pod, its report and the message of every commit made meanwhile name the file and its size. A
+                      file that the repository holds already and that grew past the limit is left out too, and the repository keeps the version
+                      that it has. The file is committed by the next scan once it is not larger than the limit, is removed or is left out by
+                      spec.paths (docs/adr/0073).
+                    properties:
+                      maxMiB:
+                        default: 100
+                        description: |-
+                          maxMiB is the size, in MiB, above which a file is left out: a file of exactly that size is committed. The default of 100
+                          is where GitHub refuses a push, and hosts differ, so give the limit of yours.
+                        format: int32
+                        maximum: 1024
+                        minimum: 1
+                        type: integer
+                      mode:
+                        default: leaveOut
+                        description: |-
+                          mode is leaveOut, the default, to leave a file that is larger than maxMiB out of the commits, or disabled, to commit
+                          every file whatever its size, for a Git host that takes large files.
+                        enum:
+                        - leaveOut
+                        - disabled
+                        type: string
+                    type: object
                   maxPerHour:
                     default: 60
                     description: |-
