@@ -187,6 +187,10 @@ func TestAProxyThatTheEnvironmentOrTheRepositoryNamesIsNeverUsed(t *testing.T) {
 			f.repo.config("http."+f.server.origin()+"/.proxy", "http://"+hostile)
 			return nil
 		}},
+		"the repository config for the remote of the address": {scoped: true, set: func(f *tokenFixture, hostile string) []string {
+			f.repo.config("remote."+f.url()+".proxy", "http://"+hostile)
+			return nil
+		}},
 		"the environment of the agent": {set: func(f *tokenFixture, hostile string) []string {
 			// The test binary has them, as the agent could have them, and a Runner builds its environment from nothing.
 			for _, variable := range []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {

@@ -88,7 +88,8 @@ address, can reach it.
 of a try beside what the host was before it. Never beside a call: a call that hangs is ended by its own deadline first, and
 the probe follows it. Once for each try that failed, and a try that failed for the host waits longer before the next (ADR
 0024), so the probe never asks the host more often than the agent does already (R-19). Before it the loop promises the
-liveness probe the 10 seconds that it may take, as it promises a Git command its timeout (ADR 0030). It returns when its
+liveness probe the 15 seconds that it may take (`reach.Timeout`: 10 for the lookup and the connection, and 5 more for the
+answer of a proxy), as it promises a Git command its timeout (ADR 0030). It returns when its
 steps have had their time, and nothing that it started writes to the report afterwards.
 
 ### The report: a field of its own
@@ -171,7 +172,7 @@ one, and Helm.
 
 - A host that cannot be reached shows in `kubectl describe treebind` with its cause, and an alert can match on
   `treebind_status_condition{condition="GitHostReachable", status="False"}`.
-- The cause comes within 10 seconds of the end of the call that failed. The call itself ends when Git gives up or at its
+- The cause comes within 10 seconds of the end of the call that failed, or 15 through a proxy. The call itself ends when Git gives up or at its
   deadline: about 30 seconds for ssh to a host whose packets are dropped, and the 2 minutes of `ls-remote` for https.
 - A host that accepts the connection and then says nothing is `Reachable`, with a `FetchFailed` whose message says that Git
   timed out. A certificate that the agent does not trust is `Reachable` too: the connection opens, and the check of the step

@@ -232,6 +232,13 @@ func TestTheGrammarOfAProxyAddress(t *testing.T) {
 		{"http://10.0.0.1:1", "10.0.0.1", "1"},
 		{"http://[::1]:65535", "::1", "65535"},
 		{"http://proxy:8080", "proxy", "8080"},
+		{"http://squid-1.proxy.svc.cluster.local:3128", "squid-1.proxy.svc.cluster.local", "3128"},
+		{"http://a:80", "a", "80"},
+		{"http://0.0.0.0:80", "0.0.0.0", "80"},
+		{"http://255.255.255.255:80", "255.255.255.255", "80"},
+		{"http://[" + documentationV6 + "]:3128", documentationV6, "3128"},
+		{"http://[::ffff:10.0.0.1]:3128", "::ffff:10.0.0.1", "3128"},
+		{"http://[::]:3128", "::", "3128"},
 	} {
 		host, port, err := ProxyTarget(tc.address)
 		if err != nil || host != tc.host || port != tc.port {
@@ -242,6 +249,13 @@ func TestTheGrammarOfAProxyAddress(t *testing.T) {
 		"http://proxy:3128/", "http://u:p@proxy:3128", "http://proxy", "https://proxy:3128", "http://proxy:0",
 		"http://proxy:65536", "http://proxy:3128/x", "proxy:3128", "", "http://:3128", "http://proxy:3128?x=1",
 		"http://proxy:3128#x", "http://-proxy:3128", "http://proxy.:3128", "http://[::1]:", "http://proxy:+80",
+		// Numbers that libcurl reads as an address of another form than the dotted quad that it was written in:
+		// 010.0.0.1 is 8.0.0.1, and the probe would look the same text up as a name.
+		"http://010.0.0.1:3128", "http://2130706433:3128", "http://127.1:3128", "http://1.2.3:3128",
+		"http://0x7f000001:3128", "http://0x7f.0.0.1:3128", "http://256.1.1.1:3128", "http://1.2.3.4.5:3128",
+		"http://proxy.1:3128",
+		// Names with an empty part, and brackets that hold no IPv6 address.
+		"http://a..b:3128", "http://.a:3128", "http://[:]:3128", "http://[.]:3128", "http://[1:2]:3128", "http://[]:3128",
 	} {
 		if host, port, err := ProxyTarget(address); err == nil {
 			t.Errorf("ProxyTarget(%q) = %q, %q, want an error", address, host, port)

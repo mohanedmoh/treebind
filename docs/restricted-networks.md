@@ -55,9 +55,12 @@ repository or the files.
   an IPv4 address or an IPv6 address in brackets. The API server refuses any other form, and so does the agent.
 - **Only for `https://`.** Over `ssh://` there is no proxy: use [port 443](#ssh-over-port-443), or an `https://` url with a
   token. The API server refuses the field with an `ssh://` url.
-- **Only this proxy.** The agent ignores `HTTPS_PROXY` and the like in its environment, and a proxy that the repository's
-  own config names, as it ignores the rest of that config ([the threat model](threat-model.md)). There is no list of
-  hosts that skip the proxy: a Treebind has one host.
+- **Only this proxy.** The agent ignores `HTTPS_PROXY` and the like in its environment. A proxy that the config of the
+  repository names is never used either: the agent refuses a config with a setting that it did not write, before Git
+  runs ([the threat model](threat-model.md)). There is no list of hosts that skip the proxy: a Treebind has one host.
+- **The host is an IPv4 address of four plain numbers, a name or an IPv6 address in brackets.** A name ends in a part that
+  begins with a letter. Other forms of numbers, such as `010.0.0.1` or `127.1`, are refused, because libcurl would read
+  them as other addresses than the ones they look like.
 - **A proxy that asks for a login is not supported.** Its `407` is `ProxyRefused` below. Nor is a proxy that is spoken to
   over TLS (`https://` as the proxy's address), nor SOCKS.
 - **A proxy that looks into TLS** presents a certificate of its own authority for the Git host. Put that authority in
@@ -74,14 +77,14 @@ connected to the proxy would call the host reachable while the proxy answers `40
 | `GitHostReachable` | What happened | What to check |
 | :-- | :-- | :-- |
 | `True`, `Reachable` | The proxy opened a connection to the host | `Synced` says whether the sync works |
-| `False`, `ProxyRefused` | The proxy answered the request to open a connection with anything but success: `403` for a host or port that it does not allow, `407` for a login, `502` or `503` for a host that it does not reach, or no answer line at all | The proxy's own log and rules. The log of the sync pod has the line that it answered |
+| `False`, `ProxyRefused` | The proxy answered the request to open a connection with anything but success: `403` for a host or port that it does not allow, `407` for a login, `502` or `503` for a host that it does not reach, or a connection that it closed with no answer | The proxy's own log and rules. The log of the sync pod has the line that it answered |
 | `False`, `ConnectionTimedOut` | The proxy did not answer in 5 seconds, to the connection or to the request | The network between the sync pod and the proxy, and a proxy that is slow to reach the host |
 | `False`, `ConnectionRefused` | Nothing listens at the proxy's port | The port in `httpsProxy` |
 | `False`, `HostNotResolved` | The name of the proxy did not resolve | The name in `httpsProxy`, and the DNS rule |
 | `False`, `NetworkUnreachable` | The pod has no route to the proxy's address | The address of the proxy |
 
 For a Treebind with a proxy, the message of each reason says "the proxy". `Synced` stays `False` with `FetchFailed` for a
-proxy that refuses, and the message has Git's words, such as `CONNECT tunnel failed, response 403`.
+proxy that refuses, and the log of the sync pod has Git's words, such as `CONNECT tunnel failed, response 403`.
 
 ## SSH over port 443
 

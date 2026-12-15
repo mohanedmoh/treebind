@@ -131,7 +131,8 @@ knows in memory, so after a restart a database counts again after five minutes.
 Whether the Git host of `spec.repository.url` answers the sync agent. After a call to the host that failed for a cause that
 the words of Git do not tell apart, the agent probes the host once: it looks up the name and opens a TCP connection to the port
 of the address (22 for `ssh://`, 443 for `https://`, or the port that the address names), with 5 seconds for each, sends nothing
-and closes it. It does not change `Synced` or `Ready`: `Synced` keeps the reason of the step, such as `FetchFailed`, and this
+and closes it. For a Treebind with a proxy it connects to the proxy and sends the one request that asks it for the host
+(`CONNECT`), and nothing after it. It does not change `Synced` or `Ready`: `Synced` keeps the reason of the step, such as `FetchFailed`, and this
 condition says why the step could not reach the host
 ([ADR 0058](adr/0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md)).
 
@@ -142,7 +143,7 @@ condition says why the step could not reach the host
 | `False` | `ConnectionRefused` | A connection to the port was refused: nothing listens on it at the address that the name resolved to | The port in `spec.repository.url`, and whether the host is up |
 | `False` | `NetworkUnreachable` | The sync pod has no route to the address, as for an IPv6 address in a cluster of IPv4 | The address of the host and the network of the cluster |
 | `False` | `ConnectionTimedOut` | A connection to the port got no answer within 5 seconds: a network policy, a firewall or a host that is down drops it | That the sync pod may reach the host on the port ([network policies](network-policies.md#the-git-host)) |
-| `False` | `ProxyRefused` | Only for a Treebind with `spec.agent.network.httpsProxy`: the proxy answered the request to open a connection to the host with anything but success, or with no answer line | The proxy's own log and rules, and the log of the sync pod, which has the line that it answered ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)) |
+| `False` | `ProxyRefused` | Only for a Treebind with `spec.agent.network.httpsProxy`: the proxy answered the request to open a connection to the host with anything but success, or closed the connection with no answer | The proxy's own log and rules, and the log of the sync pod, which has the line that it answered ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)) |
 | `False` | `OtherReason` | The agent is of another release than the operator and found a cause that the operator does not know | The log of the sync pod |
 | `Unknown` | `SyncPending` | No call to the host has ended since the agent started, or the probe could not tell, or the agent is of a release that does not say | Wait for the first call, which comes with the checkout or the first pull |
 | `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
@@ -154,7 +155,8 @@ The message names neither the host nor its address, because everyone who can rea
 of [the report](#what-the-report-holds) and the log of the sync pod do. The probe runs only after a try that failed, so no
 more often than the agent asks the host, and never while a call runs: a call that hangs is ended by its own deadline first
 (2 minutes for `ls-remote`, which asks first), and the probe comes after it. Any later call that gets an answer makes it
-`True` again. The probe goes straight to the host, as Git does: the agent uses no proxy. A certificate that the agent does
+`True` again. Without a proxy the probe goes straight to the host, as Git does, and with the proxy of the Treebind it asks the
+proxy for the host. A certificate that the agent does
 not trust is not a cause of the probe: the connection opens, the condition is `True`, and the check of the step says why the
 call failed. The agent keeps what it knows in memory, so after a restart it says `SyncPending` until the first call.
 

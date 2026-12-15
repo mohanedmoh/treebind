@@ -100,15 +100,21 @@ type Prober struct {
 	Proxy string
 }
 
-// proxyAddress is the one form of address that a proxy has: http://, a name, an IPv4 address or an IPv6 address in
-// brackets, and a port. The API has the same expression in its rule.
-var proxyAddress = regexp.MustCompile(`^http://([[][0-9A-Fa-f:.]+[]]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):([0-9]{1,5})$`)
+// ProxyAddressPattern is the one form of address that a proxy has: http://, a host, and a port. The host is an IPv4 address of
+// four decimal numbers with no leading zero, a name whose last part begins with a letter, or an IPv6 address in brackets.
+// Anything else that is numbers and dots is a form that libcurl reads as an address of another kind, 010.0.0.1 as 8.0.0.1
+// and 127.1 as 127.0.0.1, while the probe looks the same text up as a name. The API has the same expression in its rule,
+// and a test holds the two to the same pattern, which RE2 reads the same in CEL and in Go. The host is the first group
+// of the pattern and the port the second.
+const ProxyAddressPattern = `^http://((?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.](?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.](?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.](?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9]))|(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?[.])*[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?)|(?:[[][0-9A-Fa-f.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*[]])):([0-9]{1,5})$`
+
+var proxyAddress = regexp.MustCompile(ProxyAddressPattern)
 
 // ProxyTarget returns the host and the port of the address of a proxy, which is http://host:port and nothing more: no
 // user, password, path, query or fragment, and a port from 1 to 65535. The host has no brackets around an IPv6 address.
 func ProxyTarget(address string) (host, port string, err error) {
 	if match := proxyAddress.FindStringSubmatch(address); match != nil {
-		if n, err := strconv.Atoi(match[3]); err == nil && n >= 1 && n <= 65535 {
+		if n, err := strconv.Atoi(match[2]); err == nil && n >= 1 && n <= 65535 {
 			return strings.Trim(match[1], "[]"), strconv.Itoa(n), nil
 		}
 	}
@@ -236,7 +242,7 @@ func tunnel(ctx context.Context, conn net.Conn, proxy, target string, step time.
 		return Result{Message: stoppedMessage}
 	case len(line) >= maxStatusLine:
 		return Result{Reason: ReasonProxyRefused, Message: fmt.Sprintf(
-			"%s answered %s with a line of more than %d bytes: %q", via, ask, maxStatusLine, shown(line))}
+			"%s answered %s with a line that does not end within %d bytes: %q", via, ask, maxStatusLine, shown(line))}
 	case timedOut(err):
 		return refusalOf(ctx, err, via, ask, step)
 	default:

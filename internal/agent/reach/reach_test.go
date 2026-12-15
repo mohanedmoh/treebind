@@ -39,6 +39,9 @@ const (
 // exampleHost is a name that a test does not look up.
 const exampleHost = "git.example.org"
 
+// documentationV6 is an IPv6 address that is kept for documentation.
+const documentationV6 = "2001:db8::1"
+
 func TestTargetIsTheHostAndThePortOfTheAddress(t *testing.T) {
 	for _, tc := range []struct {
 		address, host, port string
@@ -49,8 +52,8 @@ func TestTargetIsTheHostAndThePortOfTheAddress(t *testing.T) {
 		{"https://" + exampleHost + ":8443/owner/repo.git", exampleHost, "8443"},
 		{"http://" + exampleHost + "/owner/repo.git", exampleHost, "80"},
 		// An IPv6 address loses its brackets, and keeps its port.
-		{"ssh://git@[2001:db8::1]:2222/srv/repo.git", "2001:db8::1", "2222"},
-		{"https://[2001:db8::1]/owner/repo.git", "2001:db8::1", "443"},
+		{"ssh://git@[" + documentationV6 + "]:2222/srv/repo.git", documentationV6, "2222"},
+		{"https://[" + documentationV6 + "]/owner/repo.git", documentationV6, "443"},
 		// The case of a name is the resolver's to ignore, and the probe keeps it.
 		{"HTTPS://GIT.Example.ORG/owner/repo.git", "GIT.Example.ORG", "443"},
 	} {
