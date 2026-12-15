@@ -296,9 +296,11 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			"conflict", conditionSummary(conditions, treebindv1alpha1.ConditionConflict),
 			"filesLeftOut", conditionSummary(conditions, treebindv1alpha1.ConditionFilesLeftOut),
 			"gitHostReachable", conditionSummary(conditions, treebindv1alpha1.ConditionGitHostReachable),
+			"volumeRoomLow", conditionSummary(conditions, treebindv1alpha1.ConditionVolumeRoomLow),
 			"lastSyncedCommit", treebind.Status.LastSyncedCommit, "fsType", fsTypeOfVolume(treebind.Status.Volume))
 	}
 	r.report(treebind, before, polled.synced)
+	r.Metrics.recordVolume(treebind, polled.volume, polled.volumeSaid)
 
 	if outcome.failure != nil {
 		return ctrl.Result{RequeueAfter: jittered(statusPollRetryInterval)}, nil
@@ -322,7 +324,7 @@ func (r *StatusPollerReconciler) report(
 	}
 	r.Metrics.recordConditions(treebind, treebindv1alpha1.ConditionSynced, treebindv1alpha1.ConditionConflict,
 		treebindv1alpha1.ConditionFilesLeftOut, treebindv1alpha1.ConditionGitHostReachable,
-		treebindv1alpha1.ConditionAgentUnreachable)
+		treebindv1alpha1.ConditionVolumeRoomLow, treebindv1alpha1.ConditionAgentUnreachable)
 	r.Metrics.recordSync(treebind, polled, r.clock())
 }
 

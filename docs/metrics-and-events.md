@@ -123,10 +123,13 @@ kill $FORWARD
 | Name | Type | Labels | What it says |
 | :-- | :-- | :-- | :-- |
 | `treebind_status_condition` | gauge | `namespace`, `name`, `condition`, `status`, `reason` | A condition of the Treebind with its status and its reason, of value 1. Each condition has one series, of what it says now: `Ready`, `SpecSupported`, `VolumeReady`, `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `AgentUnreachable` |
-| `treebind_sync_outcome_changes_total` | counter | `namespace`, `name`, `condition`, `status`, `reason` | The changes of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeReady` that the operator wrote, by what they changed to. One for each event above |
+| `treebind_sync_outcome_changes_total` | counter | `namespace`, `name`, `condition`, `status`, `reason` | The changes of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `VolumeReady` that the operator wrote, by what they changed to. One for each event above |
 | `treebind_sync_interval_seconds` | gauge | `namespace`, `name` | `spec.sync.interval`, in seconds |
 | `treebind_last_synced_commit_timestamp_seconds` | gauge | `namespace`, `name` | `status.lastSyncTime`: when the volume and the repository came to agree at `status.lastSyncedCommit`. It moves only when the commit changes, and is absent until there is one |
 | `treebind_in_sync_last_seen_timestamp_seconds` | gauge | `namespace`, `name` | When the operator last read a report that said `InSync`. It stops while the sync fails, is pending, or cannot be read, and while the sync pod does not run |
+| `treebind_volume_size_bytes` | gauge | `namespace`, `name` | The size of the file system of the claim, in bytes, as the sync agent measured it at its last pull. It has no series for a file system that says no size, or while the agent is not known |
+| `treebind_volume_free_bytes` | gauge | `namespace`, `name` | What is free of it for a user who is not root, in bytes. [`VolumeRoomLow`](agent-status.md#volumeroomlow) is `True` when it is less than 10% of the size |
+| `treebind_git_directory_bytes` | gauge | `namespace`, `name` | The size of the objects of the Git directory of the sync agent, in bytes: the history, which only grows. It has no series until the agent has read it |
 
 `namespace` and `name` are those of the Treebind. The times are in seconds since the epoch. A few things to know:
 
@@ -143,8 +146,8 @@ kill $FORWARD
   ([operator replicas](operator-replicas.md)). The other serves the endpoint with no series of a Treebind. After a failover the
   new leader makes every series again at its first poll of each Treebind, within a poll interval.
 - **A Treebind that is deleted takes its series with it**, the counters too, as soon as the operator sees the deletion.
-- **How many series.** A Treebind has 11 gauge series, one for each of its 8 conditions and the 3 others, and a counter series
-  for each status and reason that `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeReady` have changed to since
+- **How many series.** A Treebind has 15 gauge series, one for each of its 9 conditions and the 6 others, and a counter series
+  for each status and reason that `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `VolumeReady` have changed to since
   the replica began to lead: a handful, and at most about 40. No label holds a commit, a file,
   a message or a time.
 

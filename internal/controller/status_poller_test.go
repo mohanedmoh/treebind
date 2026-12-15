@@ -435,14 +435,14 @@ var _ = Describe("The status poller", func() {
 			meta.SetStatusCondition(&resource.Status.Conditions, condition)
 		}
 		Expect(k8sClient.Status().Update(ctx, resource)).To(Succeed())
-		// AgentUnreachable, Synced, Conflict, FilesLeftOut and GitHostReachable are the poller's.
+		// AgentUnreachable, Synced, Conflict, FilesLeftOut, GitHostReachable and VolumeRoomLow are the poller's.
 		others := func(conditions []metav1.Condition) []metav1.Condition {
 			var kept []metav1.Condition
 			for _, condition := range conditions {
 				switch condition.Type {
 				case treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionSynced,
 					treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionFilesLeftOut,
-					treebindv1alpha1.ConditionGitHostReachable:
+					treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow:
 				default:
 					kept = append(kept, condition)
 				}
@@ -997,6 +997,7 @@ var _ = Describe("The status poller", func() {
 				series(treebindv1alpha1.ConditionFilesLeftOut, "Unknown", treebindv1alpha1.ReasonSyncPending),
 				series(treebindv1alpha1.ConditionGitHostReachable, "Unknown", treebindv1alpha1.ReasonSyncPending),
 				series(treebindv1alpha1.ConditionSynced, "False", reasonPushRejected),
+				series(treebindv1alpha1.ConditionVolumeRoomLow, "Unknown", treebindv1alpha1.ReasonSyncPending),
 			}))
 		})
 

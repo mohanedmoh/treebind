@@ -443,6 +443,7 @@ func addAwaitingReportConditions(treebind *treebindv1alpha1.Treebind) bool {
 		treebindv1alpha1.ConditionConflict,
 		treebindv1alpha1.ConditionFilesLeftOut,
 		treebindv1alpha1.ConditionGitHostReachable,
+		treebindv1alpha1.ConditionVolumeRoomLow,
 		treebindv1alpha1.ConditionAgentUnreachable,
 	} {
 		if meta.FindStatusCondition(treebind.Status.Conditions, conditionType) != nil {

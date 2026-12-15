@@ -56,7 +56,7 @@ func syncEventsOf(before, after []metav1.Condition) []syncEvent {
 	var events []syncEvent
 	for _, conditionType := range []string{
 		treebindv1alpha1.ConditionSynced, treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionFilesLeftOut,
-		treebindv1alpha1.ConditionGitHostReachable,
+		treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow,
 	} {
 		now := meta.FindStatusCondition(after, conditionType)
 		if now == nil {
@@ -69,7 +69,8 @@ func syncEventsOf(before, after []metav1.Condition) []syncEvent {
 		if conditionType == treebindv1alpha1.ConditionConflict && !conflictChangeIsNews(was, now) {
 			continue
 		}
-		if conditionType == treebindv1alpha1.ConditionFilesLeftOut && !leftOutChangeIsNews(was, now) {
+		if (conditionType == treebindv1alpha1.ConditionFilesLeftOut || conditionType == treebindv1alpha1.ConditionVolumeRoomLow) &&
+			!leftOutChangeIsNews(was, now) {
 			continue
 		}
 		if conditionType == treebindv1alpha1.ConditionGitHostReachable && !reachChangeIsNews(was, now) {
@@ -94,8 +95,9 @@ func conflictChangeIsNews(was, now *metav1.Condition) bool {
 	return (was != nil && was.Status != metav1.ConditionUnknown) || now.Reason != treebindv1alpha1.ReasonNoConflict
 }
 
-// leftOutChangeIsNews says whether a change of FilesLeftOut is told: that files are left out, and that none is any more.
-// That none is from the start, or that the operator cannot tell, is no news.
+// leftOutChangeIsNews says whether a change of FilesLeftOut, or of VolumeRoomLow, is told: that files are left out and that
+// the claim is low, and that none is any more and that it is not. That none is from the start, or that the operator cannot
+// tell, is no news.
 func leftOutChangeIsNews(was, now *metav1.Condition) bool {
 	switch now.Status {
 	case metav1.ConditionTrue:
@@ -115,6 +117,7 @@ func eventTypeOf(condition metav1.Condition) string {
 		condition.Type == treebindv1alpha1.ConditionConflict && condition.Status == metav1.ConditionTrue,
 		condition.Type == treebindv1alpha1.ConditionFilesLeftOut && condition.Status == metav1.ConditionTrue,
 		condition.Type == treebindv1alpha1.ConditionGitHostReachable && condition.Status == metav1.ConditionFalse,
+		condition.Type == treebindv1alpha1.ConditionVolumeRoomLow && condition.Status == metav1.ConditionTrue,
 		condition.Type == treebindv1alpha1.ConditionVolumeReady && condition.Status == metav1.ConditionFalse,
 		condition.Type == treebindv1alpha1.ConditionSynced && condition.Reason == treebindv1alpha1.ReasonAgentUnreachable:
 		return corev1.EventTypeWarning
