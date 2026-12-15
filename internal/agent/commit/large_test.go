@@ -202,3 +202,85 @@ func TestLargeFilesAreInOrderAndTheMessageNamesEach(t *testing.T) {
 		t.Errorf("the message is\n%s\nwant\n%s", message, want)
 	}
 }
+
+// The room for a commit is asked before the files are looked at, and a file that is left out for its size is no file to write:
+// it is not counted, and not read for its content id when the count is looked up.
+func TestTheRoomForACommitDoesNotCountAFileThatIsLeftOutForItsSize(t *testing.T) {
+	more, files := int64(1<<30), int64(1)
+	w := newWorld(t, "", base, limited(limit), withFiles(&more, &files))
+	w.write(bigFile, ofSize(limit+1))
+	w.write(fileNew, "small\n")
+
+	got := w.commit()
+
+	if got.Outcome != Committed || got.Files != 1 || len(got.Large) != 1 {
+		t.Errorf("the commit = %+v, want the small file committed in room for one file, and the large one left out", got)
+	}
+}
+
+// A file that the scan saw small and that is written large between the read and the staging is not committed: Git stages the
+// large content, and the commit holds it against the small content that was read.
+func TestAFileThatGrowsPastTheLimitBetweenTheReadAndTheStagingIsNotCommitted(t *testing.T) {
+	w := newWorld(t, "", base, limited(limit))
+	w.write(fileNew, ofSize(100))
+	w.write(fileB, "small change\n")
+	seen := w.changes()
+
+	got := w.commitSeen(seen, func() { w.write(fileNew, ofSize(limit+500)) })
+
+	if slices.Contains(w.committed(), "A "+fileNew) {
+		t.Fatalf("the file that grew is in the commit: %v", w.committed())
+	}
+	w.wantUnsettled(got, fileNew)
+	w.wantNothingStaged()
+}
+
+// A link to a large file is a link, committed with the name of its target and not its content: the size that counts is the
+// link's.
+func TestALinkToALargeFileIsCommittedAsALink(t *testing.T) {
+	w := newWorld(t, "", base, limited(limit))
+	w.write(bigFile, ofSize(limit+1))
+	if err := os.Symlink(bigFile, w.path("link")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := w.commit()
+
+	if len(got.Large) != 1 || got.Large[0].Path != bigFile {
+		t.Fatalf("Large = %+v, want only %s", got.Large, bigFile)
+	}
+	w.wantCommitted("A link")
+}
+
+// The limit as the agent gives it, in whole MiB: exactly 1 MiB is committed, and one byte more is left out.
+func TestTheLimitOfAMiBIsExactlyAMiB(t *testing.T) {
+	w := newWorld(t, "", base, limited(1<<20))
+	w.write(atLimit, ofSize(1<<20))
+	w.write("over.bin", ofSize(1<<20+1))
+
+	got := w.commit()
+
+	if want := []LargeFile{{Path: "over.bin", Size: 1<<20 + 1}}; !slices.Equal(got.Large, want) {
+		t.Fatalf("Large = %+v, want %+v", got.Large, want)
+	}
+	w.wantCommitted("A " + atLimit)
+}
+
+// What a rename or a rotation of a file above the limit comes to, which the documentation says: the removal of the old name
+// is committed and the new name is left out, so the repository holds the file under neither. The volume still has it.
+func TestARenameOfATrackedFileAboveTheLimitCommitsTheRemovalAndLeavesTheNewNameOut(t *testing.T) {
+	w := newWorld(t, "", map[string]string{"old.bin": ofSize(4 * limit), fileB: "b\n"}, limited(limit))
+	if err := os.Rename(w.path("old.bin"), w.path("new.bin")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := w.commit()
+
+	if got.Outcome != Committed || len(got.Large) != 1 || got.Large[0].Path != "new.bin" {
+		t.Fatalf("the commit = %+v, want the removal committed and new.bin left out", got)
+	}
+	w.wantCommitted("D old.bin")
+	if _, err := os.Stat(w.path("new.bin")); err != nil {
+		t.Errorf("the file is not on the volume: %v", err)
+	}
+}

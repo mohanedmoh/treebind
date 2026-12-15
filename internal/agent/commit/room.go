@@ -48,6 +48,10 @@ func (c *Committer) room(ctx context.Context, changes []scan.Change, room disksp
 	lstat, done := c.o.Layout.LstatWorkTree()
 	defer done()
 	for _, change := range changes {
+		// A file that is left out for its size is written nowhere, and is not read for its content id either.
+		if c.tooLarge(change) {
+			continue
+		}
 		// A deletion, a directory and a link are counted as nothing: a link is a short content, which a file is kept for all the same,
 		// and the reserve is for it. So is a path that cannot be looked at, as one behind a link out of the directory.
 		if info, err := lstat(change.Path); err == nil && info.Mode().IsRegular() {

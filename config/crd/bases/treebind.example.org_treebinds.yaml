@@ -387,10 +387,11 @@ spec:
                       is larger than maxMiB is left out of the commits, and the other files are committed and pushed: a Git host refuses a
                       push that holds a file above its limit, and a later commit that removes the file does not help. The agent only looks at
                       the size of the file and does not read it. The FilesLeftOut condition counts such a file with the reason FileTooLarge,
-                      and the log of the sync pod, its report and the message of every commit made meanwhile name the file and its size. A
-                      file that the repository holds already and that grew past the limit is left out too, and the repository keeps the version
-                      that it has. The file is committed by the next scan once it is not larger than the limit, is removed or is left out by
-                      spec.paths (docs/adr/0073).
+                      the log of the sync pod and its report name the file and its size, and every commit made meanwhile ends with a line
+                      that names the file and the limit. A file that the repository holds already and that grew past the limit is left out
+                      too, and the repository keeps the version that it has. A file that is renamed or rotated above the limit is removed
+                      under its old name in the repository and left out under the new one. A file is committed again once it is not larger
+                      than the limit and has settled, and one that spec.paths leaves out is not synced at all (docs/adr/0073).
                     properties:
                       maxMiB:
                         default: 100

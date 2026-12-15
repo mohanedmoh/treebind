@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -647,7 +648,8 @@ func largeNote(large []commit.LargeFile, limit int64) string {
 	}
 	files := make([]string, len(large))
 	for i, file := range large {
-		files[i] = fmt.Sprintf("%s (%.1f MiB)", file.Path, float64(file.Size)/(1<<20))
+		// Rounded up, so that a file one byte above the limit does not show as the limit.
+		files[i] = fmt.Sprintf("%s (%.1f MiB)", file.Path, math.Ceil(float64(file.Size)*10/(1<<20))/10)
 	}
 	verb := "are larger than"
 	rest := "and are not committed"

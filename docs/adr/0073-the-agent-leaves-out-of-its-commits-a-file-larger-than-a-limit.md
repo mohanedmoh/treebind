@@ -45,7 +45,10 @@ Not chosen:
 ## Consequences
 
 - A Treebind that syncs a file above 100 MiB to a host that takes it has to say so with `maxMiB` or `mode: disabled`, or the
-  file is no longer committed. The condition says why.
+  file is no longer committed: the limit is on for every Treebind from the release that brings it, so the change is marked as
+  breaking. The condition says why.
+- A file above the limit that the application renames or rotates is removed under its old name in the repository and left out
+  under the new one, so the repository holds it under neither name. The volume keeps it, and the condition says so.
 - A file that is left out keeps an edit that is not committed, so a pull that changes it is refused until it is committed or
   put back, as for a secret.
 - A commit that was made before and holds a large file is not rewritten.

@@ -947,3 +947,22 @@ func TestNamesTheFilesLeftOutForTheirSizeWithTheLimitWhileTheyAreChanges(t *test
 		t.Errorf("message = %q once the file is no change, want it without the file", got.Message)
 	}
 }
+
+// A file one byte above the limit is said to be above it: the size is rounded up, so that it never shows as the limit itself.
+func TestTheSizeOfAFileThatIsLeftOutForItsSizeIsRoundedUp(t *testing.T) {
+	const limit = 100 << 20
+	for _, c := range []struct {
+		size int64
+		want string
+	}{
+		{limit + 1, "big.bin (100.1 MiB)"},
+		{3 << 20, "big.bin (3.0 MiB)"},
+		{3<<20 + 1, "big.bin (3.1 MiB)"},
+		{1024 << 20, "big.bin (1024.0 MiB)"},
+	} {
+		got := largeNote([]commit.LargeFile{{Path: "big.bin", Size: c.size}}, limit)
+		if want := "1 file that had settled is larger than 100 MiB and is not committed: " + c.want; got != want {
+			t.Errorf("size %d: note = %q, want %q", c.size, got, want)
+		}
+	}
+}
