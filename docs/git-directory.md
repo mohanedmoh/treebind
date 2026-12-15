@@ -363,8 +363,15 @@ line does not make an event at every pull. See
 
 **What the agent measures**, at every pull, whatever the direction of the Treebind: the size of the file system of the claim and
 what is free of it for a user who is not root, as `statfs` says, and, at most once a minute, the size of the objects of its Git
-directory, which it reads from the `objects` directory as the repack does and does not follow a link out of. A file system that
-says no size, as some network file systems do not, leaves the condition `Unknown`.
+directory, which it reads from the `objects` directory as the repack does and does not follow a link out of, and stops at 65536
+entries, so that a Git directory that an application filled cannot take the memory of the sync container. A file system that
+says no size, as some network file systems do not, leaves the condition `Unknown`. The agent says the numbers in its log, in a
+line `claim has room`, when the free share changes by a whole percent, at most once a minute.
+
+**What the size is.** It is what the file system of the claim says to the sync pod. On a volume that the cluster makes for the
+claim, such as one of a CSI driver, that is the size that was asked for. On local storage, as `local-path` or a `hostPath`
+volume, the claim is a directory of the disk of the node and `statfs` says the disk's size and room, so the condition says how
+full the disk is, which is the room that the claim has.
 
 **What the objects of the Git directory are.** They are the history of what the agent synced: every version of every file that it
 committed, packed. They only grow, and the agent never rewrites them. Your files are the rest of the claim. The metrics say both:

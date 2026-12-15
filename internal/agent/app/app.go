@@ -222,6 +222,9 @@ type agent struct {
 	// the loop uses them (lookAtRoom).
 	objectBytes int64
 	objectsAt   time.Time
+	// saidRoomAt is when the log last said the room of the claim, and saidRoomPercent the free share that it said (sayRoom).
+	saidRoomAt      time.Time
+	saidRoomPercent int64
 	// tidying is set while a removal of old temporary object files runs, which a volume that does not
 	// answer holds for as long as it does not, so that no second one begins beside it (clearOldTempObjects).
 	tidying atomic.Bool

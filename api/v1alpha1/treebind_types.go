@@ -646,7 +646,7 @@ type TreebindStatus struct {
 	// False, or Unknown.
 	//
 	// SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict,
-	// FilesLeftOut and GitHostReachable are set by the status poller from the sync agent's
+	// FilesLeftOut, GitHostReachable and VolumeRoomLow are set by the status poller from the sync agent's
 	// reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller
 	// and says whether the operator can read the agent's report. It does not
 	// change Ready.

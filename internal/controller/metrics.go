@@ -178,7 +178,7 @@ func (m *Metrics) recordConditions(treebind *treebindv1alpha1.Treebind, conditio
 	}
 }
 
-// recordOutcomeChange counts a change of Synced, Conflict, FilesLeftOut or GitHostReachable, which is also an event.
+// recordOutcomeChange counts a change of Synced, Conflict, FilesLeftOut, GitHostReachable or VolumeRoomLow, which is also an event.
 func (m *Metrics) recordOutcomeChange(treebind *treebindv1alpha1.Treebind, change syncEvent) {
 	if m == nil {
 		return
@@ -244,7 +244,8 @@ func (m *Metrics) recordVolume(treebind *treebindv1alpha1.Treebind, volume *stat
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	labels := prometheus.Labels{labelNamespace: treebind.Namespace, labelName: treebind.Name}
-	if volume == nil || volume.SizeBytes <= 0 {
+	if volume == nil || volume.SizeBytes <= 0 || volume.FreeBytes < 0 || volume.FreeBytes > volume.SizeBytes {
+		// What the condition says Unknown for has no gauge either.
 		m.volumeSize.DeletePartialMatch(labels)
 		m.volumeFree.DeletePartialMatch(labels)
 		m.gitDirBytes.DeletePartialMatch(labels)

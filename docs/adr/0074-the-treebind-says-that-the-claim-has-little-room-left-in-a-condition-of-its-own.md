@@ -20,7 +20,8 @@ refused, and nothing said whether it was the files or the history that filled it
 **The agent reports what it measured, and the operator decides.** At every pull, whatever the direction of the Treebind, the agent
 reads what `statfs` says of the file system of the claim, its size and what is free, and at most once a minute the size of the
 objects of its Git directory, which it reads from the `objects` directory as the repack does (ADR 0043) through an `os.Root`, so
-that a link in a directory that the application can write is not followed, and bounded to a million entries. They are
+that a link in a directory that the application can write is not followed, and bounded to 65536 entries, which it passes by at most one read of 256: a listing that an application can make takes some
+tens of MiB at the most, and the sync container has 128 MiB by default. They are
 `volume.sizeBytes`, `volume.freeBytes` and `volume.gitDirBytes` of the report, which are absent from an agent that did not
 measure, and when the file system says no size.
 
@@ -32,9 +33,11 @@ operator's and fixed, and the agent reports only numbers, so that they can move 
 halved first for a size that is near the largest the file system can say.
 
 **The message is a fixed sentence with no number** (ADR 0037, ADR 0054), so that the status is written when the condition changes
-and not at every poll. The numbers are three gauges, `treebind_volume_size_bytes`, `treebind_volume_free_bytes` and
+and not at every poll. Its `True` is true in the band between the lines too: it says that less than 10% of the claim was free
+and that it is not 12% free again. The numbers are three gauges, `treebind_volume_size_bytes`, `treebind_volume_free_bytes` and
 `treebind_git_directory_bytes`, which are set from a report of the current spec and deleted when the poll says that the agent is
-not known, as the condition goes `Unknown`. A change of the condition is an event, a `Warning` for `True`, and is counted in
+not known, as the condition goes `Unknown`. The numbers are in the log of the sync pod as well, in a line `claim has room`, when
+the free share changes by a whole percent, at most once a minute, for whoever has no metrics. A change of the condition is an event, a `Warning` for `True`, and is counted in
 `treebind_sync_outcome_changes_total`.
 
 It changes neither `Synced` nor `Ready`: a claim with little room left is syncing, and `InsufficientSpace` is the failure that

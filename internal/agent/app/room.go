@@ -54,4 +54,18 @@ func (a *agent) lookAtRoom(p *progress, gitDir string) {
 		a.objectsAt = now
 	}
 	p.room = &status.Volume{SizeBytes: free.Size, FreeBytes: free.Bytes, GitDirBytes: a.objectBytes}
+	a.sayRoom(p.room)
+}
+
+// sayRoom says the numbers in the log when the share of the claim that is free has changed by a whole percent, and at most once a
+// minute, so that a claim that is steady says it once and one that fills says it as it does, and not at every pull. It is where
+// the numbers of VolumeRoomLow are for whoever has no metrics (docs/adr/0074).
+func (a *agent) sayRoom(volume *status.Volume) {
+	percent := volume.FreeBytes * 100 / volume.SizeBytes
+	now := a.Now()
+	if a.saidRoomAt.IsZero() || percent != a.saidRoomPercent && now.Sub(a.saidRoomAt) >= objectsEvery {
+		a.saidRoomAt, a.saidRoomPercent = now, percent
+		a.Logger.Info("claim has room", "sizeBytes", volume.SizeBytes, "freeBytes", volume.FreeBytes,
+			"freePercent", percent, "gitDirBytes", volume.GitDirBytes)
+	}
 }

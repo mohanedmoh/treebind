@@ -17,11 +17,14 @@ limitations under the License.
 package app
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
@@ -64,10 +67,11 @@ func (r *roomOf) clock() time.Time {
 	return r.now
 }
 
-func (r *roomOf) advance(d time.Duration) {
+// pastTheMinute moves the clock of the test beyond the minute after which the objects are read again.
+func (r *roomOf) pastTheMinute() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.now = r.now.Add(d)
+	r.now = r.now.Add(61 * time.Second)
 }
 
 func (r *roomOf) counts() (probed, counted int) {
@@ -132,7 +136,7 @@ func TestTheFreeRoomIsAskedAtEveryPullAndTheObjectsOnceAMinute(t *testing.T) {
 			probed, again, counted, countedAgain)
 	}
 
-	room.advance(61 * time.Second)
+	room.pastTheMinute()
 	room.mu.Lock()
 	room.objects = 70 << 20
 	room.mu.Unlock()
@@ -147,7 +151,7 @@ func TestAMeasureOfTheObjectsThatFailsKeepsTheLastValueAndIsNotTriedAtEveryPull(
 	r := start(t, withRoom(room, p))
 	p.awaitBegun(t)
 	p.try(t, upToDate(testCommit))
-	room.advance(61 * time.Second)
+	room.pastTheMinute()
 	room.mu.Lock()
 	room.failing = true
 	room.mu.Unlock()
@@ -181,5 +185,65 @@ func TestAFileSystemThatSaysNoSizeOrFailsLeavesTheReportWithoutAVolume(t *testin
 				t.Errorf("volume = %+v, want none", got)
 			}
 		})
+	}
+}
+
+func TestTheLogSaysTheNumbersWhenTheFreeShareChangesByAWholePercentAtMostOnceAMinute(t *testing.T) {
+	room, p := newRoomOf(), newAskingPuller()
+	r := start(t, withRoom(room, p))
+	p.awaitBegun(t)
+	set := func(free int64) {
+		room.mu.Lock()
+		room.free.Bytes = free
+		room.mu.Unlock()
+	}
+
+	// 40% free, at the first pull: said.
+	set(4 << 30)
+	p.try(t, upToDate(testCommit))
+	if got := r.logs.count("claim has room"); got != 1 {
+		t.Fatalf("the log has %d lines for the first measure, want 1:\n%s", got, r.logs.String())
+	}
+	if line := r.logs.String(); !strings.Contains(line, "freePercent=40") || !strings.Contains(line, "sizeBytes=10737418240") ||
+		!strings.Contains(line, "freeBytes=4294967296") || !strings.Contains(line, "gitDirBytes=52428800") {
+		t.Errorf("the line does not say the numbers:\n%s", line)
+	}
+
+	// The same share, and another share within the minute: not said again.
+	p.try(t, upToDate(testCommit))
+	set(3 << 30)
+	p.try(t, upToDate(testCommit))
+	if got := r.logs.count("claim has room"); got != 1 {
+		t.Errorf("the log has %d lines within the minute, want 1", got)
+	}
+
+	// Another share after the minute: said. The same share after another minute: not said.
+	room.pastTheMinute()
+	p.try(t, upToDate(testCommit))
+	if got := r.logs.count("claim has room"); got != 2 || !strings.Contains(r.logs.String(), "freePercent=30") {
+		t.Errorf("the log has %d lines after the minute, want 2 and the share of 30%%:\n%s", got, r.logs.String())
+	}
+	room.pastTheMinute()
+	p.try(t, upToDate(testCommit))
+	if got := r.logs.count("claim has room"); got != 2 {
+		t.Errorf("the log has %d lines for a share that did not change, want 2", got)
+	}
+}
+
+// The checkout is a try of its own, and the report says the room from the first of its tries, so that a Treebind whose checkout
+// takes long, or fails, is not without a word of its claim.
+func TestTheRoomIsMeasuredWhileTheCheckoutIsBeingMade(t *testing.T) {
+	room := newRoomOf()
+	failing := func(context.Context, checkout.Options) (checkout.Result, error) {
+		return checkout.Result{}, &checkout.Error{Reason: checkout.ReasonFetchFailed, Message: "the host does not answer"}
+	}
+	r := start(t, func(o *Options) {
+		withRepository(failing)(o)
+		o.Free, o.GitDirBytes, o.Now = room.probe, room.measure, room.clock
+	})
+
+	eventually(t, "the room to be in the report of a checkout that failed", func() bool { return r.report(t).Volume != nil })
+	if got := r.report(t).Volume; got.SizeBytes != 10<<30 {
+		t.Errorf("volume = %+v, want the size of the claim", got)
 	}
 }

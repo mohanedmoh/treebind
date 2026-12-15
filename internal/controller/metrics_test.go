@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
 
 // newTestMetrics returns metrics registered on a registry of their own, which the test reads.
@@ -115,12 +116,13 @@ func TestTheMetricsFollowTheConventionsOfPrometheus(t *testing.T) {
 		condition: treebindv1alpha1.ConditionSynced, status: yes, reason: reasonInSync,
 	})
 	m.recordSync(treebind, nil, agreedAt)
+	m.recordVolume(treebind, &status.Volume{SizeBytes: 100, FreeBytes: 50, GitDirBytes: 5}, true)
 	families, err := registry.Gather()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(families) != 5 {
-		t.Fatalf("%d families are gathered, want the 5 that the operator makes", len(families))
+	if len(families) != 8 {
+		t.Fatalf("%d families are gathered, want the 8 that the operator makes", len(families))
 	}
 
 	problems, err := promlint.NewWithMetricFamilies(families).Lint()

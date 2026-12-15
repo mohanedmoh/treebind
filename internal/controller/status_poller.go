@@ -76,7 +76,7 @@ type AgentReader interface {
 
 // StatusPollerReconciler polls the sync agent of every Treebind and says in the
 // AgentUnreachable condition whether it can read its report (docs/adr/0015), and in
-// the Synced, Conflict, FilesLeftOut and GitHostReachable conditions, status.lastSyncedCommit and status.lastSyncTime
+// the Synced, Conflict, FilesLeftOut, GitHostReachable and VolumeRoomLow conditions, status.lastSyncedCommit and status.lastSyncTime
 // what the report says of the sync (sync_conditions.go). In status.volume.fsType it writes the type of the file system
 // of the volume that the report gives, into the status.volume of the reconcile of the spec (docs/adr/0066). It is a
 // controller of its own, apart from the reconcile of the spec, so that an agent that does not answer
@@ -98,7 +98,7 @@ type StatusPollerReconciler struct {
 	// StatusKeys puts the keys where the agents read them.
 	StatusKeys *StatusKeyPublisher
 
-	// Recorder records an event on the Treebind for each change of Synced, Conflict, FilesLeftOut and GitHostReachable
+	// Recorder records an event on the Treebind for each change of Synced, Conflict, FilesLeftOut, GitHostReachable and VolumeRoomLow
 	// that is news, and
 	// Metrics holds the metrics of what the poller writes (sync_events.go, metrics.go). Both are shared with nothing
 	// but the reconcile of the spec, which records its own conditions in the same Metrics.
@@ -188,13 +188,13 @@ func (r *StatusPollerReconciler) recovered(key types.NamespacedName) {
 	delete(r.unreadSince, key)
 }
 
-// The events of a change of Synced, Conflict, FilesLeftOut and GitHostReachable are recorded on the Treebind, in its namespace, through the
+// The events of a change of Synced, Conflict, FilesLeftOut, GitHostReachable and VolumeRoomLow are recorded on the Treebind, in its namespace, through the
 // events.k8s.io API (sync_events.go). rbac_exact_test.go holds the list.
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile polls the agent of one Treebind once, writes AgentUnreachable, what
 // the report says of the sync and the type of the file system if they changed, records an event for each change of
-// Synced, Conflict, FilesLeftOut and GitHostReachable, updates the metrics, and asks to be called again after the
+// Synced, Conflict, FilesLeftOut, GitHostReachable and VolumeRoomLow, updates the metrics, and asks to be called again after the
 // time of the next poll.
 func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
@@ -308,7 +308,7 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	return ctrl.Result{RequeueAfter: jittered(statusPollInterval)}, nil
 }
 
-// report records an event for each change of Synced, Conflict, FilesLeftOut and GitHostReachable that is news, from the conditions before the poll to the ones of
+// report records an event for each change of Synced, Conflict, FilesLeftOut, GitHostReachable and VolumeRoomLow that is news, from the conditions before the poll to the ones of
 // the status now, and counts it, and makes the metrics say what the status says. It is called once the status that
 // the poll made is stored, or when the poll changed nothing, so that the change is one that the next poll reads back and
 // does not make again. polled is the Synced condition that the poll made from the agent's report, nil when it made none.

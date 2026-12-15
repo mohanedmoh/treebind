@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -102,8 +103,9 @@ func TestTheMessageOfVolumeRoomLowHasNoNumberThatDrifts(t *testing.T) {
 	if low5.Message != low90.Message || enough.Message != enoughMore.Message {
 		t.Errorf("the messages drift with the numbers: %q / %q, %q / %q", low5.Message, low90.Message, enough.Message, enoughMore.Message)
 	}
-	if want := "Less than 10% of the claim is free. The sync stops when 4 MiB are left, and so may your application. Make the claim " +
-		"larger or free room on it. The sync agent measures again at every pull, and the metrics have the numbers"; low5.Message != want {
+	if want := "The claim has little room left: less than 10% of it was free, and it is not 12% free again. The sync stops when 4 MiB are " +
+		"left, and so may your application. Make the claim larger or free room on it. The sync agent measures again at every pull, and " +
+		"the metrics have the numbers"; low5.Message != want {
 		t.Errorf("message = %q, want %q", low5.Message, want)
 	}
 	if want := "The claim has 10% or more of its room free"; enough.Message != want {
@@ -273,5 +275,72 @@ func TestAVolumeThatTheReportDoesNotHoldHasNoGaugeAndAnOlderAgentHasNone(t *test
 
 	if got := gathered(t, registry, metricVolumeSize); len(got) != 0 {
 		t.Errorf("series %v for a report with no volume", got)
+	}
+}
+
+// The message of True has to be true in the band between the lines too, where the condition keeps what it said: the claim
+// is not below 10% there, and it is not 12% free either.
+func TestTheMessageOfRoomLowIsTrueInTheBandBetweenTheLines(t *testing.T) {
+	inBand := roomCondition(t, answered(roomBefore(yes, treebindv1alpha1.ReasonRoomLow), roomReport(1000, 115)))
+
+	if inBand.Status != yes || strings.Contains(inBand.Message, "Less than 10% of the claim is free") {
+		t.Errorf("at 11.5%% free after True: %s %q, want True and a message that does not say that it is below 10%%", inBand.Status, inBand.Message)
+	}
+}
+
+// A volume that says numbers that no file system gives has no gauge either: the condition says Unknown for them, and a gauge that
+// says a size would say what the condition does not.
+func TestAVolumeThatNoFileSystemGivesHasNoGauge(t *testing.T) {
+	for name, volume := range map[string]*status.Volume{
+		"more free than the size": {SizeBytes: 1000, FreeBytes: 5000, GitDirBytes: 7},
+		"a negative free room":    {SizeBytes: 1000, FreeBytes: -1, GitDirBytes: 7},
+		"a negative size":         {SizeBytes: -5, FreeBytes: 0},
+		"a size of zero":          {SizeBytes: 0, FreeBytes: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, registry := newTestMetrics(t)
+			treebind := metricsTreebind(testTreebindName, "one")
+			m.recordVolume(treebind, &status.Volume{SizeBytes: 1000, FreeBytes: 100, GitDirBytes: 7}, true)
+
+			m.recordVolume(treebind, volume, true)
+
+			for _, family := range []string{metricVolumeSize, metricVolumeFree, metricGitDirBytes} {
+				if got := gathered(t, registry, family); len(got) != 0 {
+					t.Errorf("%s has %v for %+v, want no series", family, got, volume)
+				}
+			}
+		})
+	}
+}
+
+// Which polls say something of the claim: the ones of an agent that is not known say that it is not, and a poll that says
+// nothing says nothing.
+func TestWhichPollsSaySomethingOfTheClaim(t *testing.T) {
+	treebind := syncTreebind(bidirectional, treebindv1alpha1.TreebindStatus{})
+	report := roomReport(1000, 500)
+	outdated := roomReport(1000, 500)
+	outdated.TemplateHash = strings.Repeat("0", len(hashOfSpec))
+	for name, c := range map[string]struct {
+		report      *status.Report
+		unreachable metav1.ConditionStatus
+		unreadFor   time.Duration
+		said        bool
+		volume      bool
+	}{
+		"a report of the current spec":                {report, no, 0, true, true},
+		"a report of the current spec with no volume": {roomReport(-1, 0), no, 0, true, false},
+		"a report of another template":                {outdated, no, 0, true, false},
+		"an agent that cannot be reached":             {report, yes, 0, true, false},
+		"polls that got no report for long":           {nil, unknown, statusUnreachableAfter, true, false},
+		"a poll that is not known yet":                {report, unknown, 0, false, false},
+		"a poll that got no report":                   {nil, no, 0, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := syncStatusOf(treebind, c.report, c.unreachable, c.unreadFor, hashOfSpec)
+
+			if got.volumeSaid != c.said || (got.volume != nil) != c.volume {
+				t.Errorf("volumeSaid = %t and volume %v, want %t and a volume %t", got.volumeSaid, got.volume, c.said, c.volume)
+			}
+		})
 	}
 }

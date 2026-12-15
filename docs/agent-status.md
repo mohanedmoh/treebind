@@ -42,11 +42,11 @@ seconds.
 
 ## What `Synced` and `Conflict` say
 
-From the same report the operator writes four more conditions and two fields of the status, in the same write as
+From the same report the operator writes five more conditions and two fields of the status, in the same write as
 `AgentUnreachable` and only when something changed. `kubectl describe treebind <name>` shows them, and `kubectl get treebind`
 shows `Ready`, `Synced` and `Conflict`. The decisions behind them are in
 [ADR 0037](adr/0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md).
-Changes of `Synced`, `Conflict`, [`FilesLeftOut`](#filesleftout) and [`GitHostReachable`](#githostreachable) are also events on the
+Changes of `Synced`, `Conflict`, [`FilesLeftOut`](#filesleftout), [`GitHostReachable`](#githostreachable) and [`VolumeRoomLow`](#volumeroomlow) are also events on the
 Treebind, and every condition is a metric:
 [metrics and events](metrics-and-events.md). [The quickstart](quickstart.md#7-read-the-outcome-in-kubectl-describe) shows them on
 a Treebind that syncs, and [an example](examples/dashboards-edited-in-the-application.md) after a conflict that the policy resolved.
@@ -169,14 +169,16 @@ Whether the claim is filling up. It is the warning that comes before `Insufficie
 
 | Status | Reason | Means | What to check |
 | :-- | :-- | :-- | :-- |
-| `True` | `RoomLow` | Less than 10% of the file system of the claim is free. The sync stops when 4 MiB are left | [Make the claim larger or free room on it](git-directory.md#knowing-that-the-claim-is-filling-up). The metrics have the numbers, and say how much of the claim is the history of the Git directory |
+| `True` | `RoomLow` | Less than 10% of the file system of the claim is free, or it was and is not 12% free again. The sync stops when 4 MiB are left | [Make the claim larger or free room on it](git-directory.md#knowing-that-the-claim-is-filling-up). The metrics have the numbers, and say how much of the claim is the history of the Git directory |
 | `False` | `RoomEnough` | 12% or more of the claim is free, or it was and has not come below 10% | Nothing |
 | `Unknown` | `SyncPending` | The agent has not measured since it started, it is of a release that does not, or the file system of the claim does not say its size | Wait for the first pull. A network file system that says no size stays `Unknown`, and `InsufficientSpace` is what says that it is full |
 | `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
 
 The message is a fixed sentence and holds no number, so that the status is written when the condition changes and not at every
 poll: the numbers are the metrics `treebind_volume_size_bytes`, `treebind_volume_free_bytes` and `treebind_git_directory_bytes`
-and the log of the sync pod. The agent measures at every pull, so a change shows within an interval and a poll.
+and the log of the sync pod, which says them in a line `claim has room` when the free share changes by a whole percent, at most
+once a minute. The agent measures at every pull, so a change shows within an interval and a poll. Like `FilesLeftOut`, it makes
+no event when it turns `Unknown`, or turns `False` from `Unknown`.
 
 ### VolumeReady
 
@@ -312,7 +314,7 @@ While a Treebind waits, its sync pod runs on with the agent image and the settin
 
 - `Ready` stays `True`, and its message says that a change of the operator's own waits to replace the sync pod, and how
   many are replaced at a time.
-- `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` go on saying what the pod reports, and not `AgentOutdated`: the
+- `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` go on saying what the pod reports, and not `AgentOutdated`: the
   template that it runs is of the current spec. The annotation `treebind.example.org/template-generation` of the
   StatefulSet `<name>-sync` names the generation of the Treebind whose spec its template is of. At the upgrade from a
   release older than 0.0.1-alpha.6, whose templates are others, the operator cannot tell that, and a Treebind that waits
@@ -340,7 +342,7 @@ The rest of this section is about the upgrades to the releases that changed the 
 Every sync pod is replaced once when the operator is upgraded to the release that writes these conditions. The pod template
 gains the variable `TREEBIND_TEMPLATE_HASH`, the hash of the rest of the template, which the agent reports so that the operator
 can tell a report of the current spec from one of the spec before. While a pod is replaced `Ready` says `SyncPodNotReady`, and
-`Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
+`Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
 and with `SyncPending` once it reads the new one. After that no pod is replaced for a change that the agent does not see, such as
 writing out `mountPath: /work`, which is the default.
 

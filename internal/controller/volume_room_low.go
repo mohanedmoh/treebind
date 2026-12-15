@@ -34,8 +34,9 @@ const (
 // The messages of VolumeRoomLow are fixed sentences without a number that drifts: the status is written when the condition
 // changes, and not at every poll, and the numbers are in the metrics (docs/adr/0037, docs/adr/0054).
 const (
-	roomLowMessage = "Less than 10% of the claim is free. The sync stops when 4 MiB are left, and so may your application. " +
-		"Make the claim larger or free room on it. The sync agent measures again at every pull, and the metrics have the numbers"
+	roomLowMessage = "The claim has little room left: less than 10% of it was free, and it is not 12% free again. The sync stops " +
+		"when 4 MiB are left, and so may your application. Make the claim larger or free room on it. The sync agent measures again " +
+		"at every pull, and the metrics have the numbers"
 	roomEnoughMessage = "The claim has 10% or more of its room free"
 	roomUnsaidMessage = "The sync agent has not said how much room the claim has, or the file system of the claim does not say its size"
 )

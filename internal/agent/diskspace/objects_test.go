@@ -17,6 +17,7 @@ limitations under the License.
 package diskspace
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,5 +109,36 @@ func TestAnObjectsDirectoryThatIsALinkOutIsNotRead(t *testing.T) {
 
 	if got, err := ObjectBytes(gitDir); err == nil && got != 0 {
 		t.Errorf("ObjectBytes = %d, %v, want nothing read from a directory that a link leads out to", got, err)
+	}
+}
+
+// A directory that an application filled is read only as far as the bound, and not whole: it is the memory of the sync container
+// that a read of a million entries would take.
+func TestADirectoryThatIsFullerThanTheBoundIsReadOnlyAsFarAsTheBound(t *testing.T) {
+	gitDir := t.TempDir()
+	const files, size, bound = 2000, 10, 300
+	for i := range files {
+		put(t, gitDir, filepath.Join("objects", "pack", fmt.Sprintf("pack-%04d.pack", i)), size)
+	}
+
+	got, err := objectBytes(gitDir, bound)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The directory is read in batches, so the bound is passed by less than one batch.
+	if got <= 0 || got > int64(bound+readBatch)*size {
+		t.Errorf("objectBytes = %d, want a lower bound of the %d that is there, from at most %d entries", got, files*size, bound+readBatch)
+	}
+	if all, err := objectBytes(gitDir, 1<<20); err != nil || all != files*size {
+		t.Errorf("objectBytes with room for all = %d, %v, want %d", all, err, files*size)
+	}
+}
+
+func TestTheBoundOfTheObjectsIsOneThatTheMemoryOfTheSyncContainerHolds(t *testing.T) {
+	// A 128 MiB container: an entry of a listing takes a few hundred bytes with its name and its size, so a bound of this size is
+	// some tens of MiB at the most.
+	if MaxObjectEntries > 1<<17 {
+		t.Errorf("MaxObjectEntries = %d, want at most %d", MaxObjectEntries, 1<<17)
 	}
 }
