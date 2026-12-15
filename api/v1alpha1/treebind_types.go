@@ -501,9 +501,24 @@ type AgentSpec struct {
 	// +optional
 	// +kubebuilder:validation:Enum=MountOption;Recursive
 	SELinuxChangePolicy *corev1.PodSELinuxChangePolicy `json:"seLinuxChangePolicy,omitempty"`
+
+	// network says how the sync agent reaches and trusts the Git host.
+	// +optional
+	Network *NetworkSpec `json:"network,omitempty"`
+}
+
+// NetworkSpec says how the sync agent reaches and trusts an https:// Git host.
+type NetworkSpec struct {
+	// caBundleConfigMapRef points to the ConfigMap key that holds, in PEM form, the
+	// certificate authorities that the agent trusts for the Git host, in the place of the
+	// public ones of its image: give it what signed the certificate of the host. The agent
+	// reads a changed ConfigMap without a restart. Only with an https:// url.
+	// +optional
+	CABundleConfigMapRef *KeySelector `json:"caBundleConfigMapRef,omitempty"`
 }
 
 // TreebindSpec defines the desired state of Treebind.
+// +kubebuilder:validation:XValidation:rule="!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.caBundleConfigMapRef) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')",message="agent.network.caBundleConfigMapRef needs an https:// url: ssh checks the host key of known_hosts, not a certificate"
 type TreebindSpec struct {
 	// repository is the Git repository to sync with.
 	// +required
@@ -928,6 +943,12 @@ const (
 	// the name that ssh looks up: the host of the repository url in lower case, and
 	// [host]:port for a port other than 22.
 	ReasonHostKeyUnknown = "HostKeyUnknown"
+	// ReasonCertificateNotTrusted means Git did not talk to the https:// host because its
+	// certificate does not verify against the certificate authorities, or does not name the
+	// host, or because the CA bundle of spec.agent.network.caBundleConfigMapRef holds no
+	// certificate that can be read. A person names the authority that signed the certificate,
+	// or puts the certificate right. It is the reason of the checkout, the pull and the push.
+	ReasonCertificateNotTrusted = "CertificateNotTrusted"
 	// ReasonCheckoutFailed means the agent could not make the checkout on the volume.
 	ReasonCheckoutFailed = "CheckoutFailed"
 	// ReasonPathNotFound means the branch has no directory at spec.repository.path, or has

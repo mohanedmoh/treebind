@@ -96,6 +96,7 @@ its section here is for the page that the last column names.
 | `FetchFailed` | `Checkout`, `Pull` | stays `True` | [A push that the host refused](#a-push-that-the-host-refused): the host or the key |
 | `AuthenticationFailed` | `Checkout`, `Pull`, `Push` | `False` | [Credentials](credentials.md#when-the-host-does-not-let-the-agent-in): the token or the key |
 | `HostKeyMismatch`, `HostKeyUnknown` | `Checkout`, `Pull`, `Push` | `False` | [Host keys](host-keys.md): ssh did not accept the key of the Git host |
+| `CertificateNotTrusted` | `Checkout`, `Pull`, `Push` | `False` | [Reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority): the certificate of an `https://` host does not verify |
 | `Blocked` | `Pull` | stays `True`; `False` for a Treebind that only pulls | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
 | `TooManyDeletions` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
 | `TooManyCommits` | `Pull`, `Commit` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
@@ -161,13 +162,15 @@ after `Commit`, says the same with its message. The four are not the same:
 `FetchFailed` is the same kind of reason for the pull: the repository cannot be reached
 ([pulling](pull.md#when-it-does-not-work)). It comes from the `Pull` check, or from the `Checkout` check on a first
 start. A host key that the known hosts do not have is a reason of its own, `HostKeyMismatch` or `HostKeyUnknown`, of the push too
-([host keys](host-keys.md)).
+([host keys](host-keys.md)), and so is a certificate that does not verify, `CertificateNotTrusted`
+([reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority)).
 
 ### What the agent does by itself
 
 - **It asks again.** After `PushRejected` and `NonFastForward` it tries the push again after the interval, give or take a fifth. After
-  `PushFailed`, `AuthenticationFailed`, `HostKeyMismatch` and `HostKeyUnknown` it waits longer each time, up to ten minutes. A pull
-  that fails for `FetchFailed`, `AuthenticationFailed`, `HostKeyMismatch` or `HostKeyUnknown` waits the same way
+  `PushFailed`, `AuthenticationFailed`, `HostKeyMismatch`, `HostKeyUnknown` and `CertificateNotTrusted` it waits longer each time,
+  up to ten minutes. A pull that fails for `FetchFailed`, `AuthenticationFailed`, `HostKeyMismatch`, `HostKeyUnknown` or
+  `CertificateNotTrusted` waits the same way
   ([pulling](pull.md#when-it-does-not-work)). It goes on at the first try that works, with no restart.
 - **It keeps committing.** What the application writes is committed as before, and the commits wait on the branch of the checkout, in
   the Git directory, and are pushed together when the host takes them. Nothing is put on a side branch for a push that is refused, and

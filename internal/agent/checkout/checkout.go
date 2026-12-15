@@ -117,6 +117,9 @@ const (
 	// that the agent does not have for it (docs/adr/0049). A 403 of a fetch is ReasonFetchFailed. It is the reason of the pull and the push for the same cause, and it
 	// clears at the first command that the host lets in, as after the Secret was rotated.
 	ReasonAuthenticationFailed = "AuthenticationFailed"
+	// ReasonCertificateNotTrusted means that Git did not talk to the https:// host because its certificate does not
+	// verify or does not name it, or because the file of the certificate authorities could not be used.
+	ReasonCertificateNotTrusted = "CertificateNotTrusted"
 	// ReasonHostKeyMismatch means ssh did not accept the key that the Git host offered: known_hosts lists keys for the
 	// host and it is none of them, as after the host changed its key, or when something else answers in its place
 	// (docs/adr/0056). It is the reason of the pull and the push for the same cause.
@@ -670,6 +673,9 @@ func fail(reason, format string, args ...any) *Error {
 		if why, hint, refused := RefusedHostKey(e.Err); refused {
 			return &Error{Reason: why, Message: e.Message + hint, Err: e.Err}
 		}
+		if git.CertificateNotTrusted(e.Err) {
+			return &Error{Reason: ReasonCertificateNotTrusted, Message: e.Message + CertificateHintOf(e.Err), Err: e.Err}
+		}
 		return Unauthenticated(e)
 	}
 	return e
@@ -705,6 +711,26 @@ func RefusedHostKey(err error) (reason, hint string, refused bool) {
 		", which is none of the keys that known_hosts lists for it. The host may have changed its key, or something else " +
 		"may be answering in its place: compare the fingerprint with the ones that the host publishes before you change" +
 		hostKeyAdvice, true
+}
+
+// CertificateHint is what the message of a CertificateNotTrusted adds to the words of Git, which say what about the
+// certificate, or about the file of the authorities, Git refused.
+const CertificateHint = "; the certificate that the Git host offered is not trusted or does not name the host: name " +
+	"the authority that signed it in spec.agent.network.caBundleConfigMapRef, and check that the certificate has not " +
+	"expired and names the host of spec.repository.url; the next try reads a changed ConfigMap, with no restart"
+
+// CAFileHint is what the message of a CertificateNotTrusted adds when the cause is the file of the authorities, which
+// is missing or holds no certificate in a form that Git reads, and not the certificate of the host.
+const CAFileHint = "; the file of spec.agent.network.caBundleConfigMapRef holds no certificate that Git can read: put the " +
+	"certificate of the authority, in PEM form, in the key that the field names; the next try reads a changed ConfigMap, " +
+	"with no restart"
+
+// CertificateHintOf returns what the message of a CertificateNotTrusted for err adds to the words of Git.
+func CertificateHintOf(err error) string {
+	if git.CertificateFileUnusable(err) {
+		return CAFileHint
+	}
+	return CertificateHint
 }
 
 // AuthenticationHint is what the message of an AuthenticationFailed adds to the words of Git. It covers the three causes

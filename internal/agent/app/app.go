@@ -764,9 +764,11 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 				IdentityFile:   a.Config.SSHKeyFile,
 				KnownHostsFile: a.Config.KnownHostsFile,
 			},
-			Token:   token,
-			Cgroup:  a.Cgroup,
-			Running: a.running,
+			Token: token,
+			// The authorities of the Git host, when the Treebind names them, in place of those of the image.
+			CABundle: a.Config.CABundleFile,
+			Cgroup:   a.Cgroup,
+			Running:  a.running,
 			// Every Runner tells the agent how its calls to the repository ended (docs/adr/0058).
 			Asked: a.calls.asked,
 		},

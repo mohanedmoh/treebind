@@ -268,6 +268,7 @@ It is after `Commit`, and it says what came of the last push, until the next one
 | `Failed` | `InsufficientSpace` | A full volume or a quota refused a write of the push, or of the writer lock before it. A push is not held back for [room](git-directory.md#room-on-the-claim) beforehand. The agent tries again after a wait that grows to ten minutes |
 | `Failed` | `AuthenticationFailed` | The host refused the token or the key, or a push with one that has no access to write: a `403` over https, or a GitHub deploy key marked read only ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)). The agent tries again after a wait that grows to ten minutes, and reads the Secret again at every try |
 | `Failed` | `HostKeyMismatch`, `HostKeyUnknown` | The known hosts do not have the key that the Git host offered, so nothing was sent. [Host keys](host-keys.md) says how to verify the key and put it in the ConfigMap. The agent tries again after a wait that grows to ten minutes |
+| `Failed` | `CertificateNotTrusted` | The certificate of the `https://` host does not verify or does not name it, or the CA bundle holds no certificate, so nothing was sent ([reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority)). The agent tries again after a wait that grows to ten minutes |
 | `Failed` | `GitDirUnsafe` | The Git directory holds something that the agent did not put there. See [the Git directory](git-directory.md) |
 | `Skipped` | `NotChecked` | The checkout is not made yet, or the first scan is running |
 

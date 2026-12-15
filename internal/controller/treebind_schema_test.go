@@ -50,6 +50,7 @@ const sshRepositoryURL = "ssh://git@github.com/example/dashboards.git"
 // Addresses and branches that more than one test uses.
 const (
 	httpsRepositoryURL    = "https://github.com/example/dashboards.git"
+	testCAName            = "git-ca"
 	httpRepositoryURL     = "http://git.internal/example/dashboards.git"
 	upperSSHRepositoryURL = "SSH://git@github.com/example/dashboards.git"
 	upperHTTPSAddress     = "HTTPS://github.com/example/dashboards.git"
@@ -114,6 +115,7 @@ func newAgentSpec() *treebindv1alpha1.AgentSpec {
 		SELinuxOptions:    &corev1.SELinuxOptions{Level: testSELinuxLevel},
 		// Not the default of Kubernetes, so that the template changes with it.
 		SELinuxChangePolicy: new(corev1.SELinuxChangePolicyRecursive),
+		Network:             caBundleNetwork(),
 	}
 }
 
@@ -855,6 +857,35 @@ var _ = Describe("Treebind schema", func() {
 			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef()}, "auth.tokenSecretRef needs an https:// url"),
 	)
 
+	DescribeTable("takes a CA bundle only for an https repository",
+		func(name, url string, network *treebindv1alpha1.NetworkSpec, refusal string) {
+			tb := newTreebind(name)
+			tb.Spec.Repository.URL = url
+			if url == sshRepositoryURL {
+				tb.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{
+					SSHKeySecretRef: sshKeyRef(), KnownHostsConfigMapRef: knownHostsRef(),
+				}
+			}
+			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{Network: network}
+
+			err := k8sClient.Create(ctx, tb)
+			if refusal == "" {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Delete(ctx, tb)).To(Succeed())
+				return
+			}
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
+			Expect(err).To(MatchError(ContainSubstring(refusal)))
+		},
+		Entry("a CA bundle for https", "schema-ca-https", "https://git.example.com/example/dashboards.git",
+			caBundleNetwork(), ""),
+		Entry("a CA bundle for ssh", "schema-ca-ssh", sshRepositoryURL, caBundleNetwork(),
+			"agent.network.caBundleConfigMapRef needs an https:// url"),
+		Entry("a CA bundle for an ssh repository without auth", "schema-ca-ssh-bare", "ssh://git@git.example.com/a.git",
+			caBundleNetwork(), "agent.network.caBundleConfigMapRef needs an https:// url"),
+		Entry("an empty network for ssh", "schema-network-empty", sshRepositoryURL, &treebindv1alpha1.NetworkSpec{}, ""),
+	)
+
 	It("tells the user what an ssh repository is missing", func() {
 		tb := newTreebind("schema-ssh-message")
 		tb.Spec.Repository.URL = sshRepositoryURL
@@ -882,3 +913,7 @@ var _ = Describe("Treebind schema", func() {
 		Expect(k8sClient.Update(ctx, complete)).To(Succeed())
 	})
 })
+
+func caBundleNetwork() *treebindv1alpha1.NetworkSpec {
+	return &treebindv1alpha1.NetworkSpec{CABundleConfigMapRef: &treebindv1alpha1.KeySelector{Name: testCAName, Key: "ca.crt"}}
+}

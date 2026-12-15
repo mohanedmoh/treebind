@@ -104,6 +104,9 @@ const (
 	// ReasonAuthenticationFailed means the Git host refused the token or the key, or asked for a credential that the
 	// agent does not have for it. It is the reason of the checkout for the same cause (docs/adr/0049).
 	ReasonAuthenticationFailed = checkout.ReasonAuthenticationFailed
+	// ReasonCertificateNotTrusted means that Git refused the certificate of the https:// host, as for
+	// checkout.ReasonCertificateNotTrusted.
+	ReasonCertificateNotTrusted = checkout.ReasonCertificateNotTrusted
 	// ReasonHostKeyMismatch and ReasonHostKeyUnknown mean that ssh did not accept the key of the Git host, as for
 	// the checkout (docs/adr/0056).
 	ReasonHostKeyMismatch = checkout.ReasonHostKeyMismatch
@@ -884,6 +887,8 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 			e.Reason, e.Message = why, e.Message+hint
 		} else if git.AuthenticationFailed(e.Err) {
 			e.Reason, e.Message = ReasonAuthenticationFailed, e.Message+checkout.AuthenticationHint
+		} else if git.CertificateNotTrusted(e.Err) {
+			e.Reason, e.Message = ReasonCertificateNotTrusted, e.Message+checkout.CertificateHintOf(e.Err)
 		}
 	}
 	return e
