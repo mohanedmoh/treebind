@@ -54,6 +54,9 @@ namespace and mount its claims.**
   password, an API key, the token of a service account.
 - **A deploy key can be used.** `auth.sshKeySecretRef` may name any SSH key that a Secret of the namespace holds. The key is
   not sent to the server, but the sync reads, and writes where the key may, a repository of their choice that the key opens.
+- **A signing key can sign their commits.** `commit.signing.sshKeySecretRef` may name any SSH key with no passphrase that a
+  Secret of the namespace holds. The key is not sent anywhere, but the commits of their Treebind are signed with it under the
+  author that they choose, and a Git host shows them as verified when that is an address of the key's owner.
 - **The files of a claim can be copied out and changed.** `target.claimName` may name any claim of the namespace. With a
   repository that has no commits, a `bidirectional` Treebind commits what its directory of the claim holds and pushes it
   there, and later commits of that repository can change and delete those files. A Treebind that is there already can be

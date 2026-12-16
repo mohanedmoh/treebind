@@ -249,6 +249,75 @@ spec:
   field that is not there, is a failed check `Commit` with the reason `CommitFailed` and what is wrong, and the
   agent goes on pulling and scanning. Put it right in the spec and the pod is replaced.
 
+## It signs what it commits
+
+With `spec.commit.signing`, the agent signs every commit that it pushes with an SSH key that is its own, so that a Git host
+can show its commits as verified, and a branch that takes only signed commits takes them.
+
+```yaml
+spec:
+  commit:
+    authorName: treebind-bot
+    authorEmail: bot@example.org      # a verified email of the account that has the signing key
+    signing:
+      sshKeySecretRef:
+        name: dashboards-signing-key
+        key: id_ed25519
+```
+
+Make a key with no passphrase, and put it in a Secret in the namespace of the Treebind:
+
+```sh
+ssh-keygen -t ed25519 -N "" -C treebind-signing -f ./signing
+kubectl -n apps create secret generic dashboards-signing-key --from-file=id_ed25519=./signing
+cat ./signing.pub    # register this at the Git host
+rm ./signing         # the Secret holds the key now
+```
+
+The value of the Secret is the file as `ssh-keygen` wrote it, with its final newline: `--from-file` keeps it, and
+`--from-literal="$(cat signing)"` drops it, which makes a key that cannot be used. Do not use the deploy key of
+`spec.repository.auth.sshKeySecretRef`: a host verifies no signature with a deploy key.
+
+### At the Git host
+
+Register the public key as a **signing** key of the account that has `spec.commit.authorEmail` as a verified email. The agent
+commits with that address, and a host looks up by it whose signature it is. The default,
+`treebind-bot@treebind.invalid`, belongs to no account, so those commits are signed and shown as *Unverified*. An account of
+its own for the agent keeps its key and its email apart from a person's.
+
+- **GitHub:** Settings, SSH and GPG keys, *New SSH key*, with the key type *Signing Key*. A repository that requires signed
+  commits then takes the pushes of the agent.
+- **GitLab:** the user settings, SSH keys, with the usage type *Signing*, or *Authentication & Signing*. A key that you revoke
+  there makes the commits that it signed *Unverified*; one that you remove does not.
+
+To check a commit yourself, Git wants a file with one line for each signer:
+
+```sh
+echo "bot@example.org $(cut -d' ' -f1,2 signing.pub)" > allowed_signers
+git -c gpg.ssh.allowedSignersFile=allowed_signers verify-commit <commit>
+```
+
+### What is signed, and when it cannot be
+
+- The agent signs the commits of the files that settled, the commits that [resolving a conflict](conflicts.md) makes, and, with
+  [`spec.repository.path`](repository-path.md), the commits that carry the directory to the repository. The commits that such
+  a Treebind keeps of the directory in its checkout are never pushed, and are not signed.
+- **Nothing is committed unsigned in place of a signed commit.** A key that is not there, is not an SSH private key, or has a
+  passphrase is `SigningFailed`: `Synced` is `False`, `Ready` is `False` with `NotSynced`, and nothing is committed or pushed.
+  The files stay on the volume. Put the key right in the Secret, and the next try reads it, with no restart. The log of the
+  sync pod says why it cannot be used.
+- **Rotating the key:** register the new public key at the host, then replace the value in the Secret. The commits that are
+  made after the kubelet has updated the file in the pod are signed with the new key, with no restart
+  ([rotating a key](credentials.md#rotating-a-token-or-a-key)). The log of the sync pod says the fingerprint of the key when it
+  starts.
+- **A commit that was made before stays as it is.** The agent rewrites nothing, so a commit that waited to be pushed when you
+  set the key is pushed unsigned, and a branch that takes only signed commits refuses the push: `PushRejected`
+  ([what to do](recovering-from-a-conflict-or-a-rejected-push.md#a-push-that-the-host-refused)).
+- A Treebind that only pulls commits nothing, and `signing` does nothing for it, as the rest of `spec.commit`.
+- **The key stays in the sync pod.** It is mounted there only, read-only, and the file that is signed is written to a volume of
+  the pod alone, of 16 MiB, at `/tmp`: your application can reach neither. A signature says that the agent made the commit,
+  and not who wrote the files in it, which is your application.
+
 ## What the checks say
 
 | Outcome | Reason | What it means and what to do |
@@ -276,6 +345,7 @@ It is after `Changes`, and it says what came of the last commit, until the next 
 | `Passed` | | `committed 10000 files as 1a2b3c4d5e6f; 52000 more files that had settled are for the next commits`. Nothing is wrong. See [how much one commit takes](#how-much-one-commit-takes) |
 | `Failed` | `CommitFailed` | The commit could not be made, and the message says why: what Git said, that the writer lock could not be checked, that the volume refused a write, or that the author or the template of the spec cannot be used. The files are still there, and the agent tries again at the next scan. A failure of the first kinds goes away from the report when the scans find no change at all; a wrong author or template stays until you put it right in the spec, and the files that settle are not committed until then |
 | `Failed` | `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): nothing was committed, or a full volume or a quota refused a write. The files are still there, and the agent commits them at the first scan that finds room. Room is asked for all the settled files at once, so one file that does not fit holds back the others. Changes that a full volume refused while Git wrote them are tried again once the claim has 4 MiB more free, or after a wait of up to ten minutes |
+| `Failed` | `SigningFailed` | The commit was to be signed and the key of `spec.commit.signing` cannot be used ([signed commits](#it-signs-what-it-commits)). Nothing was committed, the files are still there, and the agent tries again at the next scan |
 | `Failed` | `TooManyCommits` | The agent made as many commits in the last hour as `spec.commit.maxPerHour` allows, 60 by default, so it makes none until one of them is an hour old. The changes stay on the volume, and the next scan tries again. See [echo loops](echo-loops.md) |
 | `Failed` | `GitDirUnsafe` | The Git directory holds something that the agent did not put there. See [the Git directory](git-directory.md) |
 | `Skipped` | `NotChecked` | No file has settled yet, or the checkout is not made, or the scan cannot be set up |
@@ -312,6 +382,7 @@ It is after `Commit`, and it says what came of the last push, until the next one
 | `Failed` | `PushRejected` | The repository refused the push: a protected branch, a hook, a rule, a file that is too large, a secret that the host found. The message has what Git said and then the words of the host. Put right what it says, for example allow the deploy key to push to the branch; the agent tries again after the interval and does not force or push to another branch. For a file or a secret that the host will not take, see [recovering from a conflict or a rejected push](recovering-from-a-conflict-or-a-rejected-push.md#a-push-that-the-host-refused) |
 | `Failed` | `PushOutOfScope` | The agent did not push, because a commit that the push would send changes a path that the Treebind does not sync. The message names the first such commit and its paths, with the rule that leaves each out. Such a commit was not made by the agent from your files: it was made before `spec.paths` or `spec.repository.path` changed, or the state directory on the claim was changed while it was open to a group. Look at the commits that wait and take them off the branch, as [recovering from a conflict or a rejected push](recovering-from-a-conflict-or-a-rejected-push.md#a-push-that-the-agent-refused-a-commit-outside-what-the-treebind-syncs) says; the agent tries again after the interval. `Ready` is `False` until then |
 | `Failed` | `PushFailed` | The push could not be made: the repository did not answer, the volume refused, or the writer lock could not be checked. The message says why. The agent tries again after a wait that grows to ten minutes |
+| `Failed` | `SigningFailed` | Only with `spec.repository.path`: the commits that carry the directory to the repository could not be signed, so nothing was sent ([signed commits](#it-signs-what-it-commits)). The agent tries again after a wait that grows to ten minutes |
 | `Failed` | `InsufficientSpace` | A full volume or a quota refused a write of the push, or of the writer lock before it. A push is not held back for [room](git-directory.md#room-on-the-claim) beforehand. The agent tries again after a wait that grows to ten minutes |
 | `Failed` | `AuthenticationFailed` | The host refused the token or the key, or a push with one that has no access to write: a `403` over https, or a GitHub deploy key marked read only ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)). The agent tries again after a wait that grows to ten minutes, and reads the Secret again at every try |
 | `Failed` | `HostKeyMismatch`, `HostKeyUnknown` | The known hosts do not have the key that the Git host offered, so nothing was sent. [Host keys](host-keys.md) says how to verify the key and put it in the ConfigMap. The agent tries again after a wait that grows to ten minutes |
