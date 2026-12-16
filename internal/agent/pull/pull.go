@@ -140,6 +140,9 @@ const (
 	// ReasonInsufficientSpace means the volume has too little room: nothing was fetched or applied, or the volume refused a
 	// write for it. It is the reason of the checkout for the same cause (docs/adr/0051).
 	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
+
+	// ReasonSigningFailed is the reason of a resolution that was not committed because the signing key cannot be used.
+	ReasonSigningFailed = checkout.ReasonSigningFailed
 )
 
 // Error is a pull that could not be done. The message is for people and holds no credential:
@@ -877,6 +880,10 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 	// What Git wrote after the kill says nothing of why, and a fetch that it ended is no host that cannot be reached.
 	if hint := checkout.MemoryHint(e.Err); hint != "" {
 		e.Message += hint
+		return e
+	}
+	if git.SigningKeyUnusable(e.Err) {
+		e.Reason, e.Message = ReasonSigningFailed, e.Message+checkout.SigningHint
 		return e
 	}
 	if (reason == ReasonPullFailed || reason == ReasonFetchFailed || reason == ReasonRefused) && diskspace.Exhausted(e.Err) {

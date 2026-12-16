@@ -75,6 +75,11 @@ func MemoryHint(err error) string {
 		"spec.agent.resources.requests.memory to what it needs, so that it runs on a node that has it, as " + memoryDocsURL + " says"
 }
 
+// SigningHint is what the message of a step adds to the error of a commit whose signing key cannot be used
+// (git.SigningKeyUnusable). The commit step, the pull and the push take it from here.
+const SigningHint = "; the commit cannot be signed: put an SSH private key with no passphrase in the Secret that " +
+	"spec.commit.signing.sshKeySecretRef names; the next try reads a changed Secret, with no restart"
+
 // Outcome says what Open did.
 type Outcome string
 
@@ -103,6 +108,10 @@ const (
 	// ReasonBranchNotFound means the repository has no such branch, or no default branch
 	// to follow.
 	ReasonBranchNotFound = "BranchNotFound"
+	// ReasonSigningFailed means that a commit was to be signed (spec.commit.signing) and the key cannot be used, so
+	// that nothing was committed: nothing is ever committed unsigned in its place. The commit step, a pull that resolves a
+	// conflict and a push of a directory of the repository all say it, and a later try reads the key again.
+	ReasonSigningFailed = "SigningFailed"
 	// ReasonReservedPath means the branch has a file at the path where the agent keeps its
 	// own state, and a checkout would write it there.
 	ReasonReservedPath = "ReservedPath"

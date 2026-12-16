@@ -452,7 +452,8 @@ func pullResult(result pull.Result, err error) (preflight.Result, bool) {
 func backsOff(reason string) bool {
 	switch reason {
 	case pull.ReasonFetchFailed, pull.ReasonAuthenticationFailed, pull.ReasonHostKeyMismatch, pull.ReasonHostKeyUnknown,
-		pull.ReasonCertificateNotTrusted, pull.ReasonPullFailed, pull.ReasonRefused, pull.ReasonPathNotFound, pull.ReasonPathMismatch:
+		pull.ReasonCertificateNotTrusted, pull.ReasonPullFailed, pull.ReasonRefused, pull.ReasonPathNotFound, pull.ReasonPathMismatch,
+		pull.ReasonSigningFailed:
 		return true
 	}
 	return false
