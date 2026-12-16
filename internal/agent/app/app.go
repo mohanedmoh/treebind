@@ -171,6 +171,9 @@ type Options struct {
 	// Free says what the volume has free, which the wait after a checkout that fetched for nothing, for want of room, asks to end
 	// early once there is room. diskspace.Of when nil.
 	Free diskspace.Probe
+	// GitDirBytes says the size of the objects of a Git directory, which the report says beside the room of the claim
+	// (docs/adr/0074). diskspace.ObjectBytes when nil.
+	GitDirBytes func(gitDir string) (int64, error)
 	// Probe probes the Git host of the repository's address after a call to it failed for a cause that Git does not
 	// explain, and says whether it can be reached and why not (docs/adr/0058). It defaults to none, so that no probe is
 	// made and such a failure leaves the report saying nothing of the host: the agent starts with reach.Probe.
@@ -215,6 +218,13 @@ type agent struct {
 	// and the reason that the log last said of the host. Only the loop uses loggedReach.
 	calls       hostCalls
 	loggedReach string
+	// objectBytes is the last size of the objects of the Git directory that was read, and objectsAt when it was last tried. Only
+	// the loop uses them (lookAtRoom).
+	objectBytes int64
+	objectsAt   time.Time
+	// saidRoomAt is when the log last said the room of the claim, and saidRoomPercent the free share that it said (sayRoom).
+	saidRoomAt      time.Time
+	saidRoomPercent int64
 	// tidying is set while a removal of old temporary object files runs, which a volume that does not
 	// answer holds for as long as it does not, so that no second one begins beside it (clearOldTempObjects).
 	tidying atomic.Bool
@@ -232,6 +242,8 @@ type checked struct {
 	leftOut      []status.LeftOut
 	reachability *status.Check
 	fsType       string
+	// room is what the agent measured of the claim at the last pull, or nil.
+	room *status.Volume
 }
 
 // Run serves the status endpoint and checks the volume until ctx is done, and then
@@ -414,6 +426,7 @@ func (a *agent) report() status.Report {
 	if latest := a.checks.Load(); latest != nil {
 		report.CheckedAt, report.Checks, report.LastSynced = latest.at, latest.checks, latest.synced
 		report.LeftOut, report.Reachability, report.FSType = latest.leftOut, latest.reachability, latest.fsType
+		report.Volume = latest.room
 	}
 	return report
 }
@@ -447,6 +460,9 @@ type progress struct {
 	// reachability is the report's Reachability, which lookAtHost makes after a try that asked the Git host, and is nil
 	// while nothing is known of the host. It is replaced and never changed in place.
 	reachability *preflight.Result
+	// room is the report's Volume, which lookAtRoom makes at each pull and each try of the checkout, and is nil while nothing is
+	// measured. It is replaced and never changed in place.
+	room *status.Volume
 }
 
 // prepare checks the volume, and once it is in order takes the writer lock, which is held
@@ -595,7 +611,7 @@ func (a *agent) publish(p *progress) {
 			results = append(results, *step)
 		}
 	}
-	published := &checked{at: a.Now().UTC(), checks: status.ChecksFrom(results), synced: p.synced, leftOut: p.leftOut}
+	published := &checked{at: a.Now().UTC(), checks: status.ChecksFrom(results), synced: p.synced, leftOut: p.leftOut, room: p.room}
 	if p.reachability != nil {
 		published.reachability = &status.ChecksFrom([]preflight.Result{*p.reachability})[0]
 	}
@@ -646,6 +662,7 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 		}
 		// What the calls of the try said of the Git host goes into the report with the result of the try.
 		a.lookAtHost(ctx, p)
+		a.lookAtRoom(p, options.Layout.GitDir)
 		if result.Outcome != preflight.Passed {
 			a.beat(wait)
 		}

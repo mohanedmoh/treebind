@@ -231,8 +231,12 @@ func WaitsForRepository(reason string, direction treebindv1alpha1.SyncDirection)
 // empty lastSyncedCommit leaves both fields as they are: they are never cleared. It also holds the type of the file system
 // of the volume, for status.volume.fsType, and an empty one leaves that as it is (docs/adr/0066).
 type syncStatus struct {
-	synced, conflict, filesLeftOut, gitHostReachable *metav1.Condition
-	lastSyncedCommit                                 string
+	synced, conflict, filesLeftOut, gitHostReachable, volumeRoomLow *metav1.Condition
+	// volume is what the report of the current template says of the claim, for the metrics, and volumeSaid says that this poll
+	// says it: a poll that says the sync is Unknown says that the claim is, and a poll that says nothing leaves the metrics.
+	volume           *status.Volume
+	volumeSaid       bool
+	lastSyncedCommit string
 	// lastSyncTime is in whole seconds, as the API server keeps it.
 	lastSyncTime *metav1.Time
 	fsType       string
@@ -296,6 +300,9 @@ func syncStatusOf(
 	leftOut := filesLeftOutConditionOf(report, direction, generation)
 	reachable := gitHostReachableConditionOf(report, generation, httpsProxyOf(treebind) != "")
 	result.synced, result.conflict, result.filesLeftOut, result.gitHostReachable = &synced, &conflict, &leftOut, &reachable
+	previous := meta.FindStatusCondition(treebind.Status.Conditions, treebindv1alpha1.ConditionVolumeRoomLow)
+	room := volumeRoomLowConditionOf(report, generation, previous)
+	result.volumeRoomLow, result.volume, result.volumeSaid = &room, report.Volume, true
 	return result
 }
 
@@ -306,7 +313,7 @@ func syncStatusOf(
 // away with the claim.
 func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 	changed := false
-	for _, condition := range []*metav1.Condition{s.synced, s.conflict, s.filesLeftOut, s.gitHostReachable} {
+	for _, condition := range []*metav1.Condition{s.synced, s.conflict, s.filesLeftOut, s.gitHostReachable, s.volumeRoomLow} {
 		if condition != nil {
 			changed = meta.SetStatusCondition(&st.Conditions, *condition) || changed
 		}
@@ -357,7 +364,10 @@ func unknownSyncStatus(reason, message string, generation int64) syncStatus {
 	leftOut.Type = treebindv1alpha1.ConditionFilesLeftOut
 	reachable := synced
 	reachable.Type = treebindv1alpha1.ConditionGitHostReachable
-	return syncStatus{synced: &synced, conflict: &conflict, filesLeftOut: &leftOut, gitHostReachable: &reachable}
+	room := synced
+	room.Type = treebindv1alpha1.ConditionVolumeRoomLow
+	return syncStatus{synced: &synced, conflict: &conflict, filesLeftOut: &leftOut, gitHostReachable: &reachable, volumeRoomLow: &room,
+		volumeSaid: true}
 }
 
 // wholeSeconds is the time as the status keeps it. metav1.Time is written in whole seconds, so a time with a fraction

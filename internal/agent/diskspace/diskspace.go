@@ -81,6 +81,9 @@ func Freed(info fs.FileInfo) (room int64, sole bool) {
 type Free struct {
 	// Bytes is the room, and Files how many more files can be made.
 	Bytes, Files int64
+	// Size is the size of the file system in bytes, in the unit that Bytes is counted in, and is zero for a file system that does
+	// not say it (docs/adr/0074).
+	Size int64
 	// CountsFiles is false for a file system that does not say how many files it holds, as some network file systems do not,
 	// and Files then says nothing.
 	CountsFiles bool
@@ -191,6 +194,7 @@ func Of(dir string) (Free, error) {
 func freeOf(st *syscall.Statfs_t) Free {
 	return Free{
 		Bytes:        product(uint64(st.Bavail), unitOf(st)), //nolint:unconvert // Bavail is narrower or signed on some systems
+		Size:         product(uint64(st.Blocks), unitOf(st)), //nolint:unconvert // see above
 		Files:        product(uint64(st.Ffree), 1),           //nolint:unconvert // see above
 		CountsFiles:  st.Files > 0,
 		Uncompressed: uncompressed(st),

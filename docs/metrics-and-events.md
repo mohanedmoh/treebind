@@ -1,7 +1,7 @@
 # Metrics and events: seeing the outcome of a sync
 
 Every outcome of a sync is a condition, an event and a metric (NFR-6). The operator makes all three in the one place where
-the outcome changes: when it writes `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable` from the report of the sync agent
+the outcome changes: when it writes `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` from the report of the sync agent
 ([the status page](agent-status.md#what-synced-and-conflict-say)), and `VolumeReady` from the claim and `Synced`
 ([VolumeReady](agent-status.md#volumeready)). An event says that something changed and when, the
 metrics let Prometheus keep the history and alert on it, and the conditions say what holds now. The decisions are in
@@ -14,7 +14,7 @@ sees, not every pull and push of the agent.
 ## Events
 
 The operator records an event on the Treebind, in its namespace, for each change of the status or the reason of `Synced`,
-`Conflict`, `FilesLeftOut`, `GitHostReachable` or `VolumeReady` that it writes, except where the list below says that there is none,
+`Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` or `VolumeReady` that it writes, except where the list below says that there is none,
 and for what it does to the sync pod by itself ([below](#the-event-of-a-sync-pod-that-follows-the-application)). A poll that finds what the last one found records none, so a push that the host refuses at every
 interval for an hour is one event, at the start.
 
@@ -48,6 +48,8 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 | `FilesLeftOut` from `True` to `False` | `Normal` | `NoFilesLeftOut` |
 | `GitHostReachable` to `False`, or to another reason while `False`: the sync agent's probe could not reach the Git host | `Warning` | `HostNotResolved`, `ConnectionRefused`, `NetworkUnreachable`, `ConnectionTimedOut`, `ProxyRefused` or `OtherReason` |
 | `GitHostReachable` from `False` to `True`: a call to the Git host got an answer again | `Normal` | `Reachable` |
+| `VolumeRoomLow` to `True`: less than 10% of the claim is free | `Warning` | `RoomLow` |
+| `VolumeRoomLow` from `True` to `False`: 12% or more is free again | `Normal` | `RoomEnough` |
 | `VolumeReady` to `False`, or to another reason while `False` | `Warning` | `ClaimNotFound`, `BlockVolume`, `ReadOnlyClaim` or `ReadWriteOncePodClaim` for a claim that the operator refuses, or the reason of the check of the volume that failed: `NotWritable`, `ObjectStoreVolume`, `NoAtomicRename` and the others of [the table](agent-status.md#volumeready) |
 | `VolumeReady` to `True`, as after every start of the sync pod once a step after the checks of the volume has passed or failed | `Normal` | `VolumeChecked` |
 
@@ -66,7 +68,7 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 - **No event for a newer commit alone.** A busy Treebind agrees at a new commit at almost every poll, which
   `status.lastSyncedCommit` and the metric `treebind_last_synced_commit_timestamp_seconds` say.
 - **The events are of the `events.k8s.io` API**, from the reporting controller `treebind-operator`, and their action is the
-  condition that changed: `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` or `VolumeReady`. `kubectl get events` shows them too. The API server keeps an event for an
+  condition that changed: `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` or `VolumeReady`. `kubectl get events` shows them too. The API server keeps an event for an
   hour by default (its flag `--event-ttl`), so the history is for Prometheus.
 
 ### The event of a sync pod that follows the application
@@ -122,11 +124,14 @@ kill $FORWARD
 <!-- families -->
 | Name | Type | Labels | What it says |
 | :-- | :-- | :-- | :-- |
-| `treebind_status_condition` | gauge | `namespace`, `name`, `condition`, `status`, `reason` | A condition of the Treebind with its status and its reason, of value 1. Each condition has one series, of what it says now: `Ready`, `SpecSupported`, `VolumeReady`, `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `AgentUnreachable` |
-| `treebind_sync_outcome_changes_total` | counter | `namespace`, `name`, `condition`, `status`, `reason` | The changes of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeReady` that the operator wrote, by what they changed to. One for each event above |
+| `treebind_status_condition` | gauge | `namespace`, `name`, `condition`, `status`, `reason` | A condition of the Treebind with its status and its reason, of value 1. Each condition has one series, of what it says now: `Ready`, `SpecSupported`, `VolumeReady`, `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `AgentUnreachable` |
+| `treebind_sync_outcome_changes_total` | counter | `namespace`, `name`, `condition`, `status`, `reason` | The changes of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `VolumeReady` that the operator wrote, by what they changed to. One for each event above |
 | `treebind_sync_interval_seconds` | gauge | `namespace`, `name` | `spec.sync.interval`, in seconds |
 | `treebind_last_synced_commit_timestamp_seconds` | gauge | `namespace`, `name` | `status.lastSyncTime`: when the volume and the repository came to agree at `status.lastSyncedCommit`. It moves only when the commit changes, and is absent until there is one |
 | `treebind_in_sync_last_seen_timestamp_seconds` | gauge | `namespace`, `name` | When the operator last read a report that said `InSync`. It stops while the sync fails, is pending, or cannot be read, and while the sync pod does not run |
+| `treebind_volume_size_bytes` | gauge | `namespace`, `name` | The size of the file system of the claim, in bytes, as the sync agent measured it at its last pull. It has no series for a file system that says no size, or while the agent is not known |
+| `treebind_volume_free_bytes` | gauge | `namespace`, `name` | What is free of it for a user who is not root, in bytes. [`VolumeRoomLow`](agent-status.md#volumeroomlow) is `True` when it is less than 10% of the size |
+| `treebind_git_directory_bytes` | gauge | `namespace`, `name` | The size of the objects of the Git directory of the sync agent, in bytes: the history, which only grows. It has no series until the agent has read it, and none for a file system that says no size, as for the other two |
 
 `namespace` and `name` are those of the Treebind. The times are in seconds since the epoch. A few things to know:
 
@@ -143,8 +148,8 @@ kill $FORWARD
   ([operator replicas](operator-replicas.md)). The other serves the endpoint with no series of a Treebind. After a failover the
   new leader makes every series again at its first poll of each Treebind, within a poll interval.
 - **A Treebind that is deleted takes its series with it**, the counters too, as soon as the operator sees the deletion.
-- **How many series.** A Treebind has 11 gauge series, one for each of its 8 conditions and the 3 others, and a counter series
-  for each status and reason that `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeReady` have changed to since
+- **How many series.** A Treebind has 15 gauge series, one for each of its 9 conditions and the 6 others, and a counter series
+  for each status and reason that `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `VolumeReady` have changed to since
   the replica began to lead: a handful, and at most about 40. No label holds a commit, a file,
   a message or a time.
 

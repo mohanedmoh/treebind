@@ -28,6 +28,7 @@ import (
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
 
 // The metrics of the Treebinds that the operator serves (docs/metrics-and-events.md, docs/adr/0038). They are made where
@@ -40,6 +41,9 @@ const (
 	metricInterval       = "treebind_sync_interval_seconds"
 	metricLastSynced     = "treebind_last_synced_commit_timestamp_seconds"
 	metricInSyncSeen     = "treebind_in_sync_last_seen_timestamp_seconds"
+	metricVolumeSize     = "treebind_volume_size_bytes"
+	metricVolumeFree     = "treebind_volume_free_bytes"
+	metricGitDirBytes    = "treebind_git_directory_bytes"
 
 	labelNamespace = "namespace"
 	labelName      = "name"
@@ -56,6 +60,9 @@ type Metrics struct {
 	interval       *prometheus.GaugeVec
 	lastSynced     *prometheus.GaugeVec
 	inSyncSeen     *prometheus.GaugeVec
+	volumeSize     *prometheus.GaugeVec
+	volumeFree     *prometheus.GaugeVec
+	gitDirBytes    *prometheus.GaugeVec
 
 	mu sync.Mutex
 	// conditions are the status and the reason of the series that each condition of each Treebind has, so that it
@@ -92,7 +99,7 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 		}, outcome),
 		outcomeChanges: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: metricOutcomeChanges,
-			Help: "Changes of the Synced, Conflict, FilesLeftOut, GitHostReachable and VolumeReady conditions of a Treebind " +
+			Help: "Changes of the Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow and VolumeReady conditions of a Treebind " +
 				"that the operator wrote, by the status and the reason that they changed to. Each is also an event on the Treebind.",
 		}, outcome),
 		interval: prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -109,10 +116,25 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 			Help: "When the operator last read a report of the sync agent of a Treebind that said InSync, in seconds " +
 				"since the epoch. Until it has read one since it began to lead, when Synced last changed its status.",
 		}, treebind),
+		volumeSize: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: metricVolumeSize,
+			Help: "The size of the file system of the claim of a Treebind, in bytes, as the sync agent measured it at its last pull.",
+		}, treebind),
+		volumeFree: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: metricVolumeFree,
+			Help: "What is free of the file system of the claim of a Treebind for a user who is not root, in bytes, as the sync " +
+				"agent measured it at its last pull.",
+		}, treebind),
+		gitDirBytes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: metricGitDirBytes,
+			Help: "The size of the objects of the Git directory of the sync agent of a Treebind, in bytes: the history, which only " +
+				"grows. It has no series until the agent has read it.",
+		}, treebind),
 		conditions: map[conditionKey]statusReason{},
 		inSync:     map[types.NamespacedName]seenInSync{},
 	}
-	collectors := []prometheus.Collector{m.condition, m.outcomeChanges, m.interval, m.lastSynced, m.inSyncSeen}
+	collectors := []prometheus.Collector{m.condition, m.outcomeChanges, m.interval, m.lastSynced, m.inSyncSeen,
+		m.volumeSize, m.volumeFree, m.gitDirBytes}
 	errs := make([]error, 0, len(collectors))
 	for _, collector := range collectors {
 		errs = append(errs, registerer.Register(collector))
@@ -156,7 +178,7 @@ func (m *Metrics) recordConditions(treebind *treebindv1alpha1.Treebind, conditio
 	}
 }
 
-// recordOutcomeChange counts a change of Synced, Conflict, FilesLeftOut or GitHostReachable, which is also an event.
+// recordOutcomeChange counts a change of Synced, Conflict, FilesLeftOut, GitHostReachable or VolumeRoomLow, which is also an event.
 func (m *Metrics) recordOutcomeChange(treebind *treebindv1alpha1.Treebind, change syncEvent) {
 	if m == nil {
 		return
@@ -212,6 +234,32 @@ func (m *Metrics) recordSync(treebind *treebindv1alpha1.Treebind, polled *metav1
 	m.inSyncSeen.WithLabelValues(name.Namespace, name.Name).Set(seconds(seen.at))
 }
 
+// recordVolume sets the gauges of the claim of the Treebind from what the report of the current spec says, and deletes them when
+// the poll says that the sync is not known (volume is nil and said is true), because they would say what the claim was. A poll
+// that says nothing (said is false) leaves them as they are. A Git directory that the agent has not read has no series.
+func (m *Metrics) recordVolume(treebind *treebindv1alpha1.Treebind, volume *status.Volume, said bool) {
+	if m == nil || !said {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	labels := prometheus.Labels{labelNamespace: treebind.Namespace, labelName: treebind.Name}
+	if volume == nil || volume.SizeBytes <= 0 || volume.FreeBytes < 0 || volume.FreeBytes > volume.SizeBytes {
+		// What the condition says Unknown for has no gauge either.
+		m.volumeSize.DeletePartialMatch(labels)
+		m.volumeFree.DeletePartialMatch(labels)
+		m.gitDirBytes.DeletePartialMatch(labels)
+		return
+	}
+	m.volumeSize.WithLabelValues(treebind.Namespace, treebind.Name).Set(float64(volume.SizeBytes))
+	m.volumeFree.WithLabelValues(treebind.Namespace, treebind.Name).Set(float64(volume.FreeBytes))
+	if volume.GitDirBytes > 0 {
+		m.gitDirBytes.WithLabelValues(treebind.Namespace, treebind.Name).Set(float64(volume.GitDirBytes))
+	} else {
+		m.gitDirBytes.DeletePartialMatch(labels)
+	}
+}
+
 // forget deletes every series of the Treebind and what is remembered of it, for a Treebind that is gone or is being
 // deleted.
 func (m *Metrics) forget(name types.NamespacedName) {
@@ -226,6 +274,9 @@ func (m *Metrics) forget(name types.NamespacedName) {
 	m.interval.DeletePartialMatch(labels)
 	m.lastSynced.DeletePartialMatch(labels)
 	m.inSyncSeen.DeletePartialMatch(labels)
+	m.volumeSize.DeletePartialMatch(labels)
+	m.volumeFree.DeletePartialMatch(labels)
+	m.gitDirBytes.DeletePartialMatch(labels)
 	for key := range m.conditions {
 		if key.treebind == name {
 			delete(m.conditions, key)

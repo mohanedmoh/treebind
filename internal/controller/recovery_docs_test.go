@@ -123,7 +123,7 @@ func listOf(items ...*treebindv1alpha1.Treebind) map[string]any {
 
 // refusedPush is a Treebind whose last push the host refused, with the conditions that the code makes for it, in the order
 // that the page shows them: the reconcile writes SpecSupported, Ready and VolumeReady, and the poller Synced, Conflict,
-// FilesLeftOut and AgentUnreachable.
+// FilesLeftOut, GitHostReachable, VolumeRoomLow and AgentUnreachable.
 func refusedPush(t *testing.T) *treebindv1alpha1.Treebind {
 	t.Helper()
 	treebind := syncTreebind(bidirectional, treebindv1alpha1.TreebindStatus{})
@@ -131,6 +131,8 @@ func refusedPush(t *testing.T) *treebindv1alpha1.Treebind {
 	report := syncReport(bidirectional, commitOne, failedCheck(app.CheckPush, reasonPushRejected))
 	// Nothing is left out, which an agent that has scanned says, and the host answered the push that it refused.
 	report.LeftOut = []status.LeftOut{}
+	// The agent measured the claim, which has room.
+	report.Volume = &status.Volume{SizeBytes: 100 << 30, FreeBytes: 60 << 30, GitDirBytes: 20 << 20}
 	report.Reachability = &status.Check{Name: status.CheckReachability, Outcome: string(preflight.Passed),
 		Reason: treebindv1alpha1.ReasonReachable, Message: agentText}
 	synced := syncStatusOf(treebind, report, metav1.ConditionFalse, 0, hashOfSpec)

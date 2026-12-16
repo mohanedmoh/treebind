@@ -42,11 +42,12 @@ Synced	False	PushRejected	The last push failed: the repository refused the push,
 Conflict	False	NoConflict	The sync agent knows of no conflict between the volume and the repository that waits to be resolved, and has resolved none since it started
 FilesLeftOut	False	NoFilesLeftOut	No changed file is left out of the commits for a reason that the spec does not give
 GitHostReachable	True	Reachable	The Git host answered the sync agent's last call to it, or a probe of the host opened a connection after a call that failed. Synced says whether the sync works
+VolumeRoomLow	False	RoomEnough	The claim has 10% or more of its room free
 AgentUnreachable	False	ReportReceived	The operator read the sync agent's report
 ```
 
 The second command prints the full id of that commit, a tab and the time. `kubectl describe treebind <name>` shows the same
-conditions, and below them the events of the Treebind, one for each change of `Synced`, `Conflict`, `FilesLeftOut` and `GitHostReachable`, with its time and the
+conditions, and below them the events of the Treebind, one for each change of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow`, with its time and the
 reason of the condition, and of the type `Warning` for a failure. To list them alone:
 
 <!-- tested: read-the-events -->

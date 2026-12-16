@@ -31,6 +31,7 @@ import (
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	"github.com/mohanedmoh/treebind/internal/agent/app"
+	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
 
 // docs/metrics-and-events.md names the metrics, their labels, the events and the expressions to alert on, and the recovery
@@ -91,6 +92,7 @@ func exportedFamilies(t *testing.T) map[string]exportedFamily {
 	m.recordConditions(treebind, treebindv1alpha1.ConditionSynced)
 	m.recordOutcomeChange(treebind, syncEvent{condition: treebindv1alpha1.ConditionSynced, status: yes, reason: reasonInSync})
 	m.recordSync(treebind, nil, agreedAt)
+	m.recordVolume(treebind, &status.Volume{SizeBytes: 10, FreeBytes: 5, GitDirBytes: 1}, true)
 
 	gathered, err := registry.Gather()
 	if err != nil {
@@ -162,13 +164,14 @@ func knownValues() map[string][]string {
 		treebindv1alpha1.ReasonReadOnlyClaim, treebindv1alpha1.ReasonReadWriteOncePodClaim, treebindv1alpha1.ReasonBlockVolume,
 		treebindv1alpha1.ReasonClaimUnreadable, treebindv1alpha1.ReasonOtherReason, treebindv1alpha1.ReasonReachable)
 	reasons = append(reasons, slices.Collect(maps.Keys(unreachableSentences))...)
-	reasons = append(reasons, treebindv1alpha1.ReasonProxyRefused, treebindv1alpha1.ReasonFileTooLarge)
+	reasons = append(reasons, treebindv1alpha1.ReasonProxyRefused, treebindv1alpha1.ReasonFileTooLarge,
+		treebindv1alpha1.ReasonRoomLow, treebindv1alpha1.ReasonRoomEnough)
 	return map[string][]string{
 		labelCondition: {
 			treebindv1alpha1.ConditionReady, treebindv1alpha1.ConditionSpecSupported, treebindv1alpha1.ConditionSynced,
 			treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionAgentUnreachable,
 			treebindv1alpha1.ConditionFilesLeftOut, treebindv1alpha1.ConditionVolumeReady,
-			treebindv1alpha1.ConditionGitHostReachable,
+			treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow,
 		},
 		labelStatus: {string(yes), string(no), string(unknown)},
 		labelReason: reasons,

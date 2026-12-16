@@ -188,7 +188,7 @@ awk -F'\t' '
   function human(s,   d, h, m, out) { d = int(s / 86400); h = int((s % 86400) / 3600); m = int((s % 3600) / 60); out = ""
     if (d) out = out d "d "; if (d || h) out = out h "h "; if (d || h || m) out = out m "m "; return out int(s % 60) "s" }
   BEGIN { good["Ready"] = "True"; good["Synced"] = "True"; good["Conflict"] = "False"; good["FilesLeftOut"] = "False"
-    good["AgentUnreachable"] = "False"; good["SpecSupported"] = "True"; good["VolumeReady"] = "True"; good["GitHostReachable"] = "True" }
+    good["AgentUnreachable"] = "False"; good["SpecSupported"] = "True"; good["VolumeReady"] = "True"; good["GitHostReachable"] = "True"; good["VolumeRoomLow"] = "False" }
   { key = $2 "\t" $3 "\t" $4; t[key] += $1; n[key]++; total[$2] += $1 }
   END {
     shown = 0
@@ -204,7 +204,7 @@ awk -F'\t' '
     for (i = 1; i <= shown; i++) print order[i] "\t" line[i]
   }' "$tmp/conditions.tsv" | sort -t$'\t' -k1,1 -k2,2 -k3,3 -k4,4 | cut -f5-
 echo
-echo "Ready and Synced are listed in every state they were in. Every other condition is listed only in a state that is not its good one: Conflict False, FilesLeftOut False, AgentUnreachable False, SpecSupported True, VolumeReady True, GitHostReachable True."
+echo "Ready and Synced are listed in every state they were in. Every other condition is listed only in a state that is not its good one: Conflict False, FilesLeftOut False, AgentUnreachable False, SpecSupported True, VolumeReady True, GitHostReachable True, VolumeRoomLow False."
 
 echo
 echo "## What happened, from events.log"

@@ -205,6 +205,8 @@ func (l *pulls) once(ctx context.Context) bool {
 	result, err := l.puller.Pull(ctx)
 	// What the calls of the pull said of the Git host goes into the report with the result of the pull.
 	l.a.lookAtHost(ctx, l.p)
+	// What the claim has free goes into the report with it (docs/adr/0074).
+	l.a.lookAtRoom(l.p, l.options.Layout.GitDir)
 	var tidied string
 	if err != nil && (git.VolumeRefused(err) || noRoomFor(err) || git.KilledForMemory(err)) && ctx.Err() == nil {
 		// What the command that the volume refused had written keeps the volume full, and so does what a Git

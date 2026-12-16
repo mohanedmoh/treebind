@@ -93,6 +93,20 @@ type Report struct {
 	// is reported, neither its source, which can name a storage server, nor its options. It is absent until the check has
 	// found the path on a mounted volume, and from an agent of an earlier release, which does not say (docs/adr/0066).
 	FSType string `json:"fsType,omitempty"`
+	// Volume says what the agent measured of the claim, so that the operator can say that it is filling up (docs/adr/0074). It
+	// is absent until the agent has measured, when the file system of the claim does not say its size, and from an agent of an
+	// earlier release.
+	Volume *Volume `json:"volume,omitempty"`
+}
+
+// Volume is what the agent measured of the volume of the claim at the last pull.
+type Volume struct {
+	// SizeBytes is the size of the file system and FreeBytes what is free of it for a user who is not root, as statfs says.
+	SizeBytes int64 `json:"sizeBytes"`
+	FreeBytes int64 `json:"freeBytes"`
+	// GitDirBytes is the size of the objects of the Git directory of the agent, which is the history and only grows. It is absent
+	// until the agent has read them.
+	GitDirBytes int64 `json:"gitDirBytes,omitempty"`
 }
 
 // CheckReachability is the name of the check of the report's Reachability.

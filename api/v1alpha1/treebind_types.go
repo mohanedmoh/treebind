@@ -646,7 +646,7 @@ type TreebindStatus struct {
 	// False, or Unknown.
 	//
 	// SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict,
-	// FilesLeftOut and GitHostReachable are set by the status poller from the sync agent's
+	// FilesLeftOut, GitHostReachable and VolumeRoomLow are set by the status poller from the sync agent's
 	// reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller
 	// and says whether the operator can read the agent's report. It does not
 	// change Ready.
@@ -865,6 +865,24 @@ const (
 	// while the operator cannot tell. Its message names neither the host nor an address:
 	// the log of the sync pod does. It changes neither Synced nor Ready.
 	ConditionGitHostReachable = "GitHostReachable"
+
+	// ConditionVolumeRoomLow is the type of the condition that says whether the claim is
+	// filling up. It is True with the reason RoomLow when less than 10% of the file system
+	// of the claim is free, False with RoomEnough when 12% or more is, and keeps what it
+	// said between the two; it is Unknown while the sync agent has not said how much room
+	// the claim has, and when the file system does not say its size. The sync stops with
+	// InsufficientSpace when 4 MiB are left, and an application that writes to the claim
+	// fails before that. Its message has no number: the metrics
+	// treebind_volume_size_bytes, treebind_volume_free_bytes and
+	// treebind_git_directory_bytes have them. It changes neither Synced nor Ready
+	// (docs/adr/0074).
+	ConditionVolumeRoomLow = "VolumeRoomLow"
+
+	// ReasonRoomLow means that less than 10% of the claim is free. The condition is True.
+	ReasonRoomLow = "RoomLow"
+	// ReasonRoomEnough means that 12% or more of the claim is free, or that it was and
+	// has not come below 10%. The condition is False.
+	ReasonRoomEnough = "RoomEnough"
 
 	// ReasonReachable means that the Git host answered the last call to it, or that a
 	// probe opened a connection to its port after a call that failed, which then failed
