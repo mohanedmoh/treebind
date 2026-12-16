@@ -373,9 +373,9 @@ func TestSSHCommand(t *testing.T) {
 
 func TestOnlyTheSubcommandsOfTheAgentCanBeRun(t *testing.T) {
 	wantAllowed := []string{
-		cmdAdd, cmdCatFile, cmdCheckout, "checkout-index", cmdCommit, "commit-tree", cmdDiffIndex, "diff-tree",
+		cmdAdd, cmdCatFile, cmdCheckout, "checkout-index", cmdCommit, subcommandCommitTree, cmdDiffIndex, "diff-tree",
 		cmdFetch, "for-each-ref", "hash-object", "init", "ls-files", cmdLsRemote, "ls-tree", cmdMerge,
-		"merge-base", cmdPush, "read-tree", cmdRepack, "reset", "rev-list", "rev-parse", "show-ref", cmdStatus,
+		"merge-base", cmdPush, "read-tree", cmdRepack, "reset", "rev-list", cmdRevParse, "show-ref", cmdStatus,
 		"symbolic-ref", "update-index", "update-ref", "version", "write-tree",
 	}
 	if got := slices.Sorted(maps.Keys(allowed)); !slices.Equal(got, wantAllowed) {
@@ -937,7 +937,7 @@ func TestOptionsThatSignOrRunProgramsAreRefused(t *testing.T) {
 		{cmdPush, "--receive-pack=x", "u", "r"},
 		{cmdPush, "--exec=x", "u", "r"},
 		{cmdDiffIndex, "--output=/tmp/x", "-p", refHead},
-		{"commit-tree", "-S", "HEAD^{tree}"},
+		{subcommandCommitTree, "-S", "HEAD^{tree}"},
 		{cmdMerge, "-S", branchSide},
 		{cmdMerge, "--gpg-sign", branchSide},
 		{cmdMerge, "--verify-signatures", branchSide},
@@ -974,7 +974,7 @@ func TestOptionsThatSignOrRunProgramsAreRefused(t *testing.T) {
 		{cmdFetch, "--unshallow", "u"},
 		{cmdCommit, "-m", "x", "--", "-S"},
 		{cmdMerge, "--no-verify-signatures", branchSide},
-		{"rev-parse", "--verify", refHead},
+		{cmdRevParse, "--verify", refHead},
 		{cmdStatus, "-s"},
 		{cmdDiffIndex, "--no-ext-diff", "-p", refHead},
 		{cmdCatFile, "-p", refHead},

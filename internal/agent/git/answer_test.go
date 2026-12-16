@@ -58,7 +58,7 @@ func TestAskedIsToldOfEachCommandThatAsksTheRepositoryAndOfNoOther(t *testing.T)
 	for _, args := range [][]string{
 		{cmdLsRemote, "--", exampleURL},
 		{cmdFetch, "--quiet", "--", exampleURL, "main"},
-		{cmdPush, "--porcelain", "--", exampleURL, "abc:refs/heads/main"},
+		{cmdPush, flagPorcelain, "--", exampleURL, "abc:refs/heads/main"},
 		{cmdRevParse, refHead},
 		{cmdStatus},
 	} {

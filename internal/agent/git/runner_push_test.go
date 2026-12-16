@@ -66,7 +66,7 @@ func TestAPushThatCouldForceDeleteOrWriteMoreThanTheBranchIsRefusedBeforeGitRuns
 		// A push that names no refspec is Git's own choice of what to push, by a setting that the Runner does not pin.
 		"a repository and no refspec": pushWith(nil),
 		"nothing but the subcommand":  {cmdPush},
-		"options and no refspec":      pushWith([]string{"--porcelain", "--no-verify"}),
+		"options and no refspec":      pushWith([]string{flagPorcelain, "--no-verify"}),
 		"--all":                       pushWith([]string{"--all"}),
 		"--branches":                  pushWith([]string{"--branches"}),
 		"--tags":                      pushWith([]string{"--tags"}),
