@@ -35,7 +35,7 @@ does not run in the sync pod: it refuses a user that has no passwd entry
 (`No user exists for uid ...`), and the image has one only for 65532. `Synced` then
 says that the repository cannot be asked for its branches. `ssh-keygen`, which signs the
 commits of a Treebind with [`spec.commit.signing`](local-changes.md#it-signs-what-it-commits),
-and checks the signatures of the commits of a Treebind with [`spec.repository.verification`](pull.md#it-verifies-what-it-pulls),
+and checks the SSH signatures of the commits of a Treebind with [`spec.repository.verification`](pull.md#it-verifies-what-it-pulls),
 refuses the same user, and `Synced` says `SigningFailed`, or `VerificationFailed`, with a message that names the passwd
 file, also for a repository that is reached over https and needs no ssh. Tell the operator to give
 the sync pods a passwd file for their user:

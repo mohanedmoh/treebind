@@ -4,7 +4,7 @@
 # the image names, then as a user ID the image does not know, as a platform such as
 # OpenShift gives the pod one, with group 0, with the passwd file that the operator adds
 # with AGENT_ARBITRARY_USER_ID=true (docs/adr/0042). In the end it signs a commit (docs/adr/0075) and verifies the commits
-# that it pulls (docs/adr/0076).
+# that it pulls, signed with SSH (docs/adr/0076) and with OpenPGP (docs/adr/0077).
 #
 # Usage: hack/check-agent-image.sh <image>
 #
@@ -12,8 +12,8 @@
 # ko and runs this. MIN_GIT is the oldest Git the image may carry; raise it when
 # Git ships a security release, so that a base image with an older Git fails here.
 #
-# The second part starts a throwaway ssh server from SSHD_IMAGE, which installs OpenSSH and
-# Git from the network.
+# The second part starts a throwaway ssh server from SSHD_IMAGE, which installs OpenSSH,
+# Git and GnuPG from the network.
 set -euo pipefail
 
 image="${1:?usage: check-agent-image.sh <image>}"
@@ -87,7 +87,7 @@ esac
 docker run -d --name "$sshd" --network "$network" -v "$keys:/keys" -v "$claim:/claim" \
   "$sshd_image" sh -ec '
     chmod 0777 /claim
-    for try in 1 2 3 4; do apk add --no-cache --quiet openssh-server git openssl && break; [ "$try" = 4 ] && exit 1; sleep 10; done
+    for try in 1 2 3 4; do apk add --no-cache --quiet openssh-server git openssl gnupg && break; [ "$try" = 4 ] && exit 1; sleep 10; done
     adduser -D -h /home/git -s /bin/sh git
     sed -i "s/^git:!:/git:*:/" /etc/shadow
     ssh-keygen -q -t ed25519 -N "" -C check -f /keys/id_ed25519
@@ -353,3 +353,68 @@ docker exec "$sshd" test -f /claim/other.txt ||
 docker rm -f "$agent" > /dev/null
 
 echo "ok: $image applies only the commits that a listed key signed, as uid $uid on a read-only root filesystem with a writable /tmp"
+
+# With openPGPKeysConfigMapRef the agent does the same for OpenPGP signatures, with the gpg of its image (docs/adr/0077), which needs
+# a directory to write in and no program of its own beside it. The file lists a key and a key that expired in 2021: the commit of the
+# listed key is applied, that of a key that is not listed is not, and that of the expired key is not. Without the variable the last
+# one is applied.
+docker exec "$sshd" sh -ec 'find /claim -mindepth 1 -delete'
+docker exec -u git "$sshd" sh -ec '
+  for key in listed:never other:never expired:1y; do
+    name="${key%:*}" at=""
+    [ "$name" != expired ] || at="--faked-system-time 20200101T000000!"
+    mkdir -m 700 "/tmp/gpg-$name"
+    gpg --homedir "/tmp/gpg-$name" $at --batch --quiet --pinentry-mode loopback --passphrase "" \
+      --quick-gen-key "$name <$name@example.com>" ed25519 sign "${key#*:}"
+    printf "#!/bin/sh\nexec gpg --homedir /tmp/gpg-%s %s \"\$@\"\n" "$name" "$at" > "/tmp/sign-$name"
+    chmod 0755 "/tmp/sign-$name"
+  done'
+for name in listed expired; do
+  docker exec -u git "$sshd" gpg --homedir "/tmp/gpg-$name" --armor --export
+done | docker exec -i "$sshd" sh -c 'cat > /keys/openpgp.asc && chmod 0644 /keys/openpgp.asc'
+pgp_signed_commit() { # pgp_signed_commit <name>: a commit of a file, signed with the OpenPGP key of the name, on the branch of the server
+  docker exec -u git "$sshd" sh -ec '
+    rm -rf /tmp/verify && git clone -q /srv/check.git /tmp/verify && cd /tmp/verify
+    echo "$1" > "pgp-$1.txt" && git add "pgp-$1.txt"
+    git -c user.name=check -c user.email=check@example.com -c gpg.program="/tmp/sign-$1" -c "user.signingkey=$1@example.com" commit -q -S -m "$1"
+    git push -q origin main' sh "$1"
+}
+refused() { # refused <words>: waits for the log of the agent to refuse an update with the words
+  for _ in $(seq 60); do
+    logs="$(docker logs "$agent" 2>&1)"
+    case "$logs" in
+      *"reason=VerificationFailed"*"$1"*) return ;;
+    esac
+    sleep 1
+  done
+  fail "the agent did not refuse a commit with \"$1\" within 60 seconds: $logs"
+}
+pgp_signed_commit listed
+"${verifying[@]}" -e TREEBIND_VERIFY_OPENPGP_KEYS_FILE=/etc/treebind/verify/openpgp.asc "$image" > /dev/null
+for _ in $(seq 60); do
+  logs="$(docker logs "$agent" 2>&1)"
+  case "$logs" in
+    *"check=Checkout outcome=Passed"*) break ;;
+    *"check=Checkout outcome=Failed"*) fail "the agent did not apply a commit that a listed OpenPGP key signed, as uid $uid: $logs" ;;
+  esac
+  sleep 1
+done
+docker exec "$sshd" test -f /claim/pgp-listed.txt ||
+  fail "the commit that a listed OpenPGP key signed is not in the claim: $(docker logs "$agent" 2>&1 | tail -n 10)"
+pgp_signed_commit other
+refused "which the file of OpenPGP public keys does not list"
+docker exec "$sshd" test -f /claim/pgp-other.txt && fail "the commit that an OpenPGP key that is not listed signed is in the claim"
+pgp_signed_commit expired
+refused "which has expired"
+docker exec "$sshd" test -f /claim/pgp-expired.txt && fail "the commit that an expired OpenPGP key signed is in the claim"
+docker rm -f "$agent" > /dev/null
+"${verifying[@]}" "$image" > /dev/null
+for _ in $(seq 60); do
+  docker exec "$sshd" test -f /claim/pgp-expired.txt 2> /dev/null && break
+  sleep 1
+done
+docker exec "$sshd" test -f /claim/pgp-expired.txt ||
+  fail "the agent without the file of keys did not apply the commit within 60 seconds: $(docker logs "$agent" 2>&1 | tail -n 10)"
+docker rm -f "$agent" > /dev/null
+
+echo "ok: $image applies only the commits that a listed OpenPGP key signed, and none of an expired one"

@@ -1,0 +1,74 @@
+# 0077. The agent verifies an OpenPGP signature with a key ring of the keys that the Treebind lists
+
+- Status: accepted
+- Date: 2026-12-17
+- Issue: #419
+- Extends: [ADR 0076](0076-the-agent-applies-a-pulled-update-only-when-its-commit-is-signed-by-a-key-that-the-treebind-lists.md), whose gate,
+  reason, fail-closed rule and push gate stay as they are, and [ADR 0013](0013-git-runs-only-through-a-runner-with-a-fixed-configuration.md),
+  whose Runner switches `gpg` off for every other command
+
+## Context
+
+ADR 0076 verifies SSH signatures only. A Git host signs the commits that it makes itself, such as a merge or a squash with its
+button, with an OpenPGP key of its own, so a branch whose tip such a button made was refused. The agent image has Git and `gpg`,
+and no `gpg-agent`, `dirmngr` or `gpgv`. Measured in it: `gpg` does not read an armored file as a key ring, and reads a binary
+one; a home that holds a `gpg.conf` alone is enough to verify, and nothing is written to it; and the exit status of
+`git verify-commit` does not say what the signature is, because Git 2.56 ends with 0 for a signature of a key that has expired.
+
+## Decision
+
+**A second field, `spec.repository.verification.openPGPKeysConfigMapRef`, names a ConfigMap key with armored public keys.** One
+of the two fields is set, or both, and a commit is checked against the file of its own format only. The two files have nothing in
+common to tell them apart by, and a field for each says what a Treebind trusts. The file is mounted and read as that of the
+allowed signers is: at every check, with nothing cached, and a file that is missing, holds no public key or holds any other block
+refuses every update of the format.
+
+**Each check builds a key ring and a home for `gpg`, and removes them.** The agent decodes the armor itself, puts the packets of
+every public key block into one file, and writes beside it a `gpg.conf` with `no-default-keyring`, that file as the only key
+ring and `trust-model always`, which take the web of trust and the trust database away: a key is trusted because it is listed.
+`auto-key-import`, `auto-key-retrieve` and `auto-key-locate` are off, `dirmngr` is disabled and no agent is started, so that no
+key comes from the signature or the network. The home is made in the temporary directory of ADR 0075, and Git is given it as
+`GNUPGHOME` for that one `verify-commit`, with `gpg.format`, the path of `gpg` and `gpg.minTrustLevel=undefined`, so that a
+setting of the repository cannot raise or lower what is asked.
+
+**`gpg` is given only a signature that is one detached signature.** The agent reads the block of the commit before `gpg` does:
+one armored block of type `SIGNATURE`, holding one packet, a version 4 to 6 signature of a document, and nothing before or after
+it. A signed message in that place would have `gpg` verify what the message holds and not the commit, a standalone signature
+signs no document, and two packets are two signers whose verdicts are not one answer. Anything else is a signature that does not
+match the commit.
+
+**The verdict is read from the status lines of `gpg`, and not from the exit status alone.** A commit is verified when Git ends
+with 0 and `gpg` reports one `NEWSIG`, one `GOODSIG` and one `VALIDSIG`, and no line that says the key is revoked or expired or
+the signature expired or bad. The fingerprint that the message and the push gate use is that of the primary key, which
+`VALIDSIG` gives also when a subkey signed.
+
+**A key that has expired or is revoked refuses every commit that it signed.** `gpg` judges the expiry when it verifies, and the
+date in a commit is the signer's to write, so a commit that was signed before the expiry is not told apart from one that is
+dated so. A person who keeps a key extends its expiry and lists it again.
+
+**The push gate of ADR 0076 does not change.** The agent signs with SSH only, so its own commit is still known by the
+fingerprint of its key, also for a Treebind that lists OpenPGP keys alone: `ssh-keygen` is asked with no allowed signers.
+
+**The daily check of the base image watches `gpg` too**, with `git` and `openssh-client` (ADR 0059).
+
+Not chosen:
+
+- **Accept a signature that was made before the key expired**, as a host that keeps what it once verified does. It trusts a date
+  that the signer chose.
+- **One field for both formats.** It needs a format of its own, or a guess from the content of the file.
+- **An OpenPGP library in the agent.** It is a new dependency that parses the same input from the repository as `gpg`, which Git
+  uses and the base image keeps patched.
+- **`gpg --import` or `gpg --dearmor` to make the key ring.** It makes `gpg` a second program that the agent runs, for the sake
+  of a few dozen lines that decode armor.
+- **X.509 and `gitsign`.** They are refused, as before.
+
+## Consequences
+
+- A Treebind applies the merges and squashes of a Git host when the key of the host is listed. It then trusts the host, and
+  everyone whom the host lets commit on the branch, and no longer the keys of people alone.
+- An old key that has expired, as the one that GitHub signed with before 2024-01-16, refuses the tips that it signed until a
+  newer commit is made. The host's new key is listed by hand: the agent fetches no key.
+- `gpg` parses signatures that a writer of the repository chose, and OpenPGP parsers have had flaws. It runs in the agent
+  container, as a user without root, on a read-only root filesystem and without capabilities, with a key ring of the call and in
+  an image with no agent and no `dirmngr`.
+- The tests that sign with OpenPGP need `gpg` on the machine, and are skipped without it, as those of SSH need `ssh-keygen`.
