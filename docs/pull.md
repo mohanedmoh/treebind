@@ -114,6 +114,15 @@ revokes a key. To revoke a key, or to change its expiry, import the certificate 
   key of a person who leaves off the file. A key that signs with a subkey is listed with its subkeys, as an export has them.
 - **A key that has expired or is revoked refuses every commit that it signed**, also one that was signed before. To keep using
   a key, extend its expiry and export it again. A signature that has expired is refused too.
+- **A signature made with SHA-1 is refused**, as one of a key that has expired is: the hash is broken, and the signature of a
+  commit covers what the whole branch holds. `gpg` signs with SHA-256 or better for RSA and ECC keys and for DSA keys of more
+  than 1024 bits, and a DSA key of 1024 bits, the old default, signs with SHA-1 unless it is told another hash
+  (`personal-digest-preferences SHA512` in `gpg.conf`). The hash of the signatures on the key does not matter: a key that an
+  old `gpg` made, or a revocation that it made, is read as it always was.
+- **A signature of a text is refused.** `gpg` makes one when `textmode` is in its `gpg.conf`, and the message says so with the
+  others that do not match. Take `textmode` out and sign again.
+- **A key that is in the file and that `gpg` cannot use is said so**: one with no user ID, or none of whose keys may sign. It
+  is not reported as a key that is not listed, because it is.
 - **A file that holds anything but public keys is not used**: a private key, a certificate of revocation, a key twice, a key of
   a version other than 4, or a packet that is not part of a public key. Every commit that is signed with OpenPGP is refused,
   with `VerificationFailed` and a message that says which, until the file is put right. Keys of version 6, which the tools of
@@ -151,8 +160,8 @@ made the commit, not who pressed the button. Add it only when the rules of the b
   commit is not in (the message gives the fingerprint of the key, as `ssh-keygen -lf` or
   `gpg --list-keys --with-subkey-fingerprint` prints it, or, for an OpenPGP signature that names its key by the ID alone,
   as GitHub's does, the last 16 characters of it); it is signed in a format for which you name no file; the OpenPGP key
-  has expired or is revoked, or the signature has expired; the signature does not match the commit; or it is neither an
-  SSH nor an OpenPGP signature, as one of X.509. It is not a conflict, and no `conflictPolicy` resolves it. The agent asks
+  has expired or is revoked, or cannot be used by `gpg`, or the signature has expired or was made with SHA-1; the signature
+  does not match the commit; or it is neither an SSH nor an OpenPGP signature, as one of X.509. It is not a conflict, and no `conflictPolicy` resolves it. The agent asks
   again at every interval, without a longer wait, and each try reads the files again, so the update is applied at the
   first pull after a listed key signed a new tip or the key was listed.
 - **A key that you add is used at the next pull.** Edit the ConfigMap and wait for the kubelet to update the file in the pod,

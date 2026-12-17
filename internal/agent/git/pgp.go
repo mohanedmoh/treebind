@@ -219,11 +219,12 @@ func checkKeyPackets(data []byte, listed map[string]bool) error {
 	return nil
 }
 
-// The packet that a detached signature is, and what it may sign: a document of bytes or of text.
+// The packet that a detached signature is, and what it signs: a document of bytes, as git and a Git host sign a commit. A
+// signature of a text is not taken: gpg turns the line ends of the document into one form before it checks, so that a commit
+// with other line ends in it would verify with the signature of this one, under an id of its own.
 const (
 	packetSignature  = 2
 	signatureOfBytes = 0x00
-	signatureOfText  = 0x01
 )
 
 // detachedSignature returns nil when the block is the armor of one signature packet of a document, and nothing else. gpg is
@@ -237,8 +238,7 @@ func detachedSignature(block []byte) error {
 	}
 	tag, body, rest, ok := nextPacket(blocks[0].data)
 	// The body starts with the version of the signature and then its type.
-	if !ok || tag != packetSignature || len(rest) != 0 || len(body) < 2 || body[0] < 4 || body[0] > 6 ||
-		(body[1] != signatureOfBytes && body[1] != signatureOfText) {
+	if !ok || tag != packetSignature || len(rest) != 0 || len(body) < 2 || body[0] < 4 || body[0] > 6 || body[1] != signatureOfBytes {
 		return errSignature
 	}
 	return nil

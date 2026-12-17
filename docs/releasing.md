@@ -140,13 +140,13 @@ runs the first before it publishes:
 
 The agent carries the Git of its base image, so a Git fix reaches users in a new
 release of the agent. The workflow `agent-base.yml` looks every day whether the
-`git`, `openssh-client` or `gpg` package of `cgr.dev/chainguard/git:latest` differs
+`git`, `openssh-client`, `gpg` or `libgcrypt` package of `cgr.dev/chainguard/git:latest` differs
 from the one in the pinned image, and opens an issue, titled "agent image: the base
-image has a newer Git or ssh", with the new digest, the packages that differ and
+image has a newer Git, ssh or GnuPG", with the new digest, the packages that differ and
 whether Chainguard signed it. The issue is rewritten while the newest image changes
 and closed when the pin has caught up
 ([ADR 0059](adr/0059-a-daily-check-proposes-a-new-agent-base-image-when-git-or-openssh-in-it-changed.md)).
-It looks at those three packages and not at the digest, because the digest moves
+It looks at those four packages and not at the digest, because the digest moves
 nearly every day. To run it on demand, use **Run workflow** on its page in the
 Actions tab. The steps:
 

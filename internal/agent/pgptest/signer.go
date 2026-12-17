@@ -37,14 +37,22 @@ type Signer struct {
 
 // NewSigner makes a key, and skips the test where gpg is not installed. The options are added to every run of gpg for the
 // key, those that sign commits included.
-func NewSigner(t *testing.T, options ...string) Signer { return newSigner(t, "never", options...) }
+func NewSigner(t *testing.T, options ...string) Signer {
+	return newSigner(t, "never", "ed25519", options...)
+}
+
+// NewRSASigner is NewSigner with an RSA key, whose signatures on the key itself can be made with SHA-1 (--cert-digest-algo):
+// those of an ed25519 key cannot.
+func NewRSASigner(t *testing.T, options ...string) Signer {
+	return newSigner(t, "never", "rsa2048", options...)
+}
 
 // NewExpiredSigner makes a key that was valid for the year 2020 and that signs as it did then.
 func NewExpiredSigner(t *testing.T) Signer {
-	return newSigner(t, "1y", "--faked-system-time", "20200101T000000!")
+	return newSigner(t, "1y", "ed25519", "--faked-system-time", "20200101T000000!")
 }
 
-func newSigner(t *testing.T, expire string, options ...string) Signer {
+func newSigner(t *testing.T, expire, algorithm string, options ...string) Signer {
 	t.Helper()
 	gpg, err := exec.LookPath("gpg")
 	if err != nil {
@@ -66,7 +74,7 @@ func newSigner(t *testing.T, expire string, options ...string) Signer {
 	if err := os.WriteFile(s.program, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.run(t, "--quick-gen-key", "a test <signer@example.com>", "ed25519", "sign", expire)
+	s.run(t, "--quick-gen-key", "a test <signer@example.com>", algorithm, "sign", expire)
 	for line := range strings.Lines(s.run(t, "--with-colons", "--list-keys")) {
 		if fields := strings.Split(line, ":"); fields[0] == "fpr" {
 			s.Fingerprint = fields[9]
@@ -80,8 +88,15 @@ func newSigner(t *testing.T, expire string, options ...string) Signer {
 // run runs gpg in the home of the signer, with no passphrase to ask for, and returns what it wrote to the standard output.
 func (s Signer) run(t *testing.T, args ...string) string {
 	t.Helper()
+	return s.runWithInput(t, "", args...)
+}
+
+// runWithInput is run with what gpg reads from its standard input.
+func (s Signer) runWithInput(t *testing.T, input string, args ...string) string {
+	t.Helper()
 	line := append([]string{"--homedir", s.Home, "--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase", ""}, s.options...)
 	cmd := exec.Command(s.gpg, append(line, args...)...)
+	cmd.Stdin = strings.NewReader(input)
 	var out, said strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &said
 	if err := cmd.Run(); err != nil {
@@ -139,6 +154,18 @@ func (s Signer) Revoke(t *testing.T) {
 	if err := os.WriteFile(file, []byte(s.RevocationCertificate(t)), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	s.run(t, "--import", file)
+	s.export(t)
+}
+
+// RevokeWithDigest imports a certificate that revokes the key and that is made with the digest, as an old one is that was made
+// with SHA-1 and kept, and exports the key with it.
+func (s Signer) RevokeWithDigest(t *testing.T, digest string) {
+	t.Helper()
+	file := filepath.Join(s.Home, "revoke-"+digest+".asc")
+	// The questions of gpg: make the certificate, the reason (none), a description that ends with an empty line, sure.
+	s.runWithInput(t, "y\n0\nold\n\ny\n", "--no-batch", "--no-tty", "--yes", "--command-fd", "0", "--cert-digest-algo", digest, "--armor", "--output", file,
+		"--gen-revoke", s.Fingerprint)
 	s.run(t, "--import", file)
 	s.export(t)
 }

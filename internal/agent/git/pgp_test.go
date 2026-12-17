@@ -246,7 +246,6 @@ func TestOnlyOneDetachedSignaturePacketIsASignature(t *testing.T) {
 		"old format, one octet":      oldPacket(tagSignature, 1, signatureBody(4, 0, 60)),
 		"old format, two octets":     oldPacket(tagSignature, 2, signatureBody(4, 0, 460)),
 		"old format, four octets":    oldPacket(tagSignature, 4, signatureBody(4, 0, 460)),
-		"a signature over a text":    newPacket(tagSignature, signatureBody(4, 1, 60)),
 		"version 5 of the signature": newPacket(tagSignature, signatureBody(5, 0, 60)),
 		"version 6 of the signature": newPacket(tagSignature, signatureBody(6, 0, 60)),
 	} {
@@ -267,6 +266,7 @@ func TestOnlyOneDetachedSignaturePacketIsASignature(t *testing.T) {
 		"a compressed packet":               armor(signatureBlock, newPacket(tagCompressed, []byte{1, 2, 3})),
 		"a marker packet first":             armor(signatureBlock, append(newPacket(tagMarker, []byte("PGP")), good...)),
 		"a standalone signature":            armor(signatureBlock, newPacket(tagSignature, signatureBody(4, 2, 60))),
+		"a signature over a text":           armor(signatureBlock, newPacket(tagSignature, signatureBody(4, 1, 60))),
 		"a timestamp signature":             armor(signatureBlock, newPacket(tagSignature, signatureBody(4, 0x40, 60))),
 		"version 3 of the signature":        armor(signatureBlock, newPacket(tagSignature, signatureBody(3, 0, 60))),
 		"a partial length":                  armor(signatureBlock, append([]byte{0xC0 | tagSignature, 224}, signatureBody(4, 0, 0)...)),

@@ -95,10 +95,12 @@ report="$(update "$new")"
 check "both are named in the first sentence" 'sed -n 1p <<< "$report" | grep -qF "\`git\` and \`openssh-client\`"'
 check "a package that the newest image lacks is not an error" 'update "$new" > /dev/null'
 
-database old git 2.56.1-r0 openssh-client 10.6_p2-r0 gpg 2.4.9-r0
-database new git 2.56.1-r0 openssh-client 10.6_p2-r0 gpg 2.4.10-r0
+database old git 2.56.1-r0 openssh-client 10.6_p2-r0 gpg 2.4.9-r0 libgcrypt 1.12.4-r3
+database new git 2.56.1-r0 openssh-client 10.6_p2-r0 gpg 2.4.10-r0 libgcrypt 1.12.4-r3
 check "a newer gpg is reported" 'update "$new" | grep -qF "| \`gpg\` | \`2.4.9-r0\` | \`2.4.10-r0\` |"'
-check "the report is closed by all the packages that are watched" 'update "$new" | grep -qF "has the newest \`git\`, \`openssh-client\` and \`gpg\`."'
+database new git 2.56.1-r0 openssh-client 10.6_p2-r0 gpg 2.4.9-r0 libgcrypt 1.12.5-r0
+check "a newer libgcrypt, which does the cryptography of gpg, is reported" 'update "$new" | grep -qF "| \`libgcrypt\` | \`1.12.4-r3\` | \`1.12.5-r0\` |"'
+check "the report is closed by all the packages that are watched" 'update "$new" | grep -qF "has the newest \`git\`, \`openssh-client\`, \`gpg\` and \`libgcrypt\`."'
 
 check "a signature that does not verify is said in the report" 'COSIGN_FAILS=1 update "$new" | grep -qF "did not verify"'
 
@@ -113,6 +115,7 @@ printf 'The report.\n' > "$work/report.md"
 printf 'The report.\n' > "$work/open-body.md"
 
 check "a report opens an issue when none is open" 'OPEN= issue "$work/report.md" && log | grep -q "^issue create .*--label area/packaging,needs-triage --body-file $work/report.md"'
+check "the issue has a title that names the packages, gpg too" 'OPEN= issue "$work/report.md" && log | grep -qF -- "--title agent image: the base image has a newer Git, ssh or GnuPG "'
 check "a report that the open issue already has changes nothing" 'OPEN=7 issue "$work/report.md" && ! log | grep -q "issue \(create\|edit\|close\)"'
 printf 'The report.\r\n' > "$work/open-body.md"
 check "a body that GitHub gave back with CRLF line ends is the same body" 'OPEN=7 issue "$work/report.md" && ! log | grep -q "issue \(create\|edit\|close\)"'

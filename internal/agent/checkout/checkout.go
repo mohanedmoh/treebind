@@ -136,7 +136,9 @@ func CheckSignedOrBy(ctx context.Context, runner *git.Runner, commit, own string
 	case err != nil:
 		return fail(ReasonCheckoutFailed, "the signature of the commit %s cannot be checked: %v", short, err)
 	}
-	if verdict.State == git.Verified || (verdict.State == git.NotListed && own != "" && verdict.Fingerprint == own) {
+	// The agent signs with SSH, so its own key is an SSH fingerprint, whatever format a fingerprint of another key has.
+	ownCommit := verdict.State == git.NotListed && verdict.Format == git.FormatSSH && own != "" && verdict.Fingerprint == own
+	if verdict.State == git.Verified || ownCommit {
 		return nil
 	}
 	return refusal(short, verdict)
@@ -168,10 +170,17 @@ func refusal(short string, verdict git.Verdict) *Error {
 		why = signed + ", which has expired"
 	case git.KeyRevoked:
 		why = signed + ", which is revoked"
+	case git.KeyUnusable:
+		why = signed + ", which the file of OpenPGP public keys lists but gpg cannot use: it has no user ID, or no key that may sign"
+	case git.DigestRefused:
+		why = signed + ", but with a hash that is not accepted, such as SHA-1"
 	case git.SignatureExpired:
 		why = "the signature of the commit " + short + " has expired"
 	case git.BadSignature:
 		why = "the signature of the commit " + short + " does not match the commit"
+		if verdict.Format == git.FormatOpenPGP {
+			why += ", or is a signature of a text, as gpg makes with textmode in gpg.conf, which the agent does not accept"
+		}
 	}
 	return fail(ReasonVerificationFailed, "%s%s", why, VerificationHint)
 }

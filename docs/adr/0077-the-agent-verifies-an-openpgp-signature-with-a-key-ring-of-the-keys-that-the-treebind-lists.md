@@ -38,15 +38,34 @@ key comes from the signature or the network. The home is made in the temporary d
 setting of the repository cannot raise or lower what is asked.
 
 **`gpg` is given only a signature that is one detached signature.** The agent reads the block of the commit before `gpg` does:
-one armored block of type `SIGNATURE`, holding one packet, a version 4 to 6 signature of a document, and nothing before or after
-it. The `gpg` of the image refuses a signed message in that place and a standalone signature signs no document, but the agent does
-not depend on how a version of `gpg` answers them: what is not one detached signature never reaches it, and two packets are two
-signers whose verdicts are not one answer. Anything else is a signature that does not match the commit.
+one armored block of type `SIGNATURE`, holding one packet, a version 4 to 6 signature of a binary document (type 0x00), and
+nothing before or after it. The `gpg` of the image refuses a signed message in that place and a standalone signature signs no
+document, and a signature of a text (type 0x01) is made over the text with its line ends changed, which is not the object that
+Git hands to `gpg`, but the agent does not depend on how a version of `gpg` answers them: what is not one detached signature of
+a binary document never reaches it, and two packets are two signers whose verdicts are not one answer. Anything else is a
+signature that does not match the commit.
 
 **The verdict is read from the status lines of `gpg`, and not from the exit status alone.** A commit is verified when Git ends
 with 0 and `gpg` reports one `NEWSIG`, one `GOODSIG` and one `VALIDSIG`, and no line that says the key is revoked or expired or
 the signature expired or bad. The fingerprint that the message and the push gate use is that of the primary key, which
 `VALIDSIG` gives also when a subkey signed.
+
+**A signature made with SHA-1 is refused, by the agent.** `gpg` takes it, as it takes one of SHA-256. The agent reads the hash of
+the signature from `VALIDSIG` and says `DigestRefused`, with the fingerprint of the key, for every hash but SHA-2 and SHA-3, one
+that it does not know included. A commit hashes what the whole branch holds, so a collision in the hash of its signature is a
+forged branch. The setting `weak-digest SHA1` of `gpg` does the same for the data and was tried first: it holds for every
+signature that `gpg` checks, the signatures on a key too. Measured in the image, a key whose own signatures are SHA-1, as those of
+an old key are, was unusable with it, and a key that was revoked with a certificate of SHA-1, as an old certificate is, was
+`GOODSIG` and applied again: the revocation was ignored. The two are tests, and the setting is not used.
+
+**A key that the file lists and `gpg` cannot use is told apart from a key that is not listed.** Such a key, one with no user ID
+or with no key that may sign, makes `gpg` report `KEY_CONSIDERED` with the flag for unusable and then a signature with no
+public key, which is the answer for a key that is missing. The agent reads the first and says `KeyUnusable`, so that a person
+who listed the key is not told that it is not listed.
+
+**A commit with no signature that Git reads is unsigned.** A SHA-1 repository holds `gpgsig-sha256` of a commit that was made in
+a SHA-256 one, and Git does not read it: `verify-commit` ends with 1 and writes nothing. The agent looks at the headers
+itself, so that the answer is "no signature" and not that `gpg` ended without a verdict.
 
 **A key that has expired or is revoked refuses every commit that it signed.** `gpg` judges the expiry when it verifies, and the
 date in a commit is the signer's to write, so a commit that was signed before the expiry is not told apart from one that is
@@ -55,10 +74,13 @@ dated so. A person who keeps a key extends its expiry and lists it again.
 **The push gate of ADR 0076 does not change.** The agent signs with SSH only, so its own commit is still known by the
 fingerprint of its key, also for a Treebind that lists OpenPGP keys alone: `ssh-keygen` is asked with no allowed signers.
 
-**The daily check of the base image watches `gpg` too**, with `git` and `openssh-client` (ADR 0059).
+**The daily check of the base image watches `gpg` and `libgcrypt` too**, with `git` and `openssh-client` (ADR 0059): a fix
+of the cryptography of `gpg` is in `libgcrypt`, and the version of `gpg` does not change with it.
 
 Not chosen:
 
+- **`weak-digest SHA1` in the `gpg.conf` of the home.** It ignores a revocation that was made with SHA-1 and refuses a key that
+  was made with it, as above.
 - **Accept a signature that was made before the key expired**, as a host that keeps what it once verified does. It trusts a date
   that the signer chose.
 - **One field for both formats.** It needs a format of its own, or a guess from the content of the file.

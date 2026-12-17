@@ -17,6 +17,8 @@ limitations under the License.
 package push
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -69,6 +71,68 @@ func TestAnAgentThatSignsDoesNotStandOnACommitOfTheRepositoryThatNoListedKeySign
 	if !strings.Contains(failure.Message, "nothing was pushed") || !strings.Contains(failure.Message, planted[:12]) {
 		t.Errorf("message = %q, want it to say that nothing was pushed and name the commit", failure.Message)
 	}
+	if tip := d.remoteTip(); tip != planted {
+		t.Errorf("the repository is at %s, want the planted %s: the agent pushed on top of it", tip, planted)
+	}
+}
+
+// A key that is not listed is no more trusted for signing than a writer who does not sign: the agent stands on a commit of
+// whatever key it is told, outside the directory, only when the key is listed or its own.
+func TestAnAgentThatSignsDoesNotStandOnACommitThatAKeyThatIsNotListedSigned(t *testing.T) {
+	agent, human, stranger := gittest.NewSigner(t), gittest.NewSigner(t), gittest.NewSigner(t)
+	d := newDirectory(t, pull.FollowRemote, signedWith(agent.Key), verifyingWith(human.Allowed))
+	d.verifyingPuller(human.Allowed)
+	planted := d.f.PublishSigned(branchMain, map[string]string{fileOutside: "planted by a key that is not listed\n"}, stranger.Key)
+	if _, err := d.pull(); err != nil {
+		t.Fatalf("a change outside the directory is no update, and the pull said: %v", err)
+	}
+	d.commit(fileA, "changed by the application\n")
+
+	_, err := d.push()
+
+	_ = d.wantFailure(err, ReasonVerificationFailed)
+	if tip := d.remoteTip(); tip != planted {
+		t.Errorf("the repository is at %s, want the planted %s: the agent pushed on top of it", tip, planted)
+	}
+}
+
+// The signature of the agent is a header of its commit, which anyone who can write to the repository can copy onto a commit of their
+// own. It signs the commit that it was made for, and not the copy: the agent does not take the copy for a commit of its own.
+func TestAnAgentThatSignsDoesNotStandOnACommitThatCarriesACopyOfItsOwnSignature(t *testing.T) {
+	agent, human := gittest.NewSigner(t), gittest.NewSigner(t)
+	d := newDirectory(t, pull.FollowRemote, signedWith(agent.Key), verifyingWith(human.Allowed))
+	d.verifyingPuller(human.Allowed)
+	d.f.PublishSigned(branchMain, map[string]string{fileOutside: "signed by a listed key\n"}, human.Key)
+	if _, err := d.pull(); err != nil {
+		t.Fatal(err)
+	}
+	d.commit(fileA, "one\n")
+	d.mustPush()
+	own := d.remoteTip()
+	// A commit on top of it with the signature of the agent in its header, and a message that the agent did not sign.
+	text := d.f.Plain(d.f.Bare, "cat-file", "commit", own)
+	head, _, _ := strings.Cut(text, "\n\n")
+	var lines []string
+	for line := range strings.SplitSeq(head, "\n") {
+		if strings.HasPrefix(line, "parent ") {
+			line = "parent " + own
+		}
+		lines = append(lines, line)
+	}
+	file := filepath.Join(t.TempDir(), "forged")
+	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")+"\n\nplanted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	planted := strings.TrimSpace(d.f.Plain(d.f.Bare, "hash-object", "-t", "commit", "-w", file))
+	d.f.Plain(d.f.Bare, "update-ref", "refs/heads/"+branchMain, planted)
+	if _, err := d.pull(); err != nil {
+		t.Fatalf("a change outside the directory is no update, and the pull said: %v", err)
+	}
+	d.commit(fileA, "two\n")
+
+	_, err := d.push()
+
+	_ = d.wantFailure(err, ReasonVerificationFailed)
 	if tip := d.remoteTip(); tip != planted {
 		t.Errorf("the repository is at %s, want the planted %s: the agent pushed on top of it", tip, planted)
 	}
