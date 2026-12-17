@@ -16,7 +16,13 @@ limitations under the License.
 
 package preflight
 
-import "strings"
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"strings"
+	"syscall"
+)
 
 // The probe measures what the volume does, once at each start, after the checks of the volume passed. It never refuses a volume:
 // a measurement that cannot tell, for another reason than that the volume does not do the thing, is Unknown, and one that takes
@@ -103,4 +109,99 @@ func coverageOf(fsType string) Coverage {
 // unknownProbe is the probe of a volume that could not be measured: nothing is known, but what the type of the mount says.
 func unknownProbe(fsType string) Probe {
 	return Probe{Symlinks: Unknown, ExecutableBit: Unknown, Case: CaseUnknown, OwnEvents: Unknown, OtherClientsEvents: coverageOf(fsType)}
+}
+
+// The files that the measurements make in the directory of the probe, which the caller removes.
+const (
+	probeLink       = "link"
+	probeLinkTarget = "link-target"
+	probeMode       = "mode"
+	probeCase       = "Probe-Case"
+	probeCaseOther  = "probe-case"
+)
+
+// The operations that the measurements try, which a test replaces to act as a volume that lacks one.
+var (
+	symlinkIn = func(dir *os.Root, target, name string) error { return dir.Symlink(target, name) }
+	chmodIn   = func(dir *os.Root, name string, mode fs.FileMode) error { return dir.Chmod(name, mode) }
+	lookupIn  = func(dir *os.Root, name string) (fs.FileInfo, error) { return dir.Lstat(name) }
+)
+
+// refuses says whether the error is the volume saying that it does not do the thing: not supported, or not permitted. Any
+// other error, an I/O error or one that the agent cannot place, says nothing of what the volume does.
+func refuses(err error) bool {
+	return doesNotDo(err) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES)
+}
+
+// answerOf is the answer that an error of an operation gives: No for a refusal, Unknown for any other error.
+func answerOf(err error) Answer {
+	if refuses(err) {
+		return No
+	}
+	return Unknown
+}
+
+// measureSymlinks makes a link in the directory of the probe and reads it back. Yes needs a link that is one, with the target
+// that it was given: a volume that makes a file in its place, as some network file systems do, has none.
+func measureSymlinks(probe *os.Root) Answer {
+	if err := symlinkIn(probe, probeLinkTarget, probeLink); err != nil {
+		return answerOf(err)
+	}
+	info, err := probe.Lstat(probeLink)
+	if err != nil {
+		return Unknown
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		return No
+	}
+	target, err := probe.Readlink(probeLink)
+	switch {
+	case err != nil:
+		return Unknown
+	case target != probeLinkTarget:
+		return No
+	}
+	return Yes
+}
+
+// measureExecutableBit makes a file, gives it the mode 0755 and then 0644, and looks at the execute bits after each. A volume
+// that ignores a chmod, that gives every file the same mode or that cannot clear the bit does not have an executable bit that
+// Git can trust.
+func measureExecutableBit(probe *os.Root) Answer {
+	if err := probe.WriteFile(probeMode, nil, 0o600); err != nil {
+		return Unknown
+	}
+	for _, step := range []struct {
+		mode      fs.FileMode
+		wantExecs bool
+	}{{0o755, true}, {0o644, false}} {
+		if err := chmodIn(probe, probeMode, step.mode); err != nil {
+			return answerOf(err)
+		}
+		info, err := probe.Stat(probeMode)
+		if err != nil {
+			return Unknown
+		}
+		if (info.Mode()&0o111 != 0) != step.wantExecs {
+			return No
+		}
+	}
+	return Yes
+}
+
+// measureCase makes a file and looks for it by its name in the other case. A directory that was made for the probe is empty,
+// so a name that is found is the file just made.
+func measureCase(probe *os.Root) Case {
+	file, err := probe.OpenFile(probeCase, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return CaseUnknown
+	}
+	_ = file.Close()
+	switch _, err := lookupIn(probe, probeCaseOther); {
+	case err == nil:
+		return CaseFolds
+	case errors.Is(err, fs.ErrNotExist):
+		return CaseKeeps
+	}
+	return CaseUnknown
 }
