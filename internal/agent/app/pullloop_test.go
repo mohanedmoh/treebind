@@ -809,7 +809,10 @@ func TestOnlyAPullThatTheRepositoryOrTheVolumeCouldNotAnswerMakesTheNextWaitGrow
 		pull.ReasonBranchGone:       false,
 		pull.ReasonReservedPath:     false,
 		pull.ReasonGitDirUnsafe:     false,
-		"AReasonOfALaterRelease":    false,
+		// An update whose commit no listed key signed: the host answered, and what is wrong is a commit or the file of signers,
+		// which a person puts right. The next pull reads the file again and finds it at once, and costs one question (docs/adr/0076).
+		pull.ReasonVerificationFailed: false,
+		"AReasonOfALaterRelease":      false,
 	}
 	for reason, want := range cases {
 		if got := backsOff(reason); got != want {

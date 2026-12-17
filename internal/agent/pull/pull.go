@@ -143,6 +143,10 @@ const (
 
 	// ReasonSigningFailed is the reason of a resolution that was not committed because the signing key cannot be used.
 	ReasonSigningFailed = checkout.ReasonSigningFailed
+	// ReasonVerificationFailed means the update was not applied, because the commit that it would make the tip of the directory is
+	// not signed by a key that spec.repository.verification lists, or the file of signers cannot be used. Nothing was written. It
+	// is the reason of the first checkout for the same cause (docs/adr/0076).
+	ReasonVerificationFailed = checkout.ReasonVerificationFailed
 )
 
 // Error is a pull that could not be done. The message is for people and holds no credential:
@@ -388,7 +392,13 @@ func (p *Puller) update(ctx context.Context, head string) (Result, error) {
 	if err := p.sameRepository(ctx, head, tip); err != nil {
 		return Result{}, err
 	}
-	result, err := p.advance(ctx, head, tip)
+	// What is verified is what is applied: the tip that the fetch brought, and for a directory the tip of the repository that the
+	// snapshot is of, and never what the question for the tip said, which the branch may have left since.
+	applied := tip
+	if source != "" {
+		applied = source
+	}
+	result, err := p.advance(ctx, head, tip, applied)
 	result.ToSource = source
 	if err == nil && source != "" && head != "" && head != tip && (result.Outcome == Advanced || result.Outcome == Resolved) {
 		// Only a pull that moved the checkout says where it came from, so that a pull that has nothing to do asks Git nothing more.
@@ -451,8 +461,9 @@ func (p *Puller) tip(ctx context.Context, remote, known string) (tip, source str
 	return p.fetchDirectory(ctx)
 }
 
-// advance compares the checkout, which is at head, with the tip, and applies what is new.
-func (p *Puller) advance(ctx context.Context, head, tip string) (Result, error) {
+// advance compares the checkout, which is at head, with the tip, and applies what is new. applied is the commit of the repository
+// that an update would bring in, which the signature is of when the Treebind verifies one.
+func (p *Puller) advance(ctx context.Context, head, tip, applied string) (Result, error) {
 	if head == tip {
 		return Result{Outcome: UpToDate, Branch: p.o.Branch, From: head, To: tip}, nil
 	}
@@ -465,6 +476,10 @@ func (p *Puller) advance(ctx context.Context, head, tip string) (Result, error) 
 		case ours > 0 && theirs == 0:
 			return Result{Outcome: Ahead, Branch: p.o.Branch, From: head, To: head}, nil
 		case ours > 0 && p.o.Policy != "":
+			// Before the resolution, and outside it: an update that is not verified is no conflict, and nothing of it is merged.
+			if err := p.checkSigned(ctx, applied); err != nil {
+				return Result{}, err
+			}
 			return p.resolve(ctx, head, tip, ours, theirs)
 		case ours > 0:
 			return Result{}, p.fail(ReasonDiverged, "the checkout and the branch %s of the repository have gone different ways: "+
@@ -472,7 +487,25 @@ func (p *Puller) advance(ctx context.Context, head, tip string) (Result, error) 
 				"Nothing was written, because this Treebind has no conflict policy to say what wins", p.o.Branch, ours, theirs)
 		}
 	}
+	if err := p.checkSigned(ctx, applied); err != nil {
+		return Result{}, err
+	}
 	return p.fastForward(ctx, head, tip)
+}
+
+// checkSigned verifies the commit of the repository that the update would bring in, when the Treebind verifies, and is called
+// only for an update that would be applied: one that is up to date, or ahead, or that has diverged with no policy to resolve it,
+// writes nothing and asks nothing of the file of signers. It is checked before the lock, the journal and the first write.
+func (p *Puller) checkSigned(ctx context.Context, applied string) error {
+	refused := checkout.CheckSigned(ctx, p.git, applied)
+	switch {
+	case refused == nil:
+		return nil
+	case refused.Reason == ReasonVerificationFailed:
+		return &Error{Reason: refused.Reason, Message: refused.Message, Err: refused.Err}
+	}
+	// A failure to ask, which is not a refusal of the commit and is not a pass either.
+	return p.fail(ReasonPullFailed, "the signature of the update cannot be checked: %v", refused.Err)
 }
 
 // head returns the commit the checkout is at, or an empty string when its branch has none yet, and
