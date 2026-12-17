@@ -614,3 +614,35 @@ func TestServer(t *testing.T) {
 		}
 	})
 }
+
+// What the agent measured of the volume is a field of the report and not a new version of it: it is absent without one, as
+// TestReportFormat shows, and a reader that does not know it ignores it (docs/adr/0078).
+func TestReportFormatWithTheProbeOfTheVolume(t *testing.T) {
+	const want = `{"version":1,"treebind":{"namespace":"apps","name":"dashboards"},` +
+		`"startedAt":"2026-11-12T09:00:00Z","time":"2026-11-12T09:30:00Z","checks":[],` +
+		`"probe":{"symlinks":"yes","executableBit":"no","case":"keeps","ownEvents":"yes","otherClientsEvents":"thisNodeOnly"}}`
+	probe := ProbeFrom(&preflight.Probe{
+		Symlinks: preflight.Yes, ExecutableBit: preflight.No, Case: preflight.CaseKeeps, OwnEvents: preflight.Yes,
+		OtherClientsEvents: preflight.CoverageThisNodeOnly,
+	})
+	handler := NewHandler(func() Report {
+		return Report{Treebind: sampleReport().Treebind, StartedAt: started, Probe: probe}
+	}, onlyGoodToken)
+	handler.now = func() time.Time { return reported }
+
+	w := request(handler, http.MethodGet, Path, "Bearer "+goodToken)
+
+	if got := w.Body.String(); got != want {
+		t.Errorf("the report changed:\n got %s\nwant %s", got, want)
+	}
+	var report Report
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil || report.Probe == nil || *report.Probe != *probe {
+		t.Errorf("the reader gets %+v, %v, want %+v", report.Probe, err, probe)
+	}
+}
+
+func TestProbeFromGivesNothingForNoProbe(t *testing.T) {
+	if got := ProbeFrom(nil); got != nil {
+		t.Errorf("ProbeFrom(nil) = %+v, want nil", got)
+	}
+}

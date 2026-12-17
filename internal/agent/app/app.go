@@ -242,6 +242,8 @@ type checked struct {
 	leftOut      []status.LeftOut
 	reachability *status.Check
 	fsType       string
+	// probe is what the volume checks measured of the volume, or nil.
+	probe *status.Probe
 	// room is what the agent measured of the claim at the last pull, or nil.
 	room *status.Volume
 }
@@ -426,7 +428,7 @@ func (a *agent) report() status.Report {
 	if latest := a.checks.Load(); latest != nil {
 		report.CheckedAt, report.Checks, report.LastSynced = latest.at, latest.checks, latest.synced
 		report.LeftOut, report.Reachability, report.FSType = latest.leftOut, latest.reachability, latest.fsType
-		report.Volume = latest.room
+		report.Volume, report.Probe = latest.room, latest.probe
 	}
 	return report
 }
@@ -529,6 +531,7 @@ func (a *agent) checkVolume(ctx context.Context) ([]preflight.Result, bool) {
 		logged = a.logChanges("volume check", results, logged)
 
 		if !failed {
+			a.logProbe(results)
 			return results, true
 		}
 		select {
@@ -616,6 +619,7 @@ func (a *agent) publish(p *progress) {
 		published.reachability = &status.ChecksFrom([]preflight.Result{*p.reachability})[0]
 	}
 	published.fsType = fsTypeOf(p.volume)
+	published.probe = status.ProbeFrom(probeOf(p.volume))
 	a.checks.Store(published)
 }
 
@@ -627,6 +631,24 @@ func fsTypeOf(volume []preflight.Result) string {
 		}
 	}
 	return ""
+}
+
+// probeOf is what the volume checks measured of the volume, nil when none did.
+func probeOf(volume []preflight.Result) *preflight.Probe {
+	for _, result := range volume {
+		if result.Probe != nil {
+			return result.Probe
+		}
+	}
+	return nil
+}
+
+// logProbe says what the volume checks measured of the volume, in one line, and nothing when they measured none.
+func (a *agent) logProbe(volume []preflight.Result) {
+	if probe := probeOf(volume); probe != nil {
+		a.Logger.Info("volume probe", "symlinks", probe.Symlinks, "executableBit", probe.ExecutableBit, "case", probe.Case,
+			"ownEvents", probe.OwnEvents, "otherClientsEvents", probe.OtherClientsEvents)
+	}
 }
 
 // checkedOut is what the checkout was asked for and what it made, which the pulls that follow need.
