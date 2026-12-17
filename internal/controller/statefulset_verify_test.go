@@ -40,13 +40,16 @@ const (
 	testSignersConfigMap = "allowed-signers"
 	testSignersKey       = "allowed_signers"
 	fieldName            = "name"
+	fieldKey             = "key"
+	fieldSigners         = "allowedSignersConfigMapRef"
+	fieldPGPKeys         = "openPGPKeysConfigMapRef"
 )
 
 func verifyingTreebind(direction treebindv1alpha1.SyncDirection) *treebindv1alpha1.Treebind {
 	treebind := newTreebind(testTreebindName)
 	treebind.Spec.Sync.Direction = direction
 	treebind.Spec.Repository.Verification = &treebindv1alpha1.VerificationSpec{
-		AllowedSignersConfigMapRef: treebindv1alpha1.KeySelector{Name: testSignersConfigMap, Key: testSignersKey},
+		AllowedSignersConfigMapRef: &treebindv1alpha1.KeySelector{Name: testSignersConfigMap, Key: testSignersKey},
 	}
 	return treebind
 }
@@ -101,6 +104,46 @@ func TestThePodOfATreebindThatVerifiesHasTheFileOfTheSignersAndRoomForTheCheck(t
 			}
 			if mount := mounts[agentconfig.SigningTempDir]; mount.Name != tmpVolumeName || mount.ReadOnly {
 				t.Errorf("the temporary files are mounted as %+v", mount)
+			}
+		})
+	}
+}
+
+func TestThePodOfATreebindThatVerifiesWithOpenPGPKeysHasTheirFile(t *testing.T) {
+	keys := &treebindv1alpha1.KeySelector{Name: "openpgp-keys", Key: "keys.asc"}
+	for name, both := range map[string]bool{"keys alone": false, "keys and signers": true} {
+		t.Run(name, func(t *testing.T) {
+			treebind := verifyingTreebind(pullOnly)
+			if !both {
+				treebind.Spec.Repository.Verification.AllowedSignersConfigMapRef = nil
+			}
+			treebind.Spec.Repository.Verification.OpenPGPKeysConfigMapRef = keys
+			config, _, err := agentConfigOf(t, treebind)
+			if err != nil {
+				t.Fatalf("the agent refuses the environment of its own pod: %v", err)
+			}
+			wantSigners := ""
+			if both {
+				wantSigners = "/etc/treebind/verify/" + testSignersKey
+			}
+			if config.VerifyOpenPGPKeysFile != "/etc/treebind/verify-keys/keys.asc" || config.VerifyAllowedSignersFile != wantSigners {
+				t.Errorf("the agent reads %q and %q", config.VerifyOpenPGPKeysFile, config.VerifyAllowedSignersFile)
+			}
+
+			_, volumes, mounts := podOf(t, treebind)
+
+			file := volumes["verify-keys"].ConfigMap
+			if file == nil || file.Name != keys.Name || len(file.Items) != 1 || file.Items[0].Key != keys.Key || file.Items[0].Path != keys.Key {
+				t.Errorf("the volume of the keys is %+v", volumes["verify-keys"])
+			}
+			if mount := mounts["/etc/treebind/verify-keys"]; mount.Name != "verify-keys" || !mount.ReadOnly || mount.SubPath != "" {
+				t.Errorf("the keys are mounted as %+v", mount)
+			}
+			if _, signers := volumes["verify-signers"]; signers != both {
+				t.Errorf("the volume of the signers is there: %v, want %v", signers, both)
+			}
+			if volumes[tmpVolumeName].EmptyDir == nil || mounts[agentconfig.SigningTempDir].Name != tmpVolumeName {
+				t.Error("there is no room for the home of gpg")
 			}
 		})
 	}
@@ -225,16 +268,28 @@ var _ = Describe("repository.verification", func() {
 	}
 
 	It("takes a key of a ConfigMap", func() {
-		Expect(create(map[string]any{"allowedSignersConfigMapRef": map[string]any{fieldName: testSignersConfigMap, "key": "signers"}})).To(Succeed())
+		Expect(create(map[string]any{fieldSigners: map[string]any{fieldName: testSignersConfigMap, fieldKey: "signers"}})).To(Succeed())
 	})
 
-	It("refuses a section that does not name the ConfigMap and its key", func() {
+	It("takes the OpenPGP keys of a ConfigMap, alone and beside the allowed signers", func() {
+		keys := map[string]any{fieldName: testSignersConfigMap, fieldKey: "keys.asc"}
+		Expect(create(map[string]any{fieldPGPKeys: keys})).To(Succeed())
+		Expect(create(map[string]any{
+			fieldPGPKeys: keys,
+			fieldSigners: map[string]any{fieldName: testSignersConfigMap, fieldKey: "signers"},
+		})).To(Succeed())
+	})
+
+	It("refuses a section that names no ConfigMap, or one without its key", func() {
 		err := create(map[string]any{})
 		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
-		Expect(err).To(MatchError(ContainSubstring("spec.repository.verification.allowedSignersConfigMapRef")))
+		Expect(err).To(MatchError(ContainSubstring(
+			"verification needs allowedSignersConfigMapRef, openPGPKeysConfigMapRef or both")))
 
-		err = create(map[string]any{"allowedSignersConfigMapRef": map[string]any{fieldName: testSignersConfigMap}})
-		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
-		Expect(err).To(MatchError(ContainSubstring("spec.repository.verification.allowedSignersConfigMapRef.key")))
+		for _, field := range []string{fieldSigners, fieldPGPKeys} {
+			err = create(map[string]any{field: map[string]any{fieldName: testSignersConfigMap}})
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
+			Expect(err).To(MatchError(ContainSubstring("spec.repository.verification." + field + ".key")))
+		}
 	})
 })

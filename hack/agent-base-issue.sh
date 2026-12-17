@@ -22,5 +22,5 @@ if [ -s "$report" ]; then
     gh issue edit "$number" --repo "$REPO" --body-file "$report"
   fi
 elif [ -n "$number" ]; then
-  gh issue close "$number" --repo "$REPO" --comment "The pinned base image has the newest git and openssh-client of cgr.dev/chainguard/git:latest now."
+  gh issue close "$number" --repo "$REPO" --comment "The pinned base image has the newest git, openssh-client and gpg of cgr.dev/chainguard/git:latest now."
 fi

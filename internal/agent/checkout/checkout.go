@@ -96,9 +96,9 @@ func SigningHintOf(err error) string {
 }
 
 // VerificationHint is what the message of a VerificationFailed ends with: what to do, which is the same for a commit that is
-// not signed and for a file of signers that cannot be used (docs/adr/0076).
-const VerificationHint = ". Nothing was written to the directory. Push a commit that a listed key signed, or list the key in the " +
-	"ConfigMap that spec.repository.verification.allowedSignersConfigMapRef names; the next try reads the file again, with no restart"
+// not signed and for a file of keys that cannot be used (docs/adr/0076 and 0077).
+const VerificationHint = ". Nothing was written to the directory. Push a commit that a listed key signed, or list the key in a " +
+	"ConfigMap that spec.repository.verification names; the next try reads the files again, with no restart"
 
 // VerificationPasswdHint is what the message says when the user of the pod has no entry in /etc/passwd, which ssh-keygen needs to
 // check a signature as it does to make one (git.VerifyNeedsPasswdEntry). The signature is not what is wrong.
@@ -106,17 +106,16 @@ const VerificationPasswdHint = ". Nothing was written to the directory. ssh-keyg
 	"/etc/passwd, and the image has one only for 65532: tell the operator to give the sync pods a passwd file, as " +
 	"https://github.com/mohanedmoh/treebind/blob/main/docs/pod-security.md#any-user-id says"
 
-// CheckSigned returns nil when the runner verifies nothing, or when the commit is signed by a key that its file of allowed
-// signers lists. Otherwise it is an *Error with ReasonVerificationFailed whose message says which of the verdicts it is: that the
-// commit has no signature, the key of a signature that is not listed, a signature that does not match the commit, a signature
-// that is not an SSH one, or a file of signers that cannot be used. A failure to ask is a ReasonCheckoutFailed, and is never
-// taken for a commit that passed. The first checkout and the pull both call it before they write a file (docs/adr/0076).
+// CheckSigned returns nil when the runner verifies nothing, or when the commit is signed by a key that its files of keys list.
+// Otherwise it is an *Error with ReasonVerificationFailed whose message says which of the verdicts it is (refusal), or that a
+// file of keys cannot be used. A failure to ask is a ReasonCheckoutFailed, and is never taken for a commit that passed. The
+// first checkout and the pull both call it before they write a file (docs/adr/0076 and 0077).
 func CheckSigned(ctx context.Context, runner *git.Runner, commit string) *Error {
 	return CheckSignedOrBy(ctx, runner, commit, "")
 }
 
-// CheckSignedOrBy is CheckSigned for a commit that the agent may have signed itself: one whose good signature is of the key with the
-// fingerprint own, which the file of signers does not have to list. The push of a directory of the repository stands on the tip that
+// CheckSignedOrBy is CheckSigned for a commit that the agent may have signed itself: one whose good signature is of the SSH key with
+// the fingerprint own, which the file of signers does not have to list. The push of a directory of the repository stands on the tip that
 // the checkout holds, which is the agent's own last commit after a push, and its signature vouches for everything below it. An empty
 // own is no key.
 func CheckSignedOrBy(ctx context.Context, runner *git.Runner, commit, own string) *Error {
@@ -137,27 +136,44 @@ func CheckSignedOrBy(ctx context.Context, runner *git.Runner, commit, own string
 	case err != nil:
 		return fail(ReasonCheckoutFailed, "the signature of the commit %s cannot be checked: %v", short, err)
 	}
-	switch verdict.State {
-	case git.Verified:
+	if verdict.State == git.Verified || (verdict.State == git.NotListed && own != "" && verdict.Fingerprint == own) {
 		return nil
-	case git.Unsigned:
-		return fail(ReasonVerificationFailed, "the commit %s has no signature, and spec.repository.verification asks for one of a key "+
-			"that the file of allowed signers lists%s", short, VerificationHint)
-	case git.NotListed:
-		if own != "" && verdict.Fingerprint == own {
-			return nil
-		}
-		key := ""
-		if verdict.Fingerprint != "" {
-			key = " with the key " + verdict.Fingerprint
-		}
-		return fail(ReasonVerificationFailed, "the commit %s is signed%s, which the file of allowed signers does not list, or lists "+
-			"for a time that the commit is not in%s", short, key, VerificationHint)
-	case git.BadSignature:
-		return fail(ReasonVerificationFailed, "the signature of the commit %s does not match the commit%s", short, VerificationHint)
 	}
-	return fail(ReasonVerificationFailed, "the commit %s has a signature that is not an SSH one, or more than one, and only an SSH "+
-		"signature is verified%s", short, VerificationHint)
+	return refusal(short, verdict)
+}
+
+// refusal is the error of a commit whose signature is not one that the agent applies, which says what is wrong with it.
+func refusal(short string, verdict git.Verdict) *Error {
+	key := ""
+	if verdict.Fingerprint != "" {
+		key = " with the key " + verdict.Fingerprint
+	}
+	signed := "the commit " + short + " is signed" + key
+	why := "the commit " + short + " has more than one signature, or one that is neither SSH nor OpenPGP"
+	switch verdict.State {
+	case git.Unsigned:
+		why = "the commit " + short + " has no signature, and spec.repository.verification asks for one of a key that the Treebind lists"
+	case git.NotListed:
+		switch {
+		case verdict.NoKeys && verdict.Format == git.FormatOpenPGP:
+			why = "the commit " + short + " is signed with OpenPGP, and spec.repository.verification names no OpenPGP keys (openPGPKeysConfigMapRef)"
+		case verdict.NoKeys:
+			why = "the commit " + short + " is signed with SSH, and spec.repository.verification names no allowed signers (allowedSignersConfigMapRef)"
+		case verdict.Format == git.FormatOpenPGP:
+			why = signed + ", which the file of OpenPGP public keys does not list"
+		default:
+			why = signed + ", which the file of allowed signers does not list, or lists for a time that the commit is not in"
+		}
+	case git.KeyExpired:
+		why = signed + ", which has expired"
+	case git.KeyRevoked:
+		why = signed + ", which is revoked"
+	case git.SignatureExpired:
+		why = "the signature of the commit " + short + " has expired"
+	case git.BadSignature:
+		why = "the signature of the commit " + short + " does not match the commit"
+	}
+	return fail(ReasonVerificationFailed, "%s%s", why, VerificationHint)
 }
 
 // Outcome says what Open did.
@@ -193,9 +209,9 @@ const (
 	// conflict and a push of a directory of the repository all say it, and a later try reads the key again.
 	ReasonSigningFailed = "SigningFailed"
 	// ReasonVerificationFailed means that spec.repository.verification is set and the commit that would become the tip of the
-	// directory is not signed by a key that the file of allowed signers lists, or the file cannot be used, so that nothing was
-	// written: with the field set, nothing is applied that was not verified. The first checkout and the pull both say it, and a
-	// later try reads the file and asks the repository again.
+	// directory is not signed by a key that the Treebind lists, or a file of keys cannot be used, so that nothing was written:
+	// with the field set, nothing is applied that was not verified. The first checkout and the pull both say it, and a later
+	// try reads the file and asks the repository again.
 	ReasonVerificationFailed = "VerificationFailed"
 	// ReasonReservedPath means the branch has a file at the path where the agent keeps its
 	// own state, and a checkout would write it there.

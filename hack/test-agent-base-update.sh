@@ -95,6 +95,11 @@ report="$(update "$new")"
 check "both are named in the first sentence" 'sed -n 1p <<< "$report" | grep -qF "\`git\` and \`openssh-client\`"'
 check "a package that the newest image lacks is not an error" 'update "$new" > /dev/null'
 
+database old git 2.56.1-r0 openssh-client 10.6_p2-r0 gpg 2.4.9-r0
+database new git 2.56.1-r0 openssh-client 10.6_p2-r0 gpg 2.4.10-r0
+check "a newer gpg is reported" 'update "$new" | grep -qF "| \`gpg\` | \`2.4.9-r0\` | \`2.4.10-r0\` |"'
+check "the report is closed by all the packages that are watched" 'update "$new" | grep -qF "has the newest \`git\`, \`openssh-client\` and \`gpg\`."'
+
 check "a signature that does not verify is said in the report" 'COSIGN_FAILS=1 update "$new" | grep -qF "did not verify"'
 
 printf 'baseImageOverrides:\n  github.com/mohanedmoh/treebind/cmd/agent: gcr.io/distroless/static:nonroot\n' > "$work/other.yaml"

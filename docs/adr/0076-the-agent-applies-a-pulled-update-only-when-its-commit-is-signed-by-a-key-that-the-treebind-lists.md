@@ -72,7 +72,8 @@ Not chosen:
 - **The rule of the host for signed commits alone.** It stays the first line, but it trusts every key of every account that may
   push.
 - **A Secret.** The keys are public.
-- **OpenPGP.** It needs a key ring that the agent builds from the public keys at each pull. It is #419.
+- **OpenPGP.** It needs a key ring that the agent builds from the public keys at each pull. It is #419, which
+  [ADR 0077](0077-the-agent-verifies-an-openpgp-signature-with-a-key-ring-of-the-keys-that-the-treebind-lists.md) decides.
 
 ## Consequences
 

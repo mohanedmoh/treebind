@@ -72,9 +72,10 @@ func TestNothingOfTheAgentButTheRunnerStartsAProgram(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			// The Runner itself, and the package that tests use to make repositories with plain Git, which the agent does
-			// not build in.
-			if entry.IsDir() && (path == filepath.Join("..", "git") || path == filepath.Join("..", "gittest")) {
+			// The Runner itself, and the packages that tests use to make repositories with plain Git and keys with gpg, which
+			// the agent does not build in.
+			if entry.IsDir() && (path == filepath.Join("..", "git") || path == filepath.Join("..", "gittest") ||
+				path == filepath.Join("..", "pgptest")) {
 				return filepath.SkipDir
 			}
 			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

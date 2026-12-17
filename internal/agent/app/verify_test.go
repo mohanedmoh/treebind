@@ -87,3 +87,47 @@ func TestTheAgentSaysNothingOfVerificationWithoutTheFile(t *testing.T) {
 		t.Errorf("the log speaks of verification without a file:\n%s", r.logs.String())
 	}
 }
+
+func TestTheRunnersVerifyWithTheOpenPGPKeysInBothDirections(t *testing.T) {
+	const (
+		signers = "/etc/treebind/verify/allowed_signers"
+		keys    = "/etc/treebind/verify-keys/keys.asc"
+	)
+	for name, c := range map[string]struct {
+		signers, direction string
+	}{
+		"keys alone, pull only":       {"", config.DirectionPull},
+		"keys alone, both directions": {"", config.DirectionBidirectional},
+		"keys and signers":            {signers, config.DirectionPull},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := &agent{}
+			withRepository(cloned)(&a.Options)
+			a.Config.MountPath = claimOfTheTests
+			a.Config.VerifyOpenPGPKeysFile, a.Config.VerifyAllowedSignersFile, a.Config.SyncDirection = keys, c.signers, c.direction
+
+			options, err := a.checkoutOptions()
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := git.Verification{AllowedSigners: c.signers, PublicKeys: keys, TempDir: config.SigningTempDir}
+			if options.Git.Verification != want {
+				t.Errorf("Verification = %+v, want %+v", options.Git.Verification, want)
+			}
+		})
+	}
+}
+
+func TestTheAgentSaysThatItVerifiesWithOpenPGPKeysAlone(t *testing.T) {
+	r := start(t, func(o *Options) {
+		withRepository(func(context.Context, checkout.Options) (checkout.Result, error) {
+			return checkout.Result{}, errors.New("not now")
+		})(o)
+		o.Config.VerifyOpenPGPKeysFile = "/etc/treebind/verify-keys/keys.asc"
+	})
+
+	eventually(t, "the line in the log", func() bool {
+		return strings.Contains(r.logs.String(), "the commits that are pulled are verified against the signers of spec.repository.verification")
+	})
+}

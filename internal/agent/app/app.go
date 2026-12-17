@@ -648,7 +648,7 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 	if err == nil && options.Git.Signing.KeyFile != "" {
 		a.logSigningKey(ctx, options.Git.Signing)
 	}
-	if err == nil && options.Git.Verification.AllowedSigners != "" {
+	if err == nil && options.Git.Verification.Enabled() {
 		// No file is named: it is a path in the pod, and what a person has to look at is the Treebind.
 		a.Logger.Info("the commits that are pulled are verified against the signers of spec.repository.verification")
 	}
@@ -798,9 +798,9 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 	}
 	// Both directions verify what they pull: the operator mounts the file of the signers for either, and the first checkout and
 	// every later pull look at it (docs/adr/0076).
-	var verification git.Verification
-	if a.Config.VerifyAllowedSignersFile != "" {
-		verification = git.Verification{AllowedSigners: a.Config.VerifyAllowedSignersFile, TempDir: config.SigningTempDir}
+	verification := git.Verification{AllowedSigners: a.Config.VerifyAllowedSignersFile, PublicKeys: a.Config.VerifyOpenPGPKeysFile}
+	if verification.Enabled() {
+		verification.TempDir = config.SigningTempDir
 	}
 	return checkout.Options{
 		Layout: where,

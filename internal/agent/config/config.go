@@ -116,6 +116,9 @@ const (
 	// against (docs/adr/0076): the mount path of the ConfigMap of spec.repository.verification and the name of its key. It is
 	// not set for a Treebind that does not verify, and nothing is verified then.
 	EnvVerifyAllowedSignersFile = "TREEBIND_VERIFY_ALLOWED_SIGNERS_FILE"
+	// EnvVerifyOpenPGPKeysFile is EnvVerifyAllowedSignersFile for the OpenPGP public keys that a commit signed with OpenPGP is
+	// verified against (docs/adr/0077).
+	EnvVerifyOpenPGPKeysFile = "TREEBIND_VERIFY_OPENPGP_KEYS_FILE"
 	// EnvTemplateHash is the hash of the pod template that the agent runs in, which the operator computes over the
 	// template without this variable, so that it is a function of the rest of it. The agent only reports it, so that the
 	// operator can tell which template a report is of. A pod from before the operator set it does not have it.
@@ -259,9 +262,11 @@ type Config struct {
 	MaxFileMiB int
 	// CommitSigningKeyFile is the file of the SSH key that the commits are signed with, or empty when they are not signed.
 	CommitSigningKeyFile string
-	// VerifyAllowedSignersFile is the file of the allowed signers that a commit is verified against before an update is applied,
-	// or empty when the commits that are pulled are not verified.
+	// VerifyAllowedSignersFile is the file of the allowed signers that a commit signed with SSH is verified against before an
+	// update is applied, and VerifyOpenPGPKeysFile the one of the public keys for a commit signed with OpenPGP. With both empty
+	// the commits that are pulled are not verified.
 	VerifyAllowedSignersFile string
+	VerifyOpenPGPKeysFile    string
 	// TemplateHash is the hash of the pod template that the agent runs in, as the operator computed it, or empty for a pod
 	// that was started without one.
 	TemplateHash string
@@ -325,6 +330,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		MaxFileMiB:               maxFileMiB,
 		CommitSigningKeyFile:     get(EnvCommitSigningKeyFile),
 		VerifyAllowedSignersFile: get(EnvVerifyAllowedSignersFile),
+		VerifyOpenPGPKeysFile:    get(EnvVerifyOpenPGPKeysFile),
 		SecretScanExclude:        notScanned,
 		TemplateHash:             get(EnvTemplateHash),
 		StatusAddr:               orDefault(get(EnvStatusAddr), DefaultStatusAddr),
@@ -411,6 +417,9 @@ func (c Config) validate() error {
 	}
 	if c.VerifyAllowedSignersFile != "" && !cleanAbsolute(c.VerifyAllowedSignersFile) {
 		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvVerifyAllowedSignersFile))
+	}
+	if c.VerifyOpenPGPKeysFile != "" && !cleanAbsolute(c.VerifyOpenPGPKeysFile) {
+		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvVerifyOpenPGPKeysFile))
 	}
 	if !cleanAbsolute(c.StatusKeysFile) {
 		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvStatusKeysFile))

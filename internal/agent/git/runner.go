@@ -111,8 +111,8 @@ type Options struct {
 	// Signing, when its KeyFile is set, signs every commit and commit-tree with it (docs/adr/0075).
 	Signing Signing
 
-	// Verification, when its AllowedSigners is set, lets VerifyCommit say whether the signature of a commit is one of a listed
-	// key (docs/adr/0076).
+	// Verification, when it has a file of signers or of public keys, lets VerifyCommit say whether the signature of a commit is
+	// one of a listed key (docs/adr/0076 and 0077).
 	Verification Verification
 
 	// Cgroup is the directory of the cgroup of the container, /sys/fs/cgroup in a pod. The Runner reads from it the memory
@@ -215,6 +215,8 @@ type Runner struct {
 	// settings and env are computed once, because they never change.
 	settings []string
 	env      []string
+	// check is what verify-commit gets after the settings. VerifyCommit sets it on a copy of the Runner for one call.
+	check []string
 }
 
 // safePath is what a path that ends up in a command line of ssh may hold. The
@@ -327,6 +329,8 @@ func New(o Options) (*Runner, error) {
 		{"Signing.TempDir", o.Signing.TempDir},
 		{"Verification.AllowedSigners", o.Verification.AllowedSigners},
 		{"Verification.Program", o.Verification.Program},
+		{"Verification.PublicKeys", o.Verification.PublicKeys},
+		{"Verification.GPG", o.Verification.GPG},
 		{"Verification.TempDir", o.Verification.TempDir},
 	} {
 		if p.value != "" && !safePath.MatchString(p.value) {
@@ -809,8 +813,8 @@ func (r *Runner) command(ctx context.Context, args []string) *exec.Cmd {
 		// -S is the Runner's to give: a caller cannot ask for it (refusedOptions), and a merge makes no commit of its own.
 		line = slices.Concat(r.settings, signingSettings(r.signing), []string{args[0], "-S"}, args[1:])
 	}
-	if r.verification.AllowedSigners != "" && len(args) > 0 && args[0] == subcommandVerifyCommit {
-		line = slices.Concat(r.settings, verifySettings(r.verification), args)
+	if len(args) > 0 && args[0] == subcommandVerifyCommit {
+		line = slices.Concat(r.settings, r.check, args)
 	}
 	cmd := exec.CommandContext(ctx, r.git, line...)
 	cmd.Dir = r.workTree

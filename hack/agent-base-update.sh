@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Says whether Chainguard's Git image has a newer Git or OpenSSH than the one that .ko.yaml pins for the agent.
+# Says whether Chainguard's Git image has a newer Git, OpenSSH or GnuPG than the one that .ko.yaml pins for the agent.
 #
 # Usage: hack/agent-base-update.sh > report.md
 #
-# Prints nothing and exits 0 when git and openssh-client of cgr.dev/chainguard/git:latest are the packages that the pinned
-# digest has. Otherwise prints the body of a GitHub issue, in Markdown, that names the two images, the packages that
+# Prints nothing and exits 0 when git, openssh-client and gpg of cgr.dev/chainguard/git:latest are the packages that the
+# pinned digest has. Otherwise prints the body of a GitHub issue, in Markdown, that names the two images, the packages that
 # differ and whether Chainguard signed the new digest. The workflow agent-base.yml opens an issue from it; ADR 0059 has
 # the reasons.
 #
@@ -18,8 +18,23 @@ set -euo pipefail
 here="$(dirname "$0")"
 config="${KO_CONFIG:-$here/../.ko.yaml}"
 repository="cgr.dev/chainguard/git"
-# The packages whose change proposes a new pin: Git itself and the ssh that Git runs over ssh://.
-watched=(git openssh-client)
+# The packages whose change proposes a new pin: Git itself, the ssh that Git runs over ssh://, and the gpg that Git checks an
+# OpenPGP signature of a pulled commit with.
+watched=(git openssh-client gpg)
+
+# list <name>...: the names as code, with commas between them and "and" before the last.
+list() {
+  local out="\`$1\`"
+  shift
+  while [ "$#" -gt 1 ]; do
+    out+=", \`$1\`"
+    shift
+  done
+  if [ "$#" -eq 1 ]; then
+    out+=" and \`$1\`"
+  fi
+  echo "$out"
+}
 
 # shellcheck source=retry.sh
 source "$here/retry.sh"
@@ -75,8 +90,7 @@ fi
 # shellcheck disable=SC2016 # the pattern is a sed expression, and ${MIN_GIT:- is the text to find
 min_git="$(sed -n 's/^min_git="${MIN_GIT:-\(.*\)}"$/\1/p' "$here/check-agent-image.sh")"
 
-names="\`${changed[0]}\`"
-for name in "${changed[@]:1}"; do names+=" and \`$name\`"; done
+names="$(list "${changed[@]}")"
 body="Chainguard has published a newer \`$repository\` than the one \`.ko.yaml\` pins for the agent, with a different $names:"$'\n\n'
 body+="| Package | Pinned | Newest |"$'\n'"| :-- | :-- | :-- |"$'\n'
 for name in "${changed[@]}"; do
@@ -97,5 +111,5 @@ while read -r name new; do
   fi
 done <<< "$want"
 body+=$'\n'"</details>"$'\n\n'
-body+="This issue is kept up to date by the workflow \`agent-base.yml\`, and closed when the pin has the newest \`${watched[0]}\` and \`${watched[1]}\`."
+body+="This issue is kept up to date by the workflow \`agent-base.yml\`, and closed when the pin has the newest $(list "${watched[@]}")."
 printf '%s\n' "$body"

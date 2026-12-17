@@ -23,6 +23,7 @@ import (
 
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/mohanedmoh/treebind/internal/agent/pgptest"
 )
 
 const (
@@ -309,5 +310,29 @@ func TestAnUnsignedChangeOutsideTheDirectoryAppliesNothingAndIsNotRefused(t *tes
 
 	if err != nil || got.Outcome != UpToDate {
 		t.Errorf("Pull = %+v, %v, want UpToDate: the update has nothing for the directory", got, err)
+	}
+}
+
+func TestAPullAppliesATipThatAListedOpenPGPKeySignedAndRefusesOneOfAnExpiredKey(t *testing.T) {
+	listed, expired := pgptest.NewSigner(t), pgptest.NewExpiredSigner(t)
+	keys := listed.Trust(t, expired)
+	w := newWorld(t, subPath, func(o *Options) { o.Git.Verification = git.Verification{PublicKeys: keys} })
+	tip := w.f.PublishPGPSigned(branchMain, map[string]string{fileA: aChanged}, listed)
+
+	got, err := w.pull(t)
+
+	if err != nil || got.Outcome != Advanced || got.To != tip {
+		t.Fatalf("Pull = %+v, %v, want Advanced to %s", got, err, tip)
+	}
+	w.f.PublishPGPSigned(branchMain, map[string]string{fileA: theirsContent}, expired)
+
+	_, err = w.pull(t)
+
+	failure := errorOf(t, err, ReasonVerificationFailed)
+	if !strings.Contains(failure.Message, expired.Fingerprint+", which has expired") {
+		t.Errorf("message = %q, want that the key has expired", failure.Message)
+	}
+	if w.head() != tip || gittest.Read(t, w.l, fileA) != aChanged {
+		t.Error("the update of the expired key was applied")
 	}
 }
