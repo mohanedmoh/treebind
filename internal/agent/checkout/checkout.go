@@ -95,6 +95,60 @@ func SigningHintOf(err error) string {
 	return SigningHint
 }
 
+// VerificationHint is what the message of a VerificationFailed ends with: what to do, which is the same for a commit that is
+// not signed and for a file of signers that cannot be used (docs/adr/0076).
+const VerificationHint = ". Nothing was written to the directory. Push a commit that a listed key signed, or list the key in the " +
+	"ConfigMap that spec.repository.verification.allowedSignersConfigMapRef names; the next try reads the file again, with no restart"
+
+// VerificationPasswdHint is what the message says when the user of the pod has no entry in /etc/passwd, which ssh-keygen needs to
+// check a signature as it does to make one (git.VerifyNeedsPasswdEntry). The signature is not what is wrong.
+const VerificationPasswdHint = ". Nothing was written to the directory. ssh-keygen refuses a user ID that has no entry in " +
+	"/etc/passwd, and the image has one only for 65532: tell the operator to give the sync pods a passwd file, as " +
+	"https://github.com/mohanedmoh/treebind/blob/main/docs/pod-security.md#any-user-id says"
+
+// CheckSigned returns nil when the runner verifies nothing, or when the commit is signed by a key that its file of allowed
+// signers lists. Otherwise it is an *Error with ReasonVerificationFailed whose message says which of the verdicts it is: that the
+// commit has no signature, the key of a signature that is not listed, a signature that does not match the commit, a signature
+// that is not an SSH one, or a file of signers that cannot be used. A failure to ask is a ReasonCheckoutFailed, and is never
+// taken for a commit that passed. The first checkout and the pull both call it before they write a file (docs/adr/0076).
+func CheckSigned(ctx context.Context, runner *git.Runner, commit string) *Error {
+	if !runner.Verifies() {
+		return nil
+	}
+	short := commit[:min(len(commit), 12)]
+	verdict, err := runner.VerifyCommit(ctx, commit)
+	switch {
+	case git.VerifyNeedsPasswdEntry(err):
+		failure := fail(ReasonVerificationFailed, "the signature of the commit %s was not checked%s", short, VerificationPasswdHint)
+		failure.Err = err
+		return failure
+	case git.SignersUnusable(err):
+		failure := fail(ReasonVerificationFailed, "the commit %s was not verified, because %v%s", short, err, VerificationHint)
+		failure.Err = err
+		return failure
+	case err != nil:
+		return fail(ReasonCheckoutFailed, "the signature of the commit %s cannot be checked: %v", short, err)
+	}
+	switch verdict.State {
+	case git.Verified:
+		return nil
+	case git.Unsigned:
+		return fail(ReasonVerificationFailed, "the commit %s has no signature, and spec.repository.verification asks for one of a key "+
+			"that the file of allowed signers lists%s", short, VerificationHint)
+	case git.NotListed:
+		key := ""
+		if verdict.Fingerprint != "" {
+			key = " with the key " + verdict.Fingerprint
+		}
+		return fail(ReasonVerificationFailed, "the commit %s is signed%s, which the file of allowed signers does not list, or lists "+
+			"for a time that the commit is not in%s", short, key, VerificationHint)
+	case git.BadSignature:
+		return fail(ReasonVerificationFailed, "the signature of the commit %s does not match the commit%s", short, VerificationHint)
+	}
+	return fail(ReasonVerificationFailed, "the commit %s has a signature that is not an SSH one, or more than one, and only an SSH "+
+		"signature is verified%s", short, VerificationHint)
+}
+
 // Outcome says what Open did.
 type Outcome string
 
@@ -127,6 +181,11 @@ const (
 	// that nothing was committed: nothing is ever committed unsigned in its place. The commit step, a pull that resolves a
 	// conflict and a push of a directory of the repository all say it, and a later try reads the key again.
 	ReasonSigningFailed = "SigningFailed"
+	// ReasonVerificationFailed means that spec.repository.verification is set and the commit that would become the tip of the
+	// directory is not signed by a key that the file of allowed signers lists, or the file cannot be used, so that nothing was
+	// written: with the field set, nothing is applied that was not verified. The first checkout and the pull both say it, and a
+	// later try reads the file and asks the repository again.
+	ReasonVerificationFailed = "VerificationFailed"
 	// ReasonReservedPath means the branch has a file at the path where the agent keeps its
 	// own state, and a checkout would write it there.
 	ReasonReservedPath = "ReservedPath"
@@ -478,6 +537,10 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 	if err := c.checkReserved(ctx, tip); err != nil {
 		return Result{}, c.refuse(err)
 	}
+	// Before the room for the files is asked and before the first file or the marker is written.
+	if err := c.checkSigned(ctx, tip); err != nil {
+		return Result{}, c.refuse(err)
+	}
 	var result Result
 	if empty {
 		// Taken back as a refusal is, before a file or the marker is written: the directory is still not the agent's, and what
@@ -616,6 +679,11 @@ func (c *checkout) resume(ctx context.Context, sha string, remote remoteState) (
 		}
 		sha = tip
 	}
+	// Asked again: the file of signers is read at every start, and one that no longer lists the key of the commit stops the checkout
+	// before it writes more.
+	if err := c.checkSigned(ctx, sha); err != nil {
+		return Result{}, c.refuse(err)
+	}
 	// Nothing is taken back here: files of the unfinished checkout may be there, and the marker says that they are the agent's.
 	if err := c.roomForFiles(ctx, sha); err != nil {
 		return Result{}, err
@@ -625,6 +693,22 @@ func (c *checkout) resume(ctx context.Context, sha string, remote remoteState) (
 		return Result{}, fail(ReasonCheckoutFailed, "the lock of the unfinished checkout cannot be removed: %v", err)
 	}
 	return c.populate(ctx, sha)
+}
+
+// checkSigned verifies the commit of the repository that a checkout at commit brings in: the commit itself for the whole
+// repository, and for a directory the tip of the repository that its snapshot is of, which is the one that a person signed.
+func (c *checkout) checkSigned(ctx context.Context, commit string) *Error {
+	if !c.git.Verifies() {
+		return nil
+	}
+	if c.projector != nil {
+		real, found, err := c.try(ctx, "rev-parse", "--verify", "--quiet", subtree.RealRef(c.branch)+"^{commit}")
+		if err != nil || !found {
+			return fail(ReasonCheckoutFailed, "the checkout in %s cannot be read: %v", c.Layout.GitDir, err)
+		}
+		commit = real
+	}
+	return CheckSigned(ctx, c.git, commit)
 }
 
 // refuse takes back what a checkout that was refused made, so that the next start looks at
