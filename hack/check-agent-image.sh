@@ -3,7 +3,8 @@
 # read-only root filesystem, no capabilities and no privilege escalation. First as the user
 # the image names, then as a user ID the image does not know, as a platform such as
 # OpenShift gives the pod one, with group 0, with the passwd file that the operator adds
-# with AGENT_ARBITRARY_USER_ID=true (docs/adr/0042). In the end it signs a commit (docs/adr/0075).
+# with AGENT_ARBITRARY_USER_ID=true (docs/adr/0042). In the end it signs a commit (docs/adr/0075) and verifies the commits
+# that it pulls (docs/adr/0076).
 #
 # Usage: hack/check-agent-image.sh <image>
 #
@@ -288,3 +289,67 @@ done
 docker rm -f "$agent" > /dev/null
 
 echo "ok: $image signs the commits that it pushes, as uid $uid on a read-only root filesystem with a writable /tmp"
+
+# With spec.repository.verification the agent applies a pulled update only when a listed key signed its commit, with the ssh-keygen
+# of its image (docs/adr/0076), which needs the user in the passwd file and a directory to write in, as for a signature. A Treebind
+# that only pulls has both: the server holds a commit that the listed key signed, which the checkout applies, and then one that
+# another key signed, which it does not, and the log says VerificationFailed. Without the variable the second one is applied.
+docker exec "$sshd" sh -ec '
+  find /claim -mindepth 1 -delete
+  ssh-keygen -q -t ed25519 -N "" -C other -f /keys/other
+  echo "check@example.com $(cut -d" " -f1,2 /keys/signing.pub)" > /keys/allowed_signers
+  chmod 0644 /keys/allowed_signers
+  install -o git -g git -m 0600 /keys/signing /home/git/listed-key
+  install -o git -g git -m 0600 /keys/other /home/git/other-key'
+signed_commit() { # signed_commit <key> <file>: a commit of the file, signed with the key, on the branch of the server
+  docker exec -u git "$sshd" sh -ec '
+    rm -rf /tmp/verify && git clone -q /srv/check.git /tmp/verify && cd /tmp/verify
+    echo "$2" > "$2.txt" && git add "$2.txt"
+    git -c user.name=check -c user.email=check@example.com -c gpg.format=ssh -c "user.signingkey=/home/git/$1-key" commit -q -S -m "$2"
+    git push -q origin main' sh "$1" "$2"
+}
+signed_commit listed listed
+verifying=(docker run -d --name "$agent" "${pod[@]}" "${passwd_mount[@]}" --tmpfs /tmp:mode=1777,size=16m
+  -v "$keys:/etc/treebind/ssh:ro" -v "$keys:/etc/treebind/verify:ro" -v "$claim:/work"
+  -e TREEBIND_NAME=check -e TREEBIND_NAMESPACE=check -e TREEBIND_POD_NAME=check-sync-0
+  -e TREEBIND_MOUNT_PATH=/work -e TREEBIND_SYNC_DIRECTION=pull
+  -e TREEBIND_SYNC_INTERVAL=1s -e TREEBIND_SYNC_SETTLE_TIME=1s
+  -e "TREEBIND_REPO_URL=ssh://git@$sshd:2222/srv/check.git" -e TREEBIND_REPO_BRANCH=main
+  -e TREEBIND_SSH_KEY_FILE=/etc/treebind/ssh/id_ed25519 -e TREEBIND_KNOWN_HOSTS_FILE=/etc/treebind/ssh/known_hosts
+  -e TREEBIND_STATUS_ADDR=:8080 -e TREEBIND_STATUS_ISSUER=https://kubernetes.default.svc
+  -e TREEBIND_STATUS_AUDIENCE=treebind.example.org/check/check
+  -e TREEBIND_STATUS_SUBJECT=system:serviceaccount:treebind-system:treebind-controller-manager)
+"${verifying[@]}" -e TREEBIND_VERIFY_ALLOWED_SIGNERS_FILE=/etc/treebind/verify/allowed_signers "$image" > /dev/null
+for _ in $(seq 60); do
+  logs="$(docker logs "$agent" 2>&1)"
+  case "$logs" in
+    *"check=Checkout outcome=Passed"*) break ;;
+    *"check=Checkout outcome=Failed"*) fail "the agent did not apply a commit that a listed key signed, as uid $uid: $logs" ;;
+  esac
+  sleep 1
+done
+docker exec "$sshd" test -f /claim/listed.txt || fail "the commit that a listed key signed is not in the claim: $(docker logs "$agent" 2>&1 | tail -n 10)"
+signed_commit other other
+for _ in $(seq 60); do
+  logs="$(docker logs "$agent" 2>&1)"
+  case "$logs" in
+    *"reason=VerificationFailed"*) break ;;
+  esac
+  sleep 1
+done
+case "$logs" in
+  *"reason=VerificationFailed"*) ;;
+  *) fail "the agent did not refuse a commit that a key that is not listed signed, within 60 seconds: $logs" ;;
+esac
+docker exec "$sshd" test -f /claim/other.txt && fail "the commit that a key that is not listed signed is in the claim"
+docker rm -f "$agent" > /dev/null
+"${verifying[@]}" "$image" > /dev/null
+for _ in $(seq 60); do
+  docker exec "$sshd" test -f /claim/other.txt 2> /dev/null && break
+  sleep 1
+done
+docker exec "$sshd" test -f /claim/other.txt ||
+  fail "the agent without the file of signers did not apply the commit within 60 seconds: $(docker logs "$agent" 2>&1 | tail -n 10)"
+docker rm -f "$agent" > /dev/null
+
+echo "ok: $image applies only the commits that a listed key signed, as uid $uid on a read-only root filesystem with a writable /tmp"

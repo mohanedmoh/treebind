@@ -43,8 +43,85 @@ kubectl describe treebind <name>
   comes after a point in the interval that comes from its name, so that many Treebinds on one Git host do not
   ask it together. After a failure of the repository the wait grows, up to ten minutes, and goes back to the
   interval at the first pull that works.
+- **It applies only what a listed key signed, when you ask for that.** With
+  [`spec.repository.verification`](#it-verifies-what-it-pulls), an update whose tip is not signed by a key that you list is not
+  applied, and the check says `VerificationFailed`.
 - **Both directions pull.** `bidirectional` also looks for what the application changed, commits it and pushes the
   commits, which is [its own page](local-changes.md); a `pull` Treebind does none of that.
+
+## It verifies what it pulls
+
+With `spec.repository.verification`, the agent applies an update only when a key that you list signed its commit. Without it,
+the commits that are pulled are not checked. The first checkout is an update too, and is checked before it writes a file.
+
+```yaml
+spec:
+  repository:
+    url: ssh://git@github.com/acme/dashboards.git
+    verification:
+      allowedSignersConfigMapRef:
+        name: allowed-signers
+        key: allowed_signers
+```
+
+The ConfigMap holds public keys and nothing secret, in the format of the `gpg.ssh.allowedSignersFile` of Git (`ALLOWED SIGNERS`
+in `ssh-keygen(1)`): a line for each key, with a name, optional options and the key. A key that leaves the team is not taken
+off at once but given a date, `valid-before`, so that what it signed before still verifies:
+
+```
+alice@example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
+bob@example.org valid-before="20270101" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
+```
+
+```sh
+kubectl create configmap allowed-signers --from-file=allowed_signers
+```
+
+**Sign what is pushed with an SSH key**, as Git does it for a person (`git config gpg.format ssh`, `git config user.signingkey
+~/.ssh/id_ed25519.pub`, `git commit -S`), and list the public key. The agent signs its own commits with
+[`spec.commit.signing`](local-changes.md#it-signs-what-it-commits), and a Treebind never pulls back a commit that it pushed. List that
+key for another Treebind that follows what this one pushes, and for this one too when it may start on an empty volume: the tip
+that its first checkout finds may be its own last commit.
+
+- **Only the tip is checked.** The commit that the update would make the tip of your directory has to be signed by a listed key.
+  A signature covers the commit, which holds the ids of its files and of its parents, so what the listed key vouches for is the
+  whole state of the branch at the tip, and that is what the agent writes. It does not say that the commits below the tip were
+  signed, or by whom. A merge that a person made and signed vouches for the branch as it is merged.
+- **An update that fails the check is not applied, and nothing is written for it.** `Synced` is `False` with
+  `VerificationFailed`, `Ready` is `False` with `NotSynced`, and the log of the sync pod says why: the tip has no signature, it
+  is signed with a key that the file does not list (the message gives its fingerprint, as `ssh-keygen -lf` prints it) or lists for
+  a time that the commit is not in, the signature does not match the commit, or it is not an SSH signature. It is not a conflict,
+  and no `conflictPolicy` resolves it. The agent asks again at every interval, without a longer wait, and each try reads the file
+  again, so the update is applied at the first pull after a listed key signed a new tip or the key was listed.
+- **A key that you add is used at the next pull.** Edit the ConfigMap and wait for the kubelet to update the file in the pod,
+  which takes a few minutes ([rotating a key](credentials.md#rotating-a-token-or-a-key)); there is no restart.
+- **A file of signers that is missing, empty or cannot be read refuses every update**, with `VerificationFailed`: the agent
+  never applies an update that it cannot check.
+- **A Treebind that is at the tip is not affected.** Only an update that would be applied is checked. Taking a key off the file
+  does not undo what is in your directory and does not make `Synced` `False`, and the next update is checked against the file
+  as it is then. An update that has nothing new for your directory, as with `spec.repository.path` a commit that changes
+  nothing of the directory, is not checked either, because nothing is applied.
+- **With [`spec.repository.path`](repository-path.md)** the signature that counts is that of the tip of the branch of the
+  repository, and not that of the commit that the agent makes of the directory in its checkout.
+- **A Treebind that only pulls verifies too**, and so does a `bidirectional` one: the file is mounted in both.
+
+**What it does not check:**
+
+- Only SSH signatures. A commit that is signed with OpenPGP is `VerificationFailed`. GitHub signs the commits that it makes
+  on the web with its own OpenPGP key ([about commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)),
+  and a merge or a squash that is made with its buttons is such a commit, so a branch whose tip it made is refused: merge or
+  squash locally and push a commit that a listed key signed. Verifying OpenPGP signatures is
+  [#419](https://github.com/mohanedmoh/treebind/issues/419).
+- What is in your directory when you set the field. It is not looked at: only an update is checked from then on.
+- Who the commit says it is by. The name on a line of the file is not compared with the author or the committer.
+- Tags, and every commit below the tip.
+
+**The sync pod needs two things for it**, as it does to sign: `ssh-keygen` refuses a user with no entry in `/etc/passwd`, and the
+image has one for 65532 only, so a platform that gives the pod a user ID needs [the passwd file](pod-security.md#any-user-id)
+(`VerificationFailed` says so in its message and not that the key is not listed); and the pod gets an `emptyDir` of 16 MiB at
+`/tmp` for the files that Git writes for a check, so `kubectl drain` of its node needs `--delete-emptydir-data`
+([node loss and drain](node-loss-and-drain.md)). The decision is in
+[ADR 0076](adr/0076-the-agent-applies-a-pulled-update-only-when-its-commit-is-signed-by-a-key-that-the-treebind-lists.md).
 
 ## What the check says
 
@@ -79,6 +156,7 @@ from the conditions of the Treebind and says what to do.
 | `CertificateNotTrusted` | The certificate of the `https://` host does not verify or does not name it, or the CA bundle holds no certificate. Nothing was fetched | Name the authority that signed it in `spec.agent.network.caBundleConfigMapRef` ([reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority)). The next try reads a changed ConfigMap, with no restart | Longer, up to ten minutes |
 | `AuthenticationFailed` | The host refused the token or the key, as one that expired or was revoked, or asked for a credential that the Treebind does not give | Put a token or a key that the host takes in the Secret ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)). The next try reads it, with no restart | Longer, up to ten minutes |
 | `SigningFailed` | A conflict needs a commit, and the key of `spec.commit.signing` cannot be used. The checkout was not changed | Put the key right in the Secret ([signed commits](local-changes.md#it-signs-what-it-commits)). The next try reads it, with no restart | Longer, up to ten minutes |
+| `VerificationFailed` | `spec.repository.verification` is set, and the tip of the update has no SSH signature, is signed by a key that the file of signers does not list, or the file cannot be used. The message says which, with the fingerprint of the key. Nothing was written, and it is no conflict | Sign the tip with a listed key, or list its key ([it verifies what it pulls](#it-verifies-what-it-pulls)). The next try reads the file again, with no restart | At the interval |
 | `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): nothing was fetched, applied or resolved, or the volume refused a write, one of the writer lock included, because it was full or over its quota. The agent removes the temporary object files that Git left, and the message names them | Make the claim larger, or free room on it ([room on the claim](git-directory.md#room-on-the-claim)) | At the interval when nothing was written; longer, up to ten minutes, after a write that the volume refused |
 | `PullFailed` | The agent could not read or write the volume, as for one that turned read-only, or the checkout is not what a pull expects, or it could not set up what pulls, or it could not remove a lock file that a killed Git left | The message says which | Longer, up to ten minutes |
 | `Refused` | The update was not applied, or lock files were not removed, because the agent could not check that it still holds the writer lock | The agent stops with the exit code 3 if the lock is lost, and its pod's restart waits for the lock again | Longer, up to ten minutes |

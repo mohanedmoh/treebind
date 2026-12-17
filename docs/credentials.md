@@ -102,7 +102,8 @@ few minutes, by its sync period and how long it keeps the Secret in its cache. B
 3. Revoke the old token at the host. A sync that fails with `AuthenticationFailed` after that is a pod that still had the old one:
    it clears by itself once the kubelet has updated the file.
 
-The same holds for the key of `sshKeySecretRef`, for the known hosts of `knownHostsConfigMapRef`, and for the
+The same holds for the key of `sshKeySecretRef`, for the known hosts of `knownHostsConfigMapRef`, for the allowed signers of
+[`spec.repository.verification`](pull.md#it-verifies-what-it-pulls), which is a ConfigMap of public keys and holds no credential, and for the
 [key that signs the commits](local-changes.md#it-signs-what-it-commits), which is a Secret of its own and not a credential
 of the host. A Git host that
 rotates its own key is [another matter](host-keys.md): verify the new key before you add it.

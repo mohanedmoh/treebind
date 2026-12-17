@@ -74,6 +74,7 @@ where it is documented.
 | R-5 | `..`, `.git` and names that some file systems read as `.git` | Git refuses such paths in a tree before it writes | Git's own checks; the filter's `TestFilterLeavesOutTheNamesThatNTFSReadsAsRepositoryControl` | Relies on the Git of the image, at least the version the agent checks for at start | Held |
 | R-6 | An update that removes many files | The deletion guard and a recovery ref ([deletion guard](deletion-guard.md)) | `internal/agent/pull/guard_test.go` | The cap is a setting of the Treebind | Held |
 | R-7 | A very large file or a pack that takes the memory of the sync container | `core.bigFileThreshold`, smaller delta caches, room asked for before a fetch | `TestNew` (`internal/agent/git/runner_test.go`) | A fetch larger than the claim fails with `InsufficientSpace` | Partly held |
+| R-8 | A commit that the repository's own people did not sign, or that a writer of the repository forged, is applied to the volume | With `spec.repository.verification`, an update is applied only when its tip has an SSH signature of a key in the allowed signers: the first checkout before it writes a file, and every pull before the fast-forward or a resolution, and for `spec.repository.path` the tip of the repository and not the snapshot. A commit that fails writes nothing, and a file of signers that cannot be used refuses every update ([ADR 0076](adr/0076-the-agent-applies-a-pulled-update-only-when-its-commit-is-signed-by-a-key-that-the-treebind-lists.md), [pull](pull.md#it-verifies-what-it-pulls)) | `TestAnUpdateWhoseTipIsNotSignedIsNotAppliedAndSaysVerificationFailed`, `TestTheCommitThatIsVerifiedIsTheOneThatTheFetchBroughtAndNotTheOneThatWasAskedFor` (`internal/agent/pull/verify_test.go`), `TestOpenWritesNoFileForATipThatIsNotSignedAndNamesTheCommit` (`internal/agent/checkout/verify_test.go`), `TestTheConfigOfARepositoryCannotChangeWhoIsTrusted` (`internal/agent/git/verify_test.go`) | Only the tip and only SSH signatures: a signature of the tip does not say that the commits below it were signed, a commit that a Git host signs with its own OpenPGP key is refused (#419), and the content of a directory that is there when the field is set is not looked at. Whoever holds a listed key can sign anything, and the file of signers is a ConfigMap that whoever may change it decides | Held for the tip, when the field is set |
 
 ### A person who may create or change a Treebind (3)
 
@@ -130,8 +131,8 @@ the behaviour that [RBAC](rbac.md#what-the-right-to-create-a-treebind-gives) des
 | F-5 | Low | 4 | A bad token at the metrics endpoint gave `500` and an `ERROR` log with a stack trace for each request | Fixed (#398) | P-3 |
 | F-6 | Low | 1 | Four checks of a synced file followed a link in a directory on the way | Fixed (#397) | A-2 |
 
-An issue that was open before the review and that it touches: #88 (signed commits, which nothing checks today). Decided
-after it, and covered in the rows above: #268 (plain `http://` is refused, T-7), #293 (no review from another account is
+Decided after it, and covered in the rows above: #88 (the signatures of the pulled commits are checked when the Treebind asks
+for it, R-8), #268 (plain `http://` is refused, T-7), #293 (no review from another account is
 required to merge, [governance](../GOVERNANCE.md#while-there-is-one-maintainer)), and #297 and #300 (Treebinds in the built-in
 roles and the use of deploy keys, [RBAC](rbac.md)).
 
