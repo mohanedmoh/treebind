@@ -108,6 +108,10 @@ const (
 	// has the defaults of the CRD for them.
 	EnvCommitLargeFiles = "TREEBIND_COMMIT_LARGE_FILES"
 	EnvCommitMaxFileMiB = "TREEBIND_COMMIT_MAX_FILE_MIB"
+	// EnvCommitSigningKeyFile is the file, in the pod, of the SSH key that the commits are signed with (docs/adr/0075): the
+	// mount path of the Secret of spec.commit.signing and the name of its key. It is not set for a Treebind that does not
+	// sign, and nothing is signed then.
+	EnvCommitSigningKeyFile = "TREEBIND_COMMIT_SIGNING_KEY_FILE"
 	// EnvTemplateHash is the hash of the pod template that the agent runs in, which the operator computes over the
 	// template without this variable, so that it is a function of the rest of it. The agent only reports it, so that the
 	// operator can tell which template a report is of. A pod from before the operator set it does not have it.
@@ -184,6 +188,11 @@ const (
 	DefaultConflictPolicy = ConflictFollowRemote
 )
 
+// SigningTempDir is where Git writes the file of a commit that is signed, in the pod of a Treebind that signs: the
+// operator mounts a volume of the pod alone there, since the filesystem of the container is read-only, and a claim that the
+// application writes would let it change what gets signed.
+const SigningTempDir = "/tmp"
+
 // Config is what the agent runs with.
 type Config struct {
 	// Namespace and Name identify the Treebind the agent works for.
@@ -244,6 +253,8 @@ type Config struct {
 	// disabled, which commits every file whatever its size (docs/adr/0073).
 	LargeFiles string
 	MaxFileMiB int
+	// CommitSigningKeyFile is the file of the SSH key that the commits are signed with, or empty when they are not signed.
+	CommitSigningKeyFile string
 	// TemplateHash is the hash of the pod template that the agent runs in, as the operator computed it, or empty for a pod
 	// that was started without one.
 	TemplateHash string
@@ -305,6 +316,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		SecretScan:            orDefault(get(EnvCommitSecretScan), DefaultSecretScan),
 		LargeFiles:            orDefault(get(EnvCommitLargeFiles), DefaultLargeFiles),
 		MaxFileMiB:            maxFileMiB,
+		CommitSigningKeyFile:  get(EnvCommitSigningKeyFile),
 		SecretScanExclude:     notScanned,
 		TemplateHash:          get(EnvTemplateHash),
 		StatusAddr:            orDefault(get(EnvStatusAddr), DefaultStatusAddr),
@@ -386,6 +398,9 @@ func (c Config) validate() error {
 		problems = append(problems, fmt.Errorf("%s %w", EnvTemplateHash, err))
 	}
 	problems = append(problems, c.checkRepository()...)
+	if c.CommitSigningKeyFile != "" && !cleanAbsolute(c.CommitSigningKeyFile) {
+		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvCommitSigningKeyFile))
+	}
 	if !cleanAbsolute(c.StatusKeysFile) {
 		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvStatusKeysFile))
 	}

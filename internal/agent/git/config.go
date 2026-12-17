@@ -212,6 +212,10 @@ func (r *Runner) environment() []string {
 		// commands that write take the locks they need whatever this says.
 		"GIT_OPTIONAL_LOCKS=0",
 	}
+	if r.signing.TempDir != "" {
+		// Where Git writes the file that is signed, which the application must not be able to change.
+		env = append(env, "TMPDIR="+r.signing.TempDir)
+	}
 	if r.caBundle != "" {
 		// Read after http.sslCAInfo, so it beats a repository config, which an
 		// empty setting cannot (it breaks https to every host).

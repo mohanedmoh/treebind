@@ -312,6 +312,23 @@ type CommitSpec struct {
 	// than the limit and has settled, and one that spec.paths leaves out is not synced at all (docs/adr/0073).
 	// +optional
 	LargeFiles *LargeFilesSpec `json:"largeFiles,omitempty"`
+
+	// signing signs the commits that the agent pushes, so that a Git host can show them as verified and a repository can
+	// require signed commits: the commits of the files that the application changed and the commits that resolving a conflict
+	// makes. Nothing is committed unsigned in place of a signed commit: with a key that cannot be used, the agent commits
+	// nothing new and says SigningFailed. Without it, the commits are not signed (docs/adr/0075).
+	// +optional
+	Signing *SigningSpec `json:"signing,omitempty"`
+}
+
+// SigningSpec names the key that the agent signs its commits with (docs/adr/0075).
+type SigningSpec struct {
+	// sshKeySecretRef points to the Secret key that holds an SSH private key with no passphrase, in the OpenSSH format and
+	// with its final newline. The commits show as verified at the Git host once its public key is registered there as a
+	// signing key of the account of spec.commit.authorEmail. The agent reads the key at every commit, so a rotated Secret is
+	// used without a restart.
+	// +required
+	SSHKeySecretRef KeySelector `json:"sshKeySecretRef"`
 }
 
 // LargeFilesMode says what the agent does with a changed file that is larger than the limit.
@@ -1073,6 +1090,11 @@ const (
 	// be checked, or the volume refused a write. The files stay on the volume, and the next
 	// scan finds them again.
 	ReasonCommitFailed = "CommitFailed"
+	// ReasonSigningFailed means a commit was not made because it was to be signed, as
+	// spec.commit.signing says, and the key cannot be used: it is not there, it is not an
+	// SSH private key, or it has a passphrase. Nothing is committed or pushed unsigned in
+	// its place. A person puts the key right, and the agent reads it again at the next try.
+	ReasonSigningFailed = "SigningFailed"
 	// ReasonNonFastForward means the repository has commits on the branch that the volume
 	// lacks, so the push is not a fast-forward. The agent does not force it: the next pull
 	// brings the commits, or the conflict policy says which side wins.

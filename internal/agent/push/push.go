@@ -80,6 +80,9 @@ const (
 	// ReasonInsufficientSpace means that a full volume refused a write of the push. A push is not refused beforehand for want
 	// of room: it writes next to nothing, and it takes the commits of the volume to the repository (docs/adr/0051).
 	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
+	// ReasonSigningFailed is the reason of a push of a directory of the repository that made no commit for the branch,
+	// because the signing key cannot be used.
+	ReasonSigningFailed = checkout.ReasonSigningFailed
 
 	// DefaultTimeout is how long a push may take. It is the one of a fetch: a repository over a slow link takes
 	// far longer than the Runner's own timeout.
@@ -426,6 +429,9 @@ func (p *Pusher) fail(err error, format string, args ...any) *Error {
 	}
 	if hint := checkout.MemoryHint(err); hint != "" {
 		return &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf(format, args...) + hint, Err: err}
+	}
+	if git.SigningKeyUnusable(err) {
+		return &Error{Reason: ReasonSigningFailed, Message: fmt.Sprintf(format, args...) + checkout.SigningHintOf(err), Err: err}
 	}
 	if reason, hint, refused := checkout.RefusedHostKey(err); refused {
 		return &Error{Reason: reason, Message: fmt.Sprintf(format, args...) + hint, Err: err}

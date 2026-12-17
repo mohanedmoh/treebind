@@ -645,6 +645,9 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 		return checkedOut{}, false
 	}
 	options, err := a.checkoutOptions()
+	if err == nil && options.Git.Signing.KeyFile != "" {
+		a.logSigningKey(ctx, options.Git.Signing)
+	}
 	wait := a.RetryMin
 	var logged []string
 	for {
@@ -678,6 +681,22 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 		}
 		wait = nextCheckoutWait(wait, fetched != nil, a.RetryMax)
 	}
+}
+
+// logSigningKey says which key the commits are signed with, as a Git host shows it, so that a person can tell it from the
+// ones that are registered there. A key that cannot be used is said here too, and every step that has a commit to sign says
+// it again until it can.
+func (a *agent) logSigningKey(ctx context.Context, signing git.Signing) {
+	publicKey, err := git.SigningPublicKey(ctx, signing.Program, signing.KeyFile)
+	var fingerprint string
+	if err == nil {
+		fingerprint, err = git.Fingerprint(publicKey)
+	}
+	if err != nil {
+		a.Logger.Warn("the commits cannot be signed with the key of spec.commit.signing", "error", err)
+		return
+	}
+	a.Logger.Info("the commits are signed with the key of spec.commit.signing", "fingerprint", fingerprint)
 }
 
 // waitCheckout waits for the wait after a checkout that failed, and is false when the agent is told to stop first. The wait after
@@ -768,6 +787,11 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 		}
 		token = git.Token{File: a.Config.TokenFile, URL: a.Config.RepoURL, Helper: helper}
 	}
+	// Only an agent that commits signs, as the operator only mounts a key for one (#299).
+	var signing git.Signing
+	if a.Config.CommitSigningKeyFile != "" && a.Config.SyncDirection == config.DirectionBidirectional {
+		signing = git.Signing{KeyFile: a.Config.CommitSigningKeyFile, TempDir: config.SigningTempDir}
+	}
 	return checkout.Options{
 		Layout: where,
 		URL:    a.Config.RepoURL,
@@ -782,6 +806,8 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 				KnownHostsFile: a.Config.KnownHostsFile,
 			},
 			Token: token,
+			// Every commit that goes to the repository is signed with it, and a pull that resolves a conflict makes one.
+			Signing: signing,
 			// The authorities of the Git host, when the Treebind names them, in place of those of the image.
 			CABundle: a.Config.CABundleFile,
 			// The proxy of the Git host, when the Treebind names one, which the Runners send https:// commands through.

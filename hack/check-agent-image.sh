@@ -3,7 +3,7 @@
 # read-only root filesystem, no capabilities and no privilege escalation. First as the user
 # the image names, then as a user ID the image does not know, as a platform such as
 # OpenShift gives the pod one, with group 0, with the passwd file that the operator adds
-# with AGENT_ARBITRARY_USER_ID=true (docs/adr/0042).
+# with AGENT_ARBITRARY_USER_ID=true (docs/adr/0042). In the end it signs a commit (docs/adr/0075).
 #
 # Usage: hack/check-agent-image.sh <image>
 #
@@ -247,3 +247,44 @@ for ca in server.pem garbage.pem; do
 done
 
 echo "ok: $image takes the certificate authorities that it is given"
+
+# With spec.commit.signing the agent signs what it pushes, with the ssh-keygen of its image (docs/adr/0075), which needs the
+# user in the passwd file and a directory to write in: the sync pod has a volume of its own at /tmp. A file that appears in
+# the claim of a two-way sync is committed and pushed, and the server verifies the signature of the commit.
+docker exec "$sshd" sh -ec '
+  ssh-keygen -q -t ed25519 -N "" -C signing -f /keys/signing
+  chmod 0444 /keys/signing
+  echo "check@example.com $(cut -d" " -f1,2 /keys/signing.pub)" > /tmp/allowed_signers
+  chmod 0644 /tmp/allowed_signers'
+docker run -d --name "$agent" "${pod[@]}" "${passwd_mount[@]}" --tmpfs /work:mode=1777 --tmpfs /tmp:mode=1777,size=16m \
+  -v "$keys:/etc/treebind/ssh:ro" -v "$keys:/etc/treebind/signing:ro" \
+  -e TREEBIND_NAME=check -e TREEBIND_NAMESPACE=check -e TREEBIND_POD_NAME=check-sync-0 \
+  -e TREEBIND_MOUNT_PATH=/work -e TREEBIND_SYNC_DIRECTION=bidirectional \
+  -e TREEBIND_SYNC_INTERVAL=1s -e TREEBIND_SYNC_SETTLE_TIME=1s \
+  -e "TREEBIND_REPO_URL=ssh://git@$sshd:2222/srv/check.git" -e TREEBIND_REPO_BRANCH=main \
+  -e TREEBIND_SSH_KEY_FILE=/etc/treebind/ssh/id_ed25519 -e TREEBIND_KNOWN_HOSTS_FILE=/etc/treebind/ssh/known_hosts \
+  -e TREEBIND_COMMIT_SIGNING_KEY_FILE=/etc/treebind/signing/signing \
+  -e TREEBIND_STATUS_ADDR=:8080 -e TREEBIND_STATUS_ISSUER=https://kubernetes.default.svc \
+  -e TREEBIND_STATUS_AUDIENCE=treebind.example.org/check/check \
+  -e TREEBIND_STATUS_SUBJECT=system:serviceaccount:treebind-system:treebind-controller-manager \
+  "$image" > /dev/null
+for _ in $(seq 60); do
+  logs="$(docker logs "$agent" 2>&1)"
+  case "$logs" in
+    *"check=Checkout outcome="*) break ;;
+  esac
+  sleep 1
+done
+docker exec "$agent" sh -c 'echo signed > /work/signed.txt' || fail "a file cannot be written in the claim: $(docker logs "$agent" 2>&1 | tail -n 5)"
+pushed=(docker exec -u git "$sshd" git --git-dir=/srv/check.git)
+for _ in $(seq 60); do
+  "${pushed[@]}" cat-file -e main:signed.txt 2> /dev/null && break
+  sleep 1
+done
+"${pushed[@]}" cat-file -e main:signed.txt 2> /dev/null ||
+  fail "the agent that signs did not push within 60 seconds: $(docker logs "$agent" 2>&1 | tail -n 10)"
+"${pushed[@]}" -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=/tmp/allowed_signers verify-commit main > /dev/null 2>&1 ||
+  fail "the commit that the agent pushed is not signed with the key: $(docker logs "$agent" 2>&1 | tail -n 10)"
+docker rm -f "$agent" > /dev/null
+
+echo "ok: $image signs the commits that it pushes, as uid $uid on a read-only root filesystem with a writable /tmp"

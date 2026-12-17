@@ -9,6 +9,8 @@
 - Superseded in part by: [0052](0052-the-agent-commits-only-what-had-settled-and-leaves-out-a-sqlite-database-in-use.md), which commits a file only
   as it had settled, so that a file that is written or removed between the scan and the add is not committed until it
   has settled again
+- Extended by: [0075](0075-the-agent-signs-its-commits-with-an-ssh-key-of-the-treebind.md), on 2026-12-16, which signs the commit with an SSH key when
+  the Treebind names one
 
 ## Context
 

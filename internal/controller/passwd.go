@@ -18,6 +18,7 @@ package controller
 
 import (
 	"path"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -42,6 +43,27 @@ const (
 	// and a runtime may change to it after it changes the user, which another user ID cannot.
 	rootDir = "/"
 )
+
+// markLocalVolumes lists the emptyDir volumes that the operator made, in the annotation of the cluster autoscaler: a pod with
+// an emptyDir that it does not list keeps its node up. The files in them are made again, the passwd file at every start and
+// the temporary files of a signature at every commit. A pod with none has no annotation.
+func markLocalVolumes(template *corev1.PodTemplateSpec) {
+	var names []string
+	for _, name := range []string{passwdVolumeName, tmpVolumeName} {
+		for _, volume := range template.Spec.Volumes {
+			if volume.Name == name && volume.EmptyDir != nil {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	if template.Annotations == nil {
+		template.Annotations = map[string]string{}
+	}
+	template.Annotations[safeToEvictLocalVolumes] = strings.Join(names, ",")
+}
 
 // withPasswdFile gives the sync pod of the template the passwd file of the user that it runs as, which the operator
 // does when it is told to run the sync pods under any user ID: an init container of the agent image, with the

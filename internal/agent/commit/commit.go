@@ -85,6 +85,8 @@ const (
 	// ReasonInsufficientSpace is the reason of a commit that was not made for want of room, or that a full volume refused
 	// (docs/adr/0051). It is the reason of the checkout for the same cause.
 	ReasonInsufficientSpace = diskspace.ReasonInsufficientSpace
+	// ReasonSigningFailed is the reason of a commit that was not made because its signing key cannot be used.
+	ReasonSigningFailed = checkout.ReasonSigningFailed
 
 	// listFile is the file in the state directory that holds the paths of a commit for Git to read.
 	listFile = "commit-paths"
@@ -686,10 +688,13 @@ func (c *Committer) fail(err error, format string, args ...any) *Error {
 	if refusal, ok := checkout.Refusal(err); ok {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
 	}
-	reason := ReasonCommitFailed
-	if diskspace.Exhausted(err) {
+	// What to do about a Git that was killed for memory, which says nothing for any other error.
+	reason, hint := ReasonCommitFailed, checkout.MemoryHint(err)
+	switch {
+	case git.SigningKeyUnusable(err):
+		reason, hint = ReasonSigningFailed, checkout.SigningHintOf(err)
+	case diskspace.Exhausted(err):
 		reason = ReasonInsufficientSpace
 	}
-	// What to do about a Git that was killed for memory, which says nothing for any other error.
-	return &Error{Reason: reason, Message: fmt.Sprintf(format, args...) + checkout.MemoryHint(err), Err: err}
+	return &Error{Reason: reason, Message: fmt.Sprintf(format, args...) + hint, Err: err}
 }

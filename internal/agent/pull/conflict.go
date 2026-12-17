@@ -176,6 +176,7 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 	}
 	if makesCommit {
 		if res.Commit, err = p.commitOf(running, head, tip, tree, res); err != nil {
+			p.tidyAfter(ctx, err, refs)
 			return Result{}, err
 		}
 		target = res.Commit
@@ -184,12 +185,7 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 	// A move to the tip is to a commit that is not a descendant of the checkout's, with a checkout that is refused for the same
 	// things as a merge is. followLocal's commit is a descendant of the checkout's, and is a fast-forward.
 	result, err := p.apply(ctx, head, target, move{switching: toTip})
-	// The old refs go whether the move was made or not: a resolution that is refused at every interval, while the
-	// application commits, makes a ref at each try, and none would go. Not after the lock was refused, which is a write.
-	var warning string
-	if failure, ok := errors.AsType[*Error](err); !ok || !failure.unchecked {
-		warning = p.tidyRefs(ctx, refs, p.o.LocalRefs, "local")
-	}
+	warning := p.tidyAfter(ctx, err, refs)
 	if err != nil {
 		return Result{}, err
 	}
@@ -201,6 +197,16 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 		result.Warning = strings.Trim(result.Warning+"; "+breaker.Tell(ctx, p.o.Gate), "; ")
 	}
 	return result, nil
+}
+
+// tidyAfter removes the refs over the limit after a resolution that ended with err, and returns the warning of a ref that
+// could not be removed. They go whether the resolution went through or not: one that is refused at every interval, while the
+// application commits, makes a ref at each try, and none would go. Not after the lock was refused, since that is a write.
+func (p *Puller) tidyAfter(ctx context.Context, err error, refs []recoveryRef) string {
+	if failure, ok := errors.AsType[*Error](err); ok && failure.unchecked {
+		return ""
+	}
+	return p.tidyRefs(ctx, refs, p.o.LocalRefs, "local")
 }
 
 // allowCommit asks the breaker whether a resolution may make a commit. A hold is the reason TooManyCommits, with the words of

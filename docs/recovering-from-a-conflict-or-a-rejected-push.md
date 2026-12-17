@@ -106,6 +106,7 @@ its section here is for the page that the last column names.
 | `InsufficientSpace` | `Writable`, `GitDir`, `POSIX`, `Checkout`, `Pull`, `Commit`, `Push` | `False` | [Room on the claim](git-directory.md#room-on-the-claim): make the claim larger or free room on it, and the agent goes on by itself |
 | `Diverged` | `Pull`, a Treebind that only pulls | `False` | [A branch that was rewritten](#a-branch-that-was-rewritten-under-a-treebind-that-only-pulls) |
 | `LockFailed` | `Lock` | `False` | [Another agent holds the lock](#another-agent-holds-the-lock) |
+| `SigningFailed` | `Commit`, `Pull`, `Push` | `False` | [Signed commits](local-changes.md#it-signs-what-it-commits): the key of `spec.commit.signing` cannot be used, so nothing was committed or pushed |
 | `CommitFailed`, `ScanFailed` | `Commit`, `Changes` | `False` | [My change has not reached the repository](#my-change-has-not-reached-the-repository) |
 | `GitDirUnsafe` | `GitDir`, `Checkout`, `Pull`, `Changes`, `Commit`, `Push` | `False` | [The Git directory](git-directory.md) |
 | `MountPathInvalid`, `NotMounted`, `NotWritable`, `ReadOnlyVolume`, `WriteFailed`, `TimedOut` | `Mount`, `Writable`, `GitDir`, `POSIX` | `False` | [Pod security and file ownership](pod-security.md), and [the checks of the volume](#a-sync-that-is-stuck-and-says-nothing-alarming) |

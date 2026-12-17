@@ -308,7 +308,7 @@ Validation rules:
 
 - authorName and authorEmail must be set together (`has(self.authorName) == has(self.authorEmail)`)
 
-Fields: [`authorEmail`](#speccommitauthoremail), [`authorName`](#speccommitauthorname), [`largeFiles`](#speccommitlargefiles), [`maxPerHour`](#speccommitmaxperhour), [`messageTemplate`](#speccommitmessagetemplate), [`secretScan`](#speccommitsecretscan).
+Fields: [`authorEmail`](#speccommitauthoremail), [`authorName`](#speccommitauthorname), [`largeFiles`](#speccommitlargefiles), [`maxPerHour`](#speccommitmaxperhour), [`messageTemplate`](#speccommitmessagetemplate), [`secretScan`](#speccommitsecretscan), [`signing`](#speccommitsigning).
 
 ### `spec.commit.authorEmail`
 
@@ -397,6 +397,34 @@ Validation rules:
 Type `string`, optional, default `"leaveOut"`, one of `"leaveOut"`, `"disabled"`.
 
 mode is leaveOut, the default, to leave a file with a new finding out of the commits, or disabled, to commit every file without a scan.
+
+### `spec.commit.signing`
+
+Type `object`, optional.
+
+signing signs the commits that the agent pushes, so that a Git host can show them as verified and a repository can require signed commits: the commits of the files that the application changed and the commits that resolving a conflict makes. Nothing is committed unsigned in place of a signed commit: with a key that cannot be used, the agent commits nothing new and says SigningFailed. Without it, the commits are not signed (docs/adr/0075).
+
+Fields: [`sshKeySecretRef`](#speccommitsigningsshkeysecretref).
+
+### `spec.commit.signing.sshKeySecretRef`
+
+Type `object`, required.
+
+sshKeySecretRef points to the Secret key that holds an SSH private key with no passphrase, in the OpenSSH format and with its final newline. The commits show as verified at the Git host once its public key is registered there as a signing key of the account of spec.commit.authorEmail. The agent reads the key at every commit, so a rotated Secret is used without a restart.
+
+Fields: [`key`](#speccommitsigningsshkeysecretrefkey), [`name`](#speccommitsigningsshkeysecretrefname).
+
+### `spec.commit.signing.sshKeySecretRef.key`
+
+Type `string`, required, from 1 to 253 characters.
+
+key is the key inside the Secret or ConfigMap that holds the value.
+
+### `spec.commit.signing.sshKeySecretRef.name`
+
+Type `string`, required, from 1 to 253 characters.
+
+name is the name of the Secret or ConfigMap.
 
 ### `spec.paths`
 

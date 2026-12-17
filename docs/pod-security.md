@@ -33,7 +33,10 @@ On a platform that gives the pod a user ID of its own, such as the user ID from 
 range of the namespace with group 0 that OpenShift's `restricted-v2` assigns, ssh
 does not run in the sync pod: it refuses a user that has no passwd entry
 (`No user exists for uid ...`), and the image has one only for 65532. `Synced` then
-says that the repository cannot be asked for its branches. Tell the operator to give
+says that the repository cannot be asked for its branches. `ssh-keygen`, which signs the
+commits of a Treebind with [`spec.commit.signing`](local-changes.md#it-signs-what-it-commits),
+refuses the same user, and `Synced` says `SigningFailed` with a message that names the passwd
+file, also for a repository that is reached over https and needs no ssh. Tell the operator to give
 the sync pods a passwd file for their user:
 
 - with the chart, set `agent.arbitraryUserID=true`;
@@ -175,9 +178,10 @@ you raise it, so that the sync pod runs on a node that has the memory and is not
 when the node runs short of it. Once the checkout is made, the agent needs far less.
 
 **Ephemeral storage does not grow with the repository.** The checkout and the Git directory are on the claim, and the agent
-writes nothing else (above). What the kubelet counts as the ephemeral storage of the sync pod is the log of the sync
+writes nothing else (above), apart from the temporary file of a signature. What the kubelet counts as the ephemeral storage of the sync pod is the log of the sync
 container, a few KiB of its read-only root filesystem, the ConfigMaps and the Secret that it mounts, and the `emptyDir` of
-the `passwd` file, which may hold 1 MiB. All of that came to less than 100 KiB in a measurement, the first checkout of
+the `passwd` file, which may hold 1 MiB, and, with [`spec.commit.signing`](local-changes.md#it-signs-what-it-commits), the `emptyDir` of
+the temporary files of a signature, of 16 MiB at most. All of that came to less than 100 KiB in a measurement, the first checkout of
 `git/git` included. The request is there for the log: with its defaults (`containerLogMaxSize: 10Mi` and
 `containerLogMaxFiles: 5`) the kubelet keeps up to about 22 MiB of it, and more for a while after a burst of lines. A pod
 within its request is among the last pods that the kubelet evicts when the node runs short of disk, and the request leaves

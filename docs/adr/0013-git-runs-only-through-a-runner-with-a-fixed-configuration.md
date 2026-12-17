@@ -34,6 +34,8 @@
   the kills for memory (`oom_kill` of `memory.events`, or of `memory.oom_control` on cgroup v1) before and after each
   command, and the `Error` of a command that failed while it rose says so, with the memory limit, and blames the limit
   only when the count `oom` of `memory.events` rose too
+- Extended by: [0075](0075-the-agent-signs-its-commits-with-an-ssh-key-of-the-treebind.md), on 2026-12-16, which lets the Runner sign `commit` and
+  `commit-tree` with an SSH key of the Treebind. The options that sign are still refused to its callers
 
 ## Context
 

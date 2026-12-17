@@ -196,6 +196,8 @@ var failedStepReasons = map[string]string{
 	treebindv1alpha1.ReasonScanFailed: "the agent could not look for the files that changed on the volume",
 	treebindv1alpha1.ReasonCommitFailed: "Git refused the commit, the lock could not be checked, or the volume " +
 		"refused a write",
+	treebindv1alpha1.ReasonSigningFailed: "the commit cannot be signed: see spec.commit.signing, and the log of the " +
+		"sync pod",
 	treebindv1alpha1.ReasonNonFastForward: "the repository has commits on the branch that the volume lacks, so the " +
 		"push is not a fast-forward",
 	treebindv1alpha1.ReasonPushRejected: "the repository refused the push, as for a protected branch, a hook or a rule",

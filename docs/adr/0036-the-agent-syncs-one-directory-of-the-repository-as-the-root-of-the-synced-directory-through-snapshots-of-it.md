@@ -4,6 +4,8 @@
 - Date: 2026-11-19
 - Issue: #44
 - Extends: [0016](0016-the-git-directory-lives-on-the-claim-beside-the-synced-directory.md), [0017](0017-the-first-checkout-never-writes-over-data-it-did-not-put-there.md), [0020](0020-the-agent-pulls-by-fast-forward-and-never-writes-over-a-local-edit.md), [0022](0022-the-agent-decides-what-it-syncs-with-gitignore-patterns-of-its-own.md), [0026](0026-the-agent-refuses-an-update-that-removes-many-files-and-keeps-the-commit-it-came-from.md), [0033](0033-the-agent-pushes-the-commits-as-a-fast-forward-and-is-ready-after-its-first-push.md)
+- Extended by: [0075](0075-the-agent-signs-its-commits-with-an-ssh-key-of-the-treebind.md), on 2026-12-16, which signs the commits that carry the
+  directory to the repository, and not the snapshots
 
 ## Context
 

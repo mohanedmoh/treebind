@@ -136,6 +136,9 @@ func New(o Options) (*Projector, error) {
 	}
 	options := o.Git
 	options.Identity = SnapshotIdentity
+	// A snapshot is the commit of the checkout, which is never pushed: it is not signed, so that a signing key that cannot be
+	// used does not stop a checkout or a pull. What goes to the repository is made by author, which signs.
+	options.Signing = git.Signing{}
 	runner, err := git.New(o.Layout.RunnerOptions(options))
 	if err != nil {
 		return nil, fmt.Errorf("subtree: Git cannot be set up: %w", err)
@@ -145,7 +148,7 @@ func New(o Options) (*Projector, error) {
 		objects: objects{git: runner, scratch: o.Layout.StateDir},
 	}
 	if o.Author != (git.Identity{}) {
-		options.Identity = o.Author
+		options.Identity, options.Signing = o.Author, o.Git.Signing
 		if p.author, err = git.New(o.Layout.RunnerOptions(options)); err != nil {
 			return nil, fmt.Errorf("subtree: Git cannot be set up: %w", err)
 		}
