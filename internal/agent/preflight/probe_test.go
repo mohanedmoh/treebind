@@ -17,10 +17,15 @@ limitations under the License.
 package preflight
 
 import (
+	"errors"
 	"io/fs"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/watch"
 )
 
 func TestOtherClientsEventsFollowTheMountType(t *testing.T) {
@@ -53,12 +58,20 @@ func TestUnknownProbeKeepsWhatTheMountTypeSays(t *testing.T) {
 // openProbe is an empty directory of a real file system, opened as the directory of a probe is.
 func openProbe(t *testing.T) *os.Root {
 	t.Helper()
-	root, err := os.OpenRoot(t.TempDir())
+	root, _ := openProbeAt(t)
+	return root
+}
+
+// openProbeAt is openProbe with the absolute path of the directory too.
+func openProbeAt(t *testing.T) (*os.Root, string) {
+	t.Helper()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	return root
+	return root, dir
 }
 
 func TestMeasureSymlinks(t *testing.T) {
@@ -141,5 +154,65 @@ func TestMeasureCase(t *testing.T) {
 				t.Errorf("measureCase = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// fakeEvents is a source of events that a test controls.
+type fakeEvents struct {
+	events chan struct{}
+	stats  watch.Stats
+	closed atomic.Bool
+}
+
+func (f *fakeEvents) Events() <-chan struct{} { return f.events }
+func (f *fakeEvents) Stats() watch.Stats      { return f.stats }
+func (f *fakeEvents) Close() error            { f.closed.Store(true); return nil }
+
+func TestMeasureOwnEvents(t *testing.T) {
+	signalled := &fakeEvents{events: make(chan struct{}, 1)}
+	signalled.events <- struct{}{}
+	for name, test := range map[string]struct {
+		source *fakeEvents
+		err    error
+		want   Answer
+	}{
+		"a source that signals":                     {signalled, nil, Yes},
+		"a source that never does":                  {&fakeEvents{events: make(chan struct{})}, nil, No},
+		"a directory that could not be watched":     {&fakeEvents{events: make(chan struct{}), stats: watch.Stats{Unwatched: 1}}, nil, Unknown},
+		"a watcher that cannot be made":             {nil, errors.New("too many instances"), Unknown},
+		"a source that is closed before it signals": {closedEvents(), nil, Unknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			replaceProbe(t, &eventWait, 50*time.Millisecond)
+			replaceProbe(t, &newEventSource, func(string) (eventSource, error) {
+				if test.err != nil {
+					return nil, test.err
+				}
+				return test.source, nil
+			})
+			probe, dir := openProbeAt(t)
+
+			if got := measureOwnEvents(probe, dir); got != test.want {
+				t.Errorf("measureOwnEvents = %q, want %q", got, test.want)
+			}
+			if test.source != nil && !test.source.closed.Load() {
+				t.Error("the source of events was not closed")
+			}
+		})
+	}
+}
+
+// closedEvents is a source whose channel is already closed, as one of a watcher that was closed is.
+func closedEvents() *fakeEvents {
+	f := &fakeEvents{events: make(chan struct{})}
+	close(f.events)
+	return f
+}
+
+func TestMeasureOwnEventsOnARealDirectory(t *testing.T) {
+	probe, dir := openProbeAt(t)
+
+	if got := measureOwnEvents(probe, dir); got != Yes {
+		t.Errorf("measureOwnEvents on a directory of this machine = %q, want yes", got)
 	}
 }

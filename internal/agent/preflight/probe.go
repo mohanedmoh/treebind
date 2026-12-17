@@ -22,6 +22,9 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/mohanedmoh/treebind/internal/agent/watch"
 )
 
 // The probe measures what the volume does, once at each start, after the checks of the volume passed. It never refuses a volume:
@@ -118,6 +121,7 @@ const (
 	probeMode       = "mode"
 	probeCase       = "Probe-Case"
 	probeCaseOther  = "probe-case"
+	probeEvent      = "event"
 )
 
 // The operations that the measurements try, which a test replaces to act as a volume that lacks one.
@@ -204,4 +208,60 @@ func measureCase(probe *os.Root) Case {
 		return CaseKeeps
 	}
 	return CaseUnknown
+}
+
+// eventSource is what tells the probe that the kernel delivered an event: a watch.Watcher is one, and a test gives another.
+type eventSource interface {
+	Events() <-chan struct{}
+	Stats() watch.Stats
+	Close() error
+}
+
+// newEventSource watches the directory of the probe as the agent watches the synced directory.
+var newEventSource = func(dir string) (eventSource, error) {
+	watcher, err := watch.New(watch.Options{Root: dir})
+	if err != nil {
+		return nil, err
+	}
+	return watcher, nil
+}
+
+// eventWait is how long the probe waits for the event of a file that it made. A write of this node is told at once where
+// inotify works, so a wait that is long is for a volume that does not deliver it.
+var eventWait = 2 * time.Second
+
+// measureOwnEvents watches the directory of the probe, makes a file in it and waits for the event. Yes says that inotify works
+// on this volume for the writes of this node. No needs a watcher that was made and watches the directory, and an event that
+// did not come in eventWait: the limit of the kernel on watches or on instances says nothing of the volume and is Unknown.
+func measureOwnEvents(probe *os.Root, dir string) Answer {
+	source, err := newEventSource(dir)
+	if err != nil {
+		return Unknown
+	}
+	defer func() { _ = source.Close() }()
+	if source.Stats().Unwatched > 0 {
+		return Unknown
+	}
+	file, err := probe.OpenFile(probeEvent, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return Unknown
+	}
+	_, writeErr := file.WriteString("event")
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return Unknown
+	}
+	timer := time.NewTimer(eventWait)
+	defer timer.Stop()
+	select {
+	case _, open := <-source.Events():
+		if open {
+			return Yes
+		}
+		return Unknown
+	case <-timer.C:
+	}
+	if source.Stats().Unwatched > 0 {
+		return Unknown
+	}
+	return No
 }
