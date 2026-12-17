@@ -245,13 +245,13 @@ func TestAFileOfPublicKeysThatCannotBeUsedIsAnErrorAndGPGIsNotRun(t *testing.T) 
 	commit := r.pgpCommit(signer)
 	program, record := r.recording("gpg")
 	dir := tempDir(t)
-	empty, private := filepath.Join(dir, "empty"), filepath.Join(dir, "private")
+	empty, private := filepath.Join(dir, "nothing"), filepath.Join(dir, "private")
 	for path, content := range map[string]string{empty: "", private: armor("PRIVATE KEY BLOCK", newPacket(5, []byte("key")))} {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for name, file := range map[string]string{"missing": filepath.Join(dir, "missing"), "empty": empty, "a directory": dir, "private": private} {
+	for name, file := range map[string]string{"missing": filepath.Join(dir, "missing"), "a file with nothing in it": empty, "a directory": dir, "private": private} {
 		runner := r.pgpVerifying(file, func(o *Options) { o.Verification.GPG = program })
 
 		verdict, err := runner.VerifyCommit(context.Background(), commit)
@@ -353,6 +353,7 @@ func TestTheConfigOfARepositoryCannotChangeHowAnOpenPGPSignatureIsChecked(t *tes
 // that has expired, and the Git of another system does not.
 func TestTheVerdictIsReadFromTheStatusOfGPGAndNotFromItsExitStatus(t *testing.T) {
 	const (
+		primary = "PRIMARY"
 		good    = "[GNUPG:] NEWSIG a@example.com\n[GNUPG:] GOODSIG 89A4 A\n[GNUPG:] VALIDSIG SUB 2026-01-01 1 0 4 0 22 8 00 PRIMARY\n"
 		expired = "[GNUPG:] NEWSIG\n[GNUPG:] EXPKEYSIG 89A4 A\n[GNUPG:] VALIDSIG SUB 2026-01-01 1 0 4 0 22 8 00 PRIMARY\n"
 	)
@@ -363,11 +364,11 @@ func TestTheVerdictIsReadFromTheStatusOfGPGAndNotFromItsExitStatus(t *testing.T)
 		fingerprint string
 		told        bool
 	}{
-		"good":                        {good, true, Verified, "PRIMARY", true},
+		"good":                        {good, true, Verified, primary, true},
 		"good, and Git says no":       {good, false, "", "", false},
-		"expired key, status 0":       {expired, true, KeyExpired, "PRIMARY", true},
-		"expired signature":           {strings.Replace(good, "GOODSIG", "EXPSIG", 1), true, SignatureExpired, "PRIMARY", true},
-		"revoked key, status 0":       {strings.Replace(good, "GOODSIG", "REVKEYSIG", 1), true, KeyRevoked, "PRIMARY", true},
+		"expired key, status 0":       {expired, true, KeyExpired, primary, true},
+		"expired signature":           {strings.Replace(good, "GOODSIG", "EXPSIG", 1), true, SignatureExpired, primary, true},
+		"revoked key, status 0":       {strings.Replace(good, "GOODSIG", "REVKEYSIG", 1), true, KeyRevoked, primary, true},
 		"a bad signature":             {"[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 89A4 A\n", false, BadSignature, "", true},
 		"a good and a bad":            {good + "[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 89A4 A\n", true, BadSignature, "", true},
 		"two good signatures":         {good + good, true, BadSignature, "", true},

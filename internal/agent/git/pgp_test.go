@@ -137,7 +137,7 @@ func TestAFileThatIsNotPublicKeysIsRefused(t *testing.T) {
 	public := armor(publicKeyBlock, newPacket(tagPublicKey, []byte("a key")))
 	private := armor("PRIVATE KEY BLOCK", newPacket(5, []byte("a key")))
 	for name, test := range map[string]struct{ file, want string }{
-		"empty":                        {"", none},
+		"nothing at all":               {"", none},
 		"only text":                    {"# nobody\n\nsigner@example.com ssh-ed25519 AAAA\n", none},
 		"a private key":                {private, notPublic},
 		"a public key and a private":   {public + private, notPublic},

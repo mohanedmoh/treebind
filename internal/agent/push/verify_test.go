@@ -130,7 +130,7 @@ func TestAnAgentThatSignsAndListsOnlyOpenPGPKeysStandsOnItsOwnCommitAndNotOnAStr
 
 	_, err := d.push()
 
-	d.wantFailure(err, ReasonVerificationFailed)
+	_ = d.wantFailure(err, ReasonVerificationFailed)
 	if tip := d.remoteTip(); tip != planted {
 		t.Errorf("the repository is at %s, want the planted %s", tip, planted)
 	}

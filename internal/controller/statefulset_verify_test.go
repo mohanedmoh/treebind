@@ -40,6 +40,9 @@ const (
 	testSignersConfigMap = "allowed-signers"
 	testSignersKey       = "allowed_signers"
 	fieldName            = "name"
+	fieldKey             = "key"
+	fieldSigners         = "allowedSignersConfigMapRef"
+	fieldPGPKeys         = "openPGPKeysConfigMapRef"
 )
 
 func verifyingTreebind(direction treebindv1alpha1.SyncDirection) *treebindv1alpha1.Treebind {
@@ -265,15 +268,15 @@ var _ = Describe("repository.verification", func() {
 	}
 
 	It("takes a key of a ConfigMap", func() {
-		Expect(create(map[string]any{"allowedSignersConfigMapRef": map[string]any{fieldName: testSignersConfigMap, "key": "signers"}})).To(Succeed())
+		Expect(create(map[string]any{fieldSigners: map[string]any{fieldName: testSignersConfigMap, fieldKey: "signers"}})).To(Succeed())
 	})
 
 	It("takes the OpenPGP keys of a ConfigMap, alone and beside the allowed signers", func() {
-		keys := map[string]any{fieldName: testSignersConfigMap, "key": "keys.asc"}
-		Expect(create(map[string]any{"openPGPKeysConfigMapRef": keys})).To(Succeed())
+		keys := map[string]any{fieldName: testSignersConfigMap, fieldKey: "keys.asc"}
+		Expect(create(map[string]any{fieldPGPKeys: keys})).To(Succeed())
 		Expect(create(map[string]any{
-			"openPGPKeysConfigMapRef":    keys,
-			"allowedSignersConfigMapRef": map[string]any{fieldName: testSignersConfigMap, "key": "signers"},
+			fieldPGPKeys: keys,
+			fieldSigners: map[string]any{fieldName: testSignersConfigMap, fieldKey: "signers"},
 		})).To(Succeed())
 	})
 
@@ -283,7 +286,7 @@ var _ = Describe("repository.verification", func() {
 		Expect(err).To(MatchError(ContainSubstring(
 			"verification needs allowedSignersConfigMapRef, openPGPKeysConfigMapRef or both")))
 
-		for _, field := range []string{"allowedSignersConfigMapRef", "openPGPKeysConfigMapRef"} {
+		for _, field := range []string{fieldSigners, fieldPGPKeys} {
 			err = create(map[string]any{field: map[string]any{fieldName: testSignersConfigMap}})
 			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
 			Expect(err).To(MatchError(ContainSubstring("spec.repository.verification." + field + ".key")))
