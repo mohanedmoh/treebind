@@ -31,11 +31,17 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/watch"
 )
 
+const (
+	fsOverlay         = "overlay"
+	fsNFS4            = "nfs4"
+	ioErrorIsNoAnswer = "an I/O error is no answer"
+)
+
 func TestOtherClientsEventsFollowTheMountType(t *testing.T) {
 	for want, types := range map[Coverage][]string{
-		CoverageComplete: {"ext4", "xfs", "btrfs", "zfs", "f2fs", "tmpfs", "overlay"},
+		CoverageComplete: {"ext4", "xfs", "btrfs", "zfs", "f2fs", "tmpfs", fsOverlay},
 		CoverageThisNodeOnly: {
-			"nfs", "nfs4", "ceph", "cifs", "smb3", "glusterfs", "lustre", "gpfs", "9p", "ocfs2", "gfs2", "fuse", "fuse.sshfs",
+			"nfs", fsNFS4, "ceph", "cifs", "smb3", "glusterfs", "lustre", "gpfs", "9p", "ocfs2", "gfs2", "fuse", "fuse.sshfs",
 		},
 		CoverageUnknown: {"", "somefs", "fuseblk"},
 	} {
@@ -48,7 +54,7 @@ func TestOtherClientsEventsFollowTheMountType(t *testing.T) {
 }
 
 func TestUnknownProbeKeepsWhatTheMountTypeSays(t *testing.T) {
-	got := unknownProbe("nfs4")
+	got := unknownProbe(fsNFS4)
 
 	want := Probe{
 		Symlinks: Unknown, ExecutableBit: Unknown, Case: CaseUnknown, OwnEvents: Unknown, OtherClientsEvents: CoverageThisNodeOnly,
@@ -89,7 +95,7 @@ func TestMeasureSymlinks(t *testing.T) {
 		"a volume that does not support a link": {
 			func(*os.Root, string, string) error { return syscall.EOPNOTSUPP }, No,
 		},
-		"an I/O error is no answer": {
+		ioErrorIsNoAnswer: {
 			func(*os.Root, string, string) error { return syscall.EIO }, Unknown,
 		},
 		"a volume that makes a file in the place of a link": {
@@ -121,7 +127,7 @@ func TestMeasureExecutableBit(t *testing.T) {
 			func(*os.Root, string, fs.FileMode) error { return syscall.EPERM }, No,
 		},
 		"a volume whose bit cannot be cleared": {setAlways, No},
-		"an I/O error is no answer": {
+		ioErrorIsNoAnswer: {
 			func(*os.Root, string, fs.FileMode) error { return syscall.EIO }, Unknown,
 		},
 	} {
@@ -145,7 +151,7 @@ func TestMeasureCase(t *testing.T) {
 		"a volume that finds the name in the other case": {
 			func(dir *os.Root, _ string) (fs.FileInfo, error) { return dir.Lstat("Probe-Case") }, CaseFolds,
 		},
-		"an I/O error is no answer": {
+		ioErrorIsNoAnswer: {
 			func(*os.Root, string) (fs.FileInfo, error) { return nil, syscall.EIO }, CaseUnknown,
 		},
 	} {
@@ -256,13 +262,13 @@ func TestAMeasurementThatHangsDoesNotFailTheVolume(t *testing.T) {
 	})
 
 	started := time.Now()
-	results := volume(context.Background(), dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", "nfs4")))
+	results := volume(context.Background(), dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsNFS4)))
 
 	if took := time.Since(started); took > 3*time.Second {
 		t.Errorf("the checks took %v, the measurement that hangs held them", took)
 	}
 	wantResult(t, results[3], CheckPOSIX, Passed, "")
-	want := unknownProbe("nfs4")
+	want := unknownProbe(fsNFS4)
 	if got := results[3].Probe; got == nil || *got != want {
 		t.Errorf("the probe is %+v, want %+v", got, want)
 	}
