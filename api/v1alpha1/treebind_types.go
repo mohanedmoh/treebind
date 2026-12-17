@@ -160,6 +160,30 @@ type RepositorySpec struct {
 	// auth names the credentials for the repository.
 	// +optional
 	Auth *AuthSpec `json:"auth,omitempty"`
+
+	// verification makes the agent apply a commit that it pulls only when a key that the Treebind lists signed it. Before it
+	// writes a file of an update to the volume, for the first checkout and for every later pull alike, it checks the SSH
+	// signature of the commit that the update would make the tip of the directory: the tip of the branch, and for a
+	// repository.path the tip of the repository and not the commit that the agent made of the directory. An update whose tip is
+	// not signed, is signed by another key, or is signed another way is not applied, and nothing is written for it: Synced is
+	// False with VerificationFailed, the log of the sync pod says why, and the next pull asks again and finds the update once a
+	// listed key signs it or the key is listed. Only the tip is checked, not the commits before it: sign the tip, as a merge or a
+	// push by a person who holds a listed key does. A commit that a Git host signs with its own OpenPGP key, as for a merge or
+	// a squash made with its button, is refused: only SSH signatures are checked. Without it, the commits that are pulled are
+	// not checked (docs/adr/0076).
+	// +optional
+	Verification *VerificationSpec `json:"verification,omitempty"`
+}
+
+// VerificationSpec names the signers whose commits the agent applies (docs/adr/0076).
+type VerificationSpec struct {
+	// allowedSignersConfigMapRef points to the ConfigMap key that holds the allowed signers, in the format of the
+	// gpg.ssh.allowedSignersFile of Git (see ALLOWED SIGNERS in ssh-keygen(1)): a line of a principal, an optional list of
+	// options, and a public key, for each key that may sign. The agent reads the file at every pull, so a key that is added or
+	// taken off is used at the next one, without a restart. A file that is missing, empty or unreadable refuses every update:
+	// the agent never applies one that it cannot check.
+	// +required
+	AllowedSignersConfigMapRef KeySelector `json:"allowedSignersConfigMapRef"`
 }
 
 // TargetSpec describes the volume the files live on. claimName and subPath
@@ -1095,6 +1119,11 @@ const (
 	// SSH private key, or it has a passphrase. Nothing is committed or pushed unsigned in
 	// its place. A person puts the key right, and the agent reads it again at the next try.
 	ReasonSigningFailed = "SigningFailed"
+	// ReasonVerificationFailed means an update was not applied, because the commit that it would make the tip of the
+	// directory is not signed by a key that spec.repository.verification lists, or the file of the signers cannot be used.
+	// Nothing was written to the volume for it. A person signs the commit or lists the key, and the agent reads the file again
+	// at the next try.
+	ReasonVerificationFailed = "VerificationFailed"
 	// ReasonNonFastForward means the repository has commits on the branch that the volume
 	// lacks, so the push is not a fast-forward. The agent does not force it: the next pull
 	// brings the commits, or the conflict policy says which side wins.

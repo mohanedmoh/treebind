@@ -112,6 +112,10 @@ const (
 	// mount path of the Secret of spec.commit.signing and the name of its key. It is not set for a Treebind that does not
 	// sign, and nothing is signed then.
 	EnvCommitSigningKeyFile = "TREEBIND_COMMIT_SIGNING_KEY_FILE"
+	// EnvVerifyAllowedSignersFile is the file, in the pod, of the allowed signers that the commits of an update are verified
+	// against (docs/adr/0076): the mount path of the ConfigMap of spec.repository.verification and the name of its key. It is
+	// not set for a Treebind that does not verify, and nothing is verified then.
+	EnvVerifyAllowedSignersFile = "TREEBIND_VERIFY_ALLOWED_SIGNERS_FILE"
 	// EnvTemplateHash is the hash of the pod template that the agent runs in, which the operator computes over the
 	// template without this variable, so that it is a function of the rest of it. The agent only reports it, so that the
 	// operator can tell which template a report is of. A pod from before the operator set it does not have it.
@@ -188,9 +192,9 @@ const (
 	DefaultConflictPolicy = ConflictFollowRemote
 )
 
-// SigningTempDir is where Git writes the file of a commit that is signed, in the pod of a Treebind that signs: the
-// operator mounts a volume of the pod alone there, since the filesystem of the container is read-only, and a claim that the
-// application writes would let it change what gets signed.
+// SigningTempDir is where Git writes the file of a commit that is signed, or of a signature that it checks, in the pod of a
+// Treebind that signs or verifies: the operator mounts a volume of the pod alone there, since the filesystem of the container is
+// read-only, and a claim that the application writes would let it change what gets signed or checked.
 const SigningTempDir = "/tmp"
 
 // Config is what the agent runs with.
@@ -255,6 +259,9 @@ type Config struct {
 	MaxFileMiB int
 	// CommitSigningKeyFile is the file of the SSH key that the commits are signed with, or empty when they are not signed.
 	CommitSigningKeyFile string
+	// VerifyAllowedSignersFile is the file of the allowed signers that a commit is verified against before an update is applied,
+	// or empty when the commits that are pulled are not verified.
+	VerifyAllowedSignersFile string
 	// TemplateHash is the hash of the pod template that the agent runs in, as the operator computed it, or empty for a pod
 	// that was started without one.
 	TemplateHash string
@@ -309,21 +316,22 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		PathsExclude:   exclude,
 		// Not trimmed: spaces at the ends of a name are something that Git would drop, and the commit package
 		// says so, and one at the ends of a template is the template's.
-		CommitAuthorName:      getenv(EnvCommitAuthorName),
-		CommitAuthorEmail:     getenv(EnvCommitAuthorEmail),
-		CommitMessageTemplate: getenv(EnvCommitMessageTemplate),
-		CommitMaxPerHour:      commitMaxPerHour,
-		SecretScan:            orDefault(get(EnvCommitSecretScan), DefaultSecretScan),
-		LargeFiles:            orDefault(get(EnvCommitLargeFiles), DefaultLargeFiles),
-		MaxFileMiB:            maxFileMiB,
-		CommitSigningKeyFile:  get(EnvCommitSigningKeyFile),
-		SecretScanExclude:     notScanned,
-		TemplateHash:          get(EnvTemplateHash),
-		StatusAddr:            orDefault(get(EnvStatusAddr), DefaultStatusAddr),
-		StatusIssuer:          get(EnvStatusIssuer),
-		StatusAudience:        get(EnvStatusAudience),
-		StatusSubject:         get(EnvStatusSubject),
-		StatusKeysFile:        orDefault(get(EnvStatusKeysFile), DefaultStatusKeys),
+		CommitAuthorName:         getenv(EnvCommitAuthorName),
+		CommitAuthorEmail:        getenv(EnvCommitAuthorEmail),
+		CommitMessageTemplate:    getenv(EnvCommitMessageTemplate),
+		CommitMaxPerHour:         commitMaxPerHour,
+		SecretScan:               orDefault(get(EnvCommitSecretScan), DefaultSecretScan),
+		LargeFiles:               orDefault(get(EnvCommitLargeFiles), DefaultLargeFiles),
+		MaxFileMiB:               maxFileMiB,
+		CommitSigningKeyFile:     get(EnvCommitSigningKeyFile),
+		VerifyAllowedSignersFile: get(EnvVerifyAllowedSignersFile),
+		SecretScanExclude:        notScanned,
+		TemplateHash:             get(EnvTemplateHash),
+		StatusAddr:               orDefault(get(EnvStatusAddr), DefaultStatusAddr),
+		StatusIssuer:             get(EnvStatusIssuer),
+		StatusAudience:           get(EnvStatusAudience),
+		StatusSubject:            get(EnvStatusSubject),
+		StatusKeysFile:           orDefault(get(EnvStatusKeysFile), DefaultStatusKeys),
 	}
 	err := config.validate()
 	if intervalErr != nil {
@@ -400,6 +408,9 @@ func (c Config) validate() error {
 	problems = append(problems, c.checkRepository()...)
 	if c.CommitSigningKeyFile != "" && !cleanAbsolute(c.CommitSigningKeyFile) {
 		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvCommitSigningKeyFile))
+	}
+	if c.VerifyAllowedSignersFile != "" && !cleanAbsolute(c.VerifyAllowedSignersFile) {
+		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvVerifyAllowedSignersFile))
 	}
 	if !cleanAbsolute(c.StatusKeysFile) {
 		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvStatusKeysFile))

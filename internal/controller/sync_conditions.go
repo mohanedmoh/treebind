@@ -192,6 +192,8 @@ var failedStepReasons = map[string]string{
 	treebindv1alpha1.ReasonTooManyCommits: "the agent has made as many commits in the last hour as " +
 		"spec.commit.maxPerHour allows",
 	treebindv1alpha1.ReasonPullFailed: "Git failed on the volume, or the checkout is not what a pull expects",
+	treebindv1alpha1.ReasonVerificationFailed: "the update was not applied, because its commit is not signed by a key that " +
+		"the Treebind lists: see spec.repository.verification, and the log of the sync pod",
 	// Changes, Commit and Push.
 	treebindv1alpha1.ReasonScanFailed: "the agent could not look for the files that changed on the volume",
 	treebindv1alpha1.ReasonCommitFailed: "Git refused the commit, the lock could not be checked, or the volume " +
