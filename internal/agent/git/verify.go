@@ -67,6 +67,11 @@ const (
 	KeyRevoked VerifyState = "KeyRevoked"
 	// SignatureExpired means the OpenPGP signature itself has expired.
 	SignatureExpired VerifyState = "SignatureExpired"
+	// KeyUnusable means the OpenPGP key that signed is in the file of public keys, and gpg cannot use it: it has no user ID, or
+	// no key that is allowed to sign.
+	KeyUnusable VerifyState = "KeyUnusable"
+	// DigestRefused means the OpenPGP signature is made with a hash that is not accepted, such as SHA-1.
+	DigestRefused VerifyState = "DigestRefused"
 	// BadSignature means the signature does not match the commit, or cannot be read as a signature of it.
 	BadSignature VerifyState = "BadSignature"
 	// OtherFormat means the commit has a signature that is neither SSH nor OpenPGP, or more than one signature. None of them is
@@ -154,14 +159,31 @@ func (r *Runner) VerifyCommit(ctx context.Context, commit string) (Verdict, erro
 		return Verdict{}, err
 	}
 	switch kind, block := signatureOf(out.Stdout); kind {
-	case noSignature:
-		return Verdict{State: Unsigned}, nil
 	case sshSignature:
 		return r.verifySSH(ctx, commit)
 	case pgpSignature:
 		return r.verifyOpenPGP(ctx, commit, block)
+	case noSignature:
+		return r.refusedForItsSignature(Unsigned)
 	}
-	return Verdict{State: OtherFormat}, nil
+	return r.refusedForItsSignature(OtherFormat)
+}
+
+// refusedForItsSignature is the verdict of a commit that no key could have verified, with no program run for it. A file that
+// the Treebind names and that cannot be used is said so first, as it is for a commit that a program checks: whoever reads
+// that a tip has no signature then does not sign one to find that the file of the keys is gone.
+func (r *Runner) refusedForItsSignature(state VerifyState) (Verdict, error) {
+	if r.verification.AllowedSigners != "" {
+		if err := checkSigners(r.verification.AllowedSigners); err != nil {
+			return Verdict{}, err
+		}
+	}
+	if r.verification.PublicKeys != "" {
+		if _, err := publicKeys(r.verification.PublicKeys); err != nil {
+			return Verdict{}, err
+		}
+	}
+	return Verdict{State: state}, nil
 }
 
 // verifySSH judges an SSH signature with ssh-keygen and the file of allowed signers. With no such file no signer is listed,
@@ -240,9 +262,10 @@ const sshSignatureStart = "-----BEGIN SSH SIGNATURE-----"
 
 // signatureOf says what signature the headers of a commit hold, and returns its block of text. A commit with two signatures,
 // or with one that is neither SSH nor OpenPGP, is another format: Git takes one of them, and which is not for the agent to
-// guess.
+// guess. The header gpgsig-sha256 is the signature of a repository of SHA-256, which Git does not read in a repository of SHA-1,
+// as the agent's always is: a commit that has no other is unsigned for Git and for the agent.
 func signatureOf(commit []byte) (signatureKind, []byte) {
-	found, inSignature := noSignature, false
+	found, inSignature, ofSHA1 := noSignature, false, false
 	var block []byte
 	for line := range strings.Lines(string(commit)) {
 		line = strings.TrimRight(line, "\n")
@@ -261,6 +284,7 @@ func signatureOf(commit []byte) (signatureKind, []byte) {
 		if inSignature = name == "gpgsig" || name == "gpgsig-sha256"; !inSignature {
 			continue
 		}
+		ofSHA1 = ofSHA1 || name == "gpgsig"
 		switch {
 		case found != noSignature:
 			return otherSignature, nil
@@ -272,6 +296,9 @@ func signatureOf(commit []byte) (signatureKind, []byte) {
 			return otherSignature, nil
 		}
 		block = append([]byte(value), '\n')
+	}
+	if !ofSHA1 {
+		return noSignature, nil
 	}
 	return found, block
 }

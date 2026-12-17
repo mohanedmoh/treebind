@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -34,7 +35,7 @@ var ErrPublicKeys = errors.New("the file of OpenPGP public keys cannot be used")
 const pgpSignatureStart = "-----BEGIN PGP SIGNATURE-----"
 
 // errNoVerdict is the cause of a check that ended without gpg saying anything of the signature.
-var errNoVerdict = errors.New("gpg said nothing of the signature")
+var errNoVerdict = errors.New("gpg ended without saying whether the signature is good")
 
 // verifyOpenPGP judges an OpenPGP signature with gpg and a key ring of the listed keys, which the file is read for at every
 // call. gpg is given a home that is made for this call alone, and only a block that is one detached signature (docs/adr/0077).
@@ -117,6 +118,8 @@ func gpgConf(ring string) string {
 		"no-default-keyring",
 		"keyring " + ring,
 		"trust-model always",
+		// A signature that is made with SHA-1 is refused, which gpg takes unless it is told not to.
+		"weak-digest SHA1",
 		"no-auto-key-import",
 		"no-auto-key-retrieve",
 		"no-auto-key-locate",
@@ -165,6 +168,15 @@ const (
 	statusRevKeySig  = "REVKEYSIG"
 	statusNoData     = "NODATA"
 	statusUnexpected = "UNEXPECTED"
+	statusConsidered = "KEY_CONSIDERED"
+)
+
+// The codes that ERRSIG ends with that the verdict tells apart: the digest algorithm is not accepted, and the key is missing,
+// which gpg also says of a key that it has and cannot use.
+const (
+	errsigDigest     = "5"
+	errsigNoKey      = "9"
+	considerUnusable = 1
 )
 
 // judge reads the verdict of gpg from the status that verify-commit --raw writes to the standard error, with whether the
@@ -178,6 +190,17 @@ func judge(status string, ended bool) (state VerifyState, fingerprint string, to
 		if fields := strings.Fields(rest); found && len(fields) > 0 {
 			seen[fields[0]]++
 			said[fields[0]] = fields[1:]
+		}
+	}
+	// A key that gpg looked at and cannot use, as one with no user ID, is said by KEY_CONSIDERED with the flag 1, and gpg then
+	// says that the key is missing.
+	unusable := ""
+	for line := range strings.Lines(status) {
+		if fields := strings.Fields(strings.TrimPrefix(line, statusPrefix)); strings.HasPrefix(line, statusPrefix) &&
+			len(fields) == 3 && fields[0] == statusConsidered {
+			if flags, err := strconv.Atoi(fields[2]); err == nil && flags&considerUnusable != 0 {
+				unusable = fields[1]
+			}
 		}
 	}
 	// The last field of VALIDSIG is the fingerprint of the primary key, also when a subkey signed.
@@ -195,13 +218,23 @@ func judge(status string, ended bool) (state VerifyState, fingerprint string, to
 	case seen[statusBadSig] > 0:
 		return BadSignature, "", true
 	case seen[statusErrSig] > 0:
-		// ERRSIG <keyid> <pkalgo> <hashalgo> <class> <time> <rc> <fingerprint>, and 9 says that the key is not there.
-		if fields := said[statusErrSig]; len(fields) >= 7 && fields[5] == "9" {
-			key := fields[6]
-			if key == "-" {
-				key = fields[0]
-			}
+		// ERRSIG <keyid> <pkalgo> <hashalgo> <class> <time> <rc> <fingerprint>, where 9 says that the key is not there and 5 that
+		// the hash is not accepted.
+		fields := said[statusErrSig]
+		if len(fields) < 7 {
+			return BadSignature, "", true
+		}
+		key := fields[6]
+		if key == "-" {
+			key = fields[0]
+		}
+		switch {
+		case fields[5] == errsigNoKey && unusable != "":
+			return KeyUnusable, unusable, true
+		case fields[5] == errsigNoKey:
 			return NotListed, key, true
+		case fields[5] == errsigDigest:
+			return DigestRefused, key, true
 		}
 		return BadSignature, "", true
 	case ended:

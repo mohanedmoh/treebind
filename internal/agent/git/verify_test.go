@@ -199,6 +199,30 @@ func TestAFileOfSignersThatCannotBeUsedIsAnErrorAndNothingIsRead(t *testing.T) {
 	}
 }
 
+// A file that cannot be used is said so also for a commit that no key would have verified: a tip with no signature, or with one
+// that is neither SSH nor OpenPGP, is refused for that, and the file that the Treebind names stays as broken as it was.
+func TestAFileThatCannotBeUsedIsSaidSoAlsoForACommitWithNoSignatureOfItsFormat(t *testing.T) {
+	r := newSigningRepo(t)
+	missing := filepath.Join(tempDir(t), "missing")
+	unsigned := r.unsigned()
+	other := r.withSignature(unsigned, "-----BEGIN SIGNED MESSAGE-----\nMIIB\n-----END SIGNED MESSAGE-----\n")
+	for name, verification := range map[string]Verification{
+		"the file of allowed signers": {AllowedSigners: missing},
+		"the file of public keys":     {PublicKeys: missing},
+		"one of two":                  {AllowedSigners: r.allowed, PublicKeys: missing},
+	} {
+		for what, commit := range map[string]string{"an unsigned commit": unsigned, "a commit with another signature": other} {
+			runner := r.verifying(func(o *Options) { o.Verification = verification })
+
+			verdict, err := runner.VerifyCommit(context.Background(), commit)
+
+			if !SignersUnusable(err) || verdict != (Verdict{}) {
+				t.Errorf("%s, %s: verdict = %+v, %v, want an error for a file that cannot be used", name, what, verdict, err)
+			}
+		}
+	}
+}
+
 func TestAnArgumentThatIsNotACommitIdIsRefusedBeforeGitRuns(t *testing.T) {
 	r := newSigningRepo(t)
 	runner := r.verifying()

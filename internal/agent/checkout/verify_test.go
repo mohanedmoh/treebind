@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/pgptest"
@@ -344,6 +345,25 @@ func TestACheckoutAppliesATipThatAListedOpenPGPKeySignedAndRefusesAnother(t *tes
 	}
 }
 
+// The key that the agent signs with is an SSH key, and it is known by its SHA-256 fingerprint: an OpenPGP key that is not listed
+// is not the agent's, whatever its fingerprint says.
+func TestACommitOfAnOpenPGPKeyThatIsNotListedIsNotTheAgentsOwnWhateverItsFingerprint(t *testing.T) {
+	listed, stranger := pgptest.NewSigner(t), pgptest.NewSigner(t)
+	f := newFixture(t)
+	tip := f.publishPGPSigned(map[string]string{fileA: contentA}, stranger)
+	runner, err := git.New(git.Options{GitDir: f.bare, WorkTree: t.TempDir(), Git: f.git, Timeout: time.Minute,
+		Verification: git.Verification{PublicKeys: listed.PublicKeys}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	refused := CheckSignedOrBy(t.Context(), runner, tip, stranger.Fingerprint)
+
+	if refused == nil || refused.Reason != ReasonVerificationFailed {
+		t.Errorf("CheckSignedOrBy = %v, want VerificationFailed for a commit of a key that is not listed", refused)
+	}
+}
+
 func TestTheRefusalOfACommitSaysWhatIsWrongWithItsSignature(t *testing.T) {
 	const (
 		sshKey = "SHA256:abc"
@@ -367,6 +387,10 @@ func TestTheRefusalOfACommitSaysWhatIsWrongWithItsSignature(t *testing.T) {
 			"is signed with the key " + pgpKey + ", which has expired"},
 		"a revoked key": {git.Verdict{State: git.KeyRevoked, Format: git.FormatOpenPGP, Fingerprint: pgpKey},
 			"is signed with the key " + pgpKey + ", which is revoked"},
+		"a key that gpg cannot use": {git.Verdict{State: git.KeyUnusable, Format: git.FormatOpenPGP, Fingerprint: pgpKey},
+			"is signed with the key " + pgpKey + ", which the file of OpenPGP public keys lists but gpg cannot use: it has no user ID, or no key that may sign"},
+		"a hash that is not accepted": {git.Verdict{State: git.DigestRefused, Format: git.FormatOpenPGP},
+			"the signature of the commit 0123456789ab is made with a hash that is not accepted, such as SHA-1"},
 		"an expired signature": {git.Verdict{State: git.SignatureExpired, Format: git.FormatOpenPGP},
 			"the signature of the commit 0123456789ab has expired"},
 		"a bad signature": {git.Verdict{State: git.BadSignature, Format: git.FormatSSH},

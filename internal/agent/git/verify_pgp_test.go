@@ -203,6 +203,82 @@ func TestAKeyThatGPGCannotReadIsRefusedAndDoesNotHideTheOtherKeys(t *testing.T) 
 	}
 }
 
+// A signature that is made with SHA-1 is refused: a collision of two commits is within reach of an attacker who can make both.
+// gpg takes it unless it is told not to, with the setting that the home of the agent has.
+func TestACommitSignedWithSHA1IsNotVerified(t *testing.T) {
+	r := newSigningRepo(t)
+	weak, strong := pgptest.NewSigner(t, "--digest-algo", "SHA1"), pgptest.NewSigner(t)
+	keys := weak.Trust(t, strong)
+
+	got := verify(t, r.pgpVerifying(keys), r.pgpCommit(weak))
+	if got.State != DigestRefused || got.Format != FormatOpenPGP {
+		t.Errorf("a commit signed with SHA-1: verdict = %+v, want DigestRefused", got)
+	}
+	if got := verify(t, r.pgpVerifying(keys), r.pgpCommit(strong)); got.State != Verified {
+		t.Errorf("a commit signed with SHA-256: verdict = %+v, want Verified", got)
+	}
+}
+
+// A key whose user IDs are gone is in the file and gpg does not use it, and says that the key that signed is missing: the
+// refusal must say that the key is there and cannot be used, and not that it is not listed.
+func TestAListedKeyThatGPGCannotUseIsSaidSoAndNotNotListed(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.pgpCommit(signer)
+	keys := filepath.Join(tempDir(t), "keys.asc")
+	if err := os.WriteFile(keys, []byte(withoutUserIDs(t, signer.Exported(t))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := verify(t, r.pgpVerifying(keys), commit)
+
+	if got.State != KeyUnusable || got.Fingerprint != signer.Fingerprint {
+		t.Errorf("verdict = %+v, want KeyUnusable with the key %s", got, signer.Fingerprint)
+	}
+}
+
+// withoutUserIDs is the armored keys with their user IDs, and the signatures that certify them, left out.
+func withoutUserIDs(t *testing.T, armored string) string {
+	t.Helper()
+	data, err := keyring([]byte(armored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []byte
+	for certifying := false; len(data) > 0; {
+		tag, _, rest, ok := nextPacket(data)
+		if !ok {
+			t.Fatal("a packet of the key cannot be read")
+		}
+		switch {
+		case tag == packetUserID:
+			certifying = true
+		case tag == packetSignature && certifying:
+		default:
+			certifying = false
+			kept = append(kept, data[:len(data)-len(rest)]...)
+		}
+		data = rest
+	}
+	return armor(publicKeyBlock, kept)
+}
+
+// A header gpgsig-sha256 is the signature of a repository of SHA-256, which Git does not read in a repository of SHA-1: for Git
+// the commit has no signature, and the agent says so and not that gpg said nothing.
+func TestACommitWhoseOnlySignatureGitDoesNotReadIsUnsigned(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.forged(r.pgpCommit(signer), func(text string) string {
+		return strings.Replace(text, "\ngpgsig ", "\ngpgsig-sha256 ", 1)
+	})
+
+	got := verify(t, r.pgpVerifying(signer.PublicKeys), commit)
+
+	if got.State != Unsigned {
+		t.Errorf("verdict = %+v, want Unsigned", got)
+	}
+}
+
 func TestAnExpiredKeyInTheFileDoesNotRefuseTheCommitOfAnotherKey(t *testing.T) {
 	r := newSigningRepo(t)
 	signer, expired := pgptest.NewSigner(t), pgptest.NewExpiredSigner(t)
@@ -391,6 +467,31 @@ func TestATemporaryDirectoryThatCannotBeWrittenIsAnErrorAndNotAVerdict(t *testin
 	}
 }
 
+func TestATemporaryDirectoryThatIsNotWritableOrNotADirectoryIsAnErrorAndNotAVerdict(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.pgpCommit(signer)
+	closed, file := filepath.Join(tempDir(t), "closed"), filepath.Join(tempDir(t), "file")
+	if err := os.Mkdir(closed, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(closed, "probe"), nil, 0o644); err == nil {
+		t.Skip("a directory with no write permission is written to, as root does")
+	}
+	for name, dir := range map[string]string{"a directory that is not writable": closed, "a file": file} {
+		runner := r.pgpVerifying(signer.PublicKeys, func(o *Options) { o.Verification.TempDir = dir })
+
+		verdict, err := runner.VerifyCommit(context.Background(), commit)
+
+		if err == nil || verdict != (Verdict{}) || SignersUnusable(err) {
+			t.Errorf("%s: verdict = %+v, %v, want an error that is not about the keys", name, verdict, err)
+		}
+	}
+}
+
 func TestTheConfigOfARepositoryCannotChangeHowAnOpenPGPSignatureIsChecked(t *testing.T) {
 	r := newSigningRepo(t)
 	signer := pgptest.NewSigner(t)
@@ -437,9 +538,17 @@ func TestTheVerdictIsReadFromTheStatusOfGPGAndNotFromItsExitStatus(t *testing.T)
 		"a missing key":               {"[GNUPG:] ERRSIG 8C25 1 10 00 1 9 FINGER\n", false, NotListed, "FINGER", true},
 		"a missing key with no print": {"[GNUPG:] ERRSIG 8C25 1 10 00 1 9 -\n", false, NotListed, "8C25", true},
 		"an algorithm gpg lacks":      {"[GNUPG:] ERRSIG 8C25 99 10 00 1 4 -\n", false, BadSignature, "", true},
-		"no signature data":           {"[GNUPG:] NODATA 3\n", false, BadSignature, "", true},
-		"a line of the message only":  {"error: [GNUPG:] GOODSIG\n", false, "", "", false},
-		"nothing":                     {"", false, "", "", false},
+		"a hash that is not accepted": {"[GNUPG:] NEWSIG\n[GNUPG:] KEY_CONSIDERED PRIMARY 0\n[GNUPG:] ERRSIG 8C25 1 2 00 1 5 SIGNER\n", false, DigestRefused, "SIGNER", true},
+		"a listed key that gpg cannot use": {
+			"[GNUPG:] NEWSIG\n[GNUPG:] KEY_CONSIDERED PRIMARY 1\n[GNUPG:] KEY_CONSIDERED PRIMARY 1\n[GNUPG:] ERRSIG 8C25 1 10 00 1 9 SIGNER\n[GNUPG:] NO_PUBKEY 8C25\n",
+			false, KeyUnusable, "PRIMARY", true,
+		},
+		"a key that gpg considered and found usable, and then the signer is missing": {
+			"[GNUPG:] NEWSIG\n[GNUPG:] KEY_CONSIDERED PRIMARY 0\n[GNUPG:] ERRSIG 8C25 1 10 00 1 9 SIGNER\n", false, NotListed, "SIGNER", true,
+		},
+		"no signature data":          {"[GNUPG:] NODATA 3\n", false, BadSignature, "", true},
+		"a line of the message only": {"error: [GNUPG:] GOODSIG\n", false, "", "", false},
+		"nothing":                    {"", false, "", "", false},
 	} {
 		state, fingerprint, told := judge(test.status, test.ended)
 		if state != test.state || fingerprint != test.fingerprint || told != test.told {
