@@ -133,19 +133,27 @@ func TestAListedKeyThatHasExpiredIsNotListed(t *testing.T) {
 	}
 }
 
-func TestACommitWithAnOpenPGPSignatureIsAnotherFormatAndRunsNoProgram(t *testing.T) {
+func TestASignatureThatIsNeitherSSHNorOpenPGPIsAnotherFormatAndRunsNoProgram(t *testing.T) {
 	r := newSigningRepo(t)
 	ran := r.marker("ran")
 	program := r.script("recording-keygen", "echo \"$*\" >> '"+ran+"'\nexec '"+sshKeygen(t)+"' \"$@\"")
-	pgp := r.forged(r.unsigned(), func(text string) string {
-		head, message, _ := strings.Cut(text, "\n\n")
-		return head + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n\n" + message
-	})
+	runner := r.verifying(func(o *Options) { o.Verification.Program = program })
+	header := func(value string) func(string) string {
+		return func(text string) string {
+			head, message, _ := strings.Cut(text, "\n\n")
+			return head + "\ngpgsig " + value + "\n\n" + message
+		}
+	}
+	for name, commit := range map[string]string{
+		"X.509":           r.forged(r.unsigned(), header("-----BEGIN SIGNED MESSAGE-----\n MIAGCSqGSIb3DQEH\n -----END SIGNED MESSAGE-----")),
+		"two signatures":  r.forged(r.signedBy(r.key), header("-----BEGIN PGP SIGNATURE-----\n \n iQEzBAAB\n -----END PGP SIGNATURE-----")),
+		"an unknown kind": r.forged(r.unsigned(), header("-----BEGIN SOMETHING-----")),
+	} {
+		verdict, err := runner.VerifyCommit(context.Background(), commit)
 
-	verdict, err := r.verifying(func(o *Options) { o.Verification.Program = program }).VerifyCommit(context.Background(), pgp)
-
-	if err != nil || verdict.State != OtherFormat {
-		t.Errorf("verdict = %+v, %v, want OtherFormat", verdict, err)
+		if err != nil || verdict != (Verdict{State: OtherFormat}) {
+			t.Errorf("%s: verdict = %+v, %v, want OtherFormat", name, verdict, err)
+		}
 	}
 	if said, _ := os.ReadFile(ran); len(said) != 0 {
 		t.Errorf("a program was run for a signature that is not an SSH one: %s", said)

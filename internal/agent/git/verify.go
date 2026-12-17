@@ -27,44 +27,71 @@ import (
 	"strings"
 )
 
-// Verification says how the Runner verifies the signature of a commit (docs/adr/0076). With an AllowedSigners file, VerifyCommit
-// can be called, and it is the only way to verify: verify-commit is not a subcommand that a caller may run, and every other
-// command keeps the signing programs of fixedSettings, which run nothing.
+// Verification says how the Runner verifies the signature of a commit (docs/adr/0076 and 0077). With a file of signers or of
+// public keys, VerifyCommit can be called, and it is the only way to verify: verify-commit is not a subcommand that a caller
+// may run, and every other command keeps the signing programs of fixedSettings, which run nothing. A signature is checked
+// against the file of its own format.
 type Verification struct {
 	// AllowedSigners is a file in the format of gpg.ssh.allowedSignersFile, at an absolute path: a line for each signer, with the
-	// principal, options such as valid-before, and the public key. Empty means that nothing is verified.
+	// principal, options such as valid-before, and the public key. It is for SSH signatures.
 	AllowedSigners string
 	// Program is ssh-keygen. It is looked up on PATH when it is empty.
 	Program string
-	// TempDir is the directory in which Git writes the signature that it checks (TMPDIR). The system's when it is empty. It has to
-	// be a directory that the application cannot write.
+	// PublicKeys is a file of armored OpenPGP public keys, at an absolute path. It is for OpenPGP signatures.
+	PublicKeys string
+	// GPG is gpg. It is looked up on PATH when it is empty.
+	GPG string
+	// TempDir is the directory in which Git writes the signature that it checks (TMPDIR), and in which the home of gpg is made.
+	// The system's when it is empty. It has to be a directory that the application cannot write.
 	TempDir string
 }
+
+// Enabled reports whether there is anything to verify with.
+func (v Verification) Enabled() bool { return v.AllowedSigners != "" || v.PublicKeys != "" }
 
 // VerifyState says what a commit is, as far as its signature goes.
 type VerifyState string
 
 const (
-	// Verified means the commit is signed with an SSH key that the file of signers lists, and that is valid at the time of the
-	// commit.
+	// Verified means the commit is signed with a key that is listed: an SSH key that is valid at the time of the commit, or an
+	// OpenPGP key that has not expired and is not revoked.
 	Verified VerifyState = "Verified"
 	// Unsigned means the commit has no signature.
 	Unsigned VerifyState = "Unsigned"
-	// NotListed means the signature is good and its key is not one that the file lists, or one that it lists only for a time
-	// that does not hold for the commit. Git does not tell the two apart.
+	// NotListed means the key of the signature is not listed, or, for SSH, listed only for a time that does not hold for the
+	// commit: Git does not tell the two apart. With Verdict.NoKeys no key of the format of the signature is listed at all.
 	NotListed VerifyState = "NotListed"
-	// BadSignature means the signature does not match the commit.
+	// KeyExpired means the listed OpenPGP key that signed has expired, whenever it signed.
+	KeyExpired VerifyState = "KeyExpired"
+	// KeyRevoked means the listed OpenPGP key that signed is revoked.
+	KeyRevoked VerifyState = "KeyRevoked"
+	// SignatureExpired means the OpenPGP signature itself has expired.
+	SignatureExpired VerifyState = "SignatureExpired"
+	// BadSignature means the signature does not match the commit, or cannot be read as a signature of it.
 	BadSignature VerifyState = "BadSignature"
-	// OtherFormat means the commit has a signature that is not an SSH one, or more than one signature. None of them is run
-	// through a program.
+	// OtherFormat means the commit has a signature that is neither SSH nor OpenPGP, or more than one signature. None of them is
+	// run through a program.
 	OtherFormat VerifyState = "OtherFormat"
+)
+
+// SignatureFormat is the format of a signature that can be verified.
+type SignatureFormat string
+
+// The formats.
+const (
+	FormatSSH     SignatureFormat = "SSH"
+	FormatOpenPGP SignatureFormat = "OpenPGP"
 )
 
 // Verdict is what VerifyCommit says of a commit.
 type Verdict struct {
 	State VerifyState
-	// Fingerprint is the SHA-256 fingerprint of the key that signed, as a Git host shows it, when Git says it: for Verified and
-	// NotListed. Empty otherwise.
+	// Format is the format of the signature. Empty for Unsigned and OtherFormat.
+	Format SignatureFormat
+	// NoKeys says that no key of the Format is listed, so that nothing was checked against a list.
+	NoKeys bool
+	// Fingerprint is the fingerprint of the key that signed, when it is known: for SSH the SHA-256 one, as a Git host shows it,
+	// and for OpenPGP the one of the primary key, or of the signing key when the key is not listed. Empty otherwise.
 	Fingerprint string
 }
 
@@ -72,8 +99,10 @@ type Verdict struct {
 // cannot be read, or lists no key. Nothing is verified with it, and a commit is not taken for one that was not checked.
 var ErrSigners = errors.New("the file of allowed signers cannot be used")
 
-// SignersUnusable reports whether err says that the file of allowed signers cannot be used.
-func SignersUnusable(err error) bool { return errors.Is(err, ErrSigners) }
+// SignersUnusable reports whether err says that the file of allowed signers, or the one of public keys, cannot be used.
+func SignersUnusable(err error) bool {
+	return errors.Is(err, ErrSigners) || errors.Is(err, ErrPublicKeys)
+}
 
 // errNoUser is the cause of a verification that ssh-keygen refused, because the user has no entry in /etc/passwd.
 var errNoUser = errors.New("the user has no entry in the passwd file")
@@ -86,14 +115,14 @@ func VerifyNeedsPasswdEntry(err error) bool { return errors.Is(err, errNoUser) }
 // subcommandVerifyCommit is the subcommand that verifies a signature. Only VerifyCommit runs it.
 const subcommandVerifyCommit = "verify-commit"
 
-// verifySettings are the settings that a Runner with a file of signers gives verify-commit, after fixedSettings, which they
-// beat: the format of the signature, the program that checks it and the file of signers. A config of the repository cannot beat
-// them, and the check of the Git directory refuses the sections that could.
-func verifySettings(v Verification) []string {
+// sshVerifySettings are the settings that verify-commit gets for an SSH signature, after fixedSettings, which they beat: the
+// format of the signature, the program that checks it and the file of signers. A config of the repository cannot beat them,
+// and the check of the Git directory refuses the sections that could.
+func sshVerifySettings(program, signers string) []string {
 	return []string{
 		"-c", "gpg.format=ssh",
-		"-c", "gpg.ssh.program=" + v.Program,
-		"-c", "gpg.ssh.allowedSignersFile=" + v.AllowedSigners,
+		"-c", "gpg.ssh.program=" + program,
+		"-c", "gpg.ssh.allowedSignersFile=" + signers,
 	}
 }
 
@@ -104,44 +133,63 @@ var commitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 // keyOf finds the fingerprint of the key that signed in what verify-commit says.
 var keyOf = regexp.MustCompile(`\bkey (SHA256:[A-Za-z0-9+/]+)`)
 
-// Verifies reports whether the Runner has a file of allowed signers, so that VerifyCommit can be called.
-func (r *Runner) Verifies() bool { return r.verification.AllowedSigners != "" }
+// Verifies reports whether the Runner has keys to verify with, so that VerifyCommit can be called.
+func (r *Runner) Verifies() bool { return r.verification.Enabled() }
 
-// VerifyCommit says whether the commit is signed with a key that the file of allowed signers lists. It is an error, and not a
-// Verdict, when it could not be told: the file cannot be used (SignersUnusable), the user has no entry in the passwd file
-// (VerifyNeedsPasswdEntry), the id is not the id of a commit, or Git failed in another way. An error is never a commit that
-// passed.
+// VerifyCommit says whether the commit is signed with a listed key. It is an error, and not a Verdict, when it could not be
+// told: a file of keys cannot be used (SignersUnusable), the user has no entry in the passwd file (VerifyNeedsPasswdEntry),
+// the id is not the id of a commit, or Git or gpg failed in another way. An error is never a commit that passed.
 //
-// The signature is read from the commit first, so that a signature that is not SSH is never given to a program, and then Git
-// verifies the SSH one with ssh-keygen and the file, which is read at every call.
+// The signature is read from the commit first, so that only the program of its format is ever given it, with the file of that
+// format, which is read at every call.
 func (r *Runner) VerifyCommit(ctx context.Context, commit string) (Verdict, error) {
 	if !r.Verifies() {
-		return Verdict{}, errors.New("git: the Runner has no file of allowed signers to verify with")
+		return Verdict{}, errors.New("git: the Runner has no keys to verify with")
 	}
 	if !commitID.MatchString(commit) {
 		return Verdict{}, fmt.Errorf("git: %q is not the id of a commit", commit)
-	}
-	if err := checkSigners(r.verification.AllowedSigners); err != nil {
-		return Verdict{}, err
 	}
 	out, err := r.run(ctx, 0, []string{subcommandCatFile, "commit", commit})
 	if err != nil {
 		return Verdict{}, err
 	}
-	switch signatureOf(out.Stdout) {
+	switch kind, block := signatureOf(out.Stdout); kind {
 	case noSignature:
 		return Verdict{State: Unsigned}, nil
-	case otherSignature:
-		return Verdict{State: OtherFormat}, nil
+	case sshSignature:
+		return r.verifySSH(ctx, commit)
+	case pgpSignature:
+		return r.verifyOpenPGP(ctx, commit, block)
+	}
+	return Verdict{State: OtherFormat}, nil
+}
+
+// verifySSH judges an SSH signature with ssh-keygen and the file of allowed signers. With no such file no signer is listed,
+// and a Runner that signs still asks which key signed, so that it knows a commit of its own.
+func (r *Runner) verifySSH(ctx context.Context, commit string) (Verdict, error) {
+	verdict := Verdict{Format: FormatSSH}
+	program, signers := r.verification.Program, r.verification.AllowedSigners
+	if signers == "" {
+		verdict.State, verdict.NoKeys = NotListed, true
+		if r.signing.KeyFile == "" {
+			return verdict, nil
+		}
+		program, signers = r.signing.Program, nullDevice
+	} else if err := checkSigners(signers); err != nil {
+		return Verdict{}, err
 	}
 
-	result, err := r.run(ctx, 0, []string{subcommandVerifyCommit, commit})
-	fingerprint := ""
+	call := *r
+	call.check = sshVerifySettings(program, signers)
+	result, err := call.run(ctx, 0, []string{subcommandVerifyCommit, commit})
 	if found := keyOf.FindStringSubmatch(result.Stderr); found != nil {
-		fingerprint = found[1]
+		verdict.Fingerprint = found[1]
 	}
 	if err == nil {
-		return Verdict{State: Verified, Fingerprint: fingerprint}, nil
+		if !verdict.NoKeys {
+			verdict.State = Verified
+		}
+		return verdict, nil
 	}
 	failure, ok := errors.AsType[*Error](err)
 	if !ok || failure.ExitCode == 0 {
@@ -152,9 +200,10 @@ func (r *Runner) VerifyCommit(ctx context.Context, commit string) (Verdict, erro
 		return Verdict{}, fmt.Errorf("%w: %w", errNoUser, err)
 	}
 	if strings.Contains(result.Stderr, "No principal matched") {
-		return Verdict{State: NotListed, Fingerprint: fingerprint}, nil
+		verdict.State = NotListed
+		return verdict, nil
 	}
-	return Verdict{State: BadSignature}, nil
+	return Verdict{State: BadSignature, Format: FormatSSH}, nil
 }
 
 // checkSigners refuses a file that cannot be used to verify with, which fails closed: a file that is not there, or lists no
@@ -182,32 +231,49 @@ type signatureKind int
 const (
 	noSignature signatureKind = iota
 	sshSignature
+	pgpSignature
 	otherSignature
 )
 
 // sshSignatureStart begins an SSH signature in the header of a commit.
 const sshSignatureStart = "-----BEGIN SSH SIGNATURE-----"
 
-// signatureOf says what signature the headers of a commit hold. A commit with two signatures, or with one that is not SSH, is
-// another format: Git takes one of them, and which is not for the agent to guess.
-func signatureOf(commit []byte) signatureKind {
-	found := noSignature
+// signatureOf says what signature the headers of a commit hold, and returns its block of text. A commit with two signatures,
+// or with one that is neither SSH nor OpenPGP, is another format: Git takes one of them, and which is not for the agent to
+// guess.
+func signatureOf(commit []byte) (signatureKind, []byte) {
+	found, inSignature := noSignature, false
+	var block []byte
 	for line := range strings.Lines(string(commit)) {
 		line = strings.TrimRight(line, "\n")
 		if line == "" {
 			// The end of the headers: a line of the message that looks like a header is not one.
 			break
 		}
-		name, value, _ := strings.Cut(line, " ")
-		if name != "gpgsig" && name != "gpgsig-sha256" {
+		if rest, more := strings.CutPrefix(line, " "); more {
+			// A line that goes on with the header above it.
+			if inSignature {
+				block = append(append(block, rest...), '\n')
+			}
 			continue
 		}
-		if found != noSignature || value != sshSignatureStart {
-			return otherSignature
+		name, value, _ := strings.Cut(line, " ")
+		if inSignature = name == "gpgsig" || name == "gpgsig-sha256"; !inSignature {
+			continue
 		}
-		found = sshSignature
+		switch {
+		case found != noSignature:
+			return otherSignature, nil
+		case value == sshSignatureStart:
+			found = sshSignature
+		case value == pgpSignatureStart:
+			found = pgpSignature
+		default:
+			return otherSignature, nil
+		}
+		block = append([]byte(value), '\n')
 	}
-	return found
+	return found, block
 }
 
 // lookKeygen finds ssh-keygen, which signing and verifying both run, and refuses a path that a command line cannot take.
@@ -222,15 +288,24 @@ func lookKeygen(what string) (string, error) {
 	return program, nil
 }
 
-// findVerificationProgram looks up ssh-keygen for a Verification that has a file and names no program.
+// findVerificationProgram looks up ssh-keygen and gpg for a Verification that has a file for them and names no program.
 func findVerificationProgram(v *Verification) error {
-	if v.AllowedSigners == "" || v.Program != "" {
-		return nil
+	if v.AllowedSigners != "" && v.Program == "" {
+		program, err := lookKeygen("verifying signatures")
+		if err != nil {
+			return err
+		}
+		v.Program = program
 	}
-	program, err := lookKeygen("verifying signatures")
-	if err != nil {
-		return err
+	if v.PublicKeys != "" && v.GPG == "" {
+		program, err := exec.LookPath("gpg")
+		if err != nil {
+			return fmt.Errorf("git: verifying OpenPGP signatures needs gpg: %w", err)
+		}
+		if !safePath.MatchString(program) {
+			return fmt.Errorf("git: gpg was found at %q, which has characters that a command line cannot take", program)
+		}
+		v.GPG = program
 	}
-	v.Program = program
 	return nil
 }

@@ -1,0 +1,388 @@
+/*
+Copyright The Treebind Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package git
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mohanedmoh/treebind/internal/agent/pgptest"
+)
+
+// pgpCommit makes a commit of the tree of HEAD on top of it, which the signer signs.
+func (r *signingRepo) pgpCommit(signer pgptest.Signer) string {
+	r.t.Helper()
+	tree := strings.TrimSpace(r.plain("rev-parse", "HEAD^{tree}"))
+	return strings.TrimSpace(r.plain(append(signer.Settings(), subcommandCommitTree, "-S", "-p", "HEAD", "-m", "made", tree)...))
+}
+
+// pgpVerifying gives the Runner the armored public keys.
+func (r *signingRepo) pgpVerifying(keys string, change ...func(*Options)) *Runner {
+	return r.runner(append([]func(*Options){func(o *Options) {
+		o.Verification = Verification{PublicKeys: keys}
+	}}, change...)...)
+}
+
+// recording is a program that writes its arguments to a file and then runs the program of the name, and the file.
+func (r *signingRepo) recording(name string) (program, record string) {
+	r.t.Helper()
+	real, err := exec.LookPath(name)
+	if err != nil {
+		r.t.Skipf("%s is not installed", name)
+	}
+	record = r.marker("ran-" + name)
+	return r.script("recording-"+name, "echo \"$*\" >> '"+record+"'\nexec '"+real+"' \"$@\""), record
+}
+
+func ran(record string) bool {
+	said, _ := os.ReadFile(record)
+	return len(said) != 0
+}
+
+// withSignature is the commit whose signature is the block, and whose message is the one of the commit.
+func (r *signingRepo) withSignature(commit, block string) string {
+	r.t.Helper()
+	return r.forged(commit, func(text string) string {
+		head, message, _ := strings.Cut(text, "\n\n")
+		head, _, _ = strings.Cut(head, "\ngpgsig ")
+		return head + "\ngpgsig " + strings.ReplaceAll(strings.TrimSuffix(block, "\n"), "\n", "\n ") + "\n\n" + message
+	})
+}
+
+// signatureBlockOf is the armor that signs the commit, as the header holds it.
+func (r *signingRepo) signatureBlockOf(commit string) string {
+	r.t.Helper()
+	kind, block := signatureOf([]byte(r.plain("cat-file", "commit", commit)))
+	if kind != pgpSignature {
+		r.t.Fatalf("the commit %s has no OpenPGP signature", commit)
+	}
+	return string(block)
+}
+
+func verify(t *testing.T, runner *Runner, commit string) Verdict {
+	t.Helper()
+	verdict, err := runner.VerifyCommit(context.Background(), commit)
+	if err != nil {
+		t.Fatalf("VerifyCommit: %v", err)
+	}
+	return verdict
+}
+
+func TestACommitSignedByAListedOpenPGPKeyIsVerifiedAndNamesThePrimaryKey(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.pgpCommit(signer)
+
+	verdict := verify(t, r.pgpVerifying(signer.PublicKeys), commit)
+
+	want := Verdict{State: Verified, Format: FormatOpenPGP, Fingerprint: signer.Fingerprint}
+	if verdict != want {
+		t.Errorf("verdict = %+v, want %+v", verdict, want)
+	}
+}
+
+func TestACommitSignedByASigningSubkeyIsVerifiedAndNamesThePrimaryKey(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	signer.AddSigningSubkey(t)
+	commit := r.pgpCommit(signer)
+
+	verdict := verify(t, r.pgpVerifying(signer.PublicKeys), commit)
+
+	if verdict.State != Verified || verdict.Fingerprint != signer.Fingerprint {
+		t.Errorf("verdict = %+v, want Verified with the primary key %s", verdict, signer.Fingerprint)
+	}
+}
+
+func TestAnOpenPGPKeyThatIsNotListedIsNotListedAndNamesTheKey(t *testing.T) {
+	r := newSigningRepo(t)
+	listed, other := pgptest.NewSigner(t), pgptest.NewSigner(t)
+	commit := r.pgpCommit(other)
+
+	verdict := verify(t, r.pgpVerifying(listed.PublicKeys), commit)
+
+	want := Verdict{State: NotListed, Format: FormatOpenPGP, Fingerprint: other.Fingerprint}
+	if verdict != want {
+		t.Errorf("verdict = %+v, want %+v", verdict, want)
+	}
+}
+
+func TestACommitOfAnOpenPGPKeyThatHasExpiredOrIsRevokedIsNotVerified(t *testing.T) {
+	r := newSigningRepo(t)
+	expired, revoked := pgptest.NewExpiredSigner(t), pgptest.NewSigner(t)
+	signedByExpired, signedByRevoked := r.pgpCommit(expired), r.pgpCommit(revoked)
+	revoked.Revoke(t)
+
+	// git verify-commit ends with status 0 for the key that has expired.
+	for commit, want := range map[string]Verdict{
+		signedByExpired: {State: KeyExpired, Format: FormatOpenPGP, Fingerprint: expired.Fingerprint},
+		signedByRevoked: {State: KeyRevoked, Format: FormatOpenPGP, Fingerprint: revoked.Fingerprint},
+	} {
+		keys := expired.Trust(t, revoked)
+		if verdict := verify(t, r.pgpVerifying(keys), commit); verdict != want {
+			t.Errorf("verdict = %+v, want %+v", verdict, want)
+		}
+	}
+}
+
+func TestAnExpiredKeyInTheFileDoesNotRefuseTheCommitOfAnotherKey(t *testing.T) {
+	r := newSigningRepo(t)
+	signer, expired := pgptest.NewSigner(t), pgptest.NewExpiredSigner(t)
+	commit := r.pgpCommit(signer)
+
+	verdict := verify(t, r.pgpVerifying(expired.Trust(t, signer)), commit)
+
+	if verdict.State != Verified || verdict.Fingerprint != signer.Fingerprint {
+		t.Errorf("verdict = %+v, want Verified", verdict)
+	}
+}
+
+func TestAnOpenPGPSignedCommitThatWasChangedDoesNotMatchItsSignature(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	changed := r.forged(r.pgpCommit(signer), func(text string) string {
+		return strings.Replace(text, "\n\nmade\n", "\n\nmade by someone else\n", 1)
+	})
+
+	verdict := verify(t, r.pgpVerifying(signer.PublicKeys), changed)
+
+	if verdict.State != BadSignature {
+		t.Errorf("verdict = %+v, want BadSignature", verdict)
+	}
+}
+
+func TestWhatIsNotOneDetachedSignatureIsNotGivenToGPG(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.pgpCommit(signer)
+	program, record := r.recording("gpg")
+	runner := r.pgpVerifying(signer.PublicKeys, func(o *Options) { o.Verification.GPG = program })
+
+	blocks, _, err := readArmor([]byte(r.signatureBlockOf(commit)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := signer.SignMessage(t, "the notes of another day\n")
+	for name, block := range map[string]string{
+		"a signed message as a signature": strings.ReplaceAll(message, "PGP MESSAGE", "PGP SIGNATURE"),
+		"two signature packets":           armor(signatureBlock, append(append([]byte{}, blocks[0].data...), blocks[0].data...)),
+		"a second block":                  r.signatureBlockOf(commit) + message,
+	} {
+		verdict := verify(t, runner, r.withSignature(commit, block))
+		if verdict.State != BadSignature || ran(record) {
+			t.Errorf("%s: verdict = %+v, gpg ran: %v, want BadSignature and no run", name, verdict, ran(record))
+		}
+	}
+}
+
+func TestASignatureThatCarriesItsOwnKeyDoesNotListIt(t *testing.T) {
+	r := newSigningRepo(t)
+	listed, other := pgptest.NewSigner(t), pgptest.NewSigner(t, "--include-key-block")
+	commit := r.pgpCommit(other)
+
+	verdict := verify(t, r.pgpVerifying(listed.PublicKeys), commit)
+
+	if verdict.State != NotListed {
+		t.Errorf("verdict = %+v, want NotListed", verdict)
+	}
+}
+
+func TestACommitOfAFormatThatNoKeyIsListedForIsNotListedAndRunsNoProgram(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	gpg, ranGPG := r.recording("gpg")
+	keygen, ranKeygen := r.recording("ssh-keygen")
+
+	sshOnly := r.verifying(func(o *Options) { o.Verification.GPG, o.Verification.Program = gpg, keygen })
+	want := Verdict{State: NotListed, Format: FormatOpenPGP, NoKeys: true}
+	if verdict := verify(t, sshOnly, r.pgpCommit(signer)); verdict != want {
+		t.Errorf("verdict = %+v, want %+v", verdict, want)
+	}
+	pgpOnly := r.pgpVerifying(signer.PublicKeys, func(o *Options) { o.Verification.GPG, o.Verification.Program = gpg, keygen })
+	want = Verdict{State: NotListed, Format: FormatSSH, NoKeys: true}
+	if verdict := verify(t, pgpOnly, r.signedBy(r.key)); verdict != want {
+		t.Errorf("verdict = %+v, want %+v", verdict, want)
+	}
+	if ran(ranGPG) || ran(ranKeygen) {
+		t.Errorf("a program was run for a format that no key is listed for: gpg %v, ssh-keygen %v", ran(ranGPG), ran(ranKeygen))
+	}
+}
+
+func TestARunnerThatSignsKnowsTheKeyOfItsOwnCommitWithOnlyOpenPGPKeysListed(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	runner := r.pgpVerifying(signer.PublicKeys, func(o *Options) { o.Signing = Signing{KeyFile: r.key} })
+
+	verdict := verify(t, runner, r.signedBy(r.key))
+
+	want := Verdict{State: NotListed, Format: FormatSSH, NoKeys: true, Fingerprint: fingerprintOf(t, r.key)}
+	if verdict != want {
+		t.Errorf("verdict = %+v, want %+v", verdict, want)
+	}
+}
+
+func TestAFileOfPublicKeysThatCannotBeUsedIsAnErrorAndGPGIsNotRun(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.pgpCommit(signer)
+	program, record := r.recording("gpg")
+	dir := tempDir(t)
+	empty, private := filepath.Join(dir, "empty"), filepath.Join(dir, "private")
+	for path, content := range map[string]string{empty: "", private: armor("PRIVATE KEY BLOCK", newPacket(5, []byte("key")))} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, file := range map[string]string{"missing": filepath.Join(dir, "missing"), "empty": empty, "a directory": dir, "private": private} {
+		runner := r.pgpVerifying(file, func(o *Options) { o.Verification.GPG = program })
+
+		verdict, err := runner.VerifyCommit(context.Background(), commit)
+
+		if !SignersUnusable(err) || verdict != (Verdict{}) || ran(record) {
+			t.Errorf("%s: verdict = %+v, %v, gpg ran: %v, want a file that cannot be used", name, verdict, err, ran(record))
+		}
+		if strings.Contains(err.Error(), dir) {
+			t.Errorf("%s: the message names a path: %v", name, err)
+		}
+	}
+}
+
+func TestWithBothFilesABrokenOneDoesNotRefuseTheOtherFormat(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	missing := filepath.Join(tempDir(t), "missing")
+	brokenKeys := r.runner(func(o *Options) { o.Verification = Verification{AllowedSigners: r.allowed, PublicKeys: missing} })
+	brokenSigners := r.runner(func(o *Options) {
+		o.Verification = Verification{AllowedSigners: missing, PublicKeys: signer.PublicKeys}
+	})
+
+	if verdict := verify(t, brokenKeys, r.signedBy(r.key)); verdict.State != Verified {
+		t.Errorf("the SSH commit: verdict = %+v, want Verified", verdict)
+	}
+	if verdict := verify(t, brokenSigners, r.pgpCommit(signer)); verdict.State != Verified {
+		t.Errorf("the OpenPGP commit: verdict = %+v, want Verified", verdict)
+	}
+}
+
+func TestTheHomeOfGPGIsInTheTemporaryDirectoryTrustsOnlyItsKeysAndIsGoneAfter(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.pgpCommit(signer)
+	real, err := exec.LookPath("gpg")
+	if err != nil {
+		t.Skip("gpg is not installed")
+	}
+	record, conf := r.marker("home"), r.marker("conf")
+	program := r.script("home-gpg", "echo \"$GNUPGHOME\" > '"+record+"'\ncat \"$GNUPGHOME/gpg.conf\" > '"+conf+"'\nexec '"+real+"' \"$@\"")
+	dir := tempDir(t)
+	runner := r.pgpVerifying(signer.PublicKeys, func(o *Options) { o.Verification.GPG, o.Verification.TempDir = program, dir })
+
+	if verdict := verify(t, runner, commit); verdict.State != Verified {
+		t.Fatalf("verdict = %+v, want Verified", verdict)
+	}
+
+	home, _ := os.ReadFile(record)
+	path := strings.TrimSpace(string(home))
+	if filepath.Dir(path) != dir {
+		t.Errorf("the home of gpg is %q, want one in %q", path, dir)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("the temporary directory holds %v after the check, %v", left, err)
+	}
+	written, _ := os.ReadFile(conf)
+	for _, line := range []string{"no-default-keyring", "trust-model always", "no-auto-key-import", "no-auto-key-retrieve",
+		"no-auto-key-locate", "disable-dirmngr", "no-autostart"} {
+		if !strings.Contains("\n"+string(written), "\n"+line+"\n") {
+			t.Errorf("gpg.conf has no line %q:\n%s", line, written)
+		}
+	}
+}
+
+func TestATemporaryDirectoryThatCannotBeWrittenIsAnErrorAndNotAVerdict(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.pgpCommit(signer)
+	runner := r.pgpVerifying(signer.PublicKeys, func(o *Options) {
+		o.Verification.TempDir = filepath.Join(tempDir(t), "missing")
+	})
+
+	verdict, err := runner.VerifyCommit(context.Background(), commit)
+
+	if err == nil || verdict != (Verdict{}) || SignersUnusable(err) {
+		t.Errorf("verdict = %+v, %v, want an error that is not about the keys", verdict, err)
+	}
+}
+
+func TestTheConfigOfARepositoryCannotChangeHowAnOpenPGPSignatureIsChecked(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.pgpCommit(signer)
+	trap := r.marker("trap")
+	program := r.script("trap-gpg", "echo run > '"+trap+"'")
+	r.config("gpg.openpgp.program", program)
+	r.config("gpg.program", program)
+	r.config("gpg.format", "ssh")
+	r.config("gpg.minTrustLevel", "ultimate")
+
+	verdict := verify(t, r.pgpVerifying(signer.PublicKeys), commit)
+
+	if verdict.State != Verified || ran(trap) {
+		t.Errorf("verdict = %+v, the program of the config ran: %v", verdict, ran(trap))
+	}
+}
+
+// The status of gpg alone decides, whatever status verify-commit ends with: Git of the agent's image ends with 0 for a key
+// that has expired, and the Git of another system does not.
+func TestTheVerdictIsReadFromTheStatusOfGPGAndNotFromItsExitStatus(t *testing.T) {
+	const (
+		good    = "[GNUPG:] NEWSIG a@example.com\n[GNUPG:] GOODSIG 89A4 A\n[GNUPG:] VALIDSIG SUB 2026-01-01 1 0 4 0 22 8 00 PRIMARY\n"
+		expired = "[GNUPG:] NEWSIG\n[GNUPG:] EXPKEYSIG 89A4 A\n[GNUPG:] VALIDSIG SUB 2026-01-01 1 0 4 0 22 8 00 PRIMARY\n"
+	)
+	for name, test := range map[string]struct {
+		status      string
+		ended       bool
+		state       VerifyState
+		fingerprint string
+		told        bool
+	}{
+		"good":                        {good, true, Verified, "PRIMARY", true},
+		"good, and Git says no":       {good, false, "", "", false},
+		"expired key, status 0":       {expired, true, KeyExpired, "PRIMARY", true},
+		"expired signature":           {strings.Replace(good, "GOODSIG", "EXPSIG", 1), true, SignatureExpired, "PRIMARY", true},
+		"revoked key, status 0":       {strings.Replace(good, "GOODSIG", "REVKEYSIG", 1), true, KeyRevoked, "PRIMARY", true},
+		"a bad signature":             {"[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 89A4 A\n", false, BadSignature, "", true},
+		"a good and a bad":            {good + "[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 89A4 A\n", true, BadSignature, "", true},
+		"two good signatures":         {good + good, true, BadSignature, "", true},
+		"status 0 and nothing":        {"", true, BadSignature, "", true},
+		"no VALIDSIG":                 {"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 89A4 A\n", true, BadSignature, "", true},
+		"a missing key":               {"[GNUPG:] ERRSIG 8C25 1 10 00 1 9 FINGER\n", false, NotListed, "FINGER", true},
+		"a missing key with no print": {"[GNUPG:] ERRSIG 8C25 1 10 00 1 9 -\n", false, NotListed, "8C25", true},
+		"an algorithm gpg lacks":      {"[GNUPG:] ERRSIG 8C25 99 10 00 1 4 -\n", false, BadSignature, "", true},
+		"no signature data":           {"[GNUPG:] NODATA 3\n", false, BadSignature, "", true},
+		"a line of the message only":  {"error: [GNUPG:] GOODSIG\n", false, "", "", false},
+		"nothing":                     {"", false, "", "", false},
+	} {
+		state, fingerprint, told := judge(test.status, test.ended)
+		if state != test.state || fingerprint != test.fingerprint || told != test.told {
+			t.Errorf("%s: judge = %q, %q, %v, want %q, %q, %v", name, state, fingerprint, told, test.state, test.fingerprint, test.told)
+		}
+	}
+}

@@ -32,6 +32,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/mohanedmoh/treebind/internal/agent/pgptest"
 )
 
 // Fixture is a repository on a stand-in for an ssh server, and an empty claim.
@@ -186,6 +187,13 @@ func (f *Fixture) Publish(branch string, files map[string]string) string {
 func (f *Fixture) PublishSigned(branch string, files map[string]string, key string) string {
 	f.T.Helper()
 	return f.publish(branch, files, "-c", "gpg.format=ssh", "-c", "user.signingkey="+key)
+}
+
+// PublishPGPSigned is Publish with a commit that the OpenPGP key of the signer signs.
+func (f *Fixture) PublishPGPSigned(branch string, files map[string]string, signer pgptest.Signer) string {
+	f.T.Helper()
+	// Settings are -c pairs, which publish gives Git before the commit.
+	return f.publish(branch, files, signer.Settings()...)
 }
 
 // publish commits the files with the settings given to Git first, and pushes the commit.
