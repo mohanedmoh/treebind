@@ -155,6 +155,9 @@ kubectl logs <sync pod> | grep "volume probe"
 level=INFO msg="volume probe" symlinks=yes executableBit=yes case=keeps ownEvents=yes otherClientsEvents=thisNodeOnly
 ```
 
+A run of the [conformance suite](conformance.md) records the same answers as the measure `volume.probe`, so that a report says
+what the volume of a class does.
+
 The same five answers are the `probe` field of the [report of the agent](agent-status.md#what-the-report-holds). **Today they
 change nothing**: the scan interval of 30 seconds, the use of file events, the settle time and the Git settings are the same on
 every volume. A network file system makes no event for the write of another client, so the agent finds such a change by its scan,

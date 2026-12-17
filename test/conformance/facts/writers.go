@@ -290,3 +290,17 @@ func VolumeChecked(log string) bool { return volumeCheckedLine.MatchString(log) 
 func NotBackInSync(check string) string {
 	return check + " failed, and the Treebind did not come back in sync after it"
 }
+
+// volumeProbeLine is the line in which an agent says what it measured of the volume, once its checks of it have passed
+// (internal/agent/app). The answers are taken as the agent wrote them.
+var volumeProbeLine = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg="volume probe" ` +
+	`(symlinks=\S+ executableBit=\S+ case=\S+ ownEvents=\S+ otherClientsEvents=\S+)$`)
+
+// VolumeProbe is what the log of an agent says it measured of its volume, at its last start, and false when it has no line of it.
+func VolumeProbe(log string) (string, bool) {
+	lines := volumeProbeLine.FindAllStringSubmatch(log, -1)
+	if len(lines) == 0 {
+		return "", false
+	}
+	return lines[len(lines)-1][1], true
+}

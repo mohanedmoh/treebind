@@ -182,7 +182,7 @@ func TestTheTimeOfARunIsTheOneThatTheMakeTargetGives(t *testing.T) {
 		t.Error("the Makefile does not give a run 140 minutes")
 	}
 	page := squash(read(t, "docs", "conformance.md"))
-	for _, want := range []string{"after 140 minutes", "`CONFORMANCE_MINUTES=280`", "122 minutes between them"} {
+	for _, want := range []string{"after 140 minutes", "`CONFORMANCE_MINUTES=280`", "123 minutes between them"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("docs/conformance.md does not say %q", want)
 		}
@@ -192,7 +192,7 @@ func TestTheTimeOfARunIsTheOneThatTheMakeTargetGives(t *testing.T) {
 	for _, def := range Definitions() {
 		total += def.Timeout
 	}
-	if want := 122 * time.Minute; total != want {
+	if want := 123 * time.Minute; total != want {
 		t.Errorf("the checks have %s between them, and the Makefile and the page say %s", total, want)
 	}
 }

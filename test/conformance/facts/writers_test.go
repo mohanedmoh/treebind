@@ -360,6 +360,27 @@ func TestVolumeCheckedIsTheLineOfTheProbeThatPassed(t *testing.T) {
 	}
 }
 
+func TestVolumeProbeIsWhatTheAgentSaidItMeasured(t *testing.T) {
+	const prefix = `time=2026-12-02T21:04:37.955Z level=INFO msg="volume probe" `
+	first := prefix + "symlinks=yes executableBit=yes case=keeps ownEvents=yes otherClientsEvents=complete"
+	last := prefix + "symlinks=no executableBit=unknown case=folds ownEvents=no otherClientsEvents=thisNodeOnly"
+	// The last start of the log is the one that counts, and only the five answers are taken from the line.
+	got, ok := VolumeProbe(standbyLog + "\n" + first + "\n" + last + "\n")
+	want := "symlinks=no executableBit=unknown case=folds ownEvents=no otherClientsEvents=thisNodeOnly"
+	if !ok || got != want {
+		t.Errorf("VolumeProbe = %q, %t, want %q, true", got, ok, want)
+	}
+	// A line without one of the answers, and one that only quotes the message, are not read.
+	for _, log := range []string{
+		"", standbyLog, prefix + "symlinks=yes executableBit=yes case=keeps ownEvents=yes",
+		`time=2026-12-02T21:04:37.955Z level=ERROR msg="run failed" error="msg=\\\"volume probe\\\" symlinks=yes"`,
+	} {
+		if got, ok := VolumeProbe(log); ok {
+			t.Errorf("VolumeProbe(%q) = %q, true, want nothing", log, got)
+		}
+	}
+}
+
 func TestNotBackInSyncNamesTheCheckThatFailed(t *testing.T) {
 	if got := NotBackInSync("failure/x"); got != "failure/x failed, and the Treebind did not come back in sync after it" {
 		t.Errorf("NotBackInSync = %q", got)

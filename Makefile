@@ -77,7 +77,7 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 # to be installed. It has the build tag conformance, so `make test` does not build it. Its checks that fail are results in the report, and
 # the exit status says only whether the suite ran to the end. A run that is still going after CONFORMANCE_MINUTES is ended by Ginkgo, with
 # its cleanup and its report, and the timeout of go test, which kills the run with neither, is 15 minutes after that. The checks have
-# 122 minutes between them when each takes all its time, so raise CONFORMANCE_MINUTES with TIMEOUT_SCALE.
+# 123 minutes between them when each takes all its time, so raise CONFORMANCE_MINUTES with TIMEOUT_SCALE.
 ACCESS_MODE ?= ReadWriteOnce
 REPORT_DIR ?= conformance-report
 CONFORMANCE_MINUTES ?= 140

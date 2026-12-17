@@ -112,6 +112,7 @@ var _ = Describe("storage conformance", Ordered, func() {
 	check(checks.PodMountsClaim, podMountsClaim)
 	check(checks.ClassFacts, classFacts)
 	check(checks.VolumeReady, volumeReady)
+	check(checks.AgentProbe, agentProbe)
 	check(checks.FirstPull, firstPull)
 	check(checks.ApplicationWrite, applicationWrite)
 	check(checks.GitPush, gitPush)
