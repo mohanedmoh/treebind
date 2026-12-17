@@ -286,7 +286,7 @@ func volumeReady(ctx context.Context) error {
 }
 
 // agentProbe records what the sync agent said it measured of the volume, which it logs before it says that the volume is ready. It
-// decides nothing. An agent of a release that does not measure has no such line, and the check is skipped.
+// decides nothing. A log with no such line skips the check: the agent measured nothing, or is of a release that does not measure.
 func agentProbe(ctx context.Context) error {
 	logs, err := kubectlUntilItAnswers(ctx, "the log of the sync pod to be read",
 		"-n", run.namespace, "logs", syncPodName, "-c", agentContainer)
@@ -295,8 +295,8 @@ func agentProbe(ctx context.Context) error {
 	}
 	measured, ok := facts.VolumeProbe(logs)
 	if !ok {
-		return report.Skip("the log of the sync pod has no line of what the agent measured of the volume, which an agent of " +
-			"0.0.1-alpha.8 and before does not measure")
+		return report.Skip("the log of the sync pod has no line of what the agent measured of the volume: it measured nothing, or " +
+			"it is of 0.0.1-alpha.8 or before, which does not measure")
 	}
 	run.measure(checks.VolumeProbeMeasure, measured)
 	return nil

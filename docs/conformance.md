@@ -367,6 +367,8 @@ A result of a check is `Pass`, `Fail` or `Skipped`, with the reason in words whe
   a node that is busy can make it: run the suite again with the same settings, for example
   `make conformance STORAGE_CLASS=my-nfs ACCESS_MODE=ReadWriteMany`, when the cluster is quieter.
 - `could not be tested: ...`: `clients/file-events` could not make a watch work on its own node, and says why. It is informational.
+- `the log of the sync pod has no line of what the agent measured of the volume: ...`: `volume/agent-probe` had nothing to read,
+  because the agent measured nothing, or is of 0.0.1-alpha.8 or before, which does not measure. It is informational.
 - `the run ended before this check ran`: the run was interrupted or stopped by a problem of the setup.
 
 A required check that was skipped for another reason, and any required check when the run ended early, keeps the status from being
