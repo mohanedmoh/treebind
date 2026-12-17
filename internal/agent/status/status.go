@@ -97,6 +97,31 @@ type Report struct {
 	// is absent until the agent has measured, when the file system of the claim does not say its size, and from an agent of an
 	// earlier release.
 	Volume *Volume `json:"volume,omitempty"`
+	// Probe says what the agent measured of the volume at its start: symlinks, the executable bit, case, the events of its
+	// own writes, and whether the events cover the writes of the other clients (docs/adr/0078). It is absent until the volume
+	// checks have passed, when they did not measure it, and from an agent of an earlier release. The operator does not read it.
+	Probe *Probe `json:"probe,omitempty"`
+}
+
+// Probe is what the agent measured of its volume. Symlinks, ExecutableBit and OwnEvents are yes, no or unknown, Case is folds,
+// keeps or unknown, and OtherClientsEvents is complete, thisNodeOnly or unknown. They are API in the sense of docs/adr/0004.
+type Probe struct {
+	Symlinks           string `json:"symlinks"`
+	ExecutableBit      string `json:"executableBit"`
+	Case               string `json:"case"`
+	OwnEvents          string `json:"ownEvents"`
+	OtherClientsEvents string `json:"otherClientsEvents"`
+}
+
+// ProbeFrom is the probe as the report has it, and nil for no probe.
+func ProbeFrom(probe *preflight.Probe) *Probe {
+	if probe == nil {
+		return nil
+	}
+	return &Probe{
+		Symlinks: string(probe.Symlinks), ExecutableBit: string(probe.ExecutableBit), Case: string(probe.Case),
+		OwnEvents: string(probe.OwnEvents), OtherClientsEvents: string(probe.OtherClientsEvents),
+	}
 }
 
 // Volume is what the agent measured of the volume of the claim at the last pull.

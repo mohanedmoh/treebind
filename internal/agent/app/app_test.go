@@ -706,6 +706,46 @@ func TestReportsTheTypeOfTheFileSystemThatTheVolumeChecksFound(t *testing.T) {
 	}
 }
 
+// The report has what the volume probe measured, which the POSIX check carries, and the log says it once the volume is in order.
+func TestReportsWhatTheVolumeProbeMeasured(t *testing.T) {
+	probe := &preflight.Probe{
+		Symlinks: preflight.Yes, ExecutableBit: preflight.Yes, Case: preflight.CaseKeeps, OwnEvents: preflight.Yes,
+		OtherClientsEvents: preflight.CoverageComplete,
+	}
+	found := append(slices.Clone(passed), preflight.Result{Check: preflight.CheckPOSIX, Outcome: preflight.Passed, Message: "probed", Probe: probe})
+	r := start(t, func(o *Options) {
+		o.Preflight = func(context.Context, string, string) []preflight.Result { return found }
+	})
+
+	eventually(t, "the checks in the report", func() bool { return len(r.report(t).Checks) == 3 })
+
+	if got := r.report(t).Probe; got == nil || *got != *status.ProbeFrom(probe) {
+		t.Errorf("the report has the probe %+v, want %+v", got, status.ProbeFrom(probe))
+	}
+	eventually(t, "the probe to be logged", func() bool { return r.logs.count("volume probe") >= 1 })
+	logged := r.logs.String()
+	for _, want := range []string{"symlinks=yes", "executableBit=yes", "case=keeps", "ownEvents=yes", "otherClientsEvents=complete"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("the log does not say %s:\n%s", want, logged)
+		}
+	}
+	if n := r.logs.count("volume probe"); n != 1 {
+		t.Errorf("the probe was logged %d times, want once:\n%s", n, logged)
+	}
+}
+
+// A volume that was not measured leaves the field out, and logs no line about it.
+func TestReportsNoProbeThatNoCheckMeasured(t *testing.T) {
+	r := start(t, nil)
+	eventually(t, "the checks in the report", func() bool { return len(r.report(t).Checks) == 2 })
+
+	_, body := r.get(t, status.Path, "Bearer "+goodToken)
+
+	if strings.Contains(body, "probe") || r.logs.count("volume probe") != 0 {
+		t.Errorf("a probe that no check measured is in the report or the log: %s\n%s", body, r.logs.String())
+	}
+}
+
 // A mount check that found no type, as one that could not read the mount table, leaves it out.
 func TestReportsNoTypeOfTheFileSystemThatTheVolumeChecksDidNotFind(t *testing.T) {
 	r := start(t, nil)
