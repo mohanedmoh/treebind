@@ -48,6 +48,7 @@ const (
 	cmdFetch       = "fetch"
 	cmdMerge       = "merge"
 	cmdCatFile     = "cat-file"
+	cmdForEachRef  = "for-each-ref"
 	cmdDiffIndex   = "diff-index"
 	flagNoEdit     = "--no-edit"
 	flagNoFF       = "--no-ff"

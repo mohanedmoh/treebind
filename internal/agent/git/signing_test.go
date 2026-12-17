@@ -153,7 +153,7 @@ func TestNothingButACommitAndACommitTreeRunsTheSigningProgram(t *testing.T) {
 	r.plain("-c", "user.name=T", "-c", "user.email=t@example.com", cmdCommit, "-q", "-m", "on other")
 	r.plain("checkout", "-q", "main")
 
-	for _, command := range [][]string{{"rev-parse", "HEAD"}, {"status", flagPorcelain}, {"for-each-ref"}, {"merge", "--no-edit", "other"}} {
+	for _, command := range [][]string{{cmdRevParse, refHead}, {"status", flagPorcelain}, {cmdForEachRef}, {"merge", "--no-edit", "other"}} {
 		if _, err := r.run(runner, command...); err != nil {
 			t.Fatalf("%v: %v", command, err)
 		}
