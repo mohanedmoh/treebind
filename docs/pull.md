@@ -138,13 +138,15 @@ made the commit, not who pressed the button. Add it only when the rules of the b
   whole state of the branch at the tip, and that is what the agent writes. It does not say that the commits below the tip were
   signed, or by whom. A merge that a person made and signed vouches for the branch as it is merged.
 - **An update that fails the check is not applied, and nothing is written for it.** `Synced` is `False` with
-  `VerificationFailed`, `Ready` is `False` with `NotSynced`, and the log of the sync pod says why: the tip has no signature; it
-  is signed with a key that the file of its format does not list, or an SSH key that the file lists for a time that the commit is
-  not in (the message gives the fingerprint of the key, as `ssh-keygen -lf` or `gpg --list-keys --with-subkey-fingerprint` prints it); it is signed in a
-  format for which you name no file; the OpenPGP key has expired or is revoked, or the signature has expired; the signature does
-  not match the commit; or it is neither an SSH nor an OpenPGP signature, as one of X.509. It is not a conflict, and no
-  `conflictPolicy` resolves it. The agent asks again at every interval, without a longer wait, and each try reads the files
-  again, so the update is applied at the first pull after a listed key signed a new tip or the key was listed.
+  `VerificationFailed`, `Ready` is `False` with `NotSynced`, and the log of the sync pod says why: the tip has no signature;
+  it is signed with a key that the file of its format does not list, or an SSH key that the file lists for a time that the
+  commit is not in (the message gives the fingerprint of the key, as `ssh-keygen -lf` or
+  `gpg --list-keys --with-subkey-fingerprint` prints it, or, for an OpenPGP signature that names its key by the ID alone,
+  as GitHub's does, the last 16 characters of it); it is signed in a format for which you name no file; the OpenPGP key
+  has expired or is revoked, or the signature has expired; the signature does not match the commit; or it is neither an
+  SSH nor an OpenPGP signature, as one of X.509. It is not a conflict, and no `conflictPolicy` resolves it. The agent asks
+  again at every interval, without a longer wait, and each try reads the files again, so the update is applied at the
+  first pull after a listed key signed a new tip or the key was listed.
 - **A key that you add is used at the next pull.** Edit the ConfigMap and wait for the kubelet to update the file in the pod,
   which takes a few minutes ([rotating a key](credentials.md#rotating-a-token-or-a-key)); there is no restart.
 - **A file that is missing, empty or cannot be read refuses every update that is signed in its format**, with
