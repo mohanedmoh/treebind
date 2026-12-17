@@ -196,6 +196,14 @@ func (f *Fixture) PublishPGPSigned(branch string, files map[string]string, signe
 	return f.publish(branch, files, signer.Settings()...)
 }
 
+// Follow puts the scratch repository at the tip of the branch, so that what is published next stands on what someone else
+// pushed there, and does not take its place.
+func (f *Fixture) Follow(branch string) {
+	f.T.Helper()
+	f.Plain(f.scratch, "fetch", "-q", f.Bare, "refs/heads/"+branch)
+	f.Plain(f.scratch, "reset", "-q", "--hard", "FETCH_HEAD")
+}
+
 // publish commits the files with the settings given to Git first, and pushes the commit.
 func (f *Fixture) publish(branch string, files map[string]string, settings ...string) string {
 	f.T.Helper()

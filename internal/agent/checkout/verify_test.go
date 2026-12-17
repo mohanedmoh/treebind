@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/mohanedmoh/treebind/internal/agent/pgptest"
 )
 
 // signer is an SSH key that a test signs commits with, and a file of signers that lists it.
@@ -288,5 +289,96 @@ func TestForADirectoryOfTheRepositoryItIsTheSignatureOfTheTipOfTheRepositoryThat
 			}
 			wantFiles(t, l, directoryFiles)
 		})
+	}
+}
+
+// publishPGPSigned is publish with a commit that the OpenPGP key of the signer signs.
+func (f *fixture) publishPGPSigned(files map[string]string, signer pgptest.Signer) string {
+	f.t.Helper()
+	for name, content := range files {
+		path := filepath.Join(f.scrat, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	f.plain(f.scrat, "add", "-A")
+	f.plain(f.scrat, append(signer.Settings(), "commit", "-q", "--allow-empty", "-S", "-m", "change")...)
+	f.plain(f.scrat, "push", "-q", "--force", f.bare, "HEAD:refs/heads/"+branchMain)
+	return strings.TrimSpace(f.plain(f.scrat, "rev-parse", "HEAD"))
+}
+
+func TestACheckoutAppliesATipThatAListedOpenPGPKeySignedAndRefusesAnother(t *testing.T) {
+	listed, other := pgptest.NewSigner(t), pgptest.NewSigner(t)
+	for name, test := range map[string]struct {
+		signer pgptest.Signer
+		says   string
+	}{
+		"the listed key": {listed, ""},
+		"another key":    {other, "is signed with the key " + other.Fingerprint + ", which the file of OpenPGP public keys does not list"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			tip := f.publishPGPSigned(map[string]string{fileA: contentA, fileB: contentB}, test.signer)
+			l := f.layout("")
+			o := f.options(l, branchMain)
+			o.Git.Verification = git.Verification{PublicKeys: listed.PublicKeys}
+
+			got, err := Open(t.Context(), o)
+
+			if test.says != "" {
+				failure := errorOf(t, err, ReasonVerificationFailed)
+				if !strings.Contains(failure.Message, test.says) {
+					t.Errorf("message = %q, want %q", failure.Message, test.says)
+				}
+				wantFiles(t, l, map[string]string{})
+				return
+			}
+			if err != nil || got.Outcome != Cloned || got.Commit != tip {
+				t.Fatalf("result = %+v, %v, want Cloned at %s", got, err, tip)
+			}
+			wantFiles(t, l, tracked)
+		})
+	}
+}
+
+func TestTheRefusalOfACommitSaysWhatIsWrongWithItsSignature(t *testing.T) {
+	const (
+		sshKey = "SHA256:abc"
+		pgpKey = "968479A1AFF927E37D1A566BB5690EEEBB952194"
+	)
+	for name, test := range map[string]struct {
+		verdict git.Verdict
+		says    string
+	}{
+		"unsigned": {git.Verdict{State: git.Unsigned},
+			"has no signature, and spec.repository.verification asks for one of a key that the Treebind lists"},
+		"no OpenPGP keys listed": {git.Verdict{State: git.NotListed, Format: git.FormatOpenPGP, NoKeys: true},
+			"is signed with OpenPGP, and spec.repository.verification names no OpenPGP keys (openPGPKeysConfigMapRef)"},
+		"no SSH signers listed": {git.Verdict{State: git.NotListed, Format: git.FormatSSH, NoKeys: true},
+			"is signed with SSH, and spec.repository.verification names no allowed signers (allowedSignersConfigMapRef)"},
+		"an OpenPGP key that is not listed": {git.Verdict{State: git.NotListed, Format: git.FormatOpenPGP, Fingerprint: pgpKey},
+			"is signed with the key " + pgpKey + ", which the file of OpenPGP public keys does not list"},
+		"an SSH key that is not listed": {git.Verdict{State: git.NotListed, Format: git.FormatSSH, Fingerprint: sshKey},
+			"is signed with the key " + sshKey + ", which the file of allowed signers does not list, or lists for a time that the commit is not in"},
+		"an expired key": {git.Verdict{State: git.KeyExpired, Format: git.FormatOpenPGP, Fingerprint: pgpKey},
+			"is signed with the key " + pgpKey + ", which has expired"},
+		"a revoked key": {git.Verdict{State: git.KeyRevoked, Format: git.FormatOpenPGP, Fingerprint: pgpKey},
+			"is signed with the key " + pgpKey + ", which is revoked"},
+		"an expired signature": {git.Verdict{State: git.SignatureExpired, Format: git.FormatOpenPGP},
+			"the signature of the commit 0123456789ab has expired"},
+		"a bad signature": {git.Verdict{State: git.BadSignature, Format: git.FormatSSH},
+			"the signature of the commit 0123456789ab does not match the commit"},
+		"another format": {git.Verdict{State: git.OtherFormat},
+			"has more than one signature, or one that is neither SSH nor OpenPGP"},
+	} {
+		got := refusal("0123456789ab", test.verdict)
+
+		if got.Reason != ReasonVerificationFailed || !strings.Contains(got.Message, test.says) ||
+			!strings.Contains(got.Message, "0123456789ab") || !strings.HasSuffix(got.Message, VerificationHint) {
+			t.Errorf("%s: %s %q, want VerificationFailed that says %q and ends with the hint", name, got.Reason, got.Message, test.says)
+		}
 	}
 }
