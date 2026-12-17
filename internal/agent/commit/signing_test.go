@@ -19,6 +19,7 @@ package commit
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,4 +65,25 @@ func TestAKeyThatCannotBeUsedIsSigningFailedAndNothingIsCommitted(t *testing.T) 
 		t.Error("something was committed with a key that cannot be used")
 	}
 	w.wantNothingStaged()
+}
+
+func TestAUserWithNoPasswdEntryIsToldWhatToDoAboutIt(t *testing.T) {
+	signer := gittest.NewSigner(t)
+	noUser := filepath.Join(gittest.TempDir(t), "ssh-keygen")
+	script := "#!/bin/sh\necho 'No user exists for uid 1000650000' >&2\nexit 255\n"
+	if err := os.WriteFile(noUser, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t, "", base, func(o *Options) { o.Git.Signing = git.Signing{KeyFile: signer.Key, Program: noUser} })
+	w.write(fileNew, "new\n")
+
+	_, err := w.committer.Commit(context.Background(), w.changes())
+
+	var failure *Error
+	if !errors.As(err, &failure) || failure.Reason != ReasonSigningFailed || !strings.HasSuffix(failure.Message, checkout.SigningPasswdHint) {
+		t.Fatalf("err = %v, want SigningFailed with the hint about the passwd file", err)
+	}
+	if strings.Contains(failure.Message, checkout.SigningHint) {
+		t.Errorf("the message %q blames the key, which is fine", failure.Message)
+	}
 }

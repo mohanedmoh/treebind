@@ -55,6 +55,12 @@ Not chosen:
 - A repository that takes only signed commits takes the pushes of a Treebind with a key that its host knows.
 - A host shows a commit as verified only when the key is registered to the account of the committer's email, which the
   default author does not have.
-- A commit that waited unsigned when the key was set is pushed unsigned, and such a repository refuses that push.
+- A commit that waited unsigned when the key was set is pushed unsigned, and such a repository refuses that push. With a repository
+  path the commits that wait are made again for the repository, and are signed.
+- The sync pod has an `emptyDir`, so `kubectl drain` of its node needs `--delete-emptydir-data`; the pod lists it for the cluster
+  autoscaler, with the passwd volume of ADR 0042 when it has one, so that the node can be taken down.
+- `ssh-keygen` refuses a user that has no entry in `/etc/passwd`, which the image has for 65532 only. A platform that gives the pod a
+  user ID needs the passwd file of ADR 0042 for signing too, also for a repository over https, and `SigningFailed` says so in its
+  message and not that the key is wrong.
 - Verifying the signatures of pulled commits (#88) can build on the same field.
 - A signature says that the agent made the commit, not who wrote the files in it: the application decides what they hold.

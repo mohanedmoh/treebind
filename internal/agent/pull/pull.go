@@ -883,7 +883,7 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 		return e
 	}
 	if git.SigningKeyUnusable(e.Err) {
-		e.Reason, e.Message = ReasonSigningFailed, e.Message+checkout.SigningHint
+		e.Reason, e.Message = ReasonSigningFailed, e.Message+checkout.SigningHintOf(e.Err)
 		return e
 	}
 	if (reason == ReasonPullFailed || reason == ReasonFetchFailed || reason == ReasonRefused) && diskspace.Exhausted(e.Err) {

@@ -83,6 +83,34 @@ func TestThePodOfATreebindThatSignsHasTheKeyAndRoomForTheSignature(t *testing.T)
 	}
 }
 
+// The cluster autoscaler does not take down a node that has a pod with an emptyDir, unless the pod lists every one of them as
+// one that it may lose. The temporary files are made again at every signature, so the pod says so, with the passwd volume
+// of a platform that gives it a user ID, which the operator lists the same way.
+func TestThePodThatSignsMayLoseItsTemporaryDirectoryWhenANodeIsTakenDown(t *testing.T) {
+	const annotation = "cluster-autoscaler.kubernetes.io/safe-to-evict-local-volumes"
+	for name, c := range map[string]struct {
+		anyUserID bool
+		want      string
+	}{
+		"the user of the image": {false, "tmp"},
+		"any user ID":           {true, "passwd,tmp"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			treebind := signedTreebind(bidirectional)
+			settings := agentSettings{Image: testImage, StatusIssuer: testIssuer, StatusSubject: testSubject, ArbitraryUserID: c.anyUserID}
+
+			set, err := desiredStatefulSet(treebind, settings)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := set.Spec.Template.Annotations[annotation]; got != c.want {
+				t.Errorf("the annotation is %q, want %q: a node with this pod could not be taken down", got, c.want)
+			}
+		})
+	}
+}
+
 func TestThePodOfATreebindThatDoesNotSignIsAsItWas(t *testing.T) {
 	without := signedTreebind(bidirectional)
 	without.Spec.Commit.Signing = nil

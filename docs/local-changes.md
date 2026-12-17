@@ -275,7 +275,7 @@ rm ./signing         # the Secret holds the key now
 ```
 
 The value of the Secret is the file as `ssh-keygen` wrote it, with its final newline: `--from-file` keeps it, and
-`--from-literal="$(cat signing)"` drops it, which makes a key that cannot be used. Do not use the deploy key of
+`--from-literal=id_ed25519="$(cat signing)"` drops it, which makes a key that cannot be used. Do not use the deploy key of
 `spec.repository.auth.sshKeySecretRef`: a host verifies no signature with a deploy key.
 
 ### At the Git host
@@ -294,16 +294,16 @@ To check a commit yourself, Git wants a file with one line for each signer:
 
 ```sh
 echo "bot@example.org $(cut -d' ' -f1,2 signing.pub)" > allowed_signers
-git -c gpg.ssh.allowedSignersFile=allowed_signers verify-commit <commit>
+git -c gpg.ssh.allowedSignersFile="$PWD/allowed_signers" verify-commit <commit>
 ```
 
 ### What is signed, and when it cannot be
 
 - The agent signs the commits of the files that settled, the commits that [resolving a conflict](conflicts.md) makes, and, with
   [`spec.repository.path`](repository-path.md), the commits that carry the directory to the repository. The commits that such
-  a Treebind keeps of the directory in its checkout are never pushed, and are not signed.
+  a Treebind keeps of the directory in its checkout are never pushed, and the snapshots among them are not signed.
 - **Nothing is committed unsigned in place of a signed commit.** A key that is not there, is not an SSH private key, or has a
-  passphrase is `SigningFailed`: `Synced` is `False`, `Ready` is `False` with `NotSynced`, and nothing is committed or pushed.
+  passphrase is `SigningFailed`: `Synced` is `False`, `Ready` is `False` with `NotSynced`, and nothing new is committed.
   The files stay on the volume. Put the key right in the Secret, and the next try reads it, with no restart. The log of the
   sync pod says why it cannot be used.
 - **Rotating the key:** register the new public key at the host, then replace the value in the Secret. The commits that are
@@ -312,7 +312,15 @@ git -c gpg.ssh.allowedSignersFile=allowed_signers verify-commit <commit>
   starts.
 - **A commit that was made before stays as it is.** The agent rewrites nothing, so a commit that waited to be pushed when you
   set the key is pushed unsigned, and a branch that takes only signed commits refuses the push: `PushRejected`
-  ([what to do](recovering-from-a-conflict-or-a-rejected-push.md#a-push-that-the-host-refused)).
+  ([what to do](recovering-from-a-conflict-or-a-rejected-push.md#a-push-that-the-host-refused)). With `spec.repository.path`
+  the commits that wait are made again for the repository, and those are signed.
+- **`ssh-keygen` needs the user of the sync pod to have an entry in `/etc/passwd`**, and the image has one for 65532 only. On a
+  platform that gives the pod a user ID of its own, such as OpenShift's `restricted-v2`, every signature fails until the operator
+  gives the sync pods a passwd file ([any user ID](pod-security.md#any-user-id)). The message of `SigningFailed` says so then,
+  and not that the key is wrong.
+- **The sync pod gets an `emptyDir` for the file that is signed**, so `kubectl drain` of its node needs `--delete-emptydir-data`.
+  The pod says that the cluster autoscaler may lose it, with the annotation
+  `cluster-autoscaler.kubernetes.io/safe-to-evict-local-volumes`, so that its node can still be taken down.
 - A Treebind that only pulls commits nothing, and `signing` does nothing for it, as the rest of `spec.commit`.
 - **The key stays in the sync pod.** It is mounted there only, read-only, and the file that is signed is written to a volume of
   the pod alone, of 16 MiB, at `/tmp`: your application can reach neither. A signature says that the agent made the commit,

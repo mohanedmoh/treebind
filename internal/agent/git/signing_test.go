@@ -316,3 +316,31 @@ func TestNewRefusesASigningPathThatACommandLineCannotTake(t *testing.T) {
 		}
 	}
 }
+
+// ssh-keygen refuses to run as a user that has no entry in /etc/passwd, which is the case of a sync pod that a platform gives a
+// user ID, with the image's own file. The key is fine then, and the hint that blames it would send a person to the wrong place.
+func TestAUserWithNoPasswdEntryIsToldApartFromAKeyThatCannotBeUsed(t *testing.T) {
+	r := newSigningRepo(t)
+	noUser := filepath.Join(tempDir(t), "ssh-keygen")
+	script := "#!/bin/sh\necho 'No user exists for uid 1000650000' >&2\nexit 255\n"
+	if err := os.WriteFile(noUser, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.write("staged.txt", "x\n")
+	r.plain(cmdAdd, "staged.txt")
+
+	_, err := r.run(r.signing(func(o *Options) { o.Signing = Signing{KeyFile: r.key, Program: noUser} }), "commit", "--quiet", "--message=x")
+
+	if !SigningKeyUnusable(err) || !SigningNeedsPasswdEntry(err) {
+		t.Errorf("err = %v, want a key that cannot be used because the user has no entry in the passwd file", err)
+	}
+
+	_, err = r.run(r.signing(func(o *Options) { o.Signing = Signing{KeyFile: filepath.Join(tempDir(t), "missing")} }), "commit", "--quiet", "--message=x")
+
+	if !SigningKeyUnusable(err) || SigningNeedsPasswdEntry(err) {
+		t.Errorf("err = %v, want a key that cannot be used and that is not the passwd file", err)
+	}
+	if SigningNeedsPasswdEntry(nil) || SigningNeedsPasswdEntry(errors.New("No user exists for uid 1")) {
+		t.Error("an error that is not a key that cannot be used is taken for a user with no entry")
+	}
+}

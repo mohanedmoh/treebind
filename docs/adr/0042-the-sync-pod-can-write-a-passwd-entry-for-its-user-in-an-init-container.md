@@ -77,7 +77,8 @@ uid` in `Synced`, and turns the setting on, which costs them the same replacemen
 the same flag for a drain, once and knowingly.
 
 The agent gets no writable home or temporary directory, because nothing it runs
-writes to either. The claim stays the only place it writes.
+writes to either. The claim stays the only place it writes. [ADR 0075](0075-the-agent-signs-its-commits-with-an-ssh-key-of-the-treebind.md)
+adds a temporary directory of the sync pod alone, for a Treebind that signs its commits.
 
 The other ways were rejected:
 

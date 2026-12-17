@@ -80,6 +80,21 @@ func MemoryHint(err error) string {
 const SigningHint = "; the commit cannot be signed: put an SSH private key with no passphrase in the Secret that " +
 	"spec.commit.signing.sshKeySecretRef names; the next try reads a changed Secret, with no restart"
 
+// SigningPasswdHint is what the message of a step adds instead of SigningHint when the key is not what is wrong:
+// ssh-keygen refuses to run as a user ID that has no entry in /etc/passwd (git.SigningNeedsPasswdEntry), and the image
+// has one for 65532 only.
+const SigningPasswdHint = "; the commit cannot be signed: ssh-keygen refuses a user ID that has no entry in /etc/passwd, " +
+	"and the image has one only for 65532: tell the operator to give the sync pods a passwd file, as " +
+	"https://github.com/mohanedmoh/treebind/blob/main/docs/pod-security.md#any-user-id says"
+
+// SigningHintOf returns what the message of a SigningFailed for err adds to the words of Git.
+func SigningHintOf(err error) string {
+	if git.SigningNeedsPasswdEntry(err) {
+		return SigningPasswdHint
+	}
+	return SigningHint
+}
+
 // Outcome says what Open did.
 type Outcome string
 

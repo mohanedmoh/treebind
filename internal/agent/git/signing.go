@@ -45,6 +45,13 @@ var ErrSigningKey = errors.New("the signing key cannot be used")
 // SigningKeyUnusable reports whether err is the Error of a command that was not run because its signing key cannot be used.
 func SigningKeyUnusable(err error) bool { return errors.Is(err, ErrSigningKey) }
 
+// SigningNeedsPasswdEntry reports whether err is the Error of a command that was not run because ssh-keygen refused to run as
+// a user that has no entry in /etc/passwd, as the user ID that a platform gives a pod has none in the image's own file. The key
+// is not what is wrong then, and what to do is another (docs/pod-security.md#any-user-id).
+func SigningNeedsPasswdEntry(err error) bool {
+	return SigningKeyUnusable(err) && strings.Contains(err.Error(), "No user exists for uid")
+}
+
 // The subcommands that make a commit, which are the ones that a Runner with a key signs.
 const (
 	subcommandCommit     = "commit"

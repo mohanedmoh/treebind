@@ -431,7 +431,7 @@ func (p *Pusher) fail(err error, format string, args ...any) *Error {
 		return &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf(format, args...) + hint, Err: err}
 	}
 	if git.SigningKeyUnusable(err) {
-		return &Error{Reason: ReasonSigningFailed, Message: fmt.Sprintf(format, args...) + checkout.SigningHint, Err: err}
+		return &Error{Reason: ReasonSigningFailed, Message: fmt.Sprintf(format, args...) + checkout.SigningHintOf(err), Err: err}
 	}
 	if reason, hint, refused := checkout.RefusedHostKey(err); refused {
 		return &Error{Reason: reason, Message: fmt.Sprintf(format, args...) + hint, Err: err}

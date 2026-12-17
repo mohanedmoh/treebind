@@ -402,7 +402,7 @@ mode is leaveOut, the default, to leave a file with a new finding out of the com
 
 Type `object`, optional.
 
-signing signs the commits that the agent pushes, so that a Git host can show them as verified and a repository can require signed commits: the commits of the files that the application changed and the commits that resolving a conflict makes. Nothing is committed unsigned in place of a signed commit: with a key that cannot be used, the agent commits and pushes nothing and says SigningFailed. Without it, the commits are not signed (docs/adr/0075).
+signing signs the commits that the agent pushes, so that a Git host can show them as verified and a repository can require signed commits: the commits of the files that the application changed and the commits that resolving a conflict makes. Nothing is committed unsigned in place of a signed commit: with a key that cannot be used, the agent commits nothing new and says SigningFailed. Without it, the commits are not signed (docs/adr/0075).
 
 Fields: [`sshKeySecretRef`](#speccommitsigningsshkeysecretref).
 

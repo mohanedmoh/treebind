@@ -542,6 +542,7 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 	if agent.ArbitraryUserID || needsPasswdFile(treebind.Spec.Agent) {
 		withPasswdFile(&template, agent.Image)
 	}
+	markLocalVolumes(&template)
 	// Last, so that a label or an annotation that the operator sets keeps its value.
 	withAgentMetadata(&template.ObjectMeta, treebind.Spec.Agent)
 	return template, nil

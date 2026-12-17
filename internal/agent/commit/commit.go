@@ -692,7 +692,7 @@ func (c *Committer) fail(err error, format string, args ...any) *Error {
 	reason, hint := ReasonCommitFailed, checkout.MemoryHint(err)
 	switch {
 	case git.SigningKeyUnusable(err):
-		reason, hint = ReasonSigningFailed, checkout.SigningHint
+		reason, hint = ReasonSigningFailed, checkout.SigningHintOf(err)
 	case diskspace.Exhausted(err):
 		reason = ReasonInsufficientSpace
 	}
