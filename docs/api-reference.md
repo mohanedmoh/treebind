@@ -649,15 +649,19 @@ Validation rules:
 
 Type `object`, optional.
 
-verification makes the agent apply a commit that it pulls only when a key that the Treebind lists signed it. Before it writes a file of an update to the volume, for the first checkout and for every later pull alike, it checks the SSH signature of the commit that the update would make the tip of the directory: the tip of the branch, and for a repository.path the tip of the repository and not the commit that the agent made of the directory. An update whose tip is not signed, is signed by another key, or is signed another way is not applied, and nothing is written for it: Synced is False with VerificationFailed, the log of the sync pod says why, and the next pull asks again and finds the update once a listed key signs it or the key is listed. Only the tip is checked, not the commits before it: sign the tip, as a merge or a push by a person who holds a listed key does. A commit that a Git host signs with its own OpenPGP key, as for a merge or a squash made with its button, is refused: only SSH signatures are checked. Without it, the commits that are pulled are not checked (docs/adr/0076).
+verification makes the agent apply a commit that it pulls only when a key that the Treebind lists signed it. Before it writes a file of an update to the volume, for the first checkout and for every later pull alike, it checks the signature of the commit that the update would make the tip of the directory: the tip of the branch, and for a repository.path the tip of the repository and not the commit that the agent made of the directory. An update whose tip is not signed, or is signed by another key, is not applied, and nothing is written for it: Synced is False with VerificationFailed, the log of the sync pod says why, and the next pull asks again and finds the update once a listed key signs it or the key is listed. Only the tip is checked, not the commits before it: sign the tip, as a merge or a push by a person who holds a listed key does. A signature is SSH or OpenPGP, and is checked against the list of its own format. Without the field, the commits that are pulled are not checked (docs/adr/0076 and 0077).
 
-Fields: [`allowedSignersConfigMapRef`](#specrepositoryverificationallowedsignersconfigmapref).
+Validation rules:
+
+- verification needs allowedSignersConfigMapRef, openPGPKeysConfigMapRef or both (`has(self.allowedSignersConfigMapRef) || has(self.openPGPKeysConfigMapRef)`)
+
+Fields: [`allowedSignersConfigMapRef`](#specrepositoryverificationallowedsignersconfigmapref), [`openPGPKeysConfigMapRef`](#specrepositoryverificationopenpgpkeysconfigmapref).
 
 ### `spec.repository.verification.allowedSignersConfigMapRef`
 
-Type `object`, required.
+Type `object`, optional.
 
-allowedSignersConfigMapRef points to the ConfigMap key that holds the allowed signers, in the format of the gpg.ssh.allowedSignersFile of Git (see ALLOWED SIGNERS in ssh-keygen(1)): a line of a principal, an optional list of options, and a public key, for each key that may sign. The agent reads the file at every pull, so a key that is added or taken off is used at the next one, without a restart. A file that is missing, empty or unreadable refuses every update: the agent never applies one that it cannot check.
+allowedSignersConfigMapRef points to the ConfigMap key that holds the allowed signers of SSH signatures, in the format of the gpg.ssh.allowedSignersFile of Git (see ALLOWED SIGNERS in ssh-keygen(1)): a line of a principal, an optional list of options, and a public key, for each key that may sign. The agent reads the file at every pull, so a key that is added or taken off is used at the next one, without a restart. A file that is missing, empty or unreadable refuses every update that is signed with SSH: the agent never applies one that it cannot check.
 
 Fields: [`key`](#specrepositoryverificationallowedsignersconfigmaprefkey), [`name`](#specrepositoryverificationallowedsignersconfigmaprefname).
 
@@ -668,6 +672,26 @@ Type `string`, required, from 1 to 253 characters.
 key is the key inside the Secret or ConfigMap that holds the value.
 
 ### `spec.repository.verification.allowedSignersConfigMapRef.name`
+
+Type `string`, required, from 1 to 253 characters.
+
+name is the name of the Secret or ConfigMap.
+
+### `spec.repository.verification.openPGPKeysConfigMapRef`
+
+Type `object`, optional.
+
+openPGPKeysConfigMapRef points to the ConfigMap key that holds the OpenPGP public keys that may sign, armored, as gpg --armor --export writes them, one block or more. It is read like the allowed signers. A commit of a key that has expired or is revoked is not applied. A Git host that signs what its merge button makes has a key for it: listing that key trusts everyone whom the host lets merge. For github.com it is https://github.com/web-flow.gpg.
+
+Fields: [`key`](#specrepositoryverificationopenpgpkeysconfigmaprefkey), [`name`](#specrepositoryverificationopenpgpkeysconfigmaprefname).
+
+### `spec.repository.verification.openPGPKeysConfigMapRef.key`
+
+Type `string`, required, from 1 to 253 characters.
+
+key is the key inside the Secret or ConfigMap that holds the value.
+
+### `spec.repository.verification.openPGPKeysConfigMapRef.name`
 
 Type `string`, required, from 1 to 253 characters.
 

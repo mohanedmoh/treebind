@@ -50,3 +50,22 @@ func TestFromEnvVerifiesNothingWithoutTheFile(t *testing.T) {
 		t.Errorf("the file is %q, want none", config.VerifyAllowedSignersFile)
 	}
 }
+
+func TestFromEnvTakesTheFileOfTheOpenPGPKeys(t *testing.T) {
+	env := complete()
+	env[EnvVerifyOpenPGPKeysFile] = "/etc/treebind/verify-keys/keys.asc"
+
+	config, err := fromMap(env)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.VerifyOpenPGPKeysFile != env[EnvVerifyOpenPGPKeysFile] || config.VerifyAllowedSignersFile != "" {
+		t.Errorf("the files are %q and %q, want the keys alone", config.VerifyOpenPGPKeysFile, config.VerifyAllowedSignersFile)
+	}
+
+	env[EnvVerifyOpenPGPKeysFile] = "verify-keys/keys.asc"
+	if _, err := fromMap(env); err == nil || !strings.Contains(err.Error(), EnvVerifyOpenPGPKeysFile+" must be an absolute path") {
+		t.Errorf("a relative path was taken: %v", err)
+	}
+}

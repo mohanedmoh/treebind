@@ -57,6 +57,9 @@ const (
 	signingMountPath  = "/etc/treebind/signing"
 	// The allowed signers that the commits of an update are verified against, when the Treebind names them (docs/adr/0076).
 	verifyMountPath = "/etc/treebind/verify"
+	// The OpenPGP public keys that a commit signed with OpenPGP is verified against (docs/adr/0077), in a directory of their
+	// own: the two files can be keys of the same name in two ConfigMaps.
+	verifyKeysMountPath = "/etc/treebind/verify-keys"
 	// tmpSizeLimit bounds the temporary files: what is signed is a commit object, which holds no file of the claim.
 	tmpSizeLimit = "16Mi"
 
@@ -71,6 +74,7 @@ const (
 	caBundleVolumeName   = "ca-bundle"
 	signingVolumeName    = "signing-key"
 	verifyVolumeName     = "verify-signers"
+	verifyKeysVolumeName = "verify-keys"
 	// tmpVolumeName is the volume of the temporary files of a pod that signs its commits or verifies the ones that it pulls
 	// (docs/adr/0075, docs/adr/0076).
 	tmpVolumeName   = "tmp"
@@ -192,13 +196,14 @@ func httpsProxyOf(treebind *treebindv1alpha1.Treebind) string {
 	return ""
 }
 
-// verificationRef is the ConfigMap key of the allowed signers that the commits of an update are verified against, or nil. It
-// is not looked at for the direction: a Treebind that only pulls verifies what it pulls, which is what it has to verify.
-func verificationRef(treebind *treebindv1alpha1.Treebind) *treebindv1alpha1.KeySelector {
+// verificationRefs are the ConfigMap keys of the allowed signers and of the OpenPGP public keys that the commits of an update
+// are verified against, each or both nil. They are not looked at for the direction: a Treebind that only pulls verifies what it
+// pulls, which is what it has to verify.
+func verificationRefs(treebind *treebindv1alpha1.Treebind) (signers, keys *treebindv1alpha1.KeySelector) {
 	if verification := treebind.Spec.Repository.Verification; verification != nil {
-		return &verification.AllowedSignersConfigMapRef
+		return verification.AllowedSignersConfigMapRef, verification.OpenPGPKeysConfigMapRef
 	}
-	return nil
+	return nil, nil
 }
 
 // signingKeyRef is the Secret key of the SSH key that the commits are signed with, or nil. Only a Treebind that commits has
@@ -390,15 +395,22 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 		}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: signingVolumeName, MountPath: signingMountPath, ReadOnly: true})
 	}
-	if ref := verificationRef(treebind); ref != nil {
+	signers, keys := verificationRefs(treebind)
+	for _, file := range []struct {
+		ref               *treebindv1alpha1.KeySelector
+		volume, mountPath string
+	}{{signers, verifyVolumeName, verifyMountPath}, {keys, verifyKeysVolumeName, verifyKeysMountPath}} {
+		if file.ref == nil {
+			continue
+		}
 		// Never with a subPath, so that the kubelet updates the file when the ConfigMap changes: the agent reads it at every pull.
-		volumes = append(volumes, corev1.Volume{Name: verifyVolumeName, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
-			LocalObjectReference: corev1.LocalObjectReference{Name: ref.Name},
-			Items:                []corev1.KeyToPath{{Key: ref.Key, Path: ref.Key}},
+		volumes = append(volumes, corev1.Volume{Name: file.volume, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: file.ref.Name},
+			Items:                []corev1.KeyToPath{{Key: file.ref.Key, Path: file.ref.Key}},
 		}}})
-		mounts = append(mounts, corev1.VolumeMount{Name: verifyVolumeName, MountPath: verifyMountPath, ReadOnly: true})
+		mounts = append(mounts, corev1.VolumeMount{Name: file.volume, MountPath: file.mountPath, ReadOnly: true})
 	}
-	if signingKeyRef(treebind) != nil || verificationRef(treebind) != nil {
+	if signingKeyRef(treebind) != nil || signers != nil || keys != nil {
 		// The filesystem of the container is read-only, so Git gets a volume of its own for the file that it signs, or for the
 		// one that holds the signature that it checks: not the claim, which the application writes, and where it could change
 		// what gets signed or checked. One volume for both, whichever the Treebind has.
@@ -501,8 +513,11 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 	if ref := signingKeyRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitSigningKeyFile, Value: path.Join(signingMountPath, ref.Key)})
 	}
-	if ref := verificationRef(treebind); ref != nil {
-		env = append(env, corev1.EnvVar{Name: agentconfig.EnvVerifyAllowedSignersFile, Value: path.Join(verifyMountPath, ref.Key)})
+	if signers != nil {
+		env = append(env, corev1.EnvVar{Name: agentconfig.EnvVerifyAllowedSignersFile, Value: path.Join(verifyMountPath, signers.Key)})
+	}
+	if keys != nil {
+		env = append(env, corev1.EnvVar{Name: agentconfig.EnvVerifyOpenPGPKeysFile, Value: path.Join(verifyKeysMountPath, keys.Key)})
 	}
 	if ref := caBundleRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCABundleFile, Value: path.Join(caBundleMountPath, ref.Key)})
