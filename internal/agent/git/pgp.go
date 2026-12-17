@@ -21,6 +21,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -38,6 +39,11 @@ var (
 	errNoPublicKey  = errors.New("it holds no public key block")
 	errNotPublicKey = errors.New("it holds a block that is not a public key")
 	errSignature    = errors.New("it is not one detached signature")
+	errPacket       = errors.New("it holds a packet that cannot be read")
+	errFirstPacket  = errors.New("it holds a block that does not begin with a public key, as the certificate that revokes a key does: " +
+		"import the certificate into the key and export the key again")
+	errKeyTwice = errors.New("it holds the same key more than once, and gpg reads the first copy only: " +
+		"export the key once, with its revocations and its expiry")
 )
 
 // armoredBlock is one block of armor: its kind and the packets that it holds.
@@ -133,16 +139,22 @@ func crc24(data []byte) uint32 {
 }
 
 // keyring is the packets of every public key block in the file, one block after the other, which is a key ring that gpg reads:
-// it does not read armor as one. Text outside the blocks is left out, as gpg leaves it out of an import.
+// it does not read armor as one. Text outside the blocks is left out, as gpg leaves it out of an import. The packets are the
+// parts of a public key and nothing else (checkKeyPackets), because gpg reads a ring as it is: it does not merge two copies of a
+// key as an import does, and it stops at a packet that it cannot read.
 func keyring(file []byte) ([]byte, error) {
 	blocks, _, err := readArmor(file)
 	if err != nil {
 		return nil, err
 	}
 	var packets []byte
+	listed := map[string]bool{}
 	for _, block := range blocks {
 		if block.kind != publicKeyBlock {
 			return nil, errNotPublicKey
+		}
+		if err := checkKeyPackets(block.data, listed); err != nil {
+			return nil, err
 		}
 		packets = append(packets, block.data...)
 	}
@@ -150,6 +162,61 @@ func keyring(file []byte) ([]byte, error) {
 		return nil, errNoPublicKey
 	}
 	return packets, nil
+}
+
+// The packets that a public key is made of (RFC 9580, section 10.1): the key, its user IDs and attributes, its subkeys, and the
+// signatures of all of them, among which are its revocations. A key that gpg 2.4 can read has the version 4.
+const (
+	packetPublicKey     = 6
+	packetUserID        = 13
+	packetPublicSubkey  = 14
+	packetUserAttribute = 17
+	keyVersion          = 4
+)
+
+// checkKeyPackets reads the packets of a block of public keys, which has to hold what gpg reads as keys and nothing that it
+// reads as something else. Each of these would make a key in the file act otherwise than its owner means:
+//
+//   - A block that begins with anything but a key, such as the certificate that revokes a key, which gpg takes into the key
+//     that it imports it into and ignores in a ring that holds no such key before it.
+//   - A key that is there twice. gpg takes the first copy, so a copy with a revocation or a new expiry after it counts for
+//     nothing. Two copies of a key have the same key packet, whatever else was exported with it, so that packet is what tells
+//     them apart; listed holds the ones that were seen, over every block of the file.
+//   - A key of a version that gpg cannot read, or a packet that is not one of a public key, or does not parse. gpg ends the ring
+//     at it, and the keys after it, or before it, are not found: the refusal of a commit would say that a key that is in the
+//     file is not listed.
+func checkKeyPackets(data []byte, listed map[string]bool) error {
+	for first := true; len(data) > 0; first = false {
+		tag, body, rest, ok := nextPacket(data)
+		if !ok {
+			return errPacket
+		}
+		switch tag {
+		case packetPublicKey, packetPublicSubkey, packetUserID, packetUserAttribute, packetSignature:
+		default:
+			return fmt.Errorf("it holds a packet of a kind that a public key has no part in (tag %d)", tag)
+		}
+		if first && tag != packetPublicKey {
+			return errFirstPacket
+		}
+		if tag == packetPublicKey || tag == packetPublicSubkey {
+			if len(body) == 0 || body[0] != keyVersion {
+				version := 0
+				if len(body) > 0 {
+					version = int(body[0])
+				}
+				return fmt.Errorf("it holds a key of version %d, and only keys of version %d are used", version, keyVersion)
+			}
+		}
+		if tag == packetPublicKey {
+			if listed[string(body)] {
+				return errKeyTwice
+			}
+			listed[string(body)] = true
+		}
+		data = rest
+	}
+	return nil
 }
 
 // The packet that a detached signature is, and what it may sign: a document of bytes or of text.
@@ -160,8 +227,9 @@ const (
 )
 
 // detachedSignature returns nil when the block is the armor of one signature packet of a document, and nothing else. gpg is
-// given no other block as a signature: a signed message would have it verify what the message holds and not the commit, a
-// standalone signature signs no document at all, and a second packet is a second signer whose verdict has to be told apart.
+// given no other block as a signature. A signed message and a standalone signature are refused by the gpg of the image, but the
+// agent does not depend on how a version of gpg answers them, and a second packet is a second signer whose verdict has to be
+// told apart.
 func detachedSignature(block []byte) error {
 	blocks, outside, err := readArmor(block)
 	if err != nil || outside || len(blocks) != 1 || blocks[0].kind != signatureBlock {

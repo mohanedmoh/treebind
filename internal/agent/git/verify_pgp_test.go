@@ -143,6 +143,66 @@ func TestACommitOfAnOpenPGPKeyThatHasExpiredOrIsRevokedIsNotVerified(t *testing.
 	}
 }
 
+// gpg reads the first copy of a key from a key ring of packets, and would apply what a person meant to take back: a key that is
+// listed twice, once as it was and once with its revocation, and the certificate of a revocation that is a block of its own.
+func TestARevocationThatGPGWouldNotReadIsARefusedFileAndNotACommitThatIsApplied(t *testing.T) {
+	r := newSigningRepo(t)
+	revoked := pgptest.NewSigner(t)
+	commit := r.pgpCommit(revoked)
+	before := revoked.Exported(t)
+	certificate := revoked.RevocationCertificate(t)
+	revoked.Revoke(t)
+	after := revoked.Exported(t)
+	dir := tempDir(t)
+	for name, content := range map[string]string{
+		"the key as it was and then with its revocation": before + after,
+		"the key with its revocation and then as it was": after + before,
+		"the key and its certificate as a block":         before + certificate,
+		"the certificate and then the key":               certificate + before,
+	} {
+		file := filepath.Join(dir, strings.ReplaceAll(name, " ", "-"))
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		verdict, err := r.pgpVerifying(file).VerifyCommit(context.Background(), commit)
+
+		if !SignersUnusable(err) || verdict != (Verdict{}) {
+			t.Errorf("%s: verdict = %+v, %v, want a file that cannot be used", name, verdict, err)
+		}
+	}
+	// What the key says once it is exported again is what is used.
+	if verdict := verify(t, r.pgpVerifying(revoked.PublicKeys), commit); verdict.State != KeyRevoked {
+		t.Errorf("the key exported again: verdict = %+v, want KeyRevoked", verdict)
+	}
+}
+
+// A key that gpg 2.4 cannot read, as one of version 6 that RFC 9580 tools make, makes it find none of the other keys, and the
+// message of the refusal would say that a key that is in the file is not listed.
+func TestAKeyThatGPGCannotReadIsRefusedAndDoesNotHideTheOtherKeys(t *testing.T) {
+	r := newSigningRepo(t)
+	signer := pgptest.NewSigner(t)
+	commit := r.pgpCommit(signer)
+	good, err := os.ReadFile(signer.PublicKeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreadable := armor(publicKeyBlock, keyPacket(tagPublicKey, 6, 9, 60))
+	dir := tempDir(t)
+	for name, content := range map[string]string{"before": unreadable + string(good), "after": string(good) + unreadable} {
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		verdict, err := r.pgpVerifying(file).VerifyCommit(context.Background(), commit)
+
+		if !SignersUnusable(err) || verdict != (Verdict{}) || !strings.Contains(err.Error(), "a key of version 6") {
+			t.Errorf("%s: verdict = %+v, %v, want a file that cannot be used, for the key of version 6", name, verdict, err)
+		}
+	}
+}
+
 func TestAnExpiredKeyInTheFileDoesNotRefuseTheCommitOfAnotherKey(t *testing.T) {
 	r := newSigningRepo(t)
 	signer, expired := pgptest.NewSigner(t), pgptest.NewExpiredSigner(t)

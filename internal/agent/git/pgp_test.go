@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -51,13 +52,22 @@ func armor(kind string, data []byte) string {
 
 // The packet tags that the tests use.
 const (
-	tagSignature  = 2
-	tagOnePass    = 4
-	tagPublicKey  = 6
-	tagCompressed = 8
-	tagMarker     = 10
-	tagLiteral    = 11
+	tagSignature    = 2
+	tagOnePass      = 4
+	tagSecretKey    = 5
+	tagPublicKey    = 6
+	tagCompressed   = 8
+	tagMarker       = 10
+	tagLiteral      = 11
+	tagUserID       = 13
+	tagPublicSubkey = 14
 )
+
+// keyPacket is a packet of a key or a subkey whose body is the version and n octets of the fill, which is not a key that gpg
+// can use but is what the agent looks at of one.
+func keyPacket(tag, version, fill byte, n int) []byte {
+	return newPacket(tag, append([]byte{version}, bytes.Repeat([]byte{fill}, n)...))
+}
 
 // newPacket is a packet with a header of the new format, with the shortest length that holds the body.
 func newPacket(tag byte, body []byte) []byte {
@@ -90,8 +100,8 @@ func signatureBody(version, kind byte, n int) []byte {
 }
 
 func TestTheKeyringHoldsThePacketsOfEveryPublicKeyBlock(t *testing.T) {
-	first := newPacket(tagPublicKey, bytes.Repeat([]byte{1}, 40))
-	second := newPacket(tagPublicKey, bytes.Repeat([]byte{2}, 300))
+	first := keyPacket(tagPublicKey, 4, 1, 40)
+	second := keyPacket(tagPublicKey, 4, 2, 300)
 	one := armor(publicKeyBlock, first)
 	for name, test := range map[string]struct {
 		file string
@@ -134,8 +144,8 @@ func TestAFileThatIsNotPublicKeysIsRefused(t *testing.T) {
 		notPublic = "it holds a block that is not a public key"
 		unread    = "it holds a block that cannot be read"
 	)
-	public := armor(publicKeyBlock, newPacket(tagPublicKey, []byte("a key")))
-	private := armor("PRIVATE KEY BLOCK", newPacket(5, []byte("a key")))
+	public := armor(publicKeyBlock, keyPacket(tagPublicKey, 4, 1, 40))
+	private := armor("PRIVATE KEY BLOCK", newPacket(tagSecretKey, []byte("a key")))
 	for name, test := range map[string]struct{ file, want string }{
 		"nothing at all":               {"", none},
 		"only text":                    {"# nobody\n\nsigner@example.com ssh-ed25519 AAAA\n", none},
@@ -151,6 +161,78 @@ func TestAFileThatIsNotPublicKeysIsRefused(t *testing.T) {
 		got, err := keyring([]byte(test.file))
 		if err == nil || err.Error() != test.want || got != nil {
 			t.Errorf("%s: keyring = %d octets, %v, want %q", name, len(got), err, test.want)
+		}
+	}
+}
+
+// gpg reads a key ring of raw packets without merging what it holds: it takes the first copy of a key, and it stops at a packet
+// that it cannot read, after which none of the keys that follow, or none that come before, are found. The agent therefore
+// refuses a file that holds either, since a person who lists a key means it to be used and a revoked one not to be.
+func TestAFileThatGPGWouldReadWrongIsRefused(t *testing.T) {
+	key := func(fill byte) []byte {
+		return append(keyPacket(tagPublicKey, 4, fill, 40), newPacket(tagUserID, []byte("a test <a@example.com>"))...)
+	}
+	const (
+		first   = "it holds a block that does not begin with a public key, as the certificate that revokes a key does: import the certificate into the key and export the key again"
+		twice   = "it holds the same key more than once, and gpg reads the first copy only: export the key once, with its revocations and its expiry"
+		unread  = "it holds a packet that cannot be read"
+		version = "it holds a key of version %d, and only keys of version 4 are used"
+	)
+	a, b := key(1), key(2)
+	for name, test := range map[string]struct{ file, want string }{
+		"a key of version 6":                        {armor(publicKeyBlock, append(a, keyPacket(tagPublicKey, 6, 3, 40)...)), fmt.Sprintf(version, 6)},
+		"a key of version 6 before the others":      {armor(publicKeyBlock, keyPacket(tagPublicKey, 6, 3, 40)) + armor(publicKeyBlock, a), fmt.Sprintf(version, 6)},
+		"a key of version 5":                        {armor(publicKeyBlock, keyPacket(tagPublicKey, 5, 3, 40)), fmt.Sprintf(version, 5)},
+		"a subkey of version 6":                     {armor(publicKeyBlock, append(a, keyPacket(tagPublicSubkey, 6, 3, 40)...)), fmt.Sprintf(version, 6)},
+		"a key with nothing in it":                  {armor(publicKeyBlock, newPacket(tagPublicKey, nil)), fmt.Sprintf(version, 0)},
+		"the certificate that revokes a key":        {armor(publicKeyBlock, a) + armor(publicKeyBlock, newPacket(tagSignature, signatureBody(4, 0x20, 40))), first},
+		"a block that begins with a user ID":        {armor(publicKeyBlock, newPacket(tagUserID, []byte("a"))), first},
+		"a block that begins with a subkey":         {armor(publicKeyBlock, keyPacket(tagPublicSubkey, 4, 1, 40)), first},
+		"the same key in two blocks":                {armor(publicKeyBlock, a) + armor(publicKeyBlock, append(bytes.Clone(a), newPacket(tagSignature, signatureBody(4, 0x20, 40))...)), twice},
+		"the same key twice in one block":           {armor(publicKeyBlock, append(bytes.Clone(a), a...)), twice},
+		"the same key after another":                {armor(publicKeyBlock, append(bytes.Clone(a), append(b, a...)...)), twice},
+		"a secret key in a public key block":        {armor(publicKeyBlock, append(a, newPacket(tagSecretKey, []byte("a"))...)), "it holds a packet of a kind that a public key has no part in (tag 5)"},
+		"a marker packet":                           {armor(publicKeyBlock, append(a, newPacket(tagMarker, []byte("PGP"))...)), "it holds a packet of a kind that a public key has no part in (tag 10)"},
+		"a packet that is longer than the file":     {armor(publicKeyBlock, append(a, 0xC0|tagSignature, 100, 1, 2)), unread},
+		"a packet with the length of its own bytes": {armor(publicKeyBlock, append(a, 0x80|tagSignature<<2|3)), unread},
+		"bytes that are no packet":                  {armor(publicKeyBlock, append(a, 0x01, 0x02, 0x03)), unread},
+	} {
+		got, err := keyring([]byte(test.file))
+		if err == nil || err.Error() != test.want || got != nil {
+			t.Errorf("%s: keyring = %d octets, %v, want %q", name, len(got), err, test.want)
+		}
+	}
+}
+
+// What gpg exports is what the walk lets through: a key, its user IDs, attributes and signatures, and its subkeys, one key after
+// the other, in a block each or all in one.
+func TestThePartsOfAPublicKeyAreNotRefused(t *testing.T) {
+	certified := func(fill byte) []byte {
+		var key []byte
+		for _, packet := range [][]byte{
+			keyPacket(tagPublicKey, 4, fill, 40), newPacket(tagSignature, signatureBody(4, 0x20, 30)),
+			newPacket(tagUserID, []byte("a test <a@example.com>")), newPacket(tagSignature, signatureBody(4, 0x13, 30)),
+			newPacket(17, []byte("an attribute")), newPacket(tagSignature, signatureBody(3, 0x10, 30)),
+			keyPacket(tagPublicSubkey, 4, fill, 40), newPacket(tagSignature, signatureBody(4, 0x18, 30)),
+		} {
+			key = append(key, packet...)
+		}
+		return key
+	}
+	a, b := certified(1), certified(2)
+	oldKey := append(keyPacket(tagPublicKey, 4, 1, 40), oldPacket(tagUserID, 2, bytes.Repeat([]byte{'x'}, 300))...)
+	for name, test := range map[string]struct {
+		file string
+		want []byte
+	}{
+		"a key with all its parts":           {armor(publicKeyBlock, a), a},
+		"two keys in one block":              {armor(publicKeyBlock, append(bytes.Clone(a), b...)), append(bytes.Clone(a), b...)},
+		"two keys in two blocks":             {armor(publicKeyBlock, a) + armor(publicKeyBlock, b), append(bytes.Clone(a), b...)},
+		"a key with a user ID in old format": {armor(publicKeyBlock, oldKey), oldKey},
+	} {
+		got, err := keyring([]byte(test.file))
+		if err != nil || !bytes.Equal(got, test.want) {
+			t.Errorf("%s: keyring = %d octets, %v, want the %d octets of the packets", name, len(got), err, len(test.want))
 		}
 	}
 }

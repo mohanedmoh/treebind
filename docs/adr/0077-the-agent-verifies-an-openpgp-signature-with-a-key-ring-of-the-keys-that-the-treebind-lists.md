@@ -24,7 +24,13 @@ allowed signers is: at every check, with nothing cached, and a file that is miss
 refuses every update of the format.
 
 **Each check builds a key ring and a home for `gpg`, and removes them.** The agent decodes the armor itself, puts the packets of
-every public key block into one file, and writes beside it a `gpg.conf` with `no-default-keyring`, that file as the only key
+every public key block into one file, and refuses a file whose packets `gpg` would read otherwise than its owner means: `gpg`
+reads such a ring as it is, takes the first copy of a key and nothing of a later one, so a key that is there twice, with its
+revocation in the second copy, or a certificate of revocation that is a block of its own, would leave a key trusted that was
+taken back; and it ends the ring at a packet that it cannot read, as a key of version 6, so that none of the other keys is
+found and the refusal says that a key which is listed is not. The agent therefore asks of each block that it begins with a key,
+holds only the parts of a public key (keys, subkeys, user IDs, attributes, signatures), has only keys of version 4, and that no
+key is there twice. It writes beside the ring a `gpg.conf` with `no-default-keyring`, that file as the only key
 ring and `trust-model always`, which take the web of trust and the trust database away: a key is trusted because it is listed.
 `auto-key-import`, `auto-key-retrieve` and `auto-key-locate` are off, `dirmngr` is disabled and no agent is started, so that no
 key comes from the signature or the network. The home is made in the temporary directory of ADR 0075, and Git is given it as
@@ -33,9 +39,9 @@ setting of the repository cannot raise or lower what is asked.
 
 **`gpg` is given only a signature that is one detached signature.** The agent reads the block of the commit before `gpg` does:
 one armored block of type `SIGNATURE`, holding one packet, a version 4 to 6 signature of a document, and nothing before or after
-it. A signed message in that place would have `gpg` verify what the message holds and not the commit, a standalone signature
-signs no document, and two packets are two signers whose verdicts are not one answer. Anything else is a signature that does not
-match the commit.
+it. The `gpg` of the image refuses a signed message in that place and a standalone signature signs no document, but the agent does
+not depend on how a version of `gpg` answers them: what is not one detached signature never reaches it, and two packets are two
+signers whose verdicts are not one answer. Anything else is a signature that does not match the commit.
 
 **The verdict is read from the status lines of `gpg`, and not from the exit status alone.** A commit is verified when Git ends
 with 0 and `gpg` reports one `NEWSIG`, one `GOODSIG` and one `VALIDSIG`, and no line that says the key is revoked or expired or

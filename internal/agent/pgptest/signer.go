@@ -120,20 +120,38 @@ func (s Signer) AddSigningSubkey(t *testing.T) {
 	s.export(t)
 }
 
-// Revoke imports the certificate that revokes the key, which gpg wrote when it made it, and exports the key with it.
-func (s Signer) Revoke(t *testing.T) {
+// RevocationCertificate is the certificate that revokes the key, which gpg wrote when it made it, as armor that holds one
+// signature packet and not the key. It is imported into the key to revoke it, and is no public key of its own.
+func (s Signer) RevocationCertificate(t *testing.T) string {
 	t.Helper()
 	certificate, err := os.ReadFile(filepath.Join(s.Home, "openpgp-revocs.d", s.Fingerprint+".rev"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The certificate has a colon before its armor, so that it is not imported by mistake.
+	return strings.Replace(string(certificate), ":-----BEGIN", "-----BEGIN", 1)
+}
+
+// Revoke imports the certificate that revokes the key and exports the key with it.
+func (s Signer) Revoke(t *testing.T) {
+	t.Helper()
 	file := filepath.Join(s.Home, "revoke.asc")
-	if err := os.WriteFile(file, []byte(strings.Replace(string(certificate), ":-----BEGIN", "-----BEGIN", 1)), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(s.RevocationCertificate(t)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s.run(t, "--import", file)
 	s.export(t)
+}
+
+// Exported is the armored public key as it is now, with what has been imported into it. It is a copy: a later Revoke does not
+// change it.
+func (s Signer) Exported(t *testing.T) string {
+	t.Helper()
+	key, err := os.ReadFile(s.PublicKeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(key)
 }
 
 // Trust writes, to a new file, the public keys of this signer and of the others, as a person puts them into one ConfigMap key.

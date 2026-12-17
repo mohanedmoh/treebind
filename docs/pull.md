@@ -104,12 +104,20 @@ gpg --armor --export <fingerprint> <fingerprint> > keys.asc
 kubectl create configmap openpgp-keys --from-file=keys.asc
 ```
 
+**Each key is in the file once, as `gpg --armor --export` writes it now.** The agent hands the file to `gpg` as it is, and `gpg`
+reads the first copy of a key and nothing of a later one, so a key that is there twice, once as it was and once with its
+revocation, would stay trusted. Such a file is refused, and so is one with a block that is no key, such as the certificate that
+revokes a key. To revoke a key, or to change its expiry, import the certificate or the change into the key on your machine
+(`gpg --import`), export the key again and put the new file in the ConfigMap in place of the old one.
+
 - **A key is trusted because it is in the file.** Nothing is fetched from a key server, and there is no web of trust: take the
   key of a person who leaves off the file. A key that signs with a subkey is listed with its subkeys, as an export has them.
 - **A key that has expired or is revoked refuses every commit that it signed**, also one that was signed before. To keep using
   a key, extend its expiry and export it again. A signature that has expired is refused too.
-- **A file that holds another block than a public key is not used**, one with a private key included: every commit that is
-  signed with OpenPGP is refused until it holds public keys only.
+- **A file that holds anything but public keys is not used**: a private key, a certificate of revocation, a key twice, a key of
+  a version other than 4, or a packet that is not part of a public key. Every commit that is signed with OpenPGP is refused,
+  with `VerificationFailed` and a message that says which, until the file is put right. Keys of version 6, which the tools of
+  RFC 9580 make, are not read by the `gpg` of the agent image, so one of them is refused and does not hide the others.
 - The name and email address in a key are not compared with the author or the committer of the commit.
 
 ### A commit that GitHub made
