@@ -125,6 +125,16 @@ func goldenTreebinds() map[string]struct {
 	withSELinux.Spec.Agent.SELinuxOptions = &corev1.SELinuxOptions{Level: "s0:c26,c5"}
 	withSELinux.Spec.Agent.SELinuxChangePolicy = new(corev1.SELinuxChangePolicyRecursive)
 
+	// The verification of signatures puts a volume and an environment variable into the pod template. A Treebind that lists only
+	// SSH signers must keep the template that it had before the OpenPGP keys came (docs/adr/0077), so that its sync pod is not
+	// replaced by the upgrade.
+	signedBySSH := smallest()
+	signedBySSH.Spec.Repository.Verification = &treebindv1alpha1.VerificationSpec{
+		AllowedSignersConfigMapRef: &treebindv1alpha1.KeySelector{Name: "ssh-signers", Key: "allowed_signers"},
+	}
+	signedByEither := signedBySSH.DeepCopy()
+	signedByEither.Spec.Repository.Verification.OpenPGPKeysConfigMapRef = &treebindv1alpha1.KeySelector{Name: "pgp-keys", Key: "pgp-keys.asc"}
+
 	anyUserID := settings
 	anyUserID.ArbitraryUserID = true
 	return map[string]struct {
@@ -135,6 +145,8 @@ func goldenTreebinds() map[string]struct {
 		"a Treebind with every setting of the spec":                      {full, settings},
 		"a Treebind with every setting of the spec and the SELinux ones": {withSELinux, settings},
 		"the smallest Treebind, with any user ID set":                    {smallest(), anyUserID},
+		"a Treebind that verifies the signatures of SSH":                 {signedBySSH, settings},
+		"a Treebind that verifies the signatures of SSH and OpenPGP":     {signedByEither, settings},
 	}
 }
 
