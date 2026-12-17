@@ -10,7 +10,7 @@
 set -euo pipefail
 
 report="${1:?usage: hack/agent-base-issue.sh report.md}"
-title="agent image: the base image has a newer Git or ssh"
+title="agent image: the base image has a newer Git, ssh or GnuPG"
 
 number="$(gh issue list --repo "$REPO" --state open --label area/packaging \
   --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
@@ -22,5 +22,5 @@ if [ -s "$report" ]; then
     gh issue edit "$number" --repo "$REPO" --body-file "$report"
   fi
 elif [ -n "$number" ]; then
-  gh issue close "$number" --repo "$REPO" --comment "The pinned base image has the newest git, openssh-client and gpg of cgr.dev/chainguard/git:latest now."
+  gh issue close "$number" --repo "$REPO" --comment "The pinned base image has the newest git, openssh-client, gpg and libgcrypt of cgr.dev/chainguard/git:latest now."
 fi

@@ -3,8 +3,8 @@
 #
 # Usage: hack/agent-base-update.sh > report.md
 #
-# Prints nothing and exits 0 when git, openssh-client and gpg of cgr.dev/chainguard/git:latest are the packages that the
-# pinned digest has. Otherwise prints the body of a GitHub issue, in Markdown, that names the two images, the packages that
+# Prints nothing and exits 0 when git, openssh-client, gpg and libgcrypt of cgr.dev/chainguard/git:latest are the packages
+# that the pinned digest has. Otherwise prints the body of a GitHub issue, in Markdown, that names the two images, the packages that
 # differ and whether Chainguard signed the new digest. The workflow agent-base.yml opens an issue from it; ADR 0059 has
 # the reasons.
 #
@@ -18,9 +18,10 @@ set -euo pipefail
 here="$(dirname "$0")"
 config="${KO_CONFIG:-$here/../.ko.yaml}"
 repository="cgr.dev/chainguard/git"
-# The packages whose change proposes a new pin: Git itself, the ssh that Git runs over ssh://, and the gpg that Git checks an
-# OpenPGP signature of a pulled commit with.
-watched=(git openssh-client gpg)
+# The packages whose change proposes a new pin: Git itself, the ssh that Git runs over ssh://, the gpg that Git checks an
+# OpenPGP signature of a pulled commit with, and the libgcrypt that does the cryptography of that gpg (a fix there is a fix of
+# the check, and gpg alone does not change when it is libgcrypt that does).
+watched=(git openssh-client gpg libgcrypt)
 
 # list <name>...: the names as code, with commas between them and "and" before the last.
 list() {
