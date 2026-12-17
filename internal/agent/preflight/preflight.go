@@ -125,6 +125,9 @@ type Result struct {
 	// the mount table shows it, such as ext4. Only the mount check sets it, once
 	// it has found the path on a mount that is not the container's own.
 	FSType string
+	// Probe is what the agent measured of the volume once the POSIX check passed (docs/adr/0078). Only that check sets it, and
+	// it is nil when the check did not pass or was skipped.
+	Probe *Probe
 }
 
 // AnyFailed reports whether one of the results failed. A skipped check is not a
@@ -187,6 +190,10 @@ func volume(parent context.Context, path, subPath, pod, mountInfo string) []Resu
 	ctx, cancel = context.WithTimeout(parent, checkTimeout)
 	defer cancel()
 	posix := run(ctx, CheckPOSIX, func() Result { return checkPOSIX(path, subPath, pod) })
+	if posix.Outcome == Passed {
+		// The measurements have a time of their own: whatever they find, or fail to, is no failure of the volume.
+		posix.Probe = measured(parent, path, subPath, pod, mount.FSType)
+	}
 	return []Result{mount, writable, gitDir, posix}
 }
 

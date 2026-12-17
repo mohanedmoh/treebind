@@ -17,6 +17,7 @@ limitations under the License.
 package preflight
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -107,6 +108,47 @@ func coverageOf(fsType string) Coverage {
 		return CoverageThisNodeOnly
 	}
 	return CoverageUnknown
+}
+
+// measureTimeout is how long the measurements may take, which is a time of their own and not that of the checks: a volume that
+// hangs on a measurement is not one that failed a check.
+var measureTimeout = 10 * time.Second
+
+// measure takes the measurements of a volume in a directory of the probe, which it removes, and returns the probe with what
+// the type of the mount says of other clients' events. It never fails: what cannot be measured is unknown, which also holds
+// when the directory cannot be made.
+func measure(path, subPath, pod, fsType string) Probe {
+	probe := unknownProbe(fsType)
+	inProbeDir(path, subPath, pod, false, func(root *os.Root, dir string) Result {
+		probe.Symlinks = measureSymlinks(root)
+		probe.ExecutableBit = measureExecutableBit(root)
+		probe.Case = measureCase(root)
+		probe.OwnEvents = measureOwnEvents(root, dir)
+		return Result{Check: CheckPOSIX, Outcome: Passed}
+	})
+	return probe
+}
+
+// measured runs measure for at most measureTimeout, and gives the probe that knows nothing when it takes longer. A call that
+// hangs on a dead network file system cannot be cancelled, so it keeps its goroutine until it returns, as a check does that was
+// given up on, and removes its directory then.
+func measured(parent context.Context, path, subPath, pod, fsType string) *Probe {
+	ctx, cancel := context.WithTimeout(parent, measureTimeout)
+	defer cancel()
+	done := make(chan Probe, 1)
+	go func() { done <- measure(path, subPath, pod, fsType) }()
+	select {
+	case probe := <-done:
+		return &probe
+	case <-ctx.Done():
+	}
+	select {
+	case probe := <-done:
+		return &probe
+	default:
+	}
+	probe := unknownProbe(fsType)
+	return &probe
 }
 
 // unknownProbe is the probe of a volume that could not be measured: nothing is known, but what the type of the mount says.

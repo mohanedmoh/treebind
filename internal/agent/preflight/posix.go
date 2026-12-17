@@ -96,6 +96,15 @@ func removeProbeLeftovers(state *os.Root, base string) error {
 // mount check refuses the object stores that it knows by their mount. It removes the directory of an earlier probe of
 // the pod first, and its own at the end, whatever the outcome. pod is the name of the sync pod.
 func checkPOSIX(path, subPath, pod string) Result {
+	return inProbeDir(path, subPath, pod, true, probeIn)
+}
+
+// inProbeDir makes a directory for one run of a probe in the state directory, calls use with it and the path of it, and removes
+// it, whatever the outcome. Its result is that of use, and the problem when the directory cannot be made or removed: skipped when
+// the claim cannot be opened, failed when the volume does not let a directory be made. The directory is named for the pod and the
+// run, so that the next start of the pod removes what a run that was killed left; removeLeftovers makes this run do it first,
+// which only the first probe of a start does, and the ones after it in the same start leave the others alone.
+func inProbeDir(path, subPath, pod string, removeLeftovers bool, use func(probe *os.Root, dir string) Result) Result {
 	where, err := layout.New(path, subPath)
 	if err != nil {
 		return skipped(CheckPOSIX, fmt.Sprintf("the layout of the claim cannot be worked out (%v), so the volume was not probed",
@@ -114,8 +123,10 @@ func checkPOSIX(path, subPath, pod string) Result {
 	defer func() { _ = state.Close() }()
 
 	base := probeDirName(pod)
-	if err := removeProbeLeftovers(state, base); err != nil {
-		return writeFailure(CheckPOSIX, where.StateDir, "remove what an earlier probe left in", err)
+	if removeLeftovers {
+		if err := removeProbeLeftovers(state, base); err != nil {
+			return writeFailure(CheckPOSIX, where.StateDir, "remove what an earlier probe left in", err)
+		}
 	}
 	name := fmt.Sprintf("%s_%d", base, probeRuns.Add(1))
 	if err := state.Mkdir(name, 0o700); err != nil {
@@ -126,7 +137,7 @@ func checkPOSIX(path, subPath, pod string) Result {
 		_ = state.RemoveAll(name)
 		return writeFailure(CheckPOSIX, where.StateDir, "open a directory in", err)
 	}
-	result := probeIn(probe, filepath.Join(where.StateDir, name))
+	result := use(probe, filepath.Join(where.StateDir, name))
 	_ = probe.Close()
 	if err := state.RemoveAll(name); err != nil && result.Outcome == Passed {
 		return writeFailure(CheckPOSIX, where.StateDir, "remove a directory from", err)

@@ -17,9 +17,12 @@ limitations under the License.
 package preflight
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -214,5 +217,85 @@ func TestMeasureOwnEventsOnARealDirectory(t *testing.T) {
 
 	if got := measureOwnEvents(probe, dir); got != Yes {
 		t.Errorf("measureOwnEvents on a directory of this machine = %q, want yes", got)
+	}
+}
+
+// A volume that is in order gets its measurements after the POSIX check, in the result of that check, and nothing is left.
+func TestVolumeMeasuresAfterThePOSIXCheck(t *testing.T) {
+	dir := tempDir(t)
+
+	results := volume(context.Background(), dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+
+	wantResult(t, results[3], CheckPOSIX, Passed, "")
+	want := Probe{Symlinks: Yes, ExecutableBit: Yes, Case: CaseKeeps, OwnEvents: Yes, OtherClientsEvents: CoverageComplete}
+	if got := results[3].Probe; got == nil || *got != want {
+		t.Errorf("the POSIX result holds the probe %+v, want %+v", got, want)
+	}
+	for _, earlier := range results[:3] {
+		if earlier.Probe != nil {
+			t.Errorf("the %s check holds a probe: %+v", earlier.Check, earlier.Probe)
+		}
+	}
+	wantNoProbeLeft(t, dir)
+}
+
+// A measurement that hangs, as one on a network file system whose server is gone does, ends at its time and does not make the
+// check of the volume fail: the probe never refuses a volume.
+func TestAMeasurementThatHangsDoesNotFailTheVolume(t *testing.T) {
+	dir := tempDir(t)
+	release := make(chan struct{})
+	replaceProbe(t, &measureTimeout, 100*time.Millisecond)
+	replaceProbe(t, &symlinkIn, func(*os.Root, string, string) error { <-release; return syscall.EIO })
+	t.Cleanup(func() {
+		close(release)
+		// The measurement that was given up on goes on, and removes its directory when it ends.
+		deadline := time.Now().Add(5 * time.Second)
+		for len(stateEntries(t, dir)) != 2 && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+
+	started := time.Now()
+	results := volume(context.Background(), dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", "nfs4")))
+
+	if took := time.Since(started); took > 3*time.Second {
+		t.Errorf("the checks took %v, the measurement that hangs held them", took)
+	}
+	wantResult(t, results[3], CheckPOSIX, Passed, "")
+	want := unknownProbe("nfs4")
+	if got := results[3].Probe; got == nil || *got != want {
+		t.Errorf("the probe is %+v, want %+v", got, want)
+	}
+}
+
+// A volume that failed the POSIX check was not measured.
+func TestNothingIsMeasuredWhenPOSIXFailed(t *testing.T) {
+	dir := tempDir(t)
+	replaceProbe(t, &createExclusive, func(dir *os.Root, name string) (*os.File, error) {
+		return dir.OpenFile(name, os.O_WRONLY|os.O_CREATE, 0o600)
+	})
+
+	results := volume(context.Background(), dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+
+	wantResult(t, results[3], CheckPOSIX, Failed, ReasonNoExclusiveCreate)
+	if results[3].Probe != nil {
+		t.Errorf("a volume that failed the POSIX check was measured: %+v", results[3].Probe)
+	}
+}
+
+// The measurements work in a directory that is named as the one of the POSIX check is, so that the next start of the pod removes
+// what a run that was killed left of it.
+func TestTheMeasurementsWorkInADirectoryThatTheNextStartRemoves(t *testing.T) {
+	dir := tempDir(t)
+	var worked string
+	replaceProbe(t, &lookupIn, func(probe *os.Root, name string) (fs.FileInfo, error) {
+		worked = probe.Name()
+		return probe.Lstat(name)
+	})
+
+	volume(context.Background(), dir, "grafana", probePod, mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4)))
+
+	if base := filepath.Base(worked); !strings.HasPrefix(base, probeDirName(probePod)+"_") {
+		t.Errorf("the measurements worked in %q, want a directory named %s_<run>", worked, probeDirName(probePod))
 	}
 }
