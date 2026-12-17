@@ -174,6 +174,8 @@ func volume(parent context.Context, path, subPath, pod, mountInfo string) []Resu
 	// The take-back runs here and not in a check that is given up on at the timeout: one that went on after it would
 	// change the state directory while the agent goes on, or while the next take-back runs. It is waited for, and stops at
 	// the next file when the agent is told to stop.
+	// A link that a measurement left when it was cut off would make the take-back refuse the state directory.
+	removeProbeLinks(path, subPath)
 	taken, refused := takeBack(parent, path, subPath)
 	if refused != nil {
 		return []Result{mount, writable, *refused, notTried(CheckPOSIX, *refused)}

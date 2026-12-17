@@ -156,7 +156,8 @@ func unknownProbe(fsType string) Probe {
 	return Probe{Symlinks: Unknown, ExecutableBit: Unknown, Case: CaseUnknown, OwnEvents: Unknown, OtherClientsEvents: coverageOf(fsType)}
 }
 
-// The files that the measurements make in the directory of the probe, which the caller removes.
+// The files that the measurements make in the directory of the probe, which the caller removes. The link is the exception: it
+// is removed as soon as it has been looked at.
 const (
 	probeLink       = "link"
 	probeLinkTarget = "link-target"
@@ -193,6 +194,8 @@ func measureSymlinks(probe *os.Root) Answer {
 	if err := symlinkIn(probe, probeLinkTarget, probeLink); err != nil {
 		return answerOf(err)
 	}
+	// No link may stay in the state directory: the take-back of one refuses it (see removeProbeLinks for a run that is cut off).
+	defer func() { _ = probe.Remove(probeLink) }()
 	info, err := probe.Lstat(probeLink)
 	if err != nil {
 		return Unknown

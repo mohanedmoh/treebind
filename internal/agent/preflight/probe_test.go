@@ -113,6 +113,18 @@ func TestMeasureSymlinks(t *testing.T) {
 	}
 }
 
+// The link goes as soon as it has been looked at, so that a run that is cut off later leaves none: the take-back of a state
+// directory refuses a link.
+func TestMeasureSymlinksLeavesNoLink(t *testing.T) {
+	probe := openProbe(t)
+	if got := measureSymlinks(probe); got != Yes {
+		t.Fatalf("measureSymlinks = %q, want %q", got, Yes)
+	}
+	if _, err := probe.Lstat(probeLink); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Lstat(%s) = %v, want the link to be gone", probeLink, err)
+	}
+}
+
 func TestMeasureExecutableBit(t *testing.T) {
 	setAlways := func(dir *os.Root, name string, _ fs.FileMode) error { return dir.Chmod(name, 0o755) }
 	for name, test := range map[string]struct {

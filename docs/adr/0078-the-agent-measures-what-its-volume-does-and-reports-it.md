@@ -37,7 +37,7 @@ directory, which the probe of that check uses too, and reports them as `probe`:
 
 - **`otherClientsEvents`.** A type of a block device or of memory of this node (`ext4`, `xfs`, `btrfs`, `zfs`, `f2fs`, `tmpfs`,
   `overlay` and the like) has every writer on this node, so the events are complete. A network type (`nfs`, `nfs4`, `ceph`,
-  `cifs`, `smb3`, `glusterfs`, `lustre`, `gpfs`, `9p`, `ocfs2`, `gfs2`, and every FUSE type) can be written from another node,
+  `cifs`, `smb3`, `glusterfs`, `lustre`, `gpfs`, `9p`, `ocfs2`, `gfs2`, `fuse` and `fuse.*`) can be written from another node,
   which makes no event here. **A type that is not in either list, and an agent that could not read the mount table, is `unknown`,
   the weaker answer**: #102 must not rely on events for it.
 - **The probe never refuses a volume.** A volume with no symlinks works for a repository that has none. Only an error that is the
@@ -47,6 +47,11 @@ directory, which the probe of that check uses too, and reports them as `probe`:
 - **The measurements have a time of their own**, 10 s after the check, and a measurement that hangs on a volume that does not
   answer ends as `unknown`. It does not turn a `Passed` `POSIX` check into a failure. The directory is named like that of the
   `POSIX` probe, so the next start of the pod removes what a killed run left.
+- **No link stays in the state directory.** The take-back of a state directory that a walk for an `fsGroup` opened refuses
+  every link ([ADR 0045](0045-the-agent-takes-back-a-state-directory-that-a-walk-for-fsgroup-opened.md)), and runs before
+  the next probe, so a link that a cut-off run left would refuse the volume at every start. The link of `symlinks` is removed
+  as soon as it has been read, and before the take-back the agent removes a link named `link` that is left in a directory of
+  the probe. It follows nothing, and every other link is refused as before.
 - **The result is a field of the agent's report**, `probe`, with the five answers as strings, and one line of the log, `volume
   probe`, once the volume checks have passed. The report stays of version 1: an operator of an earlier release ignores the field,
   and an agent of an earlier release leaves it out.
@@ -65,5 +70,5 @@ are as before on every volume.
   volume does (the next pull request of #101).
 - A type of mount that is new or unusual is `unknown` until it is added to a list, which costs a table entry and not a failure.
 - Each start of a sync pod spends up to the time of the event wait, 2 s, on a volume that delivers no event, and the time of
-  four small operations otherwise.
+  four small operations otherwise. A measurement that hangs adds up to its 10 s to the start.
 - The threat model has no row for R-43, so none changes.

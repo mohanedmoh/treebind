@@ -208,3 +208,64 @@ func TestTheRemedyOfARefusalOfTheTakeBackFitsWhereTheEntryIs(t *testing.T) {
 		t.Errorf("remedy() of an error with its own = %q, want it", got)
 	}
 }
+
+// A measurement that was cut off before it removed its link leaves it in the state directory. After a walk for an fsGroup the
+// take-back refuses a link, before a later start could remove the directory of the run, so the link is removed first. The
+// claim can have been used by a pod of another name before.
+func TestCheckPassesAfterACutOffMeasurementLeftItsLink(t *testing.T) {
+	for name, pod := range map[string]string{"of this pod": probePod, "of an earlier pod of another name": "kept-sync-0"} {
+		t.Run(name, func(t *testing.T) {
+			dir := tempDir(t)
+			table := mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4))
+			volume(context.Background(), dir, "", probePod, table)
+			left := filepath.Join(dir, ".treebind", probeDirName(pod)+"_5")
+			if err := os.Mkdir(left, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(probeLinkTarget, filepath.Join(left, probeLink)); err != nil {
+				t.Fatal(err)
+			}
+			walk(t, dir)
+
+			results := volume(context.Background(), dir, "", probePod, table)
+
+			for _, result := range results {
+				if result.Outcome != Passed {
+					t.Errorf("%s = %s %s: %s", result.Check, result.Outcome, result.Reason, result.Message)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(left, probeLink)); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the link of the cut off measurement is still there: %v", err)
+			}
+		})
+	}
+}
+
+// Only the link of a measurement is removed: any other link in the state directory is refused as before.
+func TestCheckStillRefusesALinkThatNoMeasurementMade(t *testing.T) {
+	for name, rel := range map[string]string{
+		"in the state directory":                      probeLink,
+		"of another name in a directory of the probe": "probe-kept-sync-0_1/other",
+		"of the name in another directory":            "kept/" + probeLink,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := tempDir(t)
+			table := mountTable(t, rootMountLine, mountLine(dir, "rw", fsExt4))
+			volume(context.Background(), dir, "", probePod, table)
+			link := filepath.Join(dir, ".treebind", filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(probeLinkTarget, link); err != nil {
+				t.Fatal(err)
+			}
+			walk(t, dir)
+
+			results := volume(context.Background(), dir, "", probePod, table)
+
+			if results[2].Outcome != Failed || !strings.Contains(results[2].Message, "is a link") {
+				t.Errorf("%s = %s: %s, want it to refuse the link", results[2].Check, results[2].Outcome, results[2].Message)
+			}
+		})
+	}
+}
