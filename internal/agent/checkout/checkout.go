@@ -112,6 +112,14 @@ const VerificationPasswdHint = ". Nothing was written to the directory. ssh-keyg
 // that is not an SSH one, or a file of signers that cannot be used. A failure to ask is a ReasonCheckoutFailed, and is never
 // taken for a commit that passed. The first checkout and the pull both call it before they write a file (docs/adr/0076).
 func CheckSigned(ctx context.Context, runner *git.Runner, commit string) *Error {
+	return CheckSignedOrBy(ctx, runner, commit, "")
+}
+
+// CheckSignedOrBy is CheckSigned for a commit that the agent may have signed itself: one whose good signature is of the key with the
+// fingerprint own, which the file of signers does not have to list. The push of a directory of the repository stands on the tip that
+// the checkout holds, which is the agent's own last commit after a push, and its signature vouches for everything below it. An empty
+// own is no key.
+func CheckSignedOrBy(ctx context.Context, runner *git.Runner, commit, own string) *Error {
 	if !runner.Verifies() {
 		return nil
 	}
@@ -136,6 +144,9 @@ func CheckSigned(ctx context.Context, runner *git.Runner, commit string) *Error 
 		return fail(ReasonVerificationFailed, "the commit %s has no signature, and spec.repository.verification asks for one of a key "+
 			"that the file of allowed signers lists%s", short, VerificationHint)
 	case git.NotListed:
+		if own != "" && verdict.Fingerprint == own {
+			return nil
+		}
 		key := ""
 		if verdict.Fingerprint != "" {
 			key = " with the key " + verdict.Fingerprint
@@ -680,11 +691,11 @@ func (c *checkout) resume(ctx context.Context, sha string, remote remoteState) (
 		sha = tip
 	}
 	// Asked again: the file of signers is read at every start, and one that no longer lists the key of the commit stops the checkout
-	// before it writes more.
+	// before it writes more. Nothing is taken back: files of the unfinished checkout may be there, and the marker and the Git
+	// directory are what tell the next start that they are the agent's, so that it finishes the checkout once the key is listed again.
 	if err := c.checkSigned(ctx, sha); err != nil {
-		return Result{}, c.refuse(err)
+		return Result{}, err
 	}
-	// Nothing is taken back here: files of the unfinished checkout may be there, and the marker says that they are the agent's.
 	if err := c.roomForFiles(ctx, sha); err != nil {
 		return Result{}, err
 	}

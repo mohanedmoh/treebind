@@ -65,13 +65,18 @@ spec:
 ```
 
 The ConfigMap holds public keys and nothing secret, in the format of the `gpg.ssh.allowedSignersFile` of Git (`ALLOWED SIGNERS`
-in `ssh-keygen(1)`): a line for each key, with a name, optional options and the key. A key that leaves the team is not taken
-off at once but given a date, `valid-before`, so that what it signed before still verifies:
+in `ssh-keygen(1)`): a line for each key, with a name, optional options and the key. The name is required, so a line that is
+only the content of a `.pub` file does not list the key:
 
 ```
 alice@example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
 bob@example.org valid-before="20270101" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
 ```
+
+**Take the key of a person who leaves off the file.** Only an update is checked, so taking a key off costs nothing to a Treebind
+that is up to date. `valid-before` is for the rotation of a key that you still trust: Git judges it at the time that the commit
+says it was made, which whoever holds the key chooses, so a commit that is dated before the day does not stop verifying. There is
+no file of revoked keys.
 
 ```sh
 kubectl create configmap allowed-signers --from-file=allowed_signers
@@ -81,7 +86,8 @@ kubectl create configmap allowed-signers --from-file=allowed_signers
 ~/.ssh/id_ed25519.pub`, `git commit -S`), and list the public key. The agent signs its own commits with
 [`spec.commit.signing`](local-changes.md#it-signs-what-it-commits), and a Treebind never pulls back a commit that it pushed. List that
 key for another Treebind that follows what this one pushes, and for this one too when it may start on an empty volume: the tip
-that its first checkout finds may be its own last commit.
+that its first checkout finds may be its own last commit. List the key of an agent only when that agent verifies too: a signature
+vouches for everything below the commit, and an agent that does not verify signs on top of whatever the branch holds.
 
 - **Only the tip is checked.** The commit that the update would make the tip of your directory has to be signed by a listed key.
   A signature covers the commit, which holds the ids of its files and of its parents, so what the listed key vouches for is the
@@ -102,7 +108,11 @@ that its first checkout finds may be its own last commit.
   as it is then. An update that has nothing new for your directory, as with `spec.repository.path` a commit that changes
   nothing of the directory, is not checked either, because nothing is applied.
 - **With [`spec.repository.path`](repository-path.md)** the signature that counts is that of the tip of the branch of the
-  repository, and not that of the commit that the agent makes of the directory in its checkout.
+  repository, and not that of the commit that the agent makes of the directory in its checkout. A commit outside the directory
+  is no update, so it is not checked and nothing is applied. A Treebind of a directory that verifies **and signs** does not push
+  on top of such a commit unless a listed key signed it, or the agent itself did with its own key, which the file need not list:
+  the push says `VerificationFailed`, nothing is sent, and the next pull or push goes on once a listed key signs a newer tip. Its
+  signature would otherwise vouch for the commit, and a Treebind that lists the key of this one would apply it.
 - **A Treebind that only pulls verifies too**, and so does a `bidirectional` one: the file is mounted in both.
 
 **What it does not check:**

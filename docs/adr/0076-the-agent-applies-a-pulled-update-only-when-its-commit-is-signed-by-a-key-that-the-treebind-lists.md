@@ -28,7 +28,9 @@ and a commit signed with OpenPGP are all refused, and a commit of a listed key p
 `gpg.ssh.allowedSignersFile` reads, and the agent applies an update only when its tip commit has an SSH signature of a key in it.**
 The file holds public keys, so it is a ConfigMap, mounted read-only in the sync pod of a Treebind in either direction and read
 at every pull, with nothing cached: a key that is added or taken off is used at the next one, with no restart. Git's format brings
-`valid-after` and `valid-before` for a key that leaves.
+`valid-after` and `valid-before`, which Git judges at the time that the commit says it was made, and the signer chooses that
+time: they are for the rotation of a key that is still trusted, and a person who leaves is taken off the file. There is no file of
+revoked keys.
 
 **Only the tip is verified, with `git verify-commit` that the Runner runs.** It adds the SSH settings and the file for that
 subcommand only, as it adds the key for `commit` and `commit-tree`, and no caller can run `verify-commit` itself. A signature
@@ -42,6 +44,15 @@ one that was cut off, and a pull verifies before the fast-forward and before the
 `followLocal` and an adapter that reads the checkout are all behind it. Only an update that would be applied is verified: a pull
 that is up to date, ahead, or diverged for a Treebind with no policy asks nothing of the file, so taking a key off it does not
 undo what is in the directory.
+
+**A Treebind of a directory that verifies and signs does not push on a tip that no one it trusts signed.** A change of the
+repository outside the directory is no update, and the checkout holds its tip all the same. The commit of the agent that carries
+the directory stands on that tip and its signature vouches for what is below it, so another Treebind that lists the key of this
+agent would apply what a writer with no listed key put there. The push therefore verifies the tip that it stands on, and accepts
+one that a listed key signed or that the agent signed itself, by the fingerprint of its key, since its own last commit is that tip
+after a push and the file need not list the key. Anything else is `VerificationFailed` and nothing is sent. A Treebind that does
+not sign says nothing for what is below its commits and is not held. An unfinished first checkout that is refused keeps its
+marker and its Git directory, so that the next start finishes it once the key is listed again.
 
 **An update that is not verified is not applied, and it fails closed.** The reason is `VerificationFailed`: `Synced` is `False`,
 `Ready` is `False` with `NotSynced`, and the message names the short commit and why: no signature, a key that the file does not

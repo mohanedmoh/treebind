@@ -174,6 +174,39 @@ func TestAnUnfinishedCheckoutDoesNotGoOnWhenItsKeyIsNoLongerListed(t *testing.T)
 	wantFiles(t, l, map[string]string{})
 }
 
+// A refusal of an unfinished checkout leaves what the marker says is the agent's: its own half-written files are in the directory,
+// and the next start finishes the checkout once the key is listed again. Taking the marker and the Git directory back would leave
+// a directory that holds files that the agent did not put there, as far as the next start can tell.
+func TestAnUnfinishedCheckoutThatIsRefusedKeepsItsMarkerAndFinishesWhenTheKeyIsListedAgain(t *testing.T) {
+	listed, other := newSigner(t), newSigner(t)
+	f := newFixture(t)
+	tip := f.publishSigned(tracked, listed.key)
+	l := f.layout("")
+	beforeCheckout = func() error { return errors.New("the pod was killed") }
+	t.Cleanup(func() { beforeCheckout = nil })
+	if _, err := Open(t.Context(), verifying(f.options(l, branchMain), listed.allowed)); err == nil {
+		t.Fatal("the checkout that was to stop did not")
+	}
+	beforeCheckout = nil
+	// The checkout had begun to write a file, and what is there is not all of it.
+	write(t, l, fileA, "half of a fi")
+
+	_, err := Open(t.Context(), verifying(f.options(l, branchMain), other.allowed))
+
+	wantReason(t, err, ReasonVerificationFailed)
+	if !exists(filepath.Join(l.StateDir, markerName)) {
+		t.Fatal("the marker of the unfinished checkout was taken back, so the files of the agent are strangers to the next start")
+	}
+	got, err := Open(t.Context(), verifying(f.options(l, branchMain), listed.allowed))
+	if err != nil {
+		t.Fatalf("the checkout does not finish once the key is listed again: %v", err)
+	}
+	if got.Outcome != Cloned || got.Commit != tip {
+		t.Errorf("result = %+v, want Cloned at %s", got, tip)
+	}
+	wantFiles(t, l, tracked)
+}
+
 func TestOpenOfARepositoryWithNoCommitVerifiesNothing(t *testing.T) {
 	s := newSigner(t)
 	f := newFixture(t)

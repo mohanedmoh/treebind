@@ -192,7 +192,7 @@ func TestAnUpdateThatIsNotSignedIsAReasonThatWaitsForAPersonAndSaysWhereToLook(t
 		if WaitsForRepository(reason, direction) {
 			t.Errorf("%s: Ready would stay True while a person has to sign the commit or list the key", direction)
 		}
-		for _, name := range []string{app.CheckCheckout, app.CheckPull} {
+		for _, name := range []string{app.CheckCheckout, app.CheckPull, app.CheckPush} {
 			failed := failedCheck(name, reason)
 			failed.Message = "the words of the agent"
 
@@ -201,8 +201,8 @@ func TestAnUpdateThatIsNotSignedIsAReasonThatWaitsForAPersonAndSaysWhereToLook(t
 			if got.Status != metav1.ConditionFalse || got.Reason != reason {
 				t.Errorf("%s, %s: Synced = %s %s", direction, name, got.Status, got.Reason)
 			}
-			want := "the update was not applied, because its commit is not signed by a key that the Treebind lists: " +
-				"see spec.repository.verification, and the log of the sync pod"
+			want := "an update was not applied, or a push was not made, because the commit that it is about is not signed by a key " +
+				"that the Treebind lists: see spec.repository.verification, and the log of the sync pod"
 			if !strings.Contains(got.Message, want) {
 				t.Errorf("the message %q does not say %q", got.Message, want)
 			}

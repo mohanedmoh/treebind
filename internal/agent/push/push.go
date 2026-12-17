@@ -83,6 +83,9 @@ const (
 	// ReasonSigningFailed is the reason of a push of a directory of the repository that made no commit for the branch,
 	// because the signing key cannot be used.
 	ReasonSigningFailed = checkout.ReasonSigningFailed
+	// ReasonVerificationFailed is checkout.ReasonVerificationFailed: nothing was pushed, because the commit that the agent's own would stand on
+	// is not one that a listed key signed (docs/adr/0076).
+	ReasonVerificationFailed = checkout.ReasonVerificationFailed
 
 	// DefaultTimeout is how long a push may take. It is the one of a fetch: a repository over a slow link takes
 	// far longer than the Runner's own timeout.
@@ -281,6 +284,9 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 			return Result{}, p.fail(err, "the last known tip of the repository's branch %s cannot be read: %v", branch, err)
 		}
 		base = fromSource
+		if err := p.checkBuiltOn(ctx, fromSource); err != nil {
+			return Result{}, err
+		}
 	}
 	// An agent that does not hold the writer lock does not ask the repository either; the lock is checked again before the push.
 	if err := p.checkFence(ctx); err != nil {
@@ -330,6 +336,36 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 		}
 	}
 	return result, nil
+}
+
+// checkBuiltOn is for a Treebind of a directory of the repository that verifies what it pulls and signs what it pushes. The commit
+// that it makes of the directory stands on the tip of the repository that the checkout holds, which a pull holds without applying
+// it when the tip changed nothing of the directory, and a signature vouches for everything below the commit. A tip that no listed
+// key signed is therefore not stood on: another Treebind that lists the key of this one would apply what a writer with no listed key
+// put there. The tip is the one that a listed key signed, or the agent's own last commit, which its own key signed and the file of
+// signers need not list (docs/adr/0076). A Treebind that does not sign makes commits that say nothing for what is below them.
+func (p *Pusher) checkBuiltOn(ctx context.Context, tip string) *Error {
+	signing := p.o.Git.Signing
+	if !p.git.Verifies() || signing.KeyFile == "" {
+		return nil
+	}
+	publicKey, err := git.SigningPublicKey(ctx, signing.Program, signing.KeyFile)
+	var own string
+	if err == nil {
+		own, err = git.Fingerprint(publicKey)
+	}
+	if err != nil {
+		return p.fail(err, "the key that the agent signs with cannot be read: %v", err)
+	}
+	refused := checkout.CheckSignedOrBy(ctx, p.git, tip, own)
+	switch {
+	case refused == nil:
+		return nil
+	case refused.Reason == ReasonVerificationFailed:
+		return &Error{Reason: ReasonVerificationFailed, Err: refused.Err, Message: "nothing was pushed, because the agent signs what it " +
+			"pushes, and what its commit would stand on is not what a listed key signed: " + refused.Message}
+	}
+	return p.fail(refused.Err, "nothing was pushed, because the signature of the commit that it would stand on cannot be checked: %v", refused.Err)
 }
 
 // translateFailed is the error of a push whose commits could not be made again as commits of the repository. A repository that

@@ -107,7 +107,7 @@ its section here is for the page that the last column names.
 | `Diverged` | `Pull`, a Treebind that only pulls | `False` | [A branch that was rewritten](#a-branch-that-was-rewritten-under-a-treebind-that-only-pulls) |
 | `LockFailed` | `Lock` | `False` | [Another agent holds the lock](#another-agent-holds-the-lock) |
 | `SigningFailed` | `Commit`, `Pull`, `Push` | `False` | [Signed commits](local-changes.md#it-signs-what-it-commits): the key of `spec.commit.signing` cannot be used, so nothing was committed or pushed |
-| `VerificationFailed` | `Checkout`, `Pull` | `False` | [It verifies what it pulls](pull.md#it-verifies-what-it-pulls): the commit of the update is not signed by a key that `spec.repository.verification` lists, so nothing was applied |
+| `VerificationFailed` | `Checkout`, `Pull`, `Push` | `False` | [It verifies what it pulls](pull.md#it-verifies-what-it-pulls): the commit of the update is not signed by a key that `spec.repository.verification` lists, so nothing was applied, or a Treebind of a directory that signs would stand on such a commit, so nothing was pushed |
 | `CommitFailed`, `ScanFailed` | `Commit`, `Changes` | `False` | [My change has not reached the repository](#my-change-has-not-reached-the-repository) |
 | `GitDirUnsafe` | `GitDir`, `Checkout`, `Pull`, `Changes`, `Commit`, `Push` | `False` | [The Git directory](git-directory.md) |
 | `MountPathInvalid`, `NotMounted`, `NotWritable`, `ReadOnlyVolume`, `WriteFailed`, `TimedOut` | `Mount`, `Writable`, `GitDir`, `POSIX` | `False` | [Pod security and file ownership](pod-security.md), and [the checks of the volume](#a-sync-that-is-stuck-and-says-nothing-alarming) |
