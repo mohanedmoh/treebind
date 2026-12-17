@@ -130,6 +130,36 @@ changes under a running agent is not checked again until the pod restarts.
 For `ClaimNotFound`, make the claim, or correct the name in a new Treebind: the operator makes the sync pod within about
 30 seconds of the claim being there.
 
+## What the agent measures
+
+Besides the checks above, the sync agent measures what its volume does, once at each start, after the checks have passed
+([ADR 0078](adr/0078-the-agent-measures-what-its-volume-does-and-reports-it.md)). It never refuses a volume for what it finds:
+the answers are for the choices that come with [#102](https://github.com/mohanedmoh/treebind/issues/102).
+
+| Measured | What it says | Answers |
+| :-- | :-- | :-- |
+| `symlinks` | The volume makes a link and gives it back as a link | `yes`, `no`, `unknown` |
+| `executableBit` | A mode with an execute bit sticks on a file, and one without it clears it | `yes`, `no`, `unknown` |
+| `case` | Two names that differ only in case are one file on the volume | `folds`, `keeps`, `unknown` |
+| `ownEvents` | The volume delivers an inotify event for a write of this agent | `yes`, `no`, `unknown` |
+| `otherClientsEvents` | The events cover the writes of other clients of the volume. One pod cannot measure this, so it is told from the type of the mount: `complete` for a local file system, `thisNodeOnly` for a network one, `unknown` for a type that the agent does not know | `complete`, `thisNodeOnly`, `unknown` |
+
+`unknown` means that the measurement could not tell, because of an error that is not the volume saying that it does not do the
+thing, or because the volume took too long. To see the answers, read the log of the sync pod:
+
+```sh
+kubectl logs <sync pod> | grep "volume probe"
+```
+
+```text
+level=INFO msg="volume probe" symlinks=yes executableBit=yes case=keeps ownEvents=yes otherClientsEvents=thisNodeOnly
+```
+
+The same five answers are the `probe` field of the [report of the agent](agent-status.md#what-the-report-holds). **Today they
+change nothing**: the scan interval of 30 seconds, the use of file events, the settle time and the Git settings are the same on
+every volume. A network file system makes no event for the write of another client, so the agent finds such a change by its scan,
+at the interval, which is what [the scan](local-changes.md) is for.
+
 ## Report a result
 
 Run [the conformance suite](conformance.md) (`make conformance STORAGE_CLASS=<name>`)

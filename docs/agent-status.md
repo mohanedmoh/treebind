@@ -588,7 +588,10 @@ mounted volume, and the operator copies it into [`status.volume.fsType`](#the-cl
 changed files that are left out of the commits, by reason ([`FilesLeftOut`](#filesleftout)), and `reachability` is a check
 named `Reachability` that says whether the Git host answered, with what the probe found and the host and the address it tried
 ([`GitHostReachable`](#githostreachable)). It is a field of its own and not one of the checks, because it is no step of the
-sync: an operator of an earlier release would take it for a step that failed. `volume` is what the agent measured of the claim
+sync: an operator of an earlier release would take it for a step that failed. `probe` is what the agent measured of the volume
+at its start: `symlinks`, `executableBit`, `case`, `ownEvents` and `otherClientsEvents`
+([what the agent measures](storage-support.md#what-the-agent-measures)); it is absent until the volume checks have passed, and
+the operator does not read it. `volume` is what the agent measured of the claim
 at its last pull, its `sizeBytes`, its `freeBytes` and the `gitDirBytes` of the objects of its Git directory, from which the
 operator makes [`VolumeRoomLow`](#volumeroomlow) and the metrics. It is absent until the agent has measured, when the file
 system says no size, and from an agent of an earlier release:
