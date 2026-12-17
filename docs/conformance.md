@@ -129,7 +129,7 @@ What a run reads from the environment:
 | `TIMEOUT_SCALE` | `1` | Multiplies every wait: `2` for a class that is slow, `0.2` to see a class fail quickly |
 
 A run that is still going after 140 minutes is ended, cleaned up and reported as interrupted. `CONFORMANCE_MINUTES=280` on the
-command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 122 minutes between them when
+command line of `make` changes the time: raise it when you raise `TIMEOUT_SCALE`, as the checks have 123 minutes between them when
 each takes all its time.
 On a cluster of kind with the class `standard` (local-path) a run takes about five and a half minutes, three of them for the checks
 of failure. On `ReadWriteMany` the checks of several clients add about a minute, half of it the wait for a file event that a network
@@ -189,6 +189,7 @@ pass.
 | `volume/pod-mounts-the-claim` | required | `volume/claim-binds` | The pod of an application that uses the claim starts, so that the volume is attached to its node and mounted. |
 | `volume/class-facts` | informational | `volume/pod-mounts-the-claim` | What the class is: its provisioner, its binding mode and reclaim policy, and the type of the file system as the pod mounts it. |
 | `volume/volume-ready` | required | `volume/pod-mounts-the-claim` | VolumeReady of a Treebind on the claim is True: the sync agent found a volume that creates a file exclusively, renames over a file in one step and lets it write. A refusal fails the check with the reason of the agent, and the rest of the run is skipped. |
+| `volume/agent-probe` | informational | `volume/volume-ready` | What the sync agent measured of the volume: symlinks, the executable bit, case, its own file events and whether the events cover other clients: the measure volume.probe. |
 | `done/first-pull` | required | `volume/volume-ready` | A file of the repository becomes a file in the pod of the application. |
 | `done/application-write-is-a-commit` | required | `done/first-pull` | A file that the pod of the application writes becomes a commit on the remote, with the content that was written. |
 | `done/git-push-reaches-the-application` | required | `done/first-pull` | A commit that is pushed from Git becomes a file in the pod of the application. |
@@ -211,7 +212,8 @@ The class `WaitForFirstConsumer` binds a claim when the first pod uses it, so th
 the pod and the repository each have a commit that the other lacks, and puts it back. It never touches a node.
 
 The measures that a run records, which decide nothing: what the class is (`class.provisioner`, `class.binding-mode`,
-`class.reclaim-policy`), the type of the file system that the pod mounts (`volume.filesystem-type`), how long a file that the
+`class.reclaim-policy`), the type of the file system that the pod mounts (`volume.filesystem-type`), what the sync agent measured
+of the volume (`volume.probe`, [what the agent measures](storage-support.md#what-the-agent-measures)), how long a file that the
 application wrote took to be a commit on the remote (`sync.write-to-commit`, which is the time of the settle and the scan that the
 suite sets short, and a look every second), and the mode and the owner of a file that the agent wrote, as the pod of the application
 sees it (`sync.file-mode-and-owner`). On `ReadWriteMany`, the checks of several clients add `clients.race-split`,
@@ -365,6 +367,8 @@ A result of a check is `Pass`, `Fail` or `Skipped`, with the reason in words whe
   a node that is busy can make it: run the suite again with the same settings, for example
   `make conformance STORAGE_CLASS=my-nfs ACCESS_MODE=ReadWriteMany`, when the cluster is quieter.
 - `could not be tested: ...`: `clients/file-events` could not make a watch work on its own node, and says why. It is informational.
+- `the log of the sync pod has no line of what the agent measured of the volume: ...`: `volume/agent-probe` had nothing to read,
+  because the agent measured nothing, or is of 0.0.1-alpha.8 or before, which does not measure. It is informational.
 - `the run ended before this check ran`: the run was interrupted or stopped by a problem of the setup.
 
 A required check that was skipped for another reason, and any required check when the run ended early, keeps the status from being

@@ -68,11 +68,23 @@ func TestTheDeletionOfTheTreebindRunsAfterEveryCheckThatUsesIt(t *testing.T) {
 	}
 }
 
-func TestOnlyTheFactsOfTheClassAndTheMeasuresOfTheClientsAreInformational(t *testing.T) {
+func TestOnlyTheFactsOfTheClassAndTheMeasuresOfTheAgentAndTheClientsAreInformational(t *testing.T) {
 	for _, def := range Definitions() {
-		if (def.Kind == report.Informational) != slices.Contains([]string{ClassFacts, ListingDelay, FileEvents}, def.Name) {
+		if (def.Kind == report.Informational) != slices.Contains([]string{ClassFacts, AgentProbe, ListingDelay, FileEvents}, def.Name) {
 			t.Errorf("%s is %s", def.Name, def.Kind)
 		}
+	}
+}
+
+// The agent measures a volume that it accepted, and logs it before it says that the volume is ready: the check reads the log then.
+func TestTheProbeOfTheAgentIsReadRightAfterTheVolumeIsReady(t *testing.T) {
+	defs := Definitions()
+	at := slices.IndexFunc(defs, func(def report.Definition) bool { return def.Name == AgentProbe })
+	if at < 1 || defs[at-1].Name != VolumeReady {
+		t.Fatalf("%s is not the check after %s", AgentProbe, VolumeReady)
+	}
+	if needs := defs[at].Needs; !slices.Equal(needs, []string{VolumeReady}) {
+		t.Errorf("%s needs %v, want %s", AgentProbe, needs, VolumeReady)
 	}
 }
 

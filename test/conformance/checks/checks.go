@@ -38,12 +38,16 @@ const (
 	PodMountsClaim   = "volume/pod-mounts-the-claim"
 	ClassFacts       = "volume/class-facts"
 	VolumeReady      = "volume/volume-ready"
+	AgentProbe       = "volume/agent-probe"
 	FirstPull        = "done/first-pull"
 	ApplicationWrite = "done/application-write-is-a-commit"
 	GitPush          = "done/git-push-reaches-the-application"
 	BothSidesChanged = "done/same-file-changed-on-both-sides"
 	DeleteKeepsData  = "done/deleting-the-treebind-keeps-the-data"
 )
+
+// VolumeProbeMeasure is what the sync agent measured of the volume, which decides nothing.
+const VolumeProbeMeasure = "volume.probe"
 
 // Definitions are the checks of the suite in the order they run in. Group 1 is the volume, and group 2 the definition of done,
 // the release scenarios that need no access to a node (test/e2e/definition_of_done_test.go); group 3, failure and the writer lock,
@@ -68,6 +72,11 @@ func Definitions() []report.Definition {
 			Name: VolumeReady, Kind: report.Required, Timeout: 6 * time.Minute, Needs: []string{PodMountsClaim},
 			Proves: "VolumeReady of a Treebind on the claim is True: the sync agent found a volume that creates a file exclusively, " +
 				"renames over a file in one step and lets it write. A refusal fails the check with the reason of the agent, and the rest of the run is skipped.",
+		},
+		{
+			Name: AgentProbe, Kind: report.Informational, Timeout: time.Minute, Needs: []string{VolumeReady},
+			Proves: "What the sync agent measured of the volume: symlinks, the executable bit, case, its own file events and whether " +
+				"the events cover other clients: the measure volume.probe.",
 		},
 		{
 			Name: FirstPull, Kind: report.Required, Timeout: 4 * time.Minute, Needs: []string{VolumeReady},
