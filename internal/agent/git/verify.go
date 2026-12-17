@@ -263,7 +263,8 @@ const sshSignatureStart = "-----BEGIN SSH SIGNATURE-----"
 // signatureOf says what signature the headers of a commit hold, and returns its block of text. A commit with two signatures,
 // or with one that is neither SSH nor OpenPGP, is another format: Git takes one of them, and which is not for the agent to
 // guess. The header gpgsig-sha256 is the signature of a repository of SHA-256, which Git does not read in a repository of SHA-1,
-// as the agent's always is: a commit that has no other is unsigned for Git and for the agent.
+// as the agent's always is: a commit that has no other, and whose header is an SSH or an OpenPGP signature, is unsigned for Git
+// and for the agent. One with a gpgsig-sha256 of another kind is another format, which is refused as well.
 func signatureOf(commit []byte) (signatureKind, []byte) {
 	found, inSignature, ofSHA1 := noSignature, false, false
 	var block []byte

@@ -50,10 +50,13 @@ with 0 and `gpg` reports one `NEWSIG`, one `GOODSIG` and one `VALIDSIG`, and no 
 the signature expired or bad. The fingerprint that the message and the push gate use is that of the primary key, which
 `VALIDSIG` gives also when a subkey signed.
 
-**A signature made with SHA-1 is refused.** `gpg.conf` has `weak-digest SHA1`, so `gpg` reports such a signature as one whose
-hash is not accepted and the agent says `DigestRefused`, with the fingerprint of the key. A commit hashes what the whole branch
-holds, so a collision in the hash of its signature is a forged branch. Measured in the image: without the line `gpg` says
-`GOODSIG` for it.
+**A signature made with SHA-1 is refused, by the agent.** `gpg` takes it, as it takes one of SHA-256. The agent reads the hash of
+the signature from `VALIDSIG` and says `DigestRefused`, with the fingerprint of the key, for every hash but SHA-2 and SHA-3, one
+that it does not know included. A commit hashes what the whole branch holds, so a collision in the hash of its signature is a
+forged branch. The setting `weak-digest SHA1` of `gpg` does the same for the data and was tried first: it holds for every
+signature that `gpg` checks, the signatures on a key too. Measured in the image, a key whose own signatures are SHA-1, as those of
+an old key are, was unusable with it, and a key that was revoked with a certificate of SHA-1, as an old certificate is, was
+`GOODSIG` and applied again: the revocation was ignored. The two are tests, and the setting is not used.
 
 **A key that the file lists and `gpg` cannot use is told apart from a key that is not listed.** Such a key, one with no user ID
 or with no key that may sign, makes `gpg` report `KEY_CONSIDERED` with the flag for unusable and then a signature with no
@@ -76,6 +79,8 @@ of the cryptography of `gpg` is in `libgcrypt`, and the version of `gpg` does no
 
 Not chosen:
 
+- **`weak-digest SHA1` in the `gpg.conf` of the home.** It ignores a revocation that was made with SHA-1 and refuses a key that
+  was made with it, as above.
 - **Accept a signature that was made before the key expired**, as a host that keeps what it once verified does. It trusts a date
   that the signer chose.
 - **One field for both formats.** It needs a format of its own, or a guess from the content of the file.

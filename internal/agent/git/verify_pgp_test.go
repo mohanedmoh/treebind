@@ -219,6 +219,25 @@ func TestACommitSignedWithSHA1IsNotVerified(t *testing.T) {
 	}
 }
 
+// The setting that refuses SHA-1 for the data of a signature also refuses it for the signatures on a key, which would make a
+// revocation that was made long ago with SHA-1 ignored, and a key that was made with SHA-1 unusable.
+func TestARevocationMadeWithSHA1IsHonouredAndAKeyMadeWithSHA1StillSigns(t *testing.T) {
+	r := newSigningRepo(t)
+
+	revoked := pgptest.NewRSASigner(t)
+	signedByRevoked := r.pgpCommit(revoked)
+	revoked.RevokeWithDigest(t, "SHA1")
+	if got := verify(t, r.pgpVerifying(revoked.PublicKeys), signedByRevoked); got.State != KeyRevoked {
+		t.Errorf("a key revoked with a certificate of SHA-1: verdict = %+v, want KeyRevoked", got)
+	}
+
+	old := pgptest.NewRSASigner(t, "--cert-digest-algo", "SHA1", "--digest-algo", "SHA256")
+	want := Verdict{State: Verified, Format: FormatOpenPGP, Fingerprint: old.Fingerprint}
+	if got := verify(t, r.pgpVerifying(old.PublicKeys), r.pgpCommit(old)); got != want {
+		t.Errorf("a key whose own signatures are SHA-1, signing with SHA-256: verdict = %+v, want %+v", got, want)
+	}
+}
+
 // A key whose user IDs are gone is in the file and gpg does not use it, and says that the key that signed is missing: the
 // refusal must say that the key is there and cannot be used, and not that it is not listed.
 func TestAListedKeyThatGPGCannotUseIsSaidSoAndNotNotListed(t *testing.T) {
@@ -525,20 +544,24 @@ func TestTheVerdictIsReadFromTheStatusOfGPGAndNotFromItsExitStatus(t *testing.T)
 		fingerprint string
 		told        bool
 	}{
-		"good":                        {good, true, Verified, primary, true},
-		"good, and Git says no":       {good, false, "", "", false},
-		"expired key, status 0":       {expired, true, KeyExpired, primary, true},
-		"expired signature":           {strings.Replace(good, "GOODSIG", "EXPSIG", 1), true, SignatureExpired, primary, true},
-		"revoked key, status 0":       {strings.Replace(good, "GOODSIG", "REVKEYSIG", 1), true, KeyRevoked, primary, true},
-		"a bad signature":             {"[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 89A4 A\n", false, BadSignature, "", true},
-		"a good and a bad":            {good + "[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 89A4 A\n", true, BadSignature, "", true},
-		"two good signatures":         {good + good, true, BadSignature, "", true},
-		"status 0 and nothing":        {"", true, BadSignature, "", true},
-		"no VALIDSIG":                 {"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 89A4 A\n", true, BadSignature, "", true},
-		"a missing key":               {"[GNUPG:] ERRSIG 8C25 1 10 00 1 9 FINGER\n", false, NotListed, "FINGER", true},
-		"a missing key with no print": {"[GNUPG:] ERRSIG 8C25 1 10 00 1 9 -\n", false, NotListed, "8C25", true},
-		"an algorithm gpg lacks":      {"[GNUPG:] ERRSIG 8C25 99 10 00 1 4 -\n", false, BadSignature, "", true},
-		"a hash that is not accepted": {"[GNUPG:] NEWSIG\n[GNUPG:] KEY_CONSIDERED PRIMARY 0\n[GNUPG:] ERRSIG 8C25 1 2 00 1 5 SIGNER\n", false, DigestRefused, "SIGNER", true},
+		"good":                               {good, true, Verified, primary, true},
+		"good, and Git says no":              {good, false, "", "", false},
+		"expired key, status 0":              {expired, true, KeyExpired, primary, true},
+		"expired signature":                  {strings.Replace(good, "GOODSIG", "EXPSIG", 1), true, SignatureExpired, primary, true},
+		"revoked key, status 0":              {strings.Replace(good, "GOODSIG", "REVKEYSIG", 1), true, KeyRevoked, primary, true},
+		"a bad signature":                    {"[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 89A4 A\n", false, BadSignature, "", true},
+		"a good and a bad":                   {good + "[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 89A4 A\n", true, BadSignature, "", true},
+		"two good signatures":                {good + good, true, BadSignature, "", true},
+		"status 0 and nothing":               {"", true, BadSignature, "", true},
+		"no VALIDSIG":                        {"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 89A4 A\n", true, BadSignature, "", true},
+		"a missing key":                      {"[GNUPG:] ERRSIG 8C25 1 10 00 1 9 FINGER\n", false, NotListed, "FINGER", true},
+		"a missing key with no print":        {"[GNUPG:] ERRSIG 8C25 1 10 00 1 9 -\n", false, NotListed, "8C25", true},
+		"an algorithm gpg lacks":             {"[GNUPG:] ERRSIG 8C25 99 10 00 1 4 -\n", false, BadSignature, "", true},
+		"a good signature made with SHA-1":   {strings.Replace(good, "22 8 00", "22 2 00", 1), true, DigestRefused, primary, true},
+		"a good signature made with SHA-512": {strings.Replace(good, "22 8 00", "22 10 00", 1), true, Verified, primary, true},
+		"a good signature of a hash unknown": {strings.Replace(good, "22 8 00", "22 99 00", 1), true, DigestRefused, primary, true},
+		"a VALIDSIG that has no hash field":  {"[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 89A4 A\n[GNUPG:] VALIDSIG SUB 2026-01-01 1\n", true, BadSignature, "", true},
+		"a hash that is not accepted":        {"[GNUPG:] NEWSIG\n[GNUPG:] KEY_CONSIDERED PRIMARY 0\n[GNUPG:] ERRSIG 8C25 1 2 00 1 5 SIGNER\n", false, DigestRefused, "SIGNER", true},
 		"a listed key that gpg cannot use": {
 			"[GNUPG:] NEWSIG\n[GNUPG:] KEY_CONSIDERED PRIMARY 1\n[GNUPG:] KEY_CONSIDERED PRIMARY 1\n[GNUPG:] ERRSIG 8C25 1 10 00 1 9 SIGNER\n[GNUPG:] NO_PUBKEY 8C25\n",
 			false, KeyUnusable, "PRIMARY", true,

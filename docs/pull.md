@@ -115,8 +115,12 @@ revokes a key. To revoke a key, or to change its expiry, import the certificate 
 - **A key that has expired or is revoked refuses every commit that it signed**, also one that was signed before. To keep using
   a key, extend its expiry and export it again. A signature that has expired is refused too.
 - **A signature made with SHA-1 is refused**, as one of a key that has expired is: the hash is broken, and the signature of a
-  commit covers what the whole branch holds. `git commit -S` signs with SHA-256 or better today, so only a key or a tool that
-  is set to SHA-1 makes such a signature. Sign again with another hash (`personal-digest-preferences SHA512` in `gpg.conf`).
+  commit covers what the whole branch holds. `gpg` signs with SHA-256 or better for RSA and ECC keys and for DSA keys of more
+  than 1024 bits, and a DSA key of 1024 bits, the old default, signs with SHA-1 unless it is told another hash
+  (`personal-digest-preferences SHA512` in `gpg.conf`). The hash of the signatures on the key does not matter: a key that an
+  old `gpg` made, or a revocation that it made, is read as it always was.
+- **A signature of a text is refused.** `gpg` makes one when `textmode` is in its `gpg.conf`, and the message says so with the
+  others that do not match. Take `textmode` out and sign again.
 - **A key that is in the file and that `gpg` cannot use is said so**: one with no user ID, or none of whose keys may sign. It
   is not reported as a key that is not listed, because it is.
 - **A file that holds anything but public keys is not used**: a private key, a certificate of revocation, a key twice, a key of

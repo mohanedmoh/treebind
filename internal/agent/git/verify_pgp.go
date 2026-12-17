@@ -118,8 +118,6 @@ func gpgConf(ring string) string {
 		"no-default-keyring",
 		"keyring " + ring,
 		"trust-model always",
-		// A signature that is made with SHA-1 is refused, which gpg takes unless it is told not to.
-		"weak-digest SHA1",
 		"no-auto-key-import",
 		"no-auto-key-retrieve",
 		"no-auto-key-locate",
@@ -172,12 +170,23 @@ const (
 )
 
 // The codes that ERRSIG ends with that the verdict tells apart: the digest algorithm is not accepted, and the key is missing,
-// which gpg also says of a key that it has and cannot use.
+// which gpg also says of a key that it has and cannot use; and the flag of KEY_CONSIDERED that says that the key is unusable.
 const (
 	errsigDigest     = "5"
 	errsigNoKey      = "9"
 	considerUnusable = 1
 )
+
+// VALIDSIG <fingerprint> <date> <timestamp> <expiry> <version> <reserved> <pubkey-algo> <hash-algo> <class> <primary key>.
+const (
+	validSigFields = 10
+	validSigDigest = 7
+)
+
+// acceptedDigests are the hashes of a signature that is taken, by their number (RFC 9580, 9.5): SHA-2 and SHA-3. A signature of
+// SHA-1 is refused here and not by the setting weak-digest of gpg, which holds for every signature that gpg checks and also for
+// those on the key: a revocation that was made with SHA-1 would be ignored, and a key that was made with SHA-1 unusable.
+var acceptedDigests = map[string]bool{"8": true, "9": true, "10": true, "11": true, "12": true, "14": true}
 
 // judge reads the verdict of gpg from the status that verify-commit --raw writes to the standard error, with whether the
 // command ended with status 0, and says whether it was told. The status of the command alone does not say it: it is 0 for a
@@ -185,19 +194,18 @@ const (
 func judge(status string, ended bool) (state VerifyState, fingerprint string, told bool) {
 	seen := map[string]int{}
 	said := map[string][]string{}
-	for line := range strings.Lines(status) {
-		rest, found := strings.CutPrefix(line, statusPrefix)
-		if fields := strings.Fields(rest); found && len(fields) > 0 {
-			seen[fields[0]]++
-			said[fields[0]] = fields[1:]
-		}
-	}
-	// A key that gpg looked at and cannot use, as one with no user ID, is said by KEY_CONSIDERED with the flag 1, and gpg then
-	// says that the key is missing.
+	// A key that gpg looked at and cannot use, as one with no user ID, is said by KEY_CONSIDERED <fingerprint> <flags> with the
+	// flag 1, and gpg then says that the key is missing.
 	unusable := ""
 	for line := range strings.Lines(status) {
-		if fields := strings.Fields(strings.TrimPrefix(line, statusPrefix)); strings.HasPrefix(line, statusPrefix) &&
-			len(fields) == 3 && fields[0] == statusConsidered {
+		rest, found := strings.CutPrefix(line, statusPrefix)
+		fields := strings.Fields(rest)
+		if !found || len(fields) == 0 {
+			continue
+		}
+		seen[fields[0]]++
+		said[fields[0]] = fields[1:]
+		if fields[0] == statusConsidered && len(fields) == 3 {
 			if flags, err := strconv.Atoi(fields[2]); err == nil && flags&considerUnusable != 0 {
 				unusable = fields[1]
 			}
@@ -238,10 +246,13 @@ func judge(status string, ended bool) (state VerifyState, fingerprint string, to
 		}
 		return BadSignature, "", true
 	case ended:
-		if seen[statusNewSig] == 1 && seen[statusGoodSig] == 1 && seen[statusValidSig] == 1 {
-			return Verified, primary, true
+		if seen[statusNewSig] != 1 || seen[statusGoodSig] != 1 || seen[statusValidSig] != 1 || len(said[statusValidSig]) < validSigFields {
+			return BadSignature, "", true
 		}
-		return BadSignature, "", true
+		if !acceptedDigests[said[statusValidSig][validSigDigest]] {
+			return DigestRefused, primary, true
+		}
+		return Verified, primary, true
 	case seen[statusNoData] > 0 || seen[statusUnexpected] > 0:
 		return BadSignature, "", true
 	}

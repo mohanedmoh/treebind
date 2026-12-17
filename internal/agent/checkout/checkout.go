@@ -173,11 +173,14 @@ func refusal(short string, verdict git.Verdict) *Error {
 	case git.KeyUnusable:
 		why = signed + ", which the file of OpenPGP public keys lists but gpg cannot use: it has no user ID, or no key that may sign"
 	case git.DigestRefused:
-		why = "the signature of the commit " + short + " is made with a hash that is not accepted, such as SHA-1"
+		why = signed + ", but with a hash that is not accepted, such as SHA-1"
 	case git.SignatureExpired:
 		why = "the signature of the commit " + short + " has expired"
 	case git.BadSignature:
 		why = "the signature of the commit " + short + " does not match the commit"
+		if verdict.Format == git.FormatOpenPGP {
+			why += ", or is a signature of a text, as gpg makes with textmode in gpg.conf, which the agent does not accept"
+		}
 	}
 	return fail(ReasonVerificationFailed, "%s%s", why, VerificationHint)
 }
