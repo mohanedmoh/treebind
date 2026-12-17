@@ -374,7 +374,7 @@ func TestSSHCommand(t *testing.T) {
 func TestOnlyTheSubcommandsOfTheAgentCanBeRun(t *testing.T) {
 	wantAllowed := []string{
 		cmdAdd, cmdCatFile, cmdCheckout, "checkout-index", cmdCommit, subcommandCommitTree, cmdDiffIndex, "diff-tree",
-		cmdFetch, "for-each-ref", "hash-object", "init", "ls-files", cmdLsRemote, "ls-tree", cmdMerge,
+		cmdFetch, cmdForEachRef, "hash-object", "init", "ls-files", cmdLsRemote, "ls-tree", cmdMerge,
 		"merge-base", cmdPush, "read-tree", cmdRepack, "reset", "rev-list", cmdRevParse, "show-ref", cmdStatus,
 		"symbolic-ref", "update-index", "update-ref", "version", "write-tree",
 	}

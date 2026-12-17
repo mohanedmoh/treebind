@@ -62,5 +62,5 @@ Not chosen:
 - `ssh-keygen` refuses a user that has no entry in `/etc/passwd`, which the image has for 65532 only. A platform that gives the pod a
   user ID needs the passwd file of ADR 0042 for signing too, also for a repository over https, and `SigningFailed` says so in its
   message and not that the key is wrong.
-- Verifying the signatures of pulled commits (#88) can build on the same field.
+- Verifying the signatures of pulled commits is [ADR 0076](0076-the-agent-applies-a-pulled-update-only-when-its-commit-is-signed-by-a-key-that-the-treebind-lists.md) (#88). It has a field of its own, `spec.repository.verification`, with the public keys that may sign, and shares the `/tmp` volume of this decision.
 - A signature says that the agent made the commit, not who wrote the files in it: the application decides what they hold.

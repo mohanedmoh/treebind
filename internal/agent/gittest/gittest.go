@@ -178,6 +178,19 @@ func (f *Fixture) PlainErr(dir string, extra []string, args ...string) (string, 
 // history that was rewritten is published with Rewrite.
 func (f *Fixture) Publish(branch string, files map[string]string) string {
 	f.T.Helper()
+	return f.publish(branch, files)
+}
+
+// PublishSigned is Publish with a commit that the SSH key at the path signs, which plain Git verifies with the file of signers
+// of a Signer.
+func (f *Fixture) PublishSigned(branch string, files map[string]string, key string) string {
+	f.T.Helper()
+	return f.publish(branch, files, "-c", "gpg.format=ssh", "-c", "user.signingkey="+key)
+}
+
+// publish commits the files with the settings given to Git first, and pushes the commit.
+func (f *Fixture) publish(branch string, files map[string]string, settings ...string) string {
+	f.T.Helper()
 	for name, content := range files {
 		path := filepath.Join(f.scratch, name)
 		if content == "" {
@@ -194,7 +207,11 @@ func (f *Fixture) Publish(branch string, files map[string]string) string {
 		}
 	}
 	f.Plain(f.scratch, "add", "-A")
-	f.Plain(f.scratch, "commit", "-q", "--allow-empty", "-m", "change")
+	commit := append(settings, "commit", "-q", "--allow-empty", "-m", "change")
+	if len(settings) > 0 {
+		commit = append(commit, "-S")
+	}
+	f.Plain(f.scratch, commit...)
 	f.Plain(f.scratch, "push", "-q", "--force", f.Bare, "HEAD:refs/heads/"+branch)
 	return strings.TrimSpace(f.Plain(f.scratch, "rev-parse", "HEAD"))
 }

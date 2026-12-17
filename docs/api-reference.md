@@ -536,7 +536,7 @@ Validation rules:
 - auth.tokenSecretRef needs an https:// url: a token is never sent over another transport (`!has(self.auth) || !has(self.auth.tokenSecretRef) || (isURL(self.url) && url(self.url).getScheme() == 'https')`)
 - an ssh:// repository needs auth.sshKeySecretRef and auth.knownHostsConfigMapRef; host keys are always verified (`!isURL(self.url) || url(self.url).getScheme() != 'ssh' || (has(self.auth) && has(self.auth.sshKeySecretRef) && has(self.auth.knownHostsConfigMapRef))`)
 
-Fields: [`auth`](#specrepositoryauth), [`branch`](#specrepositorybranch), [`path`](#specrepositorypath), [`url`](#specrepositoryurl).
+Fields: [`auth`](#specrepositoryauth), [`branch`](#specrepositorybranch), [`path`](#specrepositorypath), [`url`](#specrepositoryurl), [`verification`](#specrepositoryverification).
 
 ### `spec.repository.auth`
 
@@ -644,6 +644,34 @@ Validation rules:
 - url must not contain whitespace or control characters (`!self.matches(r'[\x00-\x20\x7f]')`)
 - url must not embed a password; supply credentials through auth (`!self.matches('^[a-zA-Z][a-zA-Z0-9+.-]*://[^/@]*:[^/@]*@')`)
 - http and https urls must not embed credentials; supply credentials through auth (`!self.matches('^https?://[^/]*@')`)
+
+### `spec.repository.verification`
+
+Type `object`, optional.
+
+verification makes the agent apply a commit that it pulls only when a key that the Treebind lists signed it. Before it writes a file of an update to the volume, for the first checkout and for every later pull alike, it checks the SSH signature of the commit that the update would make the tip of the directory: the tip of the branch, and for a repository.path the tip of the repository and not the commit that the agent made of the directory. An update whose tip is not signed, is signed by another key, or is signed another way is not applied, and nothing is written for it: Synced is False with VerificationFailed, the log of the sync pod says why, and the next pull asks again and finds the update once a listed key signs it or the key is listed. Only the tip is checked, not the commits before it: sign the tip, as a merge or a push by a person who holds a listed key does. A commit that a Git host signs with its own OpenPGP key, as for a merge or a squash made with its button, is refused: only SSH signatures are checked. Without it, the commits that are pulled are not checked (docs/adr/0076).
+
+Fields: [`allowedSignersConfigMapRef`](#specrepositoryverificationallowedsignersconfigmapref).
+
+### `spec.repository.verification.allowedSignersConfigMapRef`
+
+Type `object`, required.
+
+allowedSignersConfigMapRef points to the ConfigMap key that holds the allowed signers, in the format of the gpg.ssh.allowedSignersFile of Git (see ALLOWED SIGNERS in ssh-keygen(1)): a line of a principal, an optional list of options, and a public key, for each key that may sign. The agent reads the file at every pull, so a key that is added or taken off is used at the next one, without a restart. A file that is missing, empty or unreadable refuses every update: the agent never applies one that it cannot check.
+
+Fields: [`key`](#specrepositoryverificationallowedsignersconfigmaprefkey), [`name`](#specrepositoryverificationallowedsignersconfigmaprefname).
+
+### `spec.repository.verification.allowedSignersConfigMapRef.key`
+
+Type `string`, required, from 1 to 253 characters.
+
+key is the key inside the Secret or ConfigMap that holds the value.
+
+### `spec.repository.verification.allowedSignersConfigMapRef.name`
+
+Type `string`, required, from 1 to 253 characters.
+
+name is the name of the Secret or ConfigMap.
 
 ### `spec.sync`
 

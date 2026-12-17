@@ -111,6 +111,10 @@ type Options struct {
 	// Signing, when its KeyFile is set, signs every commit and commit-tree with it (docs/adr/0075).
 	Signing Signing
 
+	// Verification, when its AllowedSigners is set, lets VerifyCommit say whether the signature of a commit is one of a listed
+	// key (docs/adr/0076).
+	Verification Verification
+
 	// Cgroup is the directory of the cgroup of the container, /sys/fs/cgroup in a pod. The Runner reads from it the memory
 	// limit of the container and the count of the processes that the kernel killed for memory, by which it tells a command
 	// that was killed for memory from one that failed by itself (KilledForMemory). With none, it reads nothing of it.
@@ -189,23 +193,24 @@ type Result struct {
 // although Git's own locks make two commands that write the same repository
 // wait for or fail on one another.
 type Runner struct {
-	git       string
-	gitDir    string
-	workTree  string
-	verify    bool
-	path      string
-	ssh       SSH
-	token     Token
-	origin    string
-	caBundle  string
-	proxy     string
-	signing   Signing
-	cgroup    cgroup
-	timeout   time.Duration
-	maxOutput int64
-	identity  Identity
-	running   func(timeout time.Duration) func()
-	asked     func(err error)
+	git          string
+	gitDir       string
+	workTree     string
+	verify       bool
+	path         string
+	ssh          SSH
+	token        Token
+	origin       string
+	caBundle     string
+	proxy        string
+	signing      Signing
+	verification Verification
+	cgroup       cgroup
+	timeout      time.Duration
+	maxOutput    int64
+	identity     Identity
+	running      func(timeout time.Duration) func()
+	asked        func(err error)
 
 	// settings and env are computed once, because they never change.
 	settings []string
@@ -247,7 +252,10 @@ func checkRest(o *Options) error {
 	if err := checkProxy(o.HTTPSProxy); err != nil {
 		return err
 	}
-	return findSigningProgram(&o.Signing)
+	if err := findSigningProgram(&o.Signing); err != nil {
+		return err
+	}
+	return findVerificationProgram(&o.Verification)
 }
 
 // findSigningProgram looks up ssh-keygen for a Signing that has a key and names no program.
@@ -255,12 +263,9 @@ func findSigningProgram(s *Signing) error {
 	if s.KeyFile == "" || s.Program != "" {
 		return nil
 	}
-	program, err := exec.LookPath("ssh-keygen")
+	program, err := lookKeygen("a signing key")
 	if err != nil {
-		return fmt.Errorf("git: a signing key needs ssh-keygen: %w", err)
-	}
-	if !safePath.MatchString(program) {
-		return fmt.Errorf("git: ssh-keygen was found at %q, which has characters that a command line cannot take", program)
+		return err
 	}
 	s.Program = program
 	return nil
@@ -320,6 +325,9 @@ func New(o Options) (*Runner, error) {
 		{"Signing.KeyFile", o.Signing.KeyFile},
 		{"Signing.Program", o.Signing.Program},
 		{"Signing.TempDir", o.Signing.TempDir},
+		{"Verification.AllowedSigners", o.Verification.AllowedSigners},
+		{"Verification.Program", o.Verification.Program},
+		{"Verification.TempDir", o.Verification.TempDir},
 	} {
 		if p.value != "" && !safePath.MatchString(p.value) {
 			return nil, fmt.Errorf("git: %s %q must be an absolute path of letters, digits and . _ / + @ -", p.name, p.value)
@@ -349,23 +357,24 @@ func New(o Options) (*Runner, error) {
 	}
 
 	r := &Runner{
-		git:       o.Git,
-		gitDir:    o.GitDir,
-		workTree:  o.WorkTree,
-		verify:    o.VerifyGitDir,
-		path:      defaultPath,
-		ssh:       o.SSH,
-		token:     o.Token,
-		origin:    origin,
-		caBundle:  o.CABundle,
-		proxy:     o.HTTPSProxy,
-		signing:   o.Signing,
-		cgroup:    cgroup(o.Cgroup),
-		timeout:   o.Timeout,
-		maxOutput: o.MaxOutput,
-		identity:  o.Identity,
-		running:   o.Running,
-		asked:     o.Asked,
+		git:          o.Git,
+		gitDir:       o.GitDir,
+		workTree:     o.WorkTree,
+		verify:       o.VerifyGitDir,
+		path:         defaultPath,
+		ssh:          o.SSH,
+		token:        o.Token,
+		origin:       origin,
+		caBundle:     o.CABundle,
+		proxy:        o.HTTPSProxy,
+		signing:      o.Signing,
+		verification: o.Verification,
+		cgroup:       cgroup(o.Cgroup),
+		timeout:      o.Timeout,
+		maxOutput:    o.MaxOutput,
+		identity:     o.Identity,
+		running:      o.Running,
+		asked:        o.Asked,
 	}
 	if r.git == "" {
 		git, err := exec.LookPath("git")
@@ -424,7 +433,7 @@ func checkDir(name, path string) error {
 // is in, for the maintenance of the Git directory (docs/adr/0043): it runs in the call, and it
 // packs objects and never refs.
 var allowed = map[string]bool{
-	"add": true, "cat-file": true, "checkout": true, "checkout-index": true, subcommandCommit: true,
+	"add": true, subcommandCatFile: true, "checkout": true, "checkout-index": true, subcommandCommit: true,
 	subcommandCommitTree: true, "diff-index": true, "diff-tree": true, subcommandFetch: true, "for-each-ref": true,
 	"hash-object": true, "init": true, "ls-files": true, subcommandLsRemote: true, "ls-tree": true,
 	"merge": true, "merge-base": true, subcommandPush: true, "read-tree": true, "reset": true,
@@ -531,6 +540,9 @@ const (
 	optTextconv = "textconv"
 	optExec     = "exec"
 )
+
+// subcommandCatFile is the subcommand that reads an object, which VerifyCommit reads the signature of a commit with.
+const subcommandCatFile = "cat-file"
 
 // subcommandPush is the subcommand that the guard of a push is for.
 const subcommandPush = "push"
@@ -796,6 +808,9 @@ func (r *Runner) command(ctx context.Context, args []string) *exec.Cmd {
 	if r.signing.KeyFile != "" && len(args) > 0 && signs(args[0]) {
 		// -S is the Runner's to give: a caller cannot ask for it (refusedOptions), and a merge makes no commit of its own.
 		line = slices.Concat(r.settings, signingSettings(r.signing), []string{args[0], "-S"}, args[1:])
+	}
+	if r.verification.AllowedSigners != "" && len(args) > 0 && args[0] == subcommandVerifyCommit {
+		line = slices.Concat(r.settings, verifySettings(r.verification), args)
 	}
 	cmd := exec.CommandContext(ctx, r.git, line...)
 	cmd.Dir = r.workTree

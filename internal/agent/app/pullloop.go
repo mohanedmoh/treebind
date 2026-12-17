@@ -448,7 +448,9 @@ func pullResult(result pull.Result, err error) (preflight.Result, bool) {
 // the wait grows for them (docs/adr/0036). A host that refused the credentials is asked again with the same wait as
 // one that did not answer, so that a token that is wrong is not tried at every interval, and the first try after the
 // Secret was rotated clears it (docs/adr/0049). So is a host whose key ssh does not accept, and the first try after
-// known_hosts was put right clears it (docs/adr/0056).
+// known_hosts was put right clears it (docs/adr/0056). An update whose commit no listed key signed is not one of them: the host
+// answered, and what is wrong is a commit or the file of signers, which a person puts right, so the next pull reads the file again
+// and costs one question (docs/adr/0076).
 func backsOff(reason string) bool {
 	switch reason {
 	case pull.ReasonFetchFailed, pull.ReasonAuthenticationFailed, pull.ReasonHostKeyMismatch, pull.ReasonHostKeyUnknown,

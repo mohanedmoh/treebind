@@ -800,6 +800,8 @@ func TestAPushThatTheHostDidNotLetInWaitsLongerAsOneThatGotNoAnswer(t *testing.T
 		// A push that a full volume or a quota refused is asked again no sooner than a write that the volume refused is (docs/adr/0051).
 		push.ReasonInsufficientSpace: true,
 		push.ReasonPushRejected:      false, push.ReasonNonFastForward: false,
+		// A push that stands on a tip that no listed key signed: the host answered, and a person signs a newer commit or lists the key (docs/adr/0076).
+		push.ReasonVerificationFailed: false,
 	} {
 		if got := backsOffPush(reason); got != want {
 			t.Errorf("backsOffPush(%s) = %v, want %v", reason, got, want)

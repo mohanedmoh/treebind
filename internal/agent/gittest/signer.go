@@ -58,3 +58,23 @@ func (f *Fixture) Verified(dir string, env []string, signer Signer, commit strin
 		"-c", "gpg.ssh.allowedSignersFile="+signer.Allowed, "verify-commit", commit)
 	return err == nil
 }
+
+// List adds the key of another Signer to the file of signers, as a person adds a line to the ConfigMap of the Treebind.
+func (s Signer) List(t *testing.T, other Signer) {
+	t.Helper()
+	line, err := os.ReadFile(other.Allowed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(s.Allowed, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write(line); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

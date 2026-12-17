@@ -66,8 +66,9 @@ Two flags of the drain matter:
 - A sync pod with the `passwd` init container, which [any user ID](pod-security.md#any-user-id) and a `spec.agent.runAsUser` other
   than 65532 give it, has an `emptyDir`, and `kubectl drain` refuses it without `--delete-emptydir-data`. The volume holds only a
   passwd file, which is written again when the pod starts. So does a sync pod of a Treebind with
-  [`spec.commit.signing`](local-changes.md#it-signs-what-it-commits): its `emptyDir` is the 16 MiB of the temporary files of a
-  signature. The cluster autoscaler may take their node down: both pods list their volumes in
+  [`spec.commit.signing`](local-changes.md#it-signs-what-it-commits) or
+  [`spec.repository.verification`](pull.md#it-verifies-what-it-pulls): its `emptyDir` is the 16 MiB of the temporary files of a
+  signature or of its check. The cluster autoscaler may take their node down: both pods list their volumes in
   `cluster-autoscaler.kubernetes.io/safe-to-evict-local-volumes`.
 - Leave `--grace-period` out, so that the grace period of the pod applies. An agent that is killed before it has given the lock
   up makes the next one wait a TTL, and an update that it was writing is undone by the next agent and applied again.

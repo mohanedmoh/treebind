@@ -55,6 +55,8 @@ const (
 	// The certificate authorities of the Git host, when the Treebind names them (docs/adr/0071).
 	caBundleMountPath = "/etc/treebind/ca"
 	signingMountPath  = "/etc/treebind/signing"
+	// The allowed signers that the commits of an update are verified against, when the Treebind names them (docs/adr/0076).
+	verifyMountPath = "/etc/treebind/verify"
 	// tmpSizeLimit bounds the temporary files: what is signed is a commit object, which holds no file of the claim.
 	tmpSizeLimit = "16Mi"
 
@@ -68,7 +70,9 @@ const (
 	knownHostsVolumeName = "known-hosts"
 	caBundleVolumeName   = "ca-bundle"
 	signingVolumeName    = "signing-key"
-	// tmpVolumeName is the volume of the temporary files of a pod that signs its commits (docs/adr/0075).
+	verifyVolumeName     = "verify-signers"
+	// tmpVolumeName is the volume of the temporary files of a pod that signs its commits or verifies the ones that it pulls
+	// (docs/adr/0075, docs/adr/0076).
 	tmpVolumeName   = "tmp"
 	tokenVolumeName = "token"
 
@@ -186,6 +190,15 @@ func httpsProxyOf(treebind *treebindv1alpha1.Treebind) string {
 		return agent.Network.HTTPSProxy
 	}
 	return ""
+}
+
+// verificationRef is the ConfigMap key of the allowed signers that the commits of an update are verified against, or nil. It
+// is not looked at for the direction: a Treebind that only pulls verifies what it pulls, which is what it has to verify.
+func verificationRef(treebind *treebindv1alpha1.Treebind) *treebindv1alpha1.KeySelector {
+	if verification := treebind.Spec.Repository.Verification; verification != nil {
+		return &verification.AllowedSignersConfigMapRef
+	}
+	return nil
 }
 
 // signingKeyRef is the Secret key of the SSH key that the commits are signed with, or nil. Only a Treebind that commits has
@@ -368,23 +381,30 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 
 	if ref := signingKeyRef(treebind); ref != nil {
 		// Mounted as a directory and never with a subPath, so that the kubelet updates the key when the Secret changes, and
-		// with the mode of the SSH key of the repository for the same reason (docs/adr/0075, docs/adr/0007). The filesystem of
-		// the container is read-only, so Git gets a volume of its own for the file that it signs: not the claim, which the
-		// application writes, and where it could change what gets signed.
+		// with the mode of the SSH key of the repository for the same reason (docs/adr/0075, docs/adr/0007).
 		mode := sshKeyFileMode
+		volumes = append(volumes, corev1.Volume{Name: signingVolumeName, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName:  ref.Name,
+			Items:       []corev1.KeyToPath{{Key: ref.Key, Path: ref.Key}},
+			DefaultMode: &mode,
+		}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: signingVolumeName, MountPath: signingMountPath, ReadOnly: true})
+	}
+	if ref := verificationRef(treebind); ref != nil {
+		// Never with a subPath, so that the kubelet updates the file when the ConfigMap changes: the agent reads it at every pull.
+		volumes = append(volumes, corev1.Volume{Name: verifyVolumeName, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: ref.Name},
+			Items:                []corev1.KeyToPath{{Key: ref.Key, Path: ref.Key}},
+		}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: verifyVolumeName, MountPath: verifyMountPath, ReadOnly: true})
+	}
+	if signingKeyRef(treebind) != nil || verificationRef(treebind) != nil {
+		// The filesystem of the container is read-only, so Git gets a volume of its own for the file that it signs, or for the
+		// one that holds the signature that it checks: not the claim, which the application writes, and where it could change
+		// what gets signed or checked. One volume for both, whichever the Treebind has.
 		size := resource.MustParse(tmpSizeLimit)
-		volumes = append(volumes,
-			corev1.Volume{Name: signingVolumeName, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-				SecretName:  ref.Name,
-				Items:       []corev1.KeyToPath{{Key: ref.Key, Path: ref.Key}},
-				DefaultMode: &mode,
-			}}},
-			corev1.Volume{Name: tmpVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &size}}},
-		)
-		mounts = append(mounts,
-			corev1.VolumeMount{Name: signingVolumeName, MountPath: signingMountPath, ReadOnly: true},
-			corev1.VolumeMount{Name: tmpVolumeName, MountPath: agentconfig.SigningTempDir},
-		)
+		volumes = append(volumes, corev1.Volume{Name: tmpVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &size}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: tmpVolumeName, MountPath: agentconfig.SigningTempDir})
 	}
 
 	if ref := caBundleRef(treebind); ref != nil {
@@ -480,6 +500,9 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 	}
 	if ref := signingKeyRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitSigningKeyFile, Value: path.Join(signingMountPath, ref.Key)})
+	}
+	if ref := verificationRef(treebind); ref != nil {
+		env = append(env, corev1.EnvVar{Name: agentconfig.EnvVerifyAllowedSignersFile, Value: path.Join(verifyMountPath, ref.Key)})
 	}
 	if ref := caBundleRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCABundleFile, Value: path.Join(caBundleMountPath, ref.Key)})
