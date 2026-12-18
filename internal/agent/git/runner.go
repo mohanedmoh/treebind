@@ -112,6 +112,10 @@ type Options struct {
 	// repository, and again once after one that the host refused (docs/adr/0080).
 	TokenSource TokenSource
 
+	// OwnBranch is the one branch that PushReplacing may replace, for a Treebind that pushes to a branch of its own (docs/adr/0082).
+	// Empty means none, and nothing is replaced. It is not the branch that the checkout follows, which is never forced.
+	OwnBranch string
+
 	// SSH says how Git connects to an ssh:// repository.
 	SSH SSH
 
@@ -210,6 +214,7 @@ type Runner struct {
 	ignoreMode   bool
 	source       TokenSource
 	ignoreCase   bool
+	ownBranch    string
 	workTree     string
 	verify       bool
 	path         string
@@ -368,6 +373,11 @@ func New(o Options) (*Runner, error) {
 	if o.Timeout < 0 || o.MaxOutput < 0 {
 		return nil, errors.New("git: Timeout and MaxOutput must not be negative")
 	}
+	if o.OwnBranch != "" {
+		if err := CheckBranchName(o.OwnBranch); err != nil {
+			return nil, fmt.Errorf("git: OwnBranch: %w", err)
+		}
+	}
 	if (o.Identity.Name == "") != (o.Identity.Email == "") {
 		return nil, errors.New("git: Identity needs a Name and an Email, or neither")
 	}
@@ -383,6 +393,7 @@ func New(o Options) (*Runner, error) {
 		ignoreMode:   o.IgnoreFileMode,
 		source:       o.TokenSource,
 		ignoreCase:   o.IgnoreCase,
+		ownBranch:    o.OwnBranch,
 		path:         defaultPath,
 		ssh:          o.SSH,
 		token:        o.Token,
@@ -593,7 +604,8 @@ const noRefspec = "(none)"
 
 // What a push is never given (FR-4: never force). Each of these forces, deletes, writes more than the branch or
 // changes something that is not the repository: the Git config (--set-upstream), the hooks of the host
-// (--push-option), another repository (--repo) or the submodules.
+// (--push-option), another repository (--repo) or the submodules. The one exception is PushReplacing, which builds its own
+// command for the branch that the Runner owns (docs/adr/0082).
 var pushLong = []string{
 	"signed", "receive-pack", optExec,
 	"force", "force-with-lease", "force-if-includes", "mirror", "delete", "all", "branches", "tags", "prune",
@@ -660,7 +672,8 @@ func refusesShort(arg, letters string) bool {
 }
 
 // refusedRefspec returns the first refspec of a push that is not a branch: one that forces (+), deletes (an
-// empty source), matches many refs (*), or has a destination that is not under refs/heads/. A push with no refspec
+// empty source), matches many refs (*), or has a destination that is not under refs/heads/, or that has a colon, which no ref
+// name has: Git splits a refspec at its last colon, so a second one hides a destination that is not a branch. A push with no refspec
 // is refused too, as "(none)": it leaves what is pushed to Git, by a setting that the Runner does not pin. The
 // arguments are the ones after "push": the repository is the first word that is not an option, and what comes
 // after it is the refspecs. Nothing after "--" is an option.
@@ -685,7 +698,7 @@ func refusedRefspec(args []string) (string, bool) {
 		if !hasDestination {
 			destination = source
 		}
-		if source == "" || strings.HasPrefix(spec, "+") || strings.Contains(spec, "*") ||
+		if source == "" || strings.HasPrefix(spec, "+") || strings.Contains(spec, "*") || strings.Contains(destination, ":") ||
 			!strings.HasPrefix(destination, "refs/heads/") || len(destination) == len("refs/heads/") {
 			return spec, true
 		}

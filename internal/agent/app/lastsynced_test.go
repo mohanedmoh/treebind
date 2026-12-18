@@ -141,6 +141,9 @@ func TestAPullSaysTheCheckoutAndTheBranchAgreedOnlyWhenItLeftTheCheckoutAtTheTip
 func TestAPushSaysTheCheckoutAndTheBranchAgreedOnlyWhenItPushed(t *testing.T) {
 	pushedADirectory := pushed(2)
 	pushedADirectory.FromSource, pushedADirectory.ToSource = repoBefore, repoAfter
+	// The repository took the commits on a branch of the agent's own, and the followed branch is not at them (docs/adr/0082).
+	pushedToTheOwnBranch := pushed(1)
+	pushedToTheOwnBranch.OwnBranch = true
 
 	for name, tt := range map[string]struct {
 		result push.Result
@@ -151,7 +154,8 @@ func TestAPushSaysTheCheckoutAndTheBranchAgreedOnlyWhenItPushed(t *testing.T) {
 		"pushed a directory, at the repository's commit that was made of the checkout's": {
 			pushedADirectory, nil, repoAfter,
 		},
-		"nothing to push, which asked the repository nothing": {nothingToPush(), nil, ""},
+		"nothing to push, which asked the repository nothing":           {nothingToPush(), nil, ""},
+		"pushed to the own branch, which the followed branch is not at": {pushedToTheOwnBranch, nil, ""},
 		"failed, whatever the result beside the error says": {
 			pushed(1), pushFailure(push.ReasonNonFastForward, "the branch main has commits that the checkout does not"), "",
 		},
@@ -341,4 +345,18 @@ func TestTheReportIsReadWhileTheLoopRecordsAndPairsTheChecksWithTheLastSyncOfThe
 	readers.Wait()
 	close(stop)
 	loop.Wait()
+}
+
+// A push to the own branch says which branch it was, and whether it replaced it (docs/adr/0082).
+func TestThePushCheckSaysThatTheOwnBranchWasReplaced(t *testing.T) {
+	const own = "treebind/team/dashboards"
+	replaced, _ := pushResult(push.Result{Outcome: push.Pushed, Branch: own, OwnBranch: true, Replaced: true, From: commitOne, To: commitTwo, Commits: 2}, nil)
+	want := "replaced the branch " + own + " with 2 commits: it was at " + shortOf(commitOne) + ", and is now at " + shortOf(commitTwo)
+	if replaced.Message != want {
+		t.Errorf("replaced = %q, want %q", replaced.Message, want)
+	}
+	added, _ := pushResult(push.Result{Outcome: push.Pushed, Branch: own, OwnBranch: true, From: commitOne, To: commitTwo, Commits: 1}, nil)
+	if want := "pushed 1 commit to the branch " + own + ": " + shortOf(commitOne) + ".." + shortOf(commitTwo); added.Message != want {
+		t.Errorf("added = %q, want %q", added.Message, want)
+	}
 }
