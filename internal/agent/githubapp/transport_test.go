@@ -165,11 +165,22 @@ func TestTheClientGoesThroughTheProxyOfTheTreebindAndOnlyThatOne(t *testing.T) {
 	if err := getThrough(through, server.URL); err != nil || connects.Load() != 1 {
 		t.Errorf("through the proxy: %v, %d CONNECTs, want one", err, connects.Load())
 	}
-	direct, err := NewHTTPClient("", authorityOf(t, server))
+	// A client with no proxy goes direct. It is asked about a host that is not on the loopback, which the proxy of the environment is
+	// never used for, so that the answer says what a call to GitHub would do.
+	direct, err := NewHTTPClient("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := getThrough(direct, server.URL); err != nil || connects.Load() != 1 {
-		t.Errorf("with no proxy: %v, %d CONNECTs, want the call to go direct and not through the proxy of the environment", err, connects.Load())
+	request, err := http.NewRequest(http.MethodGet, "https://api.github.com/app", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proxyOf := direct.Transport.(*http.Transport).Proxy; proxyOf != nil {
+		if chosen, err := proxyOf(request); chosen != nil || err != nil {
+			t.Errorf("with no proxy the call goes through %v, %v, want it to go direct and not through the proxy of the environment", chosen, err)
+		}
+	}
+	if connects.Load() != 1 {
+		t.Errorf("%d CONNECTs, want the one of the first call", connects.Load())
 	}
 }
