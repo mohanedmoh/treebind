@@ -88,11 +88,13 @@ func pullAgreed(result pull.Result, err error) string {
 // pushAgreed is the commit at which a push left the branch and the checkout agreeing, or empty when it did not. Only a push
 // that pushed records: the repository took the commits, and its branch is at the commit of the checkout, or for a directory
 // of the repository at the repository's commit that was made of it (ToSource), which the next pull compares the snapshot of.
+// A push to the branch of the agent's own does not record either: the repository took the commits there, and the followed branch
+// is not at them until a person merges the pull request, so the checkout and the branch do not agree (docs/adr/0082).
 // NothingToPush does not record, because the agent asked the repository nothing: the checkout has no commit that the tip it
 // last fetched lacks, which says nothing of where the branch is now, and the next pull asks. A push that Git found the
 // repository to have already comes to NothingToPush too, which is rare and is left to that pull as well.
 func pushAgreed(result push.Result, err error) string {
-	if err != nil || result.Outcome != push.Pushed {
+	if err != nil || result.Outcome != push.Pushed || result.OwnBranch {
 		return ""
 	}
 	return fullOf(result.ToSource, result.To)

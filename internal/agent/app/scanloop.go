@@ -460,6 +460,9 @@ func pushResult(result push.Result, err error) (preflight.Result, string) {
 	}
 	checked := preflight.Result{Check: CheckPush, Outcome: preflight.Passed}
 	switch {
+	case result.Outcome == push.Pushed && result.Replaced:
+		checked.Message = fmt.Sprintf("replaced the branch %s with %s: it was at %s, and is now at %s",
+			result.Branch, plural(result.Commits, "commit", "commits"), shownOf(result.FromSource, result.From), shownOf(result.ToSource, result.To))
 	case result.Outcome == push.Pushed && result.From == "":
 		checked.Message = fmt.Sprintf("pushed %s to the new branch %s, which is now at %s",
 			plural(result.Commits, "commit", "commits"), result.Branch, shownOf(result.ToSource, result.To))
