@@ -95,6 +95,12 @@ spec:
         # once (docs/pod-security.md#any-user-id).
         - name: AGENT_ARBITRARY_USER_ID
           value: "false"
+        # The hosts of GitHub Enterprise Server that a Treebind may use a GitHub App with, besides
+        # github.com and the hosts under ghe.com: host names separated by commas, each with its port
+        # when it is not 443, or * for any host. Empty means GitHub's own hosts only
+        # (docs/credentials.md#a-github-app).
+        - name: AGENT_GITHUB_APP_HOSTS
+          value: ""
         # The most sync pods that are replaced at a time for a change that no Treebind's spec
         # made, such as a new agent image (docs/agent-status.md#upgrading-the-operator).
         - name: AGENT_MAX_UNAVAILABLE

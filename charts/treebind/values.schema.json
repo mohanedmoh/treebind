@@ -144,6 +144,10 @@
         "arbitraryUserID": {
           "enum": [true, false, "true", "false", "", null]
         },
+        "githubAppHosts": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
         "maxUnavailable": {
           "$comment": "The template turns the value into a number with Sprig's int, which makes one that does not fit 0, so the largest is bounded.",
           "type": ["integer", "string", "null"],

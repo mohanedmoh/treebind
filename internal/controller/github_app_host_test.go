@@ -35,12 +35,15 @@ import (
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 )
 
+// enterpriseHost is a host of a GitHub Enterprise Server.
+const enterpriseHost = "ghe.example.org"
+
 // The JWT of a GitHub App is not narrowed to a repository, so the operator makes no sync pod for an App on a host that the
 // installation does not allow (docs/adr/0081).
 var _ = Describe("A Treebind that authenticates as a GitHub App", func() {
 	const (
 		namespace  = "default"
-		enterprise = "https://ghe.example.org/acme/dashboards.git"
+		enterprise = "https://" + enterpriseHost + "/acme/dashboards.git"
 	)
 	ctx := context.Background()
 	var name string
@@ -135,12 +138,12 @@ var _ = Describe("A Treebind that authenticates as a GitHub App", func() {
 		Expect(got.Reason).To(Equal(treebindv1alpha1.ReasonGitHubAppHostNotAllowed))
 		Expect(got.Message).To(And(ContainSubstring("agent.githubAppHosts"), ContainSubstring("AGENT_GITHUB_APP_HOSTS"),
 			ContainSubstring("github.com"), ContainSubstring("ghe.com"), ContainSubstring("No sync pod")))
-		Expect(got.Message).NotTo(ContainSubstring("ghe.example.org"), "the message holds no address")
+		Expect(got.Message).NotTo(ContainSubstring(enterpriseHost), "the message holds no address")
 		Expect(got.ObservedGeneration).To(Equal(get().Generation))
 	})
 
 	It("gets one on a host that the installation names, and on any host when it says so", func() {
-		for _, hosts := range [][]string{{"ghe.example.org"}, {"other.example.org", "ghe.example.org"}, {"*"}} {
+		for _, hosts := range [][]string{{enterpriseHost}, {"other.example.org", enterpriseHost}, {"*"}} {
 			make(enterprise, app())
 
 			reconcileOnce(reconcilerFor(hosts...))
@@ -192,7 +195,7 @@ var _ = Describe("A Treebind that authenticates as a GitHub App", func() {
 		reconcileOnce(reconcilerFor())
 		Expect(ready().Reason).To(Equal(treebindv1alpha1.ReasonGitHubAppHostNotAllowed))
 
-		reconcileOnce(reconcilerFor("ghe.example.org"))
+		reconcileOnce(reconcilerFor(enterpriseHost))
 
 		_, found := statefulSet()
 		Expect(found).To(BeTrue())
