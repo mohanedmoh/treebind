@@ -171,12 +171,11 @@ pod has a line `volume settings` that says what.
 | `case` is `folds` or `unknown` | It refuses a commit of the repository that has two names that differ only in case ([names that differ only in case](checkout.md#names-that-differ-only-in-case)) |
 | `case` is `folds` | Git takes two such names for one (`core.ignorecase=true`), so that a file that the volume gives back in another case is no new file, and the patterns of `spec.paths` match without regard to case |
 | `executableBit` is `no` or `unknown` | It takes no executable bit from the volume (`core.filemode=false`). A file that your application makes executable is committed without the bit, and a file that is executable in the repository stays so |
-
-| `ownEvents` is `no` | It makes no watcher: the watches come from a limit that every pod of the node shares. A scan every 30 seconds finds the changes |
-| `otherClientsEvents` is `thisNodeOnly` or `unknown` | The events stay, and a scan is still the only thing that finds the write of another client. The scans keep their 30 seconds, until one is slow: the next waits 20 times the longest of the last five, in steps of 30 seconds, 1, 2 and 5 minutes. They are as often as ever once the slow scan is five scans back |
+| `ownEvents` is `no` | It makes no watcher: the watches come from a limit that every pod of the node shares. The scans find the changes, at the interval that the next row says |
+| `otherClientsEvents` is `thisNodeOnly` or `unknown` | The events stay, and a scan is still the only thing that finds the write of another client. The scans keep their 30 seconds, until one is slow: the next waits 20 times the longest of the last five, walk for the watches included, in steps of 30 seconds, 1 minute, 2 and 5 minutes. They are as often as ever once the slow scan is five scans back. A commit that a conflict resolution made is pushed at the scan that it asks for at once, and a push that was refused is tried again when its wait is over, and neither waits for a long wait of the scans |
 
 What the agent chose is in [`status.volume`](agent-status.md#the-claim-in-statusvolume): `scanInterval`, and `fileEvents`, which is
-`All` where the events cover every writer, `ThisNodeOnly` where they cover this node, and `None` where there is no watcher.
+`All` where the events cover every writer, `ThisNodeOnly` where they cover this node, and `None` where there is no watcher, because the volume delivers no events or the node could not give one. The interval is written as the API writes a duration: `30s`, `1m0s`, `2m0s`, `5m0s`.
 
 The settle time is the one of the Treebind on every volume, and so is the use of `symlinks`. A network file system makes no event
 for the write of another client, so the agent finds such a change by its scan, which is what [the scan](local-changes.md) is for.

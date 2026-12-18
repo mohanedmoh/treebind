@@ -924,3 +924,35 @@ func TestTheWaitAfterAScanIsTheOneThatTheScansAskFor(t *testing.T) {
 	// The scan says how long to wait, and when it says nothing the interval is the wait.
 	wantTurns(t, r, "scan@0", "scan@45", "scan@75")
 }
+
+// Something that is not an event, as a resolution that made a commit to push, can ask for a scan sooner than the wait. The scan
+// comes at the gap after the last one, and not at the end of a wait that a slow volume made long.
+func TestASignalOfAPullCallsForAScanAtOnceAndNotAtTheEndOfTheWait(t *testing.T) {
+	r, ctx := newTurns(3)
+	o := r.options()
+	o.Interval, o.Phase, o.ScanInterval = time.Hour, 10*time.Second, 100*time.Second
+	soon := make(chan struct{}, 1)
+	o.Soon = soon
+	inner := o.Pull
+	o.Pull = func(c context.Context) bool {
+		soon <- struct{}{}
+		return inner(c)
+	}
+
+	if err := Run(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	wantTurns(t, r, "scan@0", "pull@10", "scan@10")
+}
+
+// A file that settles sooner than a long wait is scanned at the time that it settles.
+func TestAFileThatSettlesSoonerThanALongWaitIsScannedWhenItSettles(t *testing.T) {
+	r, ctx := newTurns(3)
+	o := r.options(5 * time.Second)
+	o.ScanWait = func() time.Duration { return 5 * time.Minute }
+
+	if err := Run(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	wantTurns(t, r, "scan@0", "scan@5", "scan@305")
+}

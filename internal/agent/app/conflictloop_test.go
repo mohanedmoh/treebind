@@ -35,6 +35,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/push"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/mohanedmoh/treebind/internal/agent/syncloop"
 )
 
 // A Treebind that syncs in both directions resolves a conflict by its policy in the turn of the pull, says so in the
@@ -559,5 +560,55 @@ func TestATreebindThatOnlyPullsKeepsNoConflictCheckWhateverAPullFindsAndWhatever
 	}
 	if got, _ := pullCheck(t, r); got.Outcome != outcomePassed {
 		t.Errorf("pull = %+v, want it passed after the last pull", got)
+	}
+}
+
+// Where scans are slow and wait long, what a resolution made is pushed at the scan that it asks for at once, and not at the end of
+// the long wait.
+func TestWhereScansAreSlowAResolutionDoesNotWaitForTheLongWait(t *testing.T) {
+	w := newPushWorld()
+	w.pusher.answer = func(int) (push.Result, error) { return nothingToPush(), nil }
+	pulled := make(chan time.Duration, 4)
+	puller := &scriptedPuller{answer: func(n int) (pull.Result, error) {
+		if n == 1 {
+			pulled <- w.clock.seconds()
+			return resolution(pull.FollowLocal), nil
+		}
+		return pull.Result{Outcome: pull.UpToDate, Branch: testBranch, From: tipBefore, To: tipBefore}, nil
+	}}
+	start(t, w.with(probedAs(measured(preflight.Yes, preflight.CoverageThisNodeOnly)), func(o *Options) {
+		o.NewPuller = func(pull.Options) (Puller, error) { return puller, nil }
+		o.Config.SyncInterval = 5 * time.Second
+	}))
+	// The first scan takes a second, which makes the wait after it ten times the interval: the pull comes within it.
+	w.scanner.awaitBegun(t)
+	w.clock.pass(time.Second)
+	got := w.scanner.answer(t, scanAnswer{})
+
+	at := <-pulled
+	if limit := at + scanGap; got > limit {
+		t.Errorf("the scan after the resolution began at %v, want it by %v, the gap after the pull at %v", got, limit, at)
+	}
+}
+
+// A push that was refused is tried again when its wait is over, and not at the end of a long wait of the scans.
+func TestWhereScansAreSlowARefusedPushIsTriedAgainWhenItsWaitIsOver(t *testing.T) {
+	w := newPushWorld()
+	w.pusher.answer = func(n int) (push.Result, error) {
+		if n == 1 {
+			return push.Result{}, pushFailure(push.ReasonPushFailed, "no route to host")
+		}
+		return pushed(1), nil
+	}
+	start(t, w.with(probedAs(measured(preflight.Yes, preflight.CoverageThisNodeOnly)), func(o *Options) {
+		o.Config.SyncInterval = 5 * time.Second
+	}))
+	first := w.scanner.awaitBegun(t)
+	w.clock.pass(time.Second)
+
+	second := w.scanner.answer(t, scanAnswer{})
+
+	if want := first + syncloop.Next(5*time.Second, syncloop.DefaultMaxWait, 1, 0.5); second != want {
+		t.Errorf("the second scan began at %v, want %v: when the wait of the refused push is over, and not after %v", second, want, 10*scanEvery)
 	}
 }

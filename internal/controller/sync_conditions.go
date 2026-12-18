@@ -247,10 +247,9 @@ type syncStatus struct {
 	lastSyncTime *metav1.Time
 	fsType       string
 	// scanInterval and fileEvents are for status.volume.scanInterval and status.volume.fileEvents, nil and empty to leave
-	// them as they are, and pullsOnly removes them: a Treebind that only pulls looks for no changes (docs/adr/0079).
+	// each as it is (docs/adr/0079).
 	scanInterval *metav1.Duration
 	fileEvents   string
-	pullsOnly    bool
 }
 
 // syncStatusOf returns what the poll of the agent of treebind says of the sync. report is the agent's report as the
@@ -302,8 +301,6 @@ func syncStatusOf(
 	result := syncStatus{fsType: fsTypeOfStatus(report.FSType)}
 	if treebind.Spec.Sync.Direction == treebindv1alpha1.SyncDirectionBidirectional {
 		result.scanInterval, result.fileEvents = localChangesOfStatus(report.LocalChanges)
-	} else {
-		result.pullsOnly = true
 	}
 	agreedCommit := treebind.Status.LastSyncedCommit
 	if agreed := report.LastSynced; agreed.Commit != "" && agreed.Commit != agreedCommit {
@@ -346,41 +343,52 @@ func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 	return s.applyLocalChanges(st.Volume) || changed
 }
 
-// applyLocalChanges writes how the agent finds the local changes into status.volume, when there is one, and says whether
-// that changed it.
+// applyLocalChanges writes how the agent finds the local changes into status.volume, when there is one, each as the report
+// gives it and only when it is one that the CRD takes, and says whether that changed it.
 func (s syncStatus) applyLocalChanges(volume *treebindv1alpha1.VolumeStatus) bool {
-	switch {
-	case volume == nil:
+	if volume == nil {
 		return false
-	case s.pullsOnly:
-		if volume.ScanInterval == nil && volume.FileEvents == "" {
-			return false
-		}
-		volume.ScanInterval, volume.FileEvents = nil, ""
-	case s.scanInterval == nil:
-		return false
-	case volume.ScanInterval != nil && *volume.ScanInterval == *s.scanInterval && volume.FileEvents == s.fileEvents:
-		return false
-	default:
-		volume.ScanInterval, volume.FileEvents = s.scanInterval.DeepCopy(), s.fileEvents
 	}
+	changed := false
+	if s.scanInterval != nil && (volume.ScanInterval == nil || *volume.ScanInterval != *s.scanInterval) {
+		volume.ScanInterval, changed = s.scanInterval.DeepCopy(), true
+	}
+	if s.fileEvents != "" && volume.FileEvents != s.fileEvents {
+		volume.FileEvents, changed = s.fileEvents, true
+	}
+	return changed
+}
+
+// dropLocalChangesOfPull removes how the local changes are found from status.volume of a Treebind that only pulls, which looks
+// for none, and says whether that changed it. The reconcile does it, so that it holds while the sync pod is not yet of the new
+// spec.
+func dropLocalChangesOfPull(treebind *treebindv1alpha1.Treebind) bool {
+	volume := treebind.Status.Volume
+	if treebind.Spec.Sync.Direction == treebindv1alpha1.SyncDirectionBidirectional || volume == nil ||
+		volume.ScanInterval == nil && volume.FileEvents == "" {
+		return false
+	}
+	volume.ScanInterval, volume.FileEvents = nil, ""
 	return true
 }
 
 // maxScanInterval is the longest interval that status.volume takes from a report: the agent waits 5 minutes at most today.
 const maxScanInterval = 24 * time.Hour
 
-// localChangesOfStatus returns how the agent finds the local changes as status.volume can hold it, and nothing for a report
-// that does not say it or says what the CRD would not take.
-func localChangesOfStatus(reported *status.LocalChanges) (*metav1.Duration, string) {
-	if reported == nil || reported.ScanIntervalSeconds <= 0 || reported.ScanIntervalSeconds > int64(maxScanInterval/time.Second) {
+// localChangesOfStatus returns how the agent finds the local changes as status.volume can hold each of them, and nothing for one
+// that the report does not say or that the CRD would not take.
+func localChangesOfStatus(reported *status.LocalChanges) (interval *metav1.Duration, events string) {
+	if reported == nil {
 		return nil, ""
+	}
+	if seconds := reported.ScanIntervalSeconds; seconds > 0 && seconds <= int64(maxScanInterval/time.Second) {
+		interval = &metav1.Duration{Duration: time.Duration(seconds) * time.Second}
 	}
 	switch reported.FileEvents {
 	case status.EventsAll, status.EventsThisNodeOnly, status.EventsNone:
-		return &metav1.Duration{Duration: time.Duration(reported.ScanIntervalSeconds) * time.Second}, reported.FileEvents
+		events = reported.FileEvents
 	}
-	return nil, ""
+	return interval, events
 }
 
 // fsTypeOfVolume is the fsType of status.volume, and empty while there is no status.volume.

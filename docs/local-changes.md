@@ -26,9 +26,9 @@ kubectl describe treebind <name>
   volume where the events do not cover every writer and a scan is slow ([what the answers change](storage-support.md#what-the-answers-change)).
   A scan changes nothing: it does not touch the index or take a lock, so a scan cannot leave a stale lock behind.
 - **It listens, to scan sooner.** The agent watches your directories for events of the file system and scans a
-  second after one. An event never says what changed, and a missed event costs up to 30 seconds and never a
-  change. On network file systems such as NFS and CephFS, writes by another client make no event at all, and the
-  scan every 30 seconds is the only thing that finds them.
+  second after one. An event never says what changed, and a missed event costs up to the wait of the scans, 30 seconds
+  and never a change. On network file systems such as NFS and CephFS, writes by another client make no event at all, and
+  the scan is the only thing that finds them, every 30 seconds, or less often when a scan is slow there.
 - **It waits until a file is done.** A file settles when it has been the same for `spec.sync.settleTime`, 5 seconds
   when it is not set. A file that is still being written, or that is removed and written again as an editor
   saves, is not done. Each file settles on its own, so a log that is written all the time does not hold back the
@@ -408,10 +408,11 @@ A `NonFastForward` is put right by the pull that follows ([conflicts](conflicts.
 The message of a scan that worked also says when the events cannot do all of their work:
 
 - `no events of the file system`: the agent could not set up its watcher, for example because the node has used
-  all of its inotify instances (`fs.inotify.max_user_instances`), and the scan every 30 seconds finds the
-  changes.
+  all of its inotify instances (`fs.inotify.max_user_instances`), and the scan, every 30 seconds or less often where
+  scans are slow, finds the changes. `the volume delivers no file events` says the same of a volume that gave no event
+  in the measurement of the agent.
 - `N directories cannot be watched`: usually the node's limit on watches (`fs.inotify.max_user_watches`) is reached,
-  which a large tree can do. The scan finds the changes in those directories, up to 30 seconds late. The limit is a
+  which a large tree can do. The scan finds the changes in those directories, up to the wait of the scans late. The limit is a
   setting of the node and not of the pod: raise it where the node is configured.
 - `events were lost, and a scan followed`: the kernel's queue of events overflowed. Nothing is lost: a scan
   followed.

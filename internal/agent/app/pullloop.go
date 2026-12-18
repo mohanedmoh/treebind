@@ -140,7 +140,7 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 		if s := a.startScans(p, done, gate); s != nil {
 			defer s.close()
 			loop.Scan, loop.ScanInterval, loop.ScanGap, loop.Wake = s.once, a.ScanInterval, a.ScanGap, s.wake()
-			loop.ScanWait = s.nextWait
+			loop.ScanWait, loop.Soon = s.nextWait, s.soon
 			// What a resolution made is pushed at the next scan, and not after the interval of a push that was refused.
 			l.resolved = s.pushSoon
 		}

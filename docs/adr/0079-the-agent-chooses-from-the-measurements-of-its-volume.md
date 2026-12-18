@@ -59,6 +59,9 @@ which happens only when the volume checks could not look at the volume, nothing 
 - **Events are not turned off where they do not cover every writer.** An event only makes a scan come sooner, and never commits
   anything by itself, so turning it off protects nothing and slows down the writes of this node. What is slow there is the scan,
   and it is the scan that waits longer, up to 5 minutes, and never less than the 30 seconds.
+- **A long wait does not delay a push.** What a conflict resolution made asks the loop for a scan at once, at the gap after the
+  last one, and a push that was refused makes the next scan come when its wait is over. The time of a scan counts the walk for
+  the watches, which costs a network volume what the scan does.
 - **The status says it.** `status.volume.scanInterval` and `status.volume.fileEvents` come from the report of the agent, as
   `fsType` does, for a Treebind that syncs in both directions. The five scans that are remembered keep the interval from
   changing at every scan, and so the status from being written at every poll.

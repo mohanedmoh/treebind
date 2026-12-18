@@ -46,6 +46,22 @@ func TestChooseTakesTheWeakerAnswerForWhatItDoesNotKnow(t *testing.T) {
 		"no executable bit": {
 			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.No, OtherClientsEvents: preflight.CoverageComplete}, choice{ignoreFileMode: true},
 		},
+		"no events of its own": {
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OwnEvents: preflight.No, OtherClientsEvents: preflight.CoverageComplete},
+			choice{noWatcher: true},
+		},
+		"events of its own unknown": {
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OwnEvents: preflight.Unknown, OtherClientsEvents: preflight.CoverageComplete},
+			choice{},
+		},
+		"events that cover this node only": {
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OwnEvents: preflight.Yes, OtherClientsEvents: preflight.CoverageThisNodeOnly},
+			choice{slowScanBackoff: true},
+		},
+		"events that cover who is not known": {
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OwnEvents: preflight.Yes, OtherClientsEvents: preflight.CoverageUnknown},
+			choice{slowScanBackoff: true},
+		},
 		"executable bit unknown": {
 			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Unknown, OtherClientsEvents: preflight.CoverageComplete}, choice{ignoreFileMode: true},
 		},

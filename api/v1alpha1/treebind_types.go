@@ -770,10 +770,13 @@ type VolumeStatus struct {
 	// scanInterval is the longest that the sync agent waits between two looks
 	// for files that changed on the volume, for a Treebind that syncs in both
 	// directions. It is 30s, and longer on a volume where file events do not
-	// cover every writer and a look is slow, up to 5m. The operator writes it
+	// cover every writer and a look is slow, up to 5m0s. The operator writes it
 	// from the report of the sync agent, as it does fsType. It is absent for a
 	// Treebind that only pulls, and until a report has it.
 	// +optional
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="scanInterval must be at least 1s"
 	ScanInterval *metav1.Duration `json:"scanInterval,omitempty"`
 
 	// fileEvents says which writes of the volume the file events of the sync

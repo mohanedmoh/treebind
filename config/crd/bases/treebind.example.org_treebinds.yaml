@@ -1207,10 +1207,14 @@ spec:
                       scanInterval is the longest that the sync agent waits between two looks
                       for files that changed on the volume, for a Treebind that syncs in both
                       directions. It is 30s, and longer on a volume where file events do not
-                      cover every writer and a look is slow, up to 5m. The operator writes it
+                      cover every writer and a look is slow, up to 5m0s. The operator writes it
                       from the report of the sync agent, as it does fsType. It is absent for a
                       Treebind that only pulls, and until a report has it.
+                    maxLength: 32
                     type: string
+                    x-kubernetes-validations:
+                    - message: scanInterval must be at least 1s
+                      rule: duration(self) >= duration('1s')
                   storageClassName:
                     description: |-
                       storageClassName is the storage class that the claim names, its

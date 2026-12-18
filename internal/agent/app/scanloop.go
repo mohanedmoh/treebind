@@ -153,6 +153,8 @@ type scans struct {
 	// noEvents is true when no watcher was made because the volume delivers no events, and coversAll when the events of the
 	// volume cover every writer of it.
 	noEvents, coversAll bool
+	// soon is where a scan is asked for sooner than its wait, by a commit that a resolution made and that waits for a push.
+	soon chan struct{}
 	// backoff makes slow scans come less often; took are the lengths of the last scans, and wait is how long the next one waits.
 	backoff bool
 	took    []time.Duration
@@ -170,7 +172,7 @@ type scans struct {
 // after saying so in the check, when the scanner cannot be made: the pulls go on without it.
 func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *scans {
 	p.changes = notTried(CheckChanges, "running: the result of the first scan is here when it ends")
-	s := &scans{a: a, p: p, tracker: settle.New(a.Config.SettleTime), interval: a.ScanInterval}
+	s := &scans{a: a, p: p, tracker: settle.New(a.Config.SettleTime), interval: a.ScanInterval, soon: make(chan struct{}, 1)}
 	if s.interval <= 0 {
 		s.interval = syncloop.DefaultScanInterval
 	}
@@ -367,11 +369,16 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	}
 	// The push is of what the turn committed, in the same turn, and never beside a pull (docs/adr/0024).
 	s.pushStep(ctx, now, committed)
-	if s.again && (seen.Next == 0 || seen.Next > scanSoon) {
+	next := seen.Next
+	if due := s.pushAfter.Sub(now); s.pushPending && due > 0 && (next == 0 || due < next) {
+		// A push that was refused is tried at the scan after its wait, which a long wait of the scans would pass.
+		next = due
+	}
+	if s.again && (next == 0 || next > scanSoon) {
 		// The loop does not scan sooner than the gap after the end of a scan, whatever this says.
 		return scanSoon
 	}
-	return seen.Next
+	return next
 }
 
 // scanSoon is the time to the next scan that a commit asks for, for files that are to settle again or that it had no
@@ -386,6 +393,11 @@ func (s *scans) pushSoon() {
 		return
 	}
 	s.pushPending, s.pushAfter, s.pushFailures = true, time.Time{}, 0
+	// Not at the end of a wait that slow scans made long.
+	select {
+	case s.soon <- struct{}{}:
+	default:
+	}
 }
 
 // pushStep pushes the commits of the checkout when some may wait and the wait after a failed try is over, and puts
@@ -826,8 +838,9 @@ func (s *scans) report(result preflight.Result) {
 	s.logged = s.a.logChanges("scan", []preflight.Result{result}, s.logged)
 }
 
-// message says what a scan found, without any time in it, so that a scan that finds the same again is not a
-// new line of the log.
+// message says what a scan found, without any time of a scan in it, so that a scan that finds the same again is not a new
+// line of the log. The only time that it has is how long the scans wait, which watchNote says where there is no watcher, and
+// which is one of four.
 func (s *scans) message(result scan.Result, seen settle.Observation) string {
 	var text string
 	if len(result.Changes) == 0 {
