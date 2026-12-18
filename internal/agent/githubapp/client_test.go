@@ -28,6 +28,8 @@ import (
 )
 
 const (
+	repositoryURL  = "https://github.com/acme/dashboards.git"
+	testAgent      = "treebind-agent/test"
 	appID          = 123456
 	installationID = 7890123
 	theToken       = "test-installation-token-0123456789"
@@ -66,7 +68,7 @@ func ask(t *testing.T, g *github, write bool) (Grant, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := Client{HTTP: server.Client(), Base: server.URL, UserAgent: "treebind-agent/test"}
+	client := Client{HTTP: server.Client(), Base: server.URL, UserAgent: testAgent}
 	grant, err := client.InstallationToken(context.Background(), jwt, installationID, dashboards, write)
 	if err != nil && (strings.Contains(err.Error(), jwt) || strings.Contains(err.Error(), theToken)) {
 		t.Errorf("the error holds the JWT or the token: %v", err)
@@ -88,7 +90,7 @@ func TestInstallationTokenAsksWhatGitHubAsksFor(t *testing.T) {
 			t.Errorf("the request is %s %s", g.seen.Method, g.seen.URL.Path)
 		}
 		for name, want := range map[string]string{
-			"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "treebind-agent/test",
+			"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": testAgent,
 			"Content-Type": "application/json",
 		} {
 			if got := g.seen.Header.Get(name); got != want {

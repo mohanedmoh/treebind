@@ -28,7 +28,7 @@ const (
 
 func TestAPIBaseIsOfTheHostOfTheRepositoryAndOnlyOfIt(t *testing.T) {
 	for url, want := range map[string]string{
-		"https://github.com/acme/dashboards.git":      "https://api.github.com",
+		repositoryURL:                                 "https://api.github.com",
 		"https://GitHub.com/acme/dashboards":          "https://api.github.com",
 		"https://acme.ghe.com/acme/dashboards.git":    "https://api.acme.ghe.com",
 		"https://ghe.example.org/acme/dashboards.git": "https://ghe.example.org/api/v3",
@@ -51,7 +51,7 @@ func TestAPIBaseIsOfTheHostOfTheRepositoryAndOnlyOfIt(t *testing.T) {
 
 func TestRepositoryIsTheNameThatTheTokenIsNarrowedTo(t *testing.T) {
 	for url, want := range map[string][2]string{
-		"https://github.com/acme/dashboards.git":  {acme, dashboards},
+		repositoryURL:                             {acme, dashboards},
 		"https://github.com/acme/dashboards":      {acme, dashboards},
 		"https://github.com/acme/dashboards/":     {acme, dashboards},
 		"https://github.com/Acme/Dash.boards.git": {"Acme", "Dash.boards"},

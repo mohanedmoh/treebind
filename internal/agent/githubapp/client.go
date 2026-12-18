@@ -39,6 +39,8 @@ type Client struct {
 	Base string
 	// UserAgent is what GitHub is told the agent is, which it requires.
 	UserAgent string
+	// Now is the time against which the end of a token is judged, time.Now when it is nil.
+	Now func() time.Time
 }
 
 // Grant is a token of an installation and when it ends.
@@ -94,7 +96,11 @@ func (c Client) InstallationToken(ctx context.Context, jwt string, installation 
 	if response.StatusCode != http.StatusCreated {
 		return Grant{}, refused(response, answer, installation, repository, permission)
 	}
-	return grantOf(answer)
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	return grantOf(answer, now())
 }
 
 // unreached is the error of a call that got no answer. A call that the caller stopped says so, with its cause.
@@ -146,7 +152,7 @@ func refused(response *http.Response, answer []byte, installation int64, reposit
 
 // grantOf reads the token and its end from the answer, and refuses an answer that has no token that a credential helper may
 // give, or that is over already.
-func grantOf(answer []byte) (Grant, error) {
+func grantOf(answer []byte, now time.Time) (Grant, error) {
 	var said struct {
 		Token     string `json:"token"`
 		ExpiresAt string `json:"expires_at"`
@@ -170,7 +176,7 @@ func grantOf(answer []byte) (Grant, error) {
 	if err != nil {
 		return Grant{}, bad("the answer of GitHub does not say when the token expires")
 	}
-	if !ends.After(time.Now()) {
+	if !ends.After(now) {
 		return Grant{}, bad("the token in the answer of GitHub expires in the past")
 	}
 	return Grant{Token: said.Token, ExpiresAt: ends}, nil
