@@ -18,6 +18,7 @@ package git
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Token says how Git authenticates to an https:// repository with a token (docs/adr/0049). The Runner never reads the
@@ -206,4 +208,50 @@ func shown(s string) string {
 	}
 	quoted := strconv.Quote(s)
 	return quoted[1 : len(quoted)-1]
+}
+
+// TokenSource makes the token that the credential helper gives, for a token that is not a Secret that a person keeps but one that
+// has to be made and made again, as that of a GitHub App is (docs/adr/0080). It puts the token where the helper reads it, in
+// the file of Token, and the Runner never sees it.
+type TokenSource interface {
+	// Ensure makes sure that the file holds a token that lasts. It is asked before each command that asks the repository.
+	Ensure(ctx context.Context) error
+	// Renew makes another token, after the host refused the one that is held. It says whether it did, which it does not when one
+	// was made a moment ago, and why when it could not.
+	Renew(ctx context.Context) (renewed bool, err error)
+}
+
+// ErrNoToken is the cause of the Error of a command that was not run, because the token that it needs could not be made, and
+// ErrNoRenewedToken of one that the host refused and for which no other token could be made. The Error is an Auth one when the
+// source says that the host refused its credentials, as AuthFailed does.
+var (
+	ErrNoToken        = errors.New("the token for the command could not be made")
+	ErrNoRenewedToken = errors.New("the host refused the token, and no other could be made")
+)
+
+// tokenWait is what the loop is promised of a call for a token, which has a timeout of its own of half a minute.
+const tokenWait = time.Minute
+
+// tokenFailure is why a token could not be made, with the words of the source, and renewal says that it is the one of a renewal.
+type tokenFailure struct {
+	err     error
+	renewal bool
+}
+
+func (f *tokenFailure) Error() string { return f.err.Error() }
+
+// Is makes errors.Is match ErrNoToken, or ErrNoRenewedToken.
+func (f *tokenFailure) Is(target error) bool {
+	if f.renewal {
+		return target == ErrNoRenewedToken
+	}
+	return target == ErrNoToken
+}
+
+func (f *tokenFailure) Unwrap() error { return f.err }
+
+// authFailed says whether the error of a source is the host refusing the credentials of the App.
+func authFailed(err error) bool {
+	var refused interface{ AuthFailed() bool }
+	return errors.As(err, &refused) && refused.AuthFailed()
 }

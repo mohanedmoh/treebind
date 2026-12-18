@@ -108,6 +108,10 @@ type Options struct {
 	// that is known to fold case (docs/adr/0079).
 	IgnoreCase bool
 
+	// TokenSource, when it is set, makes the token that the credential helper gives, before the commands that ask the
+	// repository, and again once after one that the host refused (docs/adr/0080).
+	TokenSource TokenSource
+
 	// SSH says how Git connects to an ssh:// repository.
 	SSH SSH
 
@@ -204,6 +208,7 @@ type Runner struct {
 	git          string
 	gitDir       string
 	ignoreMode   bool
+	source       TokenSource
 	ignoreCase   bool
 	workTree     string
 	verify       bool
@@ -376,6 +381,7 @@ func New(o Options) (*Runner, error) {
 		workTree:     o.WorkTree,
 		verify:       o.VerifyGitDir,
 		ignoreMode:   o.IgnoreFileMode,
+		source:       o.TokenSource,
 		ignoreCase:   o.IgnoreCase,
 		path:         defaultPath,
 		ssh:          o.SSH,
@@ -739,7 +745,46 @@ func (r *Runner) CheckVersion(ctx context.Context) error {
 // run starts git and waits for it. It does not look at the subcommand, so a test
 // can use the ones the agent does not.
 func (r *Runner) run(ctx context.Context, timeout time.Duration, args []string) (Result, error) {
+	if r.source == nil || len(args) == 0 || !asksRepository[args[0]] {
+		return r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
+	}
+	return r.runWithToken(ctx, timeout, args)
+}
+
+// runWithToken runs a command that asks the repository, with the token that the source makes: the source is asked before it, and
+// a command that the host refuses is run once more after a renewal, which the source refuses when it made a token a moment ago.
+func (r *Runner) runWithToken(ctx context.Context, timeout time.Duration, args []string) (Result, error) {
+	sub := args[0]
+	if err := r.askSource(ctx, r.source.Ensure); err != nil {
+		return Result{}, &Error{Subcommand: sub, Cause: &tokenFailure{err: err}, Auth: authFailed(err)}
+	}
+	result, err := r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
+	if !AuthenticationFailed(err) {
+		return result, err
+	}
+	var renewed bool
+	renewErr := r.askSource(ctx, func(ctx context.Context) (err error) {
+		renewed, err = r.source.Renew(ctx)
+		return err
+	})
+	switch {
+	case renewErr != nil && authFailed(renewErr):
+		// The host refuses the App itself, which says more than that it refused the token that was held.
+		return result, &Error{Subcommand: sub, Cause: &tokenFailure{err: renewErr, renewal: true}, Auth: true}
+	case renewErr != nil || !renewed:
+		return result, err
+	}
 	return r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
+}
+
+// askSource calls the source with the loop promised that it takes a while.
+func (r *Runner) askSource(ctx context.Context, ask func(context.Context) error) error {
+	if r.running != nil {
+		if done := r.running(tokenWait); done != nil {
+			defer done()
+		}
+	}
+	return ask(ctx)
 }
 
 // runInto is run with the buffer that takes the standard output.
