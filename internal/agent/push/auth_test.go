@@ -24,16 +24,30 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 )
 
+// pushSubcommand is the subcommand of the errors of a push.
+const pushSubcommand = "push"
+
 func TestAPushThatTheHostDidNotLetInIsAnAuthenticationFailure(t *testing.T) {
-	refused := &git.Error{Subcommand: "push", ExitCode: 128, Auth: true,
+	refused := &git.Error{Subcommand: pushSubcommand, ExitCode: 128, Auth: true,
 		Stderr: "fatal: unable to access 'https://h/r.git/': The requested URL returned error: 403"}
 	var p *Pusher
 	got := p.fail(refused, "the branch %s cannot be pushed: %v", "main", refused)
 	if got.Reason != ReasonAuthenticationFailed || !strings.HasSuffix(got.Message, checkout.AuthenticationHint) {
 		t.Errorf("fail = %+v, want AuthenticationFailed with the hint", got)
 	}
-	unreachable := &git.Error{Subcommand: "push", ExitCode: 128, Stderr: "fatal: no route"}
+	unreachable := &git.Error{Subcommand: pushSubcommand, ExitCode: 128, Stderr: "fatal: no route"}
 	if got := p.fail(unreachable, "the branch %s cannot be pushed: %v", "main", unreachable); got.Reason != ReasonPushFailed {
 		t.Errorf("a host that cannot be reached gave %s, want PushFailed", got.Reason)
+	}
+}
+
+func TestAPushThatTheHostRefusedTheTokenOfAGitHubAppForSaysWhatToPutRightOfTheApp(t *testing.T) {
+	refused := &git.Error{Subcommand: pushSubcommand, ExitCode: 128, Auth: true, FromSource: true, Stderr: "fatal: Authentication failed for 'https://h/r.git/'"}
+	var p *Pusher
+
+	got := p.fail(refused, "the branch %s cannot be pushed: %v", "main", refused)
+
+	if got.Reason != ReasonAuthenticationFailed || !strings.HasSuffix(got.Message, checkout.GitHubAppHint) {
+		t.Errorf("fail = %+v, want AuthenticationFailed with the hint of the App", got)
 	}
 }

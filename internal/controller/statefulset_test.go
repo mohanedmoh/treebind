@@ -214,13 +214,13 @@ func TestDesiredStatefulSetVolumes(t *testing.T) {
 func TestDesiredStatefulSetMountsTheKeyOfAGitHubAppAndGivesTheAgentItsSettings(t *testing.T) {
 	plain := newTreebind(testTreebindName)
 	app := newTreebind(testTreebindName)
-	app.Spec.Repository.URL = "https://github.com/example/dashboards.git"
+	app.Spec.Repository.URL = httpsRepositoryURL
 	app.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}
 
 	pod := mustDesiredStatefulSet(t, app, testImage).Spec.Template.Spec
 
 	mode := sshKeyFileMode
-	wantKey := corev1.Volume{Name: "github-app", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+	wantKey := corev1.Volume{Name: githubAppVolumeName, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 		SecretName: testAppKeyName, Items: []corev1.KeyToPath{{Key: testAppKeyKey, Path: testAppKeyKey}}, DefaultMode: &mode,
 	}}}
 	if !slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool { return reflect.DeepEqual(v, wantKey) }) {
@@ -230,12 +230,21 @@ func TestDesiredStatefulSetMountsTheKeyOfAGitHubAppAndGivesTheAgentItsSettings(t
 	hasMount := func(want corev1.VolumeMount) bool {
 		return slices.ContainsFunc(mounts, func(m corev1.VolumeMount) bool { return reflect.DeepEqual(m, want) })
 	}
-	if !hasMount(corev1.VolumeMount{Name: "github-app", MountPath: "/etc/treebind/github-app", ReadOnly: true}) {
+	if !hasMount(corev1.VolumeMount{Name: githubAppVolumeName, MountPath: "/etc/treebind/github-app", ReadOnly: true}) {
 		t.Errorf("volume mounts = %+v, want the key mounted read-only at /etc/treebind/github-app", mounts)
 	}
-	if !slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool { return v.Name == tmpVolumeName && v.EmptyDir != nil }) ||
-		!hasMount(corev1.VolumeMount{Name: tmpVolumeName, MountPath: agentconfig.SigningTempDir}) {
-		t.Errorf("the pod has no volume of temporary files for the token: %+v, %+v", pod.Volumes, mounts)
+	// The token that the agent makes is in memory and not on the disk of the node, in a volume of its own that nothing else uses, and
+	// the pod has no volume of temporary files for it that a Treebind with no signing key does not have.
+	size := resource.MustParse("64Ki")
+	wantToken := corev1.Volume{Name: githubAppTokenVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
+		Medium: corev1.StorageMediumMemory, SizeLimit: &size,
+	}}}
+	if !slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool { return reflect.DeepEqual(v, wantToken) }) ||
+		!hasMount(corev1.VolumeMount{Name: githubAppTokenVolumeName, MountPath: agentconfig.GitHubAppTokenDir}) {
+		t.Errorf("the pod has no volume in memory for the token: %+v, %+v", pod.Volumes, mounts)
+	}
+	if slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool { return v.Name == tmpVolumeName }) {
+		t.Errorf("a Treebind that does not sign has the volume of temporary files that is on the disk of the node: %+v", pod.Volumes)
 	}
 	env := map[string]string{}
 	for _, v := range pod.Containers[0].Env {
@@ -848,6 +857,23 @@ func TestNoPodTemplateForAgentsThatCannotCheckTheOperatorsToken(t *testing.T) {
 	} {
 		if _, err := desiredStatefulSet(newTreebind(testTreebindName), agent); err == nil {
 			t.Errorf("%s: a StatefulSet was built", name)
+		}
+	}
+}
+
+// A pod that signs its commits has the volume of temporary files as well, and the token is still in the volume of its own.
+func TestAGitHubAppAndASigningKeyHaveTheirOwnVolumes(t *testing.T) {
+	treebind := newTreebind(testTreebindName)
+	treebind.Spec.Repository.URL = httpsRepositoryURL
+	treebind.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}
+	treebind.Spec.Sync.Direction = treebindv1alpha1.SyncDirectionBidirectional
+	treebind.Spec.Commit = &treebindv1alpha1.CommitSpec{Signing: &treebindv1alpha1.SigningSpec{SSHKeySecretRef: *sshKeyRef()}}
+
+	pod := mustDesiredStatefulSet(t, treebind, testImage).Spec.Template.Spec
+
+	for _, name := range []string{tmpVolumeName, githubAppTokenVolumeName, githubAppVolumeName} {
+		if !slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool { return v.Name == name }) {
+			t.Errorf("volumes = %+v, want %s among them", pod.Volumes, name)
 		}
 	}
 }

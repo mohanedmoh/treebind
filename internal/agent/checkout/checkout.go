@@ -912,9 +912,9 @@ const GitHubAppHint = "; GitHub does not let the App in: check spec.repository.a
 	"been given the permission Contents on it; the next try asks again, without a restart"
 
 // AuthenticationHintOf is the hint that the message of an AuthenticationFailed adds for the error err: the one of a GitHub App when
-// its token is what could not be made, and AuthenticationHint otherwise.
+// the token that the host refused was made by the source of the Runner, or could not be made, and AuthenticationHint otherwise.
 func AuthenticationHintOf(err error) string {
-	if errors.Is(err, git.ErrNoToken) || errors.Is(err, git.ErrNoRenewedToken) {
+	if failure, ok := errors.AsType[*git.Error](err); ok && failure.FromSource {
 		return GitHubAppHint
 	}
 	return AuthenticationHint

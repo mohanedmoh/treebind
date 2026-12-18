@@ -81,8 +81,11 @@ const (
 	// (docs/adr/0075, docs/adr/0076).
 	tmpVolumeName   = "tmp"
 	tokenVolumeName = "token"
-	// githubAppVolumeName is the volume of the private key of a GitHub App.
-	githubAppVolumeName = "github-app"
+	// githubAppVolumeName is the volume of the private key of a GitHub App, and githubAppTokenVolumeName the one in memory that holds the
+	// token that the agent makes of it, which is not on the disk of the node (docs/adr/0080).
+	githubAppVolumeName      = "github-app"
+	githubAppTokenVolumeName = "github-app-token"
+	githubAppTokenSizeLimit  = "64Ki"
 
 	// The status endpoint of the agent (docs/adr/0011). The probes and the
 	// environment name the same port, so that they cannot disagree.
@@ -239,12 +242,6 @@ func signingKeyRef(treebind *treebindv1alpha1.Treebind) *treebindv1alpha1.KeySel
 	return &commit.Signing.SSHKeySecretRef
 }
 
-// needsTemporaryFiles says whether the pod gets the volume of temporary files: it signs its commits, verifies the ones that it
-// pulls (verifying is how many volumes the Treebind has for it), or makes the token of a GitHub App.
-func needsTemporaryFiles(treebind *treebindv1alpha1.Treebind, verifying int) bool {
-	return signingKeyRef(treebind) != nil || verifying > 0 || gitHubAppOf(treebind) != nil
-}
-
 // gitHubAppFiles is the volume of the private key of a GitHub App and where it is mounted: a directory and no subPath, so that the
 // kubelet updates the key when the Secret changes, which the agent reads again at every token that it makes, and with the mode of
 // the SSH key for the same reason (docs/adr/0080, docs/adr/0007). The operator never reads the Secret.
@@ -269,14 +266,6 @@ func gitHubAppEnv(app *treebindv1alpha1.GitHubAppSpec) []corev1.EnvVar {
 		{Name: agentconfig.EnvGitHubAppInstallationID, Value: strconv.FormatInt(app.InstallationID, 10)},
 		{Name: agentconfig.EnvGitHubAppKeyFile, Value: path.Join(githubAppMountPath, app.PrivateKeySecretRef.Key)},
 	}
-}
-
-// gitHubAppOf is the GitHub App that the Treebind authenticates as, or nil.
-func gitHubAppOf(treebind *treebindv1alpha1.Treebind) *treebindv1alpha1.GitHubAppSpec {
-	if auth := treebind.Spec.Repository.Auth; auth != nil {
-		return auth.GitHubApp
-	}
-	return nil
 }
 
 // caBundleRef is the ConfigMap key of the certificate authorities that the Treebind names, or nil.
@@ -434,8 +423,12 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 			mounts = append(mounts, corev1.VolumeMount{Name: tokenVolumeName, MountPath: tokenMountPath, ReadOnly: true})
 		}
 		if app := auth.GitHubApp; app != nil {
-			volume, mount := gitHubAppFiles(app)
-			volumes, mounts = append(volumes, volume), append(mounts, mount)
+			files, mount := gitHubAppFiles(app)
+			size := resource.MustParse(githubAppTokenSizeLimit)
+			volumes = append(volumes, files, corev1.Volume{Name: githubAppTokenVolumeName, VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: &size},
+			}})
+			mounts = append(mounts, mount, corev1.VolumeMount{Name: githubAppTokenVolumeName, MountPath: agentconfig.GitHubAppTokenDir})
 		}
 		if ref := auth.KnownHostsConfigMapRef; ref != nil {
 			volumes = append(volumes, corev1.Volume{
@@ -465,11 +458,10 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 	verifyVolumes, verifyMounts, verifyEnv := verificationFiles(treebind)
 	volumes = append(volumes, verifyVolumes...)
 	mounts = append(mounts, verifyMounts...)
-	if needsTemporaryFiles(treebind, len(verifyVolumes)) {
+	if signingKeyRef(treebind) != nil || len(verifyVolumes) > 0 {
 		// The filesystem of the container is read-only, so Git gets a volume of its own for the file that it signs, or for the
-		// one that holds the signature that it checks, and the agent for the token that it makes of a GitHub App: not the claim,
-		// which the application writes, and where it could change what gets signed or checked. One volume for all, whichever the
-		// Treebind has.
+		// one that holds the signature that it checks: not the claim, which the application writes, and where it could change what gets
+		// signed or checked. One volume for both, whichever the Treebind has.
 		size := resource.MustParse(tmpSizeLimit)
 		volumes = append(volumes, corev1.Volume{Name: tmpVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &size}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: tmpVolumeName, MountPath: agentconfig.SigningTempDir})

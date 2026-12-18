@@ -150,3 +150,35 @@ func TestAnAgentWithATokenOrNoAuthHasNoSourceOfTokens(t *testing.T) {
 		}
 	}
 }
+
+// The call to the API goes through the proxy that the Treebind names, and trusts the authorities that it names and no others, and is
+// made again for each token, so that a ConfigMap that was changed is used.
+func TestTheCallToTheAPIOfGitHubUsesTheProxyAndTheAuthoritiesOfTheTreebind(t *testing.T) {
+	app := newAnApp(t, config.DirectionPull)
+	app.a.Config.HTTPSProxy = "http://proxy.example:3128"
+
+	client, err := app.a.gitHubAppClient()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || transport.Proxy == nil {
+		t.Fatalf("the client has the transport %T with no proxy", client.Transport)
+	}
+	request, _ := http.NewRequest(http.MethodGet, "https://api.github.com/app", nil)
+	if got, err := transport.Proxy(request); err != nil || got == nil || got.Host != "proxy.example:3128" {
+		t.Errorf("the call goes through %v, %v, want the proxy of the Treebind", got, err)
+	}
+	if transport.TLSClientConfig == nil || transport.TLSClientConfig.RootCAs == nil {
+		t.Error("the call does not trust the authorities of the Treebind")
+	}
+
+	// A bundle that holds no certificate is a failure of the call, said at each token, and not of the App.
+	if err := os.WriteFile(app.a.Config.CABundleFile, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.a.gitHubAppClient(); err == nil {
+		t.Error("a bundle with no certificate was taken, so a change of the ConfigMap is not read again")
+	}
+}

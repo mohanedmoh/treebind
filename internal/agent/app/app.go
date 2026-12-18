@@ -840,14 +840,18 @@ func (a *agent) tokenOfTheRepository() (git.Token, git.TokenSource, error) {
 		URL: a.Config.RepoURL, Write: a.Config.SyncDirection == config.DirectionBidirectional, File: file,
 		UserAgent: "treebind-agent", APIBase: gitHubAppAPIBase,
 		// Made at each token, so that a changed bundle of authorities is used with no restart (docs/adr/0071).
-		NewHTTP: func() (*http.Client, error) {
-			return githubapp.NewHTTPClient(a.Config.HTTPSProxy, a.Config.CABundleFile)
-		},
+		NewHTTP: a.gitHubAppClient,
 	})
 	if err != nil {
 		return git.Token{}, nil, fmt.Errorf("the GitHub App cannot be set up: %w", err)
 	}
 	return git.Token{File: file, URL: a.Config.RepoURL, Helper: helper}, source, nil
+}
+
+// gitHubAppClient is the client that calls the API of GitHub, with the proxy and the certificate authorities of the Treebind. It is
+// made at each token, so that a changed bundle of authorities is used with no restart (docs/adr/0071, docs/adr/0072).
+func (a *agent) gitHubAppClient() (*http.Client, error) {
+	return githubapp.NewHTTPClient(a.Config.HTTPSProxy, a.Config.CABundleFile)
 }
 
 // checkoutOptions says what to check out and where from the settings of the pod. The

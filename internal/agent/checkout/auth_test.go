@@ -17,6 +17,7 @@ limitations under the License.
 package checkout
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -56,10 +57,11 @@ func TestAFetchThatTheHostDidNotLetInIsAnAuthenticationFailure(t *testing.T) {
 // key is not.
 func TestAnAuthenticationFailureOfAGitHubAppSaysWhatToPutRightOfTheApp(t *testing.T) {
 	for name, cause := range map[string]error{
-		"the token could not be made":                       fmt.Errorf("%w: GitHub says no", git.ErrNoToken),
-		"the token was refused, and no other could be made": fmt.Errorf("%w: GitHub says no", git.ErrNoRenewedToken),
+		"the token could not be made":                          fmt.Errorf("%w: GitHub says no", git.ErrNoToken),
+		"the token was refused, and no other could be made":    fmt.Errorf("%w: GitHub says no", git.ErrNoRenewedToken),
+		"the token was refused, and a new one was not allowed": errors.New("fatal: Authentication failed"),
 	} {
-		failure := &git.Error{Subcommand: fetchCommand, Auth: true, Cause: cause}
+		failure := &git.Error{Subcommand: fetchCommand, Auth: true, FromSource: true, Cause: cause}
 
 		got := fail(ReasonFetchFailed, "the branch main cannot be fetched: %v", failure)
 

@@ -7,12 +7,13 @@ The sync agent reaches a repository with one credential, in a Secret that the sy
 | :-- | :-- | :-- |
 | `ssh://` | `sshKeySecretRef` and `knownHostsConfigMapRef` | A deploy key, and the host keys that the host is checked against ([the quickstart](quickstart.md)) |
 | `https://` | `tokenSecretRef` | A token of the Git host, given as a password |
+| `https://` on GitHub | `githubApp` | A [GitHub App](#a-github-app): the agent makes a token of one repository, and no token is made by a person |
 | `https://`, public | nothing | No credential |
 
 Whoever may create or change a Treebind in a namespace can use these credentials, and can send a token, or any other one-line
 value of a Secret there, to a server of their choice: [what those rights give](rbac.md#what-the-right-to-create-a-treebind-gives).
 
-A Treebind has a token or a key, never both, and a token only with an `https://` address: the API server refuses anything else
+A Treebind has a token, a key or a GitHub App, never two of them, and a token or an App only with an `https://` address: the API server refuses anything else
 when the Treebind is applied. How the token is handled is in
 [ADR 0049](adr/0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md).
 
@@ -137,7 +138,7 @@ with a passphrase.
   left. It signs a short JWT with the key and trades it for a token of the installation that is **limited to the one repository of
   the address and to the permission *Contents*, read for `pull` and write for `bidirectional`**. The operator never reads the Secret.
 - **It sends the token as the password of the user `x-access-token`**, only to the host, the scheme and the port of the address, as for
-  any token. The token is in a file that only the agent reads, in the volume of temporary files of the pod, and in no argument,
+  any token. The token is in a file that only the agent reads, in a volume in memory of its own, which is not on the disk of the node, and in no argument,
   variable, log line, status or Event. The key is read at each token, and in no other way.
 - **It asks the API of the host of the repository and of that host only**: `api.github.com` for `github.com`,
   `api.<name>.ghe.com` for `<name>.ghe.com`, and `https://<host>/api/v3` for any other host, which is taken to be a GitHub Enterprise

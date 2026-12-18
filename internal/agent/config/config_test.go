@@ -931,6 +931,10 @@ func TestFromEnvTakesAGitHubAppOnlyWholeAndOnlyForAnHTTPSRepositoryOfOwnerAndNam
 		"an ssh repository": {func(e map[string]string) {
 			e[EnvRepoURL], e[EnvSSHKeyFile], e[EnvKnownHostsFile] = sshURL, keyFile, hostFile
 		}, EnvGitHubAppKeyFile},
+		// Its own message: the ssh key beside would be a problem too, so the case above does not say that the address is.
+		"an ssh address with the files that ssh needs, and the App alone": {func(e map[string]string) {
+			e[EnvRepoURL], e[EnvKnownHostsFile] = sshURL, hostFile
+		}, "only an https:// repository takes a GitHub App"},
 		"a token beside":              {func(e map[string]string) { e[EnvTokenFile] = "/etc/treebind/token/token" }, EnvGitHubAppKeyFile},
 		"an ssh key beside":           {func(e map[string]string) { e[EnvSSHKeyFile] = keyFile }, EnvGitHubAppKeyFile},
 		"an address of no repository": {func(e map[string]string) { e[EnvRepoURL] = "https://github.com/acme" }, EnvGitHubAppKeyFile},

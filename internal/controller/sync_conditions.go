@@ -166,8 +166,8 @@ var failedStepReasons = map[string]string{
 		"one file: see the log of the sync pod",
 	treebindv1alpha1.ReasonFetchFailed: "the repository could not be asked: the host cannot be reached, its host key " +
 		"is not trusted, or the repository does not exist",
-	treebindv1alpha1.ReasonAuthenticationFailed: "the Git host did not let the agent in: it refused the token or " +
-		"the key of spec.repository.auth, or asked for a credential that the Treebind does not give it",
+	treebindv1alpha1.ReasonAuthenticationFailed: "the Git host did not let the agent in: it refused the token, " +
+		"the key or the GitHub App of spec.repository.auth, or asked for a credential that the Treebind does not give it",
 	treebindv1alpha1.ReasonCertificateNotTrusted: "the certificate of the Git host is not trusted or does not name " +
 		"it: see spec.agent.network.caBundleConfigMapRef, and the log of the sync pod",
 	treebindv1alpha1.ReasonHostKeyMismatch: "the key that the Git host offered is not one that known_hosts lists for " +

@@ -1,4 +1,212 @@
 {
+  "a Treebind that authenticates as a GitHub App": {
+    "templateHash": "705bd76ff4c78a4ba328db9a5778a0ba3e2d1c1da28a4d540e8e54499b194d2b",
+    "template": {
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/component": "sync-agent",
+          "app.kubernetes.io/instance": "wiki",
+          "app.kubernetes.io/managed-by": "treebind-operator",
+          "app.kubernetes.io/name": "treebind"
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "data",
+            "persistentVolumeClaim": {
+              "claimName": "wiki-data"
+            }
+          },
+          {
+            "name": "status-keys",
+            "configMap": {
+              "name": "wiki-sync-keys",
+              "items": [
+                {
+                  "key": "jwks.json",
+                  "path": "jwks.json"
+                }
+              ],
+              "optional": true
+            }
+          },
+          {
+            "name": "github-app",
+            "secret": {
+              "secretName": "dashboards-app",
+              "items": [
+                {
+                  "key": "private-key.pem",
+                  "path": "private-key.pem"
+                }
+              ],
+              "defaultMode": 292
+            }
+          },
+          {
+            "name": "github-app-token",
+            "emptyDir": {
+              "medium": "Memory",
+              "sizeLimit": "64Ki"
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "agent",
+            "image": "ghcr.io/mohanedmoh/treebind-agent:v0.0.1",
+            "ports": [
+              {
+                "name": "status",
+                "containerPort": 8080,
+                "protocol": "TCP"
+              }
+            ],
+            "env": [
+              {
+                "name": "TREEBIND_NAME",
+                "value": "wiki"
+              },
+              {
+                "name": "TREEBIND_NAMESPACE",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.namespace"
+                  }
+                }
+              },
+              {
+                "name": "TREEBIND_MOUNT_PATH",
+                "value": "/work"
+              },
+              {
+                "name": "TREEBIND_REPO_URL",
+                "value": "https://github.com/example/dashboards.git"
+              },
+              {
+                "name": "TREEBIND_REPO_BRANCH",
+                "value": "main"
+              },
+              {
+                "name": "TREEBIND_SYNC_DIRECTION",
+                "value": "bidirectional"
+              },
+              {
+                "name": "TREEBIND_POD_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              },
+              {
+                "name": "TREEBIND_GITHUB_APP_ID",
+                "value": "123456"
+              },
+              {
+                "name": "TREEBIND_GITHUB_APP_INSTALLATION_ID",
+                "value": "7890123"
+              },
+              {
+                "name": "TREEBIND_GITHUB_APP_KEY_FILE",
+                "value": "/etc/treebind/github-app/private-key.pem"
+              },
+              {
+                "name": "TREEBIND_STATUS_ADDR",
+                "value": ":8080"
+              },
+              {
+                "name": "TREEBIND_STATUS_ISSUER",
+                "value": "https://kubernetes.default.svc.cluster.local"
+              },
+              {
+                "name": "TREEBIND_STATUS_AUDIENCE",
+                "value": "treebind.example.org/docs/wiki"
+              },
+              {
+                "name": "TREEBIND_STATUS_SUBJECT",
+                "value": "system:serviceaccount:treebind-system:treebind-controller-manager"
+              },
+              {
+                "name": "TREEBIND_STATUS_KEYS_FILE",
+                "value": "/etc/treebind/status/jwks.json"
+              },
+              {
+                "name": "TREEBIND_TEMPLATE_HASH",
+                "value": "ae1e83d68b9ab9743c269b070b09311225834d25a307992b14e77b3c143bbe18"
+              }
+            ],
+            "resources": {
+              "limits": {
+                "memory": "128Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "ephemeral-storage": "128Mi",
+                "memory": "32Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "data",
+                "mountPath": "/work"
+              },
+              {
+                "name": "status-keys",
+                "readOnly": true,
+                "mountPath": "/etc/treebind/status"
+              },
+              {
+                "name": "github-app",
+                "readOnly": true,
+                "mountPath": "/etc/treebind/github-app"
+              },
+              {
+                "name": "github-app-token",
+                "mountPath": "/tmp/treebind-github-app"
+              }
+            ],
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": "status"
+              },
+              "timeoutSeconds": 2,
+              "periodSeconds": 10,
+              "failureThreshold": 3
+            },
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/readyz",
+                "port": "status"
+              },
+              "timeoutSeconds": 2,
+              "periodSeconds": 10,
+              "failureThreshold": 3
+            },
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false
+            }
+          }
+        ],
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "fsGroupChangePolicy": "OnRootMismatch",
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    }
+  },
   "a Treebind that verifies the signatures of SSH": {
     "templateHash": "484fdd9da2ea2d39496a87bcfb70f7883cf8972d0f409cf1a1f52a816ade04d3",
     "template": {

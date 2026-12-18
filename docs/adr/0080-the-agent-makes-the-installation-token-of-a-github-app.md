@@ -32,8 +32,8 @@ set with `sshKeySecretRef` or with `tokenSecretRef`, and it needs an address of 
 The operator mounts the Secret of the key as it mounts the one of a token: read-only, as a directory with the one key as an item and
 no `subPath`, with the mode 0444 (ADR 0007, 0049), and gives the agent the two numbers and the path of the file in
 `TREEBIND_GITHUB_APP_ID`, `TREEBIND_GITHUB_APP_INSTALLATION_ID` and `TREEBIND_GITHUB_APP_KEY_FILE`. It never reads the Secret, and its
-role has no grant on Secrets. The pod gets the volume of temporary files that a pod that signs its commits has, where the agent puts the
-token. A Treebind without the field has none of this, and its pod template and its hash are what they were.
+role has no grant on Secrets. The pod gets a volume in memory of its own, of 64 KiB, which only the agent container mounts, where the agent puts the
+token, so that it is not written to the disk of the node. A Treebind without the field has none of this, and its pod template and its hash are what they were.
 
 The agent reads the key at each token, signs a JWT (RS256, issued a minute back and ending nine minutes on, `iss` the App), and asks
 `POST /app/installations/{id}/access_tokens` for a token that is **narrowed to the repository of the address and to
@@ -42,7 +42,7 @@ form is taken, and one with a passphrase is not. There is no new dependency: the
 
 ### The credential helper stays as it is
 
-The agent writes the token to a file in a directory that only it can read, `/tmp/treebind-github-app`, mode 0600, by a rename, and the
+The agent writes the token to a file of that volume, `/tmp/treebind-github-app`, mode 0600, by a rename, and the
 helper of ADR 0049 reads that file at every question, as it reads the Secret of a token. The agent keeps when the token ends and not
 the token. The Runner asks a source before `ls-remote`, `fetch` and `push`, which makes a token when there is none or when less than
 ten minutes are left. A token that the host refuses is made again once and the command is run again, which the source refuses within a

@@ -245,3 +245,32 @@ func TestARenewalThatTheHostRefusesIsWhatAPersonIsToldAndAnotherFailureIsNot(t *
 		}
 	}
 }
+
+// An error of a command that the host refused with a token that the source made says so, whether the source could make another one
+// or not, so that what is said of it is about the App and not about a Secret. One of a Runner with no source does not.
+func TestAnAuthenticationFailureSaysWhetherTheTokenWasMadeByASource(t *testing.T) {
+	for name, test := range map[string]struct {
+		source *source
+		want   bool
+	}{
+		"a token that the source made, and no other can be made": {&source{renew: func() (bool, error) { return false, nil }}, true},
+		"a token that the source made, and another was refused":  {&source{}, true},
+		"a source that cannot make the first token":              {&source{ensure: func() error { return refusing{auth: true} }}, true},
+		"no source": {nil, false},
+	} {
+		dir := t.TempDir()
+		var runner *Runner
+		if test.source != nil {
+			runner = tokenRunner(t, test.source, failingFirst(dir, 5))
+		} else {
+			runner = fakeGit(t, dir, failingFirst(dir, 5))
+		}
+
+		_, err := runner.Run(context.Background(), "fetch", flagQuiet, "--", tokenHost, branchRef)
+
+		var failure *Error
+		if !errors.As(err, &failure) || !failure.Auth || failure.FromSource != test.want {
+			t.Errorf("%s: error = %v (FromSource %t), want an authentication failure with FromSource %t", name, err, failure != nil && failure.FromSource, test.want)
+		}
+	}
+}
