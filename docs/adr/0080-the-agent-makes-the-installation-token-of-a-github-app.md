@@ -86,6 +86,7 @@ not made again for half a minute, and the token held is used meanwhile while it 
   same reach of `tokenSecretRef`, which puts one token of one repository at stake, and it is in `docs/rbac.md`. What limits it is how
   the App is made: one purpose, the permission *Contents* only, installed on the repositories that are needed. This record left it
   open, and [ADR 0081](0081-a-github-app-is-used-only-with-the-hosts-that-the-installation-allows.md) closes it: the operator makes
-  no sync pod for an App on a host that the installation does not allow.
+  no sync pod for an App on a host that the installation does not allow, nor for one that names both a proxy and certificate
+  authorities of its own.
 - The owner of the address is not compared with the account of the installation: a repository of that name in another account is one that
   the installation does not have, and GitHub says 422 or 404.

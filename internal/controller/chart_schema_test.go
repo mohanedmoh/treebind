@@ -239,6 +239,8 @@ func TestRealHelmRefusesMistypedKeysAndValuesOfTheWrongType(t *testing.T) {
 		notDigits = "does not match pattern"
 		gotString = "got string, want"
 		gotNumber = "got number, want"
+		// atHost is the first entry of agent.githubAppHosts.
+		atHost = "/agent/githubAppHosts/0"
 		// belowMinimum is what Helm says of a number that is too small.
 		belowMinimum = "minimum: got"
 	)
@@ -270,16 +272,16 @@ func TestRealHelmRefusesMistypedKeysAndValuesOfTheWrongType(t *testing.T) {
 		{"manager: {image: {pullPolicy: always}}", "/manager/image/pullPolicy", notOneOf},
 		{"manager: {args: --leader-elect}", "/manager/args", gotString},
 		{"agent: {githubAppHosts: ghe.example.org}", "/agent/githubAppHosts", "got string, want"},
-		{"agent: {githubAppHosts: [5]}", "/agent/githubAppHosts/0", gotNumber},
+		{"agent: {githubAppHosts: [5]}", atHost, gotNumber},
 		// An entry with a comma would become two in the variable of the operator, and so would let in every host when one is '*'.
-		{"agent: {githubAppHosts: ['a.example.org,*']}", "/agent/githubAppHosts/0", notDigits},
-		{"agent: {githubAppHosts: ['ghe.example.org/']}", "/agent/githubAppHosts/0", notDigits},
-		{"agent: {githubAppHosts: ['https://ghe.example.org']}", "/agent/githubAppHosts/0", notDigits},
-		{"agent: {githubAppHosts: ['*.example.org']}", "/agent/githubAppHosts/0", notDigits},
-		{"agent: {githubAppHosts: ['ghe.example.org:99999']}", "/agent/githubAppHosts/0", notDigits},
-		{"agent: {githubAppHosts: ['']}", "/agent/githubAppHosts/0", notDigits},
-		{"agent: {githubAppHosts: ['example.org']}", "/agent/githubAppHosts/0", notDigits},
-		{"agent: {githubAppHosts: ['ghe']}", "/agent/githubAppHosts/0", notDigits},
+		{"agent: {githubAppHosts: ['a.example.org,*']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['ghe.example.org/']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['https://ghe.example.org']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['*.example.org']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['ghe.example.org:99999']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['example.org']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['ghe']}", atHost, notDigits},
 		{"manager: {args: [--leader-elect, 5]}", "/manager/args/1", gotNumber},
 		{"manager: {nodeSelector: disk}", "/manager/nodeSelector", gotString},
 		{"manager: {resources: [cpu]}", "/manager/resources", "got array, want"},
