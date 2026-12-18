@@ -33,7 +33,7 @@ const enterpriseHost = "ghe.example.org"
 func TestTheHostsOfAGitHubAppAreNoneUnlessTheInstallationNamesThem(t *testing.T) {
 	for value, want := range map[string][]string{
 		"": nil, " ": nil, enterpriseHost: {enterpriseHost}, "*": {"*"},
-		"GHE.example.org, b.example:8443": {enterpriseHost, "b.example:8443"},
+		"GHE.example.org, b.example.org:8443": {enterpriseHost, "b.example.org:8443"},
 	} {
 		got, err := parseGitHubAppHosts(value)
 		if err != nil || !reflect.DeepEqual(got, want) {

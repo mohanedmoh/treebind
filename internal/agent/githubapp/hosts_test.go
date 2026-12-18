@@ -39,35 +39,39 @@ func TestHostAllowedIsGitHubsOwnHostsAndTheOnesTheInstallationNames(t *testing.T
 		listed []string
 		want   bool
 	}{
-		"github.com":                               {githubRepository, nil, true},
-		"github.com in capitals":                   {"https://GitHub.COM/acme/x.git", nil, true},
-		"github.com at the port of https":          {"https://github.com:443/acme/x.git", nil, true},
-		"github.com at another port":               {"https://github.com:8443/acme/x.git", nil, false},
-		"a host of GitHub Enterprise Cloud":        {"https://acme.ghe.com/acme/x.git", nil, true},
-		"a deeper host of it":                      {"https://a.b.ghe.com/acme/x.git", nil, true},
-		"ghe.com itself":                           {"https://ghe.com/acme/x.git", nil, false},
-		"a host that is only the suffix":           {"https://.ghe.com/acme/x.git", nil, false},
-		"a host that ends like it":                 {"https://evilghe.com/acme/x.git", nil, false},
-		"a host that has it first":                 {"https://github.com.example.org/acme/x.git", nil, false},
-		"a host that has it in a user":             {"https://github.com@evil.example/acme/x.git", nil, false},
-		"another host":                             {enterprise, nil, false},
-		"another host with an empty list":          {enterprise, []string{}, false},
-		"a listed host":                            {enterprise, []string{enterpriseHost}, true},
-		"a listed host in capitals":                {"https://GHE.Example.org/acme/x.git", []string{enterpriseHost}, true},
-		"a listed host at the port of https":       {"https://ghe.example.org:443/acme/x.git", []string{enterpriseHost}, true},
-		"a listed host at another port":            {enterpriseRepository, []string{enterpriseHost}, false},
-		"a listed host and port":                   {enterpriseRepository, []string{enterpriseHostAndPort}, true},
-		"a listed host and port at another one":    {"https://ghe.example.org:9443/acme/x.git", []string{enterpriseHostAndPort}, false},
-		"a listed host with a port, at no port":    {enterprise, []string{enterpriseHostAndPort}, false},
-		"another listed host":                      {enterprise, []string{"other.example.org"}, false},
-		"a sub domain of a listed host":            {"https://a.ghe.example.org/acme/x.git", []string{enterpriseHost}, false},
-		"any host":                                 {"https://anything.example/acme/x.git", []string{"*"}, true},
-		"any host, beside others":                  {"https://anything.example/acme/x.git", []string{enterpriseHost, "*"}, true},
-		"an address that is ssh":                   {sshGitHubRepository, nil, false},
-		"an address that is http":                  {"http://github.com/acme/x.git", nil, false},
-		"an address that is no address":            {"github.com/acme/x", []string{"*"}, false},
-		"an address with no host":                  {"https:///acme/x.git", []string{"*"}, false},
-		"an address in IPv6, listed with its port": {"https://[::1]:8443/acme/x.git", []string{"::1:8443"}, false},
+		"github.com":                                   {githubRepository, nil, true},
+		"github.com in capitals":                       {"https://GitHub.COM/acme/x.git", nil, true},
+		"github.com at the port of https":              {"https://github.com:443/acme/x.git", nil, true},
+		"github.com at another port":                   {"https://github.com:8443/acme/x.git", nil, false},
+		"a host of GitHub Enterprise Cloud":            {"https://acme.ghe.com/acme/x.git", nil, true},
+		"a deeper host of it":                          {"https://a.b.ghe.com/acme/x.git", nil, true},
+		"ghe.com itself":                               {"https://ghe.com/acme/x.git", nil, false},
+		"a host that is only the suffix":               {"https://.ghe.com/acme/x.git", nil, false},
+		"a host that ends like it":                     {"https://evilghe.com/acme/x.git", nil, false},
+		"a host that has it first":                     {"https://github.com.example.org/acme/x.git", nil, false},
+		"a host that has it in a user":                 {"https://github.com@evil.example/acme/x.git", nil, false},
+		"another host":                                 {enterprise, nil, false},
+		"another host with an empty list":              {enterprise, []string{}, false},
+		"a listed host":                                {enterprise, []string{enterpriseHost}, true},
+		"a listed host in capitals":                    {"https://GHE.Example.org/acme/x.git", []string{enterpriseHost}, true},
+		"a listed host at the port of https":           {"https://ghe.example.org:443/acme/x.git", []string{enterpriseHost}, true},
+		"a listed host at another port":                {enterpriseRepository, []string{enterpriseHost}, false},
+		"a listed host spelled with the port of https": {"https://ghe.example.org/acme/x.git", []string{"ghe.example.org:443"}, true},
+		"github.com with a trailing dot":               {"https://github.com./acme/x.git", nil, false},
+		"a host that only looks like github.com":       {"https://\u0261ithub.com/acme/x.git", nil, false},
+		"a host with an empty first label":             {"https://.github.com/acme/x.git", nil, false},
+		"a listed host and port":                       {enterpriseRepository, []string{enterpriseHostAndPort}, true},
+		"a listed host and port at another one":        {"https://ghe.example.org:9443/acme/x.git", []string{enterpriseHostAndPort}, false},
+		"a listed host with a port, at no port":        {enterprise, []string{enterpriseHostAndPort}, false},
+		"another listed host":                          {enterprise, []string{"other.example.org"}, false},
+		"a sub domain of a listed host":                {"https://a.ghe.example.org/acme/x.git", []string{enterpriseHost}, false},
+		"any host":                                     {"https://anything.example/acme/x.git", []string{"*"}, true},
+		"any host, beside others":                      {"https://anything.example/acme/x.git", []string{enterpriseHost, "*"}, true},
+		"an address that is ssh":                       {sshGitHubRepository, nil, false},
+		"an address that is http":                      {"http://github.com/acme/x.git", nil, false},
+		"an address that is no address":                {"github.com/acme/x", []string{"*"}, false},
+		"an address with no host":                      {"https:///acme/x.git", []string{"*"}, false},
+		"an address in IPv6, listed with its port":     {"https://[::1]:8443/acme/x.git", []string{"::1:8443"}, false},
 	} {
 		if got := HostAllowed(test.url, test.listed); got != test.want {
 			t.Errorf("%s: HostAllowed(%q, %q) = %t, want %t", name, test.url, test.listed, got, test.want)
@@ -119,11 +123,12 @@ func TestParseHostsReadsTheSettingOfTheOperatorAndNothingElse(t *testing.T) {
 		"any host":                     {"*", []string{"*"}},
 		"an address of IPv4":           {"10.0.0.5:8443", []string{"10.0.0.5:8443"}},
 		"a host with a trailing comma": {"ghe.example.org,", []string{enterpriseHost}},
-		"a host of one label":          {"ghe", []string{"ghe"}},
 		"a host with a dash":           {"ghe-1.example.org", []string{"ghe-1.example.org"}},
-		"the port of https, spelled":   {"ghe.example.org:443", []string{"ghe.example.org:443"}},
+		"the port of https, spelled":   {"ghe.example.org:443", []string{"ghe.example.org"}},
+		"a port with a leading zero":   {"ghe.example.org:08443", []string{"ghe.example.org:8443"}},
+		"the port of https with zeros": {"ghe.example.org:0443", []string{"ghe.example.org"}},
 		"the highest port":             {"ghe.example.org:65535", []string{"ghe.example.org:65535"}},
-		"the same host twice":          {"a.example,a.example", []string{"a.example", "a.example"}},
+		"the same host twice":          {"a.example.org,a.example.org", []string{"a.example.org", "a.example.org"}},
 		"the empty value of the chart": {"   ", nil},
 	} {
 		got, err := ParseHosts(test.value)
@@ -150,6 +155,9 @@ func TestParseHostsReadsTheSettingOfTheOperatorAndNothingElse(t *testing.T) {
 		"an underscore":              "ghe_1.example.org",
 		"a letter that is not ASCII": "ghé.example.org",
 		"a port on the star":         "*:443",
+		"a host of one label":        "ghe",
+		"a host of two labels":       "ghe.corp",
+		"a one label host with port": "ghe:8443",
 		"a good host and a bad one":  "ghe.example.org,https://x",
 	} {
 		if got, err := ParseHosts(value); err == nil {
@@ -157,5 +165,32 @@ func TestParseHostsReadsTheSettingOfTheOperatorAndNothingElse(t *testing.T) {
 		} else if !strings.Contains(err.Error(), "host name") {
 			t.Errorf("%s: ParseHosts(%q) error = %q, want it to say what a host is", name, value, err)
 		}
+	}
+}
+
+// Whatever the built-in rule allows with no list at all is a host whose API is GitHub's own, so the JWT of an App goes to GitHub
+// and not to a host that only looks like it.
+func TestWhatIsAllowedWithNoListIsGitHubsOwnAPI(t *testing.T) {
+	var allowed int
+	for _, host := range []string{
+		"github.com", "GITHUB.COM", "github.com:443", "github.com:8443", "github.com.", "github.com.evil.example", "evilgithub.com",
+		"api.github.com", "x.github.com", "acme.ghe.com", "a.b.ghe.com", "ghe.com", ".ghe.com", "evilghe.com", "acme.ghe.com.evil.example",
+		"acme.ghe.com:8443", "acme.ghe.com:443", "xn--ithub-3ib.com", "github.com\u3002evil.example", "github.com%2eevil.example",
+		"user@github.com", "github.com@evil.example", "[::1]", "1.2.3.4",
+	} {
+		address := "https://" + host + "/acme/x.git"
+		if !HostAllowed(address, nil) {
+			continue
+		}
+		allowed++
+		api, err := APIBase(address)
+		api = strings.TrimSuffix(api, ":"+httpsPort)
+		ownAPI := api == "https://api.github.com" || strings.HasPrefix(api, "https://api.") && strings.HasSuffix(api, ".ghe.com")
+		if err != nil || !ownAPI {
+			t.Errorf("%q is allowed with no list, and the JWT would go to %q, %v", address, api, err)
+		}
+	}
+	if allowed < 4 {
+		t.Errorf("%d of the hosts are allowed, so the check says nothing", allowed)
 	}
 }

@@ -61,7 +61,7 @@ func TestTheChartPassesTheHostsOfAGitHubAppToTheOperator(t *testing.T) {
 		"an empty list":        {"agent: {githubAppHosts: []}", nil, ""},
 		"null":                 {"agent: {githubAppHosts: null}", nil, ""},
 		"a host":               {"", []string{"--set", "agent.githubAppHosts={" + enterpriseHost + "}"}, enterpriseHost},
-		"two hosts and a port": {"agent: {githubAppHosts: [" + enterpriseHost + ", 'other.example:8443']}", nil, enterpriseHost + ",other.example:8443"},
+		"two hosts and a port": {"agent: {githubAppHosts: [" + enterpriseHost + ", 'other.example.org:8443']}", nil, enterpriseHost + ",other.example.org:8443"},
 		"any host":             {"agent: {githubAppHosts: ['*']}", nil, "*"},
 	} {
 		t.Run(name, func(t *testing.T) {

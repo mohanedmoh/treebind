@@ -55,7 +55,7 @@ func HostAllowed(repositoryURL string, listed []string) bool {
 		if entryHost != host {
 			continue
 		}
-		if hasPort && entryPort == port || !hasPort && atHTTPS {
+		if hasPort && (entryPort == port || entryPort == httpsPort && atHTTPS) || !hasPort && atHTTPS {
 			return true
 		}
 	}
@@ -78,9 +78,23 @@ func ParseHosts(value string) ([]string, error) {
 		if err := checkHostEntry(entry); err != nil {
 			return nil, fmt.Errorf("%q is not a host name, with its port when it is not %s, or %s for any host: %w", entry, httpsPort, AnyHost, err)
 		}
-		hosts = append(hosts, entry)
+		hosts = append(hosts, normalHostEntry(entry))
 	}
 	return hosts, nil
+}
+
+// normalHostEntry writes an entry that checkHostEntry took in its plain form: the port of https is left out, and a port has no
+// leading zeros, so that the entry is compared as it is.
+func normalHostEntry(entry string) string {
+	host, port, hasPort := strings.Cut(entry, ":")
+	if !hasPort {
+		return entry
+	}
+	number, _ := strconv.ParseUint(port, 10, 16)
+	if strconv.FormatUint(number, 10) == httpsPort {
+		return host
+	}
+	return host + ":" + strconv.FormatUint(number, 10)
 }
 
 // checkHostEntry says what is wrong with an entry that is not AnyHost, a host name, or a host name and a port.
@@ -91,6 +105,11 @@ func checkHostEntry(entry string) error {
 	host, port, hasPort := strings.Cut(entry, ":")
 	if !hostName.MatchString(host) {
 		return errors.New("the host is not made of labels of letters, digits and dashes")
+	}
+	// A name of one or two labels is looked for in the namespace of the pod first, by the search path of its resolver, where a Service
+	// or a pod that whoever writes a Treebind makes can answer to it.
+	if strings.Count(host, ".") < 2 {
+		return errors.New("the host has fewer than three labels, so it is not a fully qualified name")
 	}
 	if hasPort {
 		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {

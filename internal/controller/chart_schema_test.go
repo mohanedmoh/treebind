@@ -350,7 +350,7 @@ func documentedFlags() map[string][]string {
 		"namespaces (rbac.md)":                                            set("rbac.namespaced=true", "rbac.namespaces={apps,tools}"),
 		"the volume role (rbac.md)":                                       set("rbac.volumeRead.enabled=true"),
 		"any user ID (pod-security.md)":                                   set("agent.arbitraryUserID=true"),
-		"GitHub Enterprise Server hosts (credentials.md)":                 set("agent.githubAppHosts={ghe.example.org,other.example:8443}"),
+		"GitHub Enterprise Server hosts (credentials.md)":                 set("agent.githubAppHosts={ghe.example.org,other.example.org:8443}"),
 		"sync pods replaced at a time (agent-status.md, test-upgrade.sh)": set("agent.maxUnavailable=2"),
 		"the table of the README of the chart": set("crd.keep=false", "metrics.secure=false", "metrics.port=8080",
 			"prometheus.enabled=true", "networkPolicy.enabled=true"),
