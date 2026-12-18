@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -48,6 +49,9 @@ type Options struct {
 	NewHTTP func() (*http.Client, error)
 	// UserAgent is what GitHub is told the agent is.
 	UserAgent string
+	// APIBase is the address of the API when it is not the one that the host of the repository gives, which only the tests of the
+	// agent set: no field of a Treebind does, so that the JWT of the App goes only to the host of its repository. It is https://.
+	APIBase string
 	// Now is the clock, time.Now when it is nil.
 	Now func() time.Time
 	// Renewal is how little time a token has to have left to be used, ten minutes when it is zero, and Gap how soon after a token
@@ -98,6 +102,12 @@ func New(o Options) (*Source, error) {
 	base, err := APIBase(o.URL)
 	if err != nil {
 		return nil, fmt.Errorf("githubapp: %w", err)
+	}
+	if o.APIBase != "" {
+		if !strings.HasPrefix(o.APIBase, "https://") {
+			return nil, errors.New("githubapp: the API must be at an https:// address")
+		}
+		base = strings.TrimRight(o.APIBase, "/")
 	}
 	_, name, err := Repository(o.URL)
 	if err != nil {

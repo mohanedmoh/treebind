@@ -95,14 +95,13 @@ func newApp(t *testing.T, write bool) *theApp {
 	source, err := New(Options{
 		AppID: appID, InstallationID: installationID, KeyFile: a.keyFile, URL: repositoryURL,
 		Write: write, File: filepath.Join(a.dir, "token", "installation-token"), UserAgent: testAgent,
+		APIBase: server.URL,
 		NewHTTP: func() (*http.Client, error) { a.clients.Add(1); return server.Client(), nil },
 		Now:     a.clock.Now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The API is the stand-in's, and not the one that the address of the repository gives.
-	source.client.Base = server.URL
 	if err := os.MkdirAll(filepath.Join(a.dir, "token"), 0o700); err != nil {
 		t.Fatal(err)
 	}
