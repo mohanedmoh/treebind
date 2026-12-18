@@ -276,7 +276,7 @@ func TestTwoCommandsAtOnceMakeOneToken(t *testing.T) {
 }
 
 func TestNewRefusesWhatCannotWork(t *testing.T) {
-	good := Options{AppID: 1, InstallationID: 2, KeyFile: "/k", URL: "https://github.com/acme/x.git", File: "/t/token",
+	good := Options{AppID: 1, InstallationID: 2, KeyFile: "/k", URL: githubRepository, File: "/t/token",
 		NewHTTP: func() (*http.Client, error) { return http.DefaultClient, nil }}
 	for name, change := range map[string]func(*Options){
 		"no app":                        func(o *Options) { o.AppID = 0 },
@@ -284,7 +284,7 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 		"no key file":                   func(o *Options) { o.KeyFile = "" },
 		"a key file that is relative":   func(o *Options) { o.KeyFile = "k" },
 		"a token file that is relative": func(o *Options) { o.File = "token" },
-		"an address that is ssh":        func(o *Options) { o.URL = "ssh://git@github.com/acme/x.git" },
+		"an address that is ssh":        func(o *Options) { o.URL = sshGitHubRepository },
 		"an address with no repository": func(o *Options) { o.URL = "https://github.com/acme" },
 		"no client for the API":         func(o *Options) { o.NewHTTP = nil },
 	} {
