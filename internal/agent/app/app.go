@@ -532,6 +532,7 @@ func (a *agent) checkVolume(ctx context.Context) ([]preflight.Result, bool) {
 
 		if !failed {
 			a.logProbe(results)
+			a.logChoice(results)
 			return results, true
 		}
 		select {
@@ -667,6 +668,8 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 		return checkedOut{}, false
 	}
 	options, err := a.checkoutOptions()
+	chosen := choose(probeOf(p.volume))
+	options.FoldsCase, options.Git.IgnoreFileMode = chosen.foldsCase, chosen.ignoreFileMode
 	if err == nil && options.Git.Signing.KeyFile != "" {
 		a.logSigningKey(ctx, options.Git.Signing)
 	}

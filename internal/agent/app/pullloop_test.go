@@ -812,7 +812,9 @@ func TestOnlyAPullThatTheRepositoryOrTheVolumeCouldNotAnswerMakesTheNextWaitGrow
 		// An update whose commit no listed key signed: the host answered, and what is wrong is a commit or the file of signers,
 		// which a person puts right. The next pull reads the file again and finds it at once, and costs one question (docs/adr/0076).
 		pull.ReasonVerificationFailed: false,
-		"AReasonOfALaterRelease":      false,
+		// Nor for one that brings in names that differ only in case on a volume that folds it: a person renames a file.
+		pull.ReasonCaseCollision: false,
+		"AReasonOfALaterRelease": false,
 	}
 	for reason, want := range cases {
 		if got := backsOff(reason); got != want {

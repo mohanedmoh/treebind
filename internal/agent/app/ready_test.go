@@ -42,6 +42,7 @@ var unsuccessfulPulls = []struct {
 	{pull.ReasonDiverged, failedPull(pull.ReasonDiverged, "the checkout and the branch went different ways")},
 	{pull.ReasonBranchGone, failedPull(pull.ReasonBranchGone, "the repository has no such branch")},
 	{pull.ReasonReservedPath, failedPull(pull.ReasonReservedPath, "the branch has a file where the state is")},
+	{pull.ReasonCaseCollision, failedPull(pull.ReasonCaseCollision, "the branch has names that differ only in case")},
 	{pull.ReasonGitDirUnsafe, failedPull(pull.ReasonGitDirUnsafe, "the Git directory holds more than the agent put there")},
 	{pull.ReasonTooManyDeletions, failedPull(pull.ReasonTooManyDeletions, "the update removes too many files")},
 	{pull.ReasonFetchFailed, failedPull(pull.ReasonFetchFailed, noRoute)},
