@@ -57,6 +57,10 @@ Validation rules:
 
 - agent.network.httpsProxy needs an https:// url: ssh does not go through a proxy (`!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.httpsProxy) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')`)
 - agent.network.caBundleConfigMapRef needs an https:// url: ssh checks the host key of known\_hosts, not a certificate (`!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.caBundleConfigMapRef) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')`)
+- sync.pullRequest needs sync.direction bidirectional: the pull request is of the commits that the agent makes, and a Treebind that only pulls makes none (`!has(self.sync.pullRequest) || self.sync.direction == 'bidirectional'`)
+- sync.pullRequest needs repository.auth.githubApp: the pull request is made with the token of the App, which has the permission to make pull requests (`!has(self.sync.pullRequest) || (has(self.repository.auth) && has(self.repository.auth.githubApp))`)
+- sync.pullRequest does not go with repository.path: the commits that the agent sends for a directory of the repository are made again, and are not the ones of the pull request (`!has(self.sync.pullRequest) || !has(self.repository.path)`)
+- sync.pullRequest.branch must not be the branch that the checkout follows, differ from it only in case, or be in the directory of it or have it in its own: a volume that folds case takes them for one ref, and Git has one for a name and not for a directory of the same name (`!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || !has(self.repository.branch) || (self.sync.pullRequest.branch.lowerAscii() != self.repository.branch.lowerAscii() && !self.sync.pullRequest.branch.lowerAscii().startsWith(self.repository.branch.lowerAscii() + '/') && !self.repository.branch.lowerAscii().startsWith(self.sync.pullRequest.branch.lowerAscii() + '/'))`)
 
 Fields: [`agent`](#specagent), [`commit`](#speccommit), [`paths`](#specpaths), [`placement`](#specplacement), [`repository`](#specrepository), [`sync`](#specsync), [`target`](#spectarget).
 
@@ -746,7 +750,7 @@ Type `object`, required.
 
 sync controls the direction and timing of the sync.
 
-Fields: [`conflictPolicy`](#specsyncconflictpolicy), [`direction`](#specsyncdirection), [`interval`](#specsyncinterval), [`maxDeletions`](#specsyncmaxdeletions), [`settleTime`](#specsyncsettletime).
+Fields: [`conflictPolicy`](#specsyncconflictpolicy), [`direction`](#specsyncdirection), [`interval`](#specsyncinterval), [`maxDeletions`](#specsyncmaxdeletions), [`pullRequest`](#specsyncpullrequest), [`settleTime`](#specsyncsettletime).
 
 ### `spec.sync.conflictPolicy`
 
@@ -775,6 +779,25 @@ Validation rules:
 Type `integer`, optional, format `int32`, from 1 to 2147483647.
 
 maxDeletions is the most files that one update may remove from the directory. An update that would remove more is not applied: the agent says so, and asks again at every interval. The agent applies up to 100 when this is not set. Raise it to let through an update that removes more files, or remove the files yourself. An update that would leave the repository with no file at all is refused whatever this says.
+
+### `spec.sync.pullRequest`
+
+Type `object`, optional.
+
+pullRequest makes the agent send the commits that it makes to a branch of its own and open a pull request of that branch into the branch that it follows, so that a person merges them, in place of pushing to the followed branch. It is for a repository that does not take the push of the agent, as one with a protected branch, and for one where a person wants to look at the changes of the application before they reach the branch. It needs sync.direction bidirectional and a GitHub App (repository.auth.githubApp) that has the permission to make pull requests, and it does not go with repository.path. The pull request has a fixed title and text, so nothing that a person wrote goes out in the name of the App. It does not make the branch safe: the App keeps the right to write to the repository, and only a protection rule that requires a review, which the App may not bypass, keeps the commits off the followed branch (docs/adr/0082).
+
+Fields: [`branch`](#specsyncpullrequestbranch).
+
+### `spec.sync.pullRequest.branch`
+
+Type `string`, optional, at most 200 characters.
+
+branch is the branch of the agent's own that the commits are sent to, and that the pull request is made from. It is treebind/\<namespace\>/\<name\> when it is empty, which is a branch of this Treebind only. It is not the branch that is followed, in another case or in the directory of it: the agent never writes over what it did not push there, and it replaces this branch with a lease over the commit that it pushed last when a pull makes its commits again.
+
+Validation rules:
+
+- branch must not contain '..' or '@{', start with '-' or '/', or end with '.lock' or '/' (`!self.contains('..') && !self.contains('@{') && !self.startsWith('-') && !self.startsWith('/') && !self.endsWith('.lock') && !self.endsWith('/')`)
+- branch must not contain whitespace, control characters, '\~', '^', ':', '?', '\*', '\[' or a backslash, nor '//', a component that starts with '.', or a trailing '.' (`!self.matches(r'[\x00-\x20\x7f~^:?*\[\\]') && !self.contains('//') && self != '@' && !self.matches(r'(^|/)\.') && !self.endsWith('.')`)
 
 ### `spec.sync.settleTime`
 
