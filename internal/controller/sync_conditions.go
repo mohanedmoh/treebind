@@ -246,6 +246,11 @@ type syncStatus struct {
 	// lastSyncTime is in whole seconds, as the API server keeps it.
 	lastSyncTime *metav1.Time
 	fsType       string
+	// scanInterval and fileEvents are for status.volume.scanInterval and status.volume.fileEvents, nil and empty to leave
+	// them as they are, and pullsOnly removes them: a Treebind that only pulls looks for no changes (docs/adr/0079).
+	scanInterval *metav1.Duration
+	fileEvents   string
+	pullsOnly    bool
 }
 
 // syncStatusOf returns what the poll of the agent of treebind says of the sync. report is the agent's report as the
@@ -295,6 +300,11 @@ func syncStatusOf(
 	}
 
 	result := syncStatus{fsType: fsTypeOfStatus(report.FSType)}
+	if treebind.Spec.Sync.Direction == treebindv1alpha1.SyncDirectionBidirectional {
+		result.scanInterval, result.fileEvents = localChangesOfStatus(report.LocalChanges)
+	} else {
+		result.pullsOnly = true
+	}
 	agreedCommit := treebind.Status.LastSyncedCommit
 	if agreed := report.LastSynced; agreed.Commit != "" && agreed.Commit != agreedCommit {
 		result.lastSyncedCommit, result.lastSyncTime = agreed.Commit, wholeSeconds(agreed.Time)
@@ -333,7 +343,44 @@ func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 		st.Volume.FSType = s.fsType
 		changed = true
 	}
-	return changed
+	return s.applyLocalChanges(st.Volume) || changed
+}
+
+// applyLocalChanges writes how the agent finds the local changes into status.volume, when there is one, and says whether
+// that changed it.
+func (s syncStatus) applyLocalChanges(volume *treebindv1alpha1.VolumeStatus) bool {
+	switch {
+	case volume == nil:
+		return false
+	case s.pullsOnly:
+		if volume.ScanInterval == nil && volume.FileEvents == "" {
+			return false
+		}
+		volume.ScanInterval, volume.FileEvents = nil, ""
+	case s.scanInterval == nil:
+		return false
+	case volume.ScanInterval != nil && *volume.ScanInterval == *s.scanInterval && volume.FileEvents == s.fileEvents:
+		return false
+	default:
+		volume.ScanInterval, volume.FileEvents = s.scanInterval.DeepCopy(), s.fileEvents
+	}
+	return true
+}
+
+// maxScanInterval is the longest interval that status.volume takes from a report: the agent waits 5 minutes at most today.
+const maxScanInterval = 24 * time.Hour
+
+// localChangesOfStatus returns how the agent finds the local changes as status.volume can hold it, and nothing for a report
+// that does not say it or says what the CRD would not take.
+func localChangesOfStatus(reported *status.LocalChanges) (*metav1.Duration, string) {
+	if reported == nil || reported.ScanIntervalSeconds <= 0 || reported.ScanIntervalSeconds > int64(maxScanInterval/time.Second) {
+		return nil, ""
+	}
+	switch reported.FileEvents {
+	case status.EventsAll, status.EventsThisNodeOnly, status.EventsNone:
+		return &metav1.Duration{Duration: time.Duration(reported.ScanIntervalSeconds) * time.Second}, reported.FileEvents
+	}
+	return nil, ""
 }
 
 // fsTypeOfVolume is the fsType of status.volume, and empty while there is no status.volume.

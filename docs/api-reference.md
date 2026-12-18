@@ -867,7 +867,7 @@ Type `object`, optional.
 
 volume describes the claim of spec.target.claimName as the operator last read it: the access modes and the storage class that it asks for, and the size and the driver of the volume that it is bound to. Its fsType is the type of the file system of the volume as the sync agent sees it. It lets whoever may read the Treebind see what storage the sync runs on, with no right to read PersistentVolumes or StorageClasses, which are objects of the cluster. The operator writes it from the claim, which it reads at every pass, and fsType from the report of the sync agent, and a user never sets it. It is absent while the claim is not there, and a read of the claim that fails leaves it as it was.
 
-Fields: [`accessModes`](#statusvolumeaccessmodes), [`capacity`](#statusvolumecapacity), [`driver`](#statusvolumedriver), [`fsType`](#statusvolumefstype), [`storageClassName`](#statusvolumestorageclassname).
+Fields: [`accessModes`](#statusvolumeaccessmodes), [`capacity`](#statusvolumecapacity), [`driver`](#statusvolumedriver), [`fileEvents`](#statusvolumefileevents), [`fsType`](#statusvolumefstype), [`scanInterval`](#statusvolumescaninterval), [`storageClassName`](#statusvolumestorageclassname).
 
 ### `status.volume.accessModes`
 
@@ -887,11 +887,23 @@ Type `string`, optional, at most 317 characters.
 
 driver is the name of the driver of the volume. For a claim that is Bound it is the CSI driver of its PersistentVolume. For a volume of a plugin that is built into Kubernetes it is the CSI driver that Kubernetes marked the volume as migrated to, or else the kind of the volume, such as nfs or hostPath. While the claim is Pending it is the provisioner of its storage class. Nothing else of the PersistentVolume or the StorageClass is copied. It is absent without the optional role that lets the operator read them, and while no driver is known: a claim that is not bound and names no class, a class that provisions nothing, and a claim whose volume is lost. A read that fails for another cause leaves it as it was. It is at most 317 characters long, as the provisioner of a StorageClass, which Kubernetes takes as a qualified name: a prefix of 253, a slash and a name of 63. The name of a CSI driver is at most 63.
 
+### `status.volume.fileEvents`
+
+Type `string`, optional, one of `"All"`, `"ThisNodeOnly"`, `"None"`.
+
+fileEvents says which writes of the volume the file events of the sync pod cover, and so which changes are found at once and not only at the next look: All, ThisNodeOnly, for a volume that another node can write, or one of which this is not known, and None. It is written and absent as scanInterval is.
+
 ### `status.volume.fsType`
 
 Type `string`, optional, at most 263 characters, matches `^[!-~]+$`.
 
 fsType is the type of the file system of the volume, as the mount table of the sync agent shows it, such as ext4, xfs, nfs4 or fuse.sshfs, where a FUSE file system can give a subtype after a dot. The operator writes it from the report of the sync agent, and nothing else of the mount is copied: neither its source nor its options. It is absent until a report that has it arrives, which a sync agent of an earlier release does not send. A report without it, and a sync pod that does not run or does not answer, leave it as it was. It is absent while the claim is not there, as the whole of status.volume is. It is printable ASCII with no space, since the mount table writes a space as \\040, and at most 263 characters long. Linux sets no short limit on the type of a FUSE file system, whose program names the subtype: 263 is fuseblk, a dot and a subtype of 255 bytes, the longest that fsconfig(2) takes, as long as the table escapes none of them. A type that is longer, or that holds another character, is left out.
+
+### `status.volume.scanInterval`
+
+Type `string`, optional.
+
+scanInterval is the longest that the sync agent waits between two looks for files that changed on the volume, for a Treebind that syncs in both directions. It is 30s, and longer on a volume where file events do not cover every writer and a look is slow, up to 5m. The operator writes it from the report of the sync agent, as it does fsType. It is absent for a Treebind that only pulls, and until a report has it.
 
 ### `status.volume.storageClassName`
 

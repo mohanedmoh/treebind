@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
@@ -850,6 +851,70 @@ func TestTheTypeOfTheFileSystemOfAReport(t *testing.T) {
 				t.Errorf("status.volume is %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+// The poll writes how the agent finds the local changes into the status.volume that the reconcile made, for a Treebind that
+// syncs in both directions, and takes nothing that the CRD would not take.
+func TestHowTheLocalChangesAreFoundOfAReport(t *testing.T) {
+	half := &metav1.Duration{Duration: 30 * time.Second}
+	before := treebindv1alpha1.VolumeStatus{Driver: csiDriver, ScanInterval: half, FileEvents: status.EventsAll}
+	found := func(direction treebindv1alpha1.SyncDirection, seconds int64, events string) *status.Report {
+		report := syncReport(direction, commitOne)
+		report.LocalChanges = &status.LocalChanges{ScanIntervalSeconds: seconds, FileEvents: events}
+		return report
+	}
+	outdated := found(bidirectional, 120, status.EventsNone)
+	outdated.TemplateHash = hashOfBefore
+	for _, tc := range []struct {
+		name      string
+		direction treebindv1alpha1.SyncDirection
+		report    *status.Report
+		want      treebindv1alpha1.VolumeStatus
+	}{
+		{"a report that says it", bidirectional, found(bidirectional, 120, status.EventsThisNodeOnly), treebindv1alpha1.VolumeStatus{
+			Driver: csiDriver, ScanInterval: &metav1.Duration{Duration: 2 * time.Minute}, FileEvents: status.EventsThisNodeOnly,
+		}},
+		{"a report without it, as of an agent of an earlier release", bidirectional, syncReport(bidirectional, commitOne), before},
+		{"an interval of nothing", bidirectional, found(bidirectional, 0, status.EventsNone), before},
+		{"an interval below zero", bidirectional, found(bidirectional, -5, status.EventsNone), before},
+		{"an interval of more than a day", bidirectional, found(bidirectional, 86401, status.EventsNone), before},
+		{"events that this release does not know", bidirectional, found(bidirectional, 60, "Sometimes"), before},
+		{"a report of another template", bidirectional, outdated, before},
+		{"no report", bidirectional, nil, before},
+		{"a Treebind that only pulls", pullOnly, syncReport(pullOnly, commitOne), treebindv1alpha1.VolumeStatus{Driver: csiDriver}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			treebind := syncTreebind(tc.direction, treebindv1alpha1.TreebindStatus{Volume: before.DeepCopy()})
+
+			syncStatusOf(treebind, tc.report, no, 0, hashOfSpec).apply(&treebind.Status)
+
+			if got := treebind.Status.Volume; got == nil || !reflect.DeepEqual(*got, tc.want) {
+				t.Errorf("status.volume is %+v, want %+v", got, tc.want)
+			}
+			if syncStatusOf(treebind, tc.report, no, 0, hashOfSpec).apply(&treebind.Status) && tc.report != nil {
+				if got := treebind.Status.Volume; !reflect.DeepEqual(*got, tc.want) {
+					t.Errorf("the same report again made status.volume %+v", got)
+				}
+			}
+		})
+	}
+}
+
+// The reconcile of the spec keeps what the poll wrote in status.volume, for a claim that a sync pod can have mounted.
+func TestTheReconcileKeepsHowTheLocalChangesAreFound(t *testing.T) {
+	for phase, kept := range map[corev1.PersistentVolumeClaimPhase]bool{corev1.ClaimBound: true, corev1.ClaimPending: false} {
+		claim := claimWith(corev1.ReadWriteOnce)
+		claim.phase = phase
+		current := &treebindv1alpha1.TreebindStatus{Volume: &treebindv1alpha1.VolumeStatus{
+			ScanInterval: &metav1.Duration{Duration: time.Minute}, FileEvents: status.EventsNone,
+		}}
+
+		setVolumeStatus(current, claim, driverVerdict{csiDriver, true})
+
+		if got := current.Volume; (got.ScanInterval != nil && got.FileEvents != "") != kept {
+			t.Errorf("a claim that is %s: status.volume is %+v, want it kept: %t", phase, got, kept)
+		}
 	}
 }
 
