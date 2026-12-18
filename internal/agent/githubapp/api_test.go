@@ -21,7 +21,10 @@ import (
 	"testing"
 )
 
-const acme = "acme"
+const (
+	acme       = "acme"
+	dashboards = "dashboards"
+)
 
 func TestAPIBaseIsOfTheHostOfTheRepositoryAndOnlyOfIt(t *testing.T) {
 	for url, want := range map[string]string{
@@ -48,9 +51,9 @@ func TestAPIBaseIsOfTheHostOfTheRepositoryAndOnlyOfIt(t *testing.T) {
 
 func TestRepositoryIsTheNameThatTheTokenIsNarrowedTo(t *testing.T) {
 	for url, want := range map[string][2]string{
-		"https://github.com/acme/dashboards.git":  {acme, "dashboards"},
-		"https://github.com/acme/dashboards":      {acme, "dashboards"},
-		"https://github.com/acme/dashboards/":     {acme, "dashboards"},
+		"https://github.com/acme/dashboards.git":  {acme, dashboards},
+		"https://github.com/acme/dashboards":      {acme, dashboards},
+		"https://github.com/acme/dashboards/":     {acme, dashboards},
 		"https://github.com/Acme/Dash.boards.git": {"Acme", "Dash.boards"},
 		"https://github.com/a-b/c_d.git":          {"a-b", "c_d"},
 	} {
