@@ -7,6 +7,8 @@
 - Extends: [0030](0030-the-agent-is-ready-after-its-first-pull-and-stays-ready-while-it-runs.md)
 - Extended by: [0037](0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md), which
   shows a rejected or failed push as `Synced` `False` with the reason of the `Push` check
+- Extended by: [0082](0082-the-agent-may-replace-its-own-branch-for-a-pull-request.md), which makes the one exception to "never force": a branch of the
+  agent's own, for a pull request, replaced with a lease over the commit that the agent pushed there last
 
 ## Context
 
