@@ -43,8 +43,9 @@ type Options struct {
 	// File is where the token is put, for the credential helper of Git to read at every question: a file in a directory that only
 	// the agent can write in.
 	File string
-	// HTTP is the client that calls the API, with the proxy and the certificate authorities of the Treebind.
-	HTTP *http.Client
+	// NewHTTP makes the client that calls the API, with the proxy and the certificate authorities of the Treebind. It is asked for at
+	// each token, so that a bundle of authorities that was changed is used with no restart.
+	NewHTTP func() (*http.Client, error)
 	// UserAgent is what GitHub is told the agent is.
 	UserAgent string
 	// Now is the clock, time.Now when it is nil.
@@ -90,9 +91,9 @@ func New(o Options) (*Source, error) {
 	if !filepath.IsAbs(o.KeyFile) || !filepath.IsAbs(o.File) {
 		return nil, errors.New("githubapp: the file of the key and the file of the token must be absolute paths")
 	}
-	if o.HTTP == nil {
+	if o.NewHTTP == nil {
 		// The default client would take the proxy of the pod's environment, which the Treebind says (docs/adr/0072).
-		return nil, errors.New("githubapp: there is no client to call the API with")
+		return nil, errors.New("githubapp: there is no way to make a client to call the API with")
 	}
 	base, err := APIBase(o.URL)
 	if err != nil {
@@ -111,7 +112,7 @@ func New(o Options) (*Source, error) {
 	if o.Gap <= 0 {
 		o.Gap = defaultGap
 	}
-	return &Source{o: o, name: name, client: Client{HTTP: o.HTTP, Base: base, UserAgent: o.UserAgent, Now: o.Now}}, nil
+	return &Source{o: o, name: name, client: Client{Base: base, UserAgent: o.UserAgent, Now: o.Now}}, nil
 }
 
 // Ensure makes sure that the file holds a token that lasts: it makes one when there is none, or when the one that is there has
@@ -189,7 +190,12 @@ func (s *Source) mint(ctx context.Context) error {
 	if err != nil {
 		return &Error{Step: "key", Auth: true, Message: "the App cannot sign with its private key", Err: err}
 	}
-	grant, err := s.client.InstallationToken(ctx, jwt, s.o.InstallationID, s.name, s.o.Write)
+	client := s.client
+	if client.HTTP, err = s.o.NewHTTP(); err != nil {
+		return &Error{Step: stepRequest, Message: fmt.Sprintf("the call to GitHub cannot be made: %v", err), Err: err}
+	}
+	defer client.HTTP.CloseIdleConnections()
+	grant, err := client.InstallationToken(ctx, jwt, s.o.InstallationID, s.name, s.o.Write)
 	if err != nil {
 		return err
 	}
