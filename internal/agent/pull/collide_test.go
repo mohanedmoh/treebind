@@ -83,3 +83,39 @@ func TestAVolumeThatKeepsCasePullsSuchNames(t *testing.T) {
 	}
 	wantFiles(t, w, map[string]string{fileA: contentA, upperA: contentC})
 }
+
+// A release without the check can have left an update half applied that brings such a pair in. Undoing it would remove the file
+// that the volume holds for both names, and the next scan would commit that: the journal stays, and nothing is committed.
+func TestACutOffUpdateThatBringsInSuchNamesIsNotUndoneWhereCaseFolds(t *testing.T) {
+	w := newWorld(t, subPath, foldingCase)
+	tip := w.f.Publish(branchMain, map[string]string{upperA: contentC})
+	// The pull that is refused fetches the update.
+	_, err := w.pull(t)
+	wantReason(t, err, ReasonCaseCollision)
+	gittest.Write(t, w.l, upperA, contentC)
+	if err := w.puller.writeJournal(w.tip, tip); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = w.pull(t)
+
+	got := errorOf(t, err, ReasonCaseCollision)
+	if !strings.Contains(got.Message, "empty "+w.l.GitDir) {
+		t.Errorf("message = %q, want it to say how to start again", got.Message)
+	}
+	wantFiles(t, w, map[string]string{fileA: contentA, upperA: contentC})
+	if !gittest.Exists(filepath.Join(w.l.StateDir, journalName)) {
+		t.Error("the journal was removed, so the commits are no longer deferred")
+	}
+}
+
+func TestARefusedPullOfAVolumeThatCouldNotBeMeasuredSaysToRestart(t *testing.T) {
+	w := newWorld(t, subPath, foldingCase, func(o *Options) { o.CaseUnknown = true })
+	w.f.Publish(branchMain, map[string]string{upperA: contentC})
+
+	_, err := w.pull(t)
+
+	if got := errorOf(t, err, ReasonCaseCollision); !strings.Contains(got.Message, "restart the sync pod") {
+		t.Errorf("message = %q, want it to say to restart the pod", got.Message)
+	}
+}

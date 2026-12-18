@@ -69,16 +69,23 @@ restart.
 Some volumes, such as SMB shares, hold one file for `README` and `Readme`. The sync agent finds that out when it starts
 ([what the agent measures](storage-support.md#what-the-agent-measures)). On such a volume Git would write one of the two files
 over the other, and the agent would take the result for an edit of your application, commit it and push it. So the agent refuses
-a commit that has two names, of files or of directories, that differ only in case, with the reason `CaseCollision`: at the
-first checkout, at every start, and before a pull applies an update. It writes nothing of it, and the message names the pairs.
-The same holds when the agent could not tell whether the volume folds case, and only then for a repository that has such a pair.
+a commit of the repository that has two names, of files or of directories, that differ only in case, with the reason
+`CaseCollision`: at the first checkout, at every start, and before a pull applies an update. It writes nothing of it, and the
+message names the pairs.
 
-**What to do.** Rename or remove one of each pair in the repository. A first checkout and a pull go on by themselves then.
+**What to do.** Rename or remove one of each pair in the repository. A first checkout and a pull that were refused go on by
+themselves then.
 
-A checkout that was made before, by a release without this check, already holds one file of each pair. It is refused at its
-next start and left as it is. After the change in the repository, empty `.treebind/git` and the synced directory, and the agent
-checks out again. Commits that were not pushed are lost with it, so copy out first what you need. Look at the history of the
-branch too: such a release can have committed one file's content under the other's name, or removed one of them.
+**When the agent could not tell** whether the volume folds case, as when the volume was too slow to be measured, it refuses such
+a commit too, and the message says so. If your volume keeps case, restart the sync pod, which measures it again, and remove
+nothing.
+
+**When files of the pair are in the synced directory already**, as for a checkout that a release without this check made, for a
+first checkout that was cut off or for an update that was, the change in the repository is not enough, and the message says so.
+After the change, empty `.treebind/git` and the synced directory, and the agent checks out again. That removes every file there,
+also those that Treebind does not commit, such as the files that `spec.paths` or `.gitignore` leave out, secrets and large
+files, and the commits that were not pushed, so copy out first what you need. Look at the history of the branch too: an earlier
+release can have committed one file's content under the other's name, or removed one of them.
 
 ## Memory and room for a large repository
 

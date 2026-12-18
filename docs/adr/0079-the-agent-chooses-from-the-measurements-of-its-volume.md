@@ -33,13 +33,24 @@ which happens only when the volume checks could not look at the volume, nothing 
 | Measured | Chosen |
 | :-- | :-- |
 | `case` is not `keeps` | A commit that has two names, of files or of directories, that differ only in case is refused with the reason `CaseCollision`: at the first checkout, at the start of a checkout that is there, before a pull applies an update, and before a resolution writes its ref and its commit |
-| `case` is `folds` | The patterns of `spec.paths` match without regard to case |
+| `case` is `folds` | Every Git command runs with `core.ignorecase=true`, and the patterns of `spec.paths` match without regard to case |
 | `executableBit` is not `yes` | Every Git command runs with `core.filemode=false`. It is never set to `true` |
 
-- **The refusal writes nothing** and takes nothing away. A checkout that already holds such a pair, made by an earlier release, is
-  refused at its start and kept, since it may hold commits that were not pushed; the message says how to check out again.
+- **The refusal writes nothing** and takes nothing away. A checkout that already holds such a pair, made by an earlier release or
+  while the volume was taken to keep case, is refused at its start and kept, since it may hold commits that were not pushed. So
+  is a first checkout that was cut off. The message says how to check out again, and what is lost by it.
+- **A volume that could not be measured** is taken to fold case, and the message says that it could not be: nothing is to be
+  removed for that, and a restart of the sync pod measures again.
+- **An update that a release without the check left half applied**, and that brings in such a pair, is not undone: removing what
+  it added would remove the file that the volume holds for both names, and the next scan would commit that. The journal stays,
+  so that nothing is committed (ADR 0028).
+- **`core.ignorecase`** is set by `git init` from the file system of the Git directory. Where that says nothing of the case and
+  the volume folds it, a file that the volume gives back in another case would be a new file beside the tracked one, and a
+  commit would hold both. It is forced only where the volume is known to fold.
+- **The names are read as Git lists them** and only their hashes are held, so that a large tree is looked through too. A first
+  checkout that is refused waits longer before each try, which fetches the branch again.
 - **The names are compared as Unicode folds letters one by one.** It is what the file systems do for the letters that a repository
-  is likely to have, and is not the table of any one of them.
+  is likely to have, and is not the table of any one of them: the dotless `ı`, which an SMB share takes for `I`, is not.
 - **A volume that keeps case pays nothing:** no command is added for it.
 - **The answers about links and events change nothing here.** A volume with no symbolic links fails a checkout that has one, with
   what Git said of it. The use of events, the scan interval and the fields of the status follow in the next change of #102.

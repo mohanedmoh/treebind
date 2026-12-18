@@ -104,6 +104,10 @@ type Options struct {
 	// (core.filemode=false), for a volume on which it cannot be trusted (docs/adr/0079).
 	IgnoreFileMode bool
 
+	// IgnoreCase makes every command take two names that differ only in case for one (core.ignorecase=true), for a volume
+	// that is known to fold case (docs/adr/0079).
+	IgnoreCase bool
+
 	// SSH says how Git connects to an ssh:// repository.
 	SSH SSH
 
@@ -200,6 +204,7 @@ type Runner struct {
 	git          string
 	gitDir       string
 	ignoreMode   bool
+	ignoreCase   bool
 	workTree     string
 	verify       bool
 	path         string
@@ -371,6 +376,7 @@ func New(o Options) (*Runner, error) {
 		workTree:     o.WorkTree,
 		verify:       o.VerifyGitDir,
 		ignoreMode:   o.IgnoreFileMode,
+		ignoreCase:   o.IgnoreCase,
 		path:         defaultPath,
 		ssh:          o.SSH,
 		token:        o.Token,

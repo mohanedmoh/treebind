@@ -21,6 +21,23 @@ import (
 	"testing"
 )
 
+// collisionsOf are the collisions of the names, which are given as a listing gives them.
+func collisionsOf(t *testing.T, names []string, limit int) [][2]string {
+	t.Helper()
+	got, err := Collisions(func(each func(string) error) error {
+		for _, name := range names {
+			if err := each(name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
 func TestCollisionsAreTheNamesThatDifferOnlyInCase(t *testing.T) {
 	for name, test := range map[string]struct {
 		names []string
@@ -38,14 +55,14 @@ func TestCollisionsAreTheNamesThatDifferOnlyInCase(t *testing.T) {
 		"not of UTF-8, another case":  {[]string{"x\xff", "X\xff"}, [][2]string{{"x\xff", "X\xff"}}},
 		"no names":                    {nil, nil},
 	} {
-		if got := Collisions(test.names, 10); !reflect.DeepEqual(got, test.want) {
+		if got := collisionsOf(t, test.names, 10); !reflect.DeepEqual(got, test.want) {
 			t.Errorf("%s: Collisions(%q) = %q, want %q", name, test.names, got, test.want)
 		}
 	}
 }
 
 func TestCollisionsStopAtTheLimit(t *testing.T) {
-	got := Collisions([]string{"a", "A", "b", "B"}, 1)
+	got := collisionsOf(t, []string{"a", "A", "b", "B"}, 1)
 	if want := [][2]string{{"a", "A"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Collisions = %q, want %q", got, want)
 	}

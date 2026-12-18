@@ -168,8 +168,8 @@ pod has a line `volume settings` that says what.
 
 | The volume | What the agent does |
 | :-- | :-- |
-| `case` is `folds` or `unknown` | It refuses a commit that has two names that differ only in case ([names that differ only in case](checkout.md#names-that-differ-only-in-case)) |
-| `case` is `folds` | It matches the patterns of `spec.paths` without regard to case, as Git does there |
+| `case` is `folds` or `unknown` | It refuses a commit of the repository that has two names that differ only in case ([names that differ only in case](checkout.md#names-that-differ-only-in-case)) |
+| `case` is `folds` | Git takes two such names for one (`core.ignorecase=true`), so that a file that the volume gives back in another case is no new file, and the patterns of `spec.paths` match without regard to case |
 | `executableBit` is `no` or `unknown` | It takes no executable bit from the volume (`core.filemode=false`). A file that your application makes executable is committed without the bit, and a file that is executable in the repository stays so |
 
 The other answers change nothing today: the scan interval of 30 seconds, the use of file events and the settle time are the

@@ -37,10 +37,11 @@ func TestChooseTakesTheWeakerAnswerForWhatItDoesNotKnow(t *testing.T) {
 			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes}, choice{},
 		},
 		"folds case": {
-			&preflight.Probe{Case: preflight.CaseFolds, ExecutableBit: preflight.Yes}, choice{foldsCase: true, foldPatterns: true},
+			&preflight.Probe{Case: preflight.CaseFolds, ExecutableBit: preflight.Yes},
+			choice{foldsCase: true, ignoreCase: true, foldPatterns: true},
 		},
 		"case unknown": {
-			&preflight.Probe{Case: preflight.CaseUnknown, ExecutableBit: preflight.Yes}, choice{foldsCase: true},
+			&preflight.Probe{Case: preflight.CaseUnknown, ExecutableBit: preflight.Yes}, choice{foldsCase: true, caseUnknown: true},
 		},
 		"no executable bit": {
 			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.No}, choice{ignoreFileMode: true},
@@ -92,12 +93,19 @@ func TestWhatTheVolumeProbeMeasuredChangesWhatIsSynced(t *testing.T) {
 				o.Config.SyncInterval = testInterval
 			}))
 
-			if got := <-asked; got.FoldsCase != test.foldsCase || got.Git.IgnoreFileMode != test.mode {
+			got := <-asked
+			if got.CaseUnknown || got.Git.IgnoreCase != test.foldNames {
+				t.Errorf("checkout: CaseUnknown = %t, IgnoreCase = %t", got.CaseUnknown, got.Git.IgnoreCase)
+			}
+			if got.FoldsCase != test.foldsCase || got.Git.IgnoreFileMode != test.mode {
 				t.Errorf("checkout: FoldsCase = %t, IgnoreFileMode = %t", got.FoldsCase, got.Git.IgnoreFileMode)
 			}
 			pulled := w.untilPulled(t, pullOptions)
 			if pulled.FoldsCase != test.foldsCase || pulled.Git.IgnoreFileMode != test.mode {
 				t.Errorf("pull: FoldsCase = %t, IgnoreFileMode = %t", pulled.FoldsCase, pulled.Git.IgnoreFileMode)
+			}
+			if pulled.CaseUnknown || pulled.Git.IgnoreCase != test.foldNames {
+				t.Errorf("pull: CaseUnknown = %t, IgnoreCase = %t", pulled.CaseUnknown, pulled.Git.IgnoreCase)
 			}
 			scanned := <-w.scanOpts
 			if scanned.Git.IgnoreFileMode != test.mode {

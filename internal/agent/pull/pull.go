@@ -197,6 +197,8 @@ type Options struct {
 	// FoldsCase says that the volume holds one file for two names that differ only in case, so an update that would
 	// bring such a pair in is refused (docs/adr/0079).
 	FoldsCase bool
+	// CaseUnknown is checkout.Options.CaseUnknown.
+	CaseUnknown bool
 	// Git are the settings of the Runner: the git binary, ssh and the CA bundle. The directories
 	// and the look at the Git directory are taken from Layout.
 	Git git.Options
@@ -634,7 +636,7 @@ func (p *Puller) fastForward(ctx context.Context, from, to string) (Result, erro
 
 // checkCollisions refuses, for a volume that folds case, an update to a commit that has names that differ only in case, as
 // the first checkout does (docs/adr/0079). It only reads.
-func (p *Puller) checkCollisions(ctx context.Context, to string) error {
+func (p *Puller) checkCollisions(ctx context.Context, to string) *Error {
 	if !p.o.FoldsCase {
 		return nil
 	}
@@ -642,10 +644,12 @@ func (p *Puller) checkCollisions(ctx context.Context, to string) error {
 	switch {
 	case refused == nil:
 		return nil
-	case refused.Reason == ReasonCaseCollision:
-		return &Error{Reason: refused.Reason, Message: refused.Message + unchanged, Err: refused.Err}
+	case refused.Reason != ReasonCaseCollision:
+		return p.fail(ReasonPullFailed, "the files of the update cannot be listed: %v", refused.Err)
+	case p.o.CaseUnknown:
+		return &Error{Reason: refused.Reason, Message: refused.Message + checkout.UnmeasuredCaseHint, Err: refused.Err}
 	}
-	return p.fail(ReasonPullFailed, "the files of the update cannot be listed: %v", refused.Err)
+	return &Error{Reason: refused.Reason, Message: refused.Message + unchanged, Err: refused.Err}
 }
 
 // move says how the checkout is brought to a commit.

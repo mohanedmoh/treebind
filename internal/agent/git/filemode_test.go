@@ -24,6 +24,50 @@ import (
 	"testing"
 )
 
+// A volume that folds case gives a file back under the name that it was made with, whatever the repository calls it: with the
+// case ignored, such a name is no new file, and nothing of a pair is committed. The config, which init writes for the volume
+// that the Git directory is on, may not say so.
+func TestIgnoreCaseKeepsAnotherSpellingOfATrackedNameFromBeingANewFile(t *testing.T) {
+	root := t.TempDir()
+	work, gitDir := filepath.Join(root, "work"), filepath.Join(root, "git")
+	if err := os.Mkdir(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner := func(ignore bool) *Runner {
+		r, err := New(Options{GitDir: gitDir, WorkTree: work, IgnoreCase: ignore,
+			Identity: Identity{Name: "Test", Email: "test@example.com"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	run := func(r *Runner, args ...string) string {
+		out, err := r.Run(context.Background(), args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out.Stdout))
+	}
+	plain := runner(false)
+	run(plain, "init", "--quiet", "--template=", "--initial-branch=main")
+	if err := os.WriteFile(filepath.Join(work, "README"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(plain, "add", "--", "README")
+	run(plain, "commit", "--quiet", "-m", "one")
+	// On a disk that keeps case the other spelling is a file of its own, which stands for the one that the volume gives back.
+	if err := os.WriteFile(filepath.Join(work, "readme"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := run(plain, "status", "--porcelain", "--untracked-files=all"); got != "?? readme" {
+		t.Errorf("status with the case = %q, want the new name", got)
+	}
+	if got := run(runner(true), "status", "--porcelain", "--untracked-files=all"); got != "" {
+		t.Errorf("status without the case = %q, want none", got)
+	}
+}
+
 // A volume whose executable bit cannot be trusted has the modes of its files ignored, so that a mode that the volume made
 // up is never a change, and never committed.
 func TestIgnoreFileModeHidesAChangeOfTheExecutableBit(t *testing.T) {

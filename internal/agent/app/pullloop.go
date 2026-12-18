@@ -104,7 +104,7 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 		Layout: done.options.Layout, URL: done.options.URL, Branch: done.made.Branch, Git: done.options.Git,
 		Path: done.options.Path,
 		// What was chosen for the volume, as for the checkout; the Runner's part of it is in Git.
-		FoldsCase: done.options.FoldsCase,
+		FoldsCase: done.options.FoldsCase, CaseUnknown: done.options.CaseUnknown,
 		// A start that had no room to fetch leaves it to the first pull that fetches to compare the checkout with the repository.
 		Uncompared: done.made.Uncompared,
 		// The lock is checked immediately before an update is written. The cap on deletions is the

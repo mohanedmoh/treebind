@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 )
 
@@ -170,4 +171,81 @@ func TestAVolumeThatKeepsCaseChecksOutSuchNames(t *testing.T) {
 		t.Fatalf("Open = %v", err)
 	}
 	wantFiles(t, l, colliding)
+}
+
+// A volume that could not be measured is taken to fold case, and may not: what a person is told removes nothing.
+func TestARefusalForAVolumeThatCouldNotBeMeasuredDoesNotAskForAnythingToBeRemoved(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, colliding)
+	l := f.layout(subPath)
+	if _, err := open(t, f, l, branchMain); err != nil {
+		t.Fatal(err)
+	}
+	o := folding(f, l)
+	o.CaseUnknown = true
+
+	_, err := Open(context.Background(), o)
+
+	message := refusedForCase(t, err)
+	if !strings.Contains(message, "restart the sync pod") || strings.Contains(message, "empty "+l.GitDir) {
+		t.Errorf("message = %q, want a restart and nothing to empty", message)
+	}
+}
+
+// Files of an unfinished checkout are in the directory, and its commit is the one that is refused: a change in the repository
+// alone does not let it finish, so the message says what else to do, and what is lost by it.
+func TestARefusalForFilesThatAreThereSaysWhatToEmptyAndWhatIsLost(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, colliding)
+	l := f.layout(subPath)
+	beforeCheckout = func() error { return errors.New("the pod was killed") }
+	t.Cleanup(func() { beforeCheckout = nil })
+	if _, err := open(t, f, l, branchMain); err == nil {
+		t.Fatal("the checkout was not cut off")
+	}
+	beforeCheckout = nil
+
+	_, err := Open(context.Background(), folding(f, l))
+
+	message := refusedForCase(t, err)
+	for _, want := range []string{"empty " + l.GitDir, "does not commit", "copy"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("message = %q, want %q in it", message, want)
+		}
+	}
+}
+
+// The next try of a first checkout that was refused fetches the whole branch again, so it waits longer each time.
+func TestARefusedFirstCheckoutWaitsLongerBeforeItFetchesAgain(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, colliding)
+
+	_, err := Open(context.Background(), folding(f, f.layout(subPath)))
+
+	if got := errorOf(t, err, ReasonCaseCollision); !got.Fetched {
+		t.Error("the refusal does not say that it fetched")
+	}
+}
+
+// The names are listed as they come, so that a branch with more files than the Runner holds of an output is looked through.
+func TestTheNamesOfABranchThatIsLongerThanAnOutputMayBeAreLookedThrough(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, colliding)
+	l := f.layout(subPath)
+	if _, err := open(t, f, l, branchMain); err != nil {
+		t.Fatal(err)
+	}
+	o := f.options(l, branchMain)
+	o.Git.MaxOutput = 8
+	runner, err := git.New(o.runnerOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	refused := CheckCollisions(context.Background(), runner, "HEAD")
+
+	if refused == nil || refused.Reason != ReasonCaseCollision || !strings.Contains(refused.Message, upperName) ||
+		!strings.Contains(refused.Message, mixedName) {
+		t.Errorf("CheckCollisions = %v, want both names said", refused)
+	}
 }

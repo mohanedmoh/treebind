@@ -669,7 +669,8 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 	}
 	options, err := a.checkoutOptions()
 	chosen := choose(probeOf(p.volume))
-	options.FoldsCase, options.Git.IgnoreFileMode = chosen.foldsCase, chosen.ignoreFileMode
+	options.FoldsCase, options.CaseUnknown = chosen.foldsCase, chosen.caseUnknown
+	options.Git.IgnoreFileMode, options.Git.IgnoreCase = chosen.ignoreFileMode, chosen.ignoreCase
 	if err == nil && options.Git.Signing.KeyFile != "" {
 		a.logSigningKey(ctx, options.Git.Signing)
 	}

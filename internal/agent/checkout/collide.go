@@ -28,17 +28,31 @@ import (
 // maxCollisions is how many pairs of names a refusal names.
 const maxCollisions = 3
 
+// UnmeasuredCaseHint ends a refusal for a volume that is only taken to fold case, because it could not be measured.
+const UnmeasuredCaseHint = ". The agent could not tell whether this volume folds case: if it does not, restart the sync pod, " +
+	"which measures it again"
+
+// StartAgainHint ends a refusal for files that are in the synced directory already, which a change in the repository does not
+// take away: what a person does, and what is lost by it. gitDir is the Git directory of the checkout.
+func StartAgainHint(gitDir string) string {
+	return fmt.Sprintf(". Files of the branch are in the synced directory already, so the change in the repository is not enough: "+
+		"after it, empty %s and the synced directory for Treebind to check out again. That removes every file there, also those "+
+		"that Treebind does not commit, and the commits that were not pushed, so copy out first what you need", gitDir)
+}
+
 // CheckCollisions refuses a commit that has names that differ only in case, for a volume that folds case: Git would write one
 // of such files over the other, and the agent would take the result for an edit of the application and commit it
 // (docs/adr/0079). It lists every file of the commit, and a commit whose files cannot be listed is not let through. It is for
 // the first checkout and for a commit that a pull is about to bring in, and nil when there is no such pair.
 func CheckCollisions(ctx context.Context, runner *git.Runner, commit string) *Error {
-	out, err := runner.Run(ctx, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit)
+	// The names are read as they come: a tree can have more of them than the Runner holds of an output.
+	pairs, err := paths.Collisions(func(each func(string) error) error {
+		return runner.Each(ctx, each, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit)
+	}, maxCollisions)
 	if err != nil {
 		return fail(ReasonCheckoutFailed, "the files of the branch cannot be listed, to look for names that differ only in case, "+
 			"which this volume cannot hold: %v", err)
 	}
-	pairs := paths.Collisions(splitZ(string(out.Stdout)), maxCollisions)
 	if len(pairs) == 0 {
 		return nil
 	}
@@ -51,23 +65,24 @@ func CheckCollisions(ctx context.Context, runner *git.Runner, commit string) *Er
 		strings.Join(named, ", "))
 }
 
-// checkCollisions is CheckCollisions for a commit of the first checkout, and nil on a volume that keeps case.
+// checkCollisions is CheckCollisions for a commit that the checkout is about to write, and nil on a volume that keeps case.
 func (c *checkout) checkCollisions(ctx context.Context, commit string) *Error {
 	if !c.FoldsCase {
 		return nil
 	}
-	return CheckCollisions(ctx, c.git, commit)
+	refused := CheckCollisions(ctx, c.git, commit)
+	if refused != nil && refused.Reason == ReasonCaseCollision && c.CaseUnknown {
+		refused.Message += UnmeasuredCaseHint
+	}
+	return refused
 }
 
-// checkHeld is checkCollisions for a checkout that is there already, which a release before this check, or a volume that was
-// moved, can have made. It holds one of each pair, so what a person does is another thing: nothing of it is removed here.
-func (c *checkout) checkHeld(ctx context.Context) *Error {
-	refused := c.checkCollisions(ctx, "HEAD")
-	if refused == nil || refused.Reason != ReasonCaseCollision {
-		return refused
+// checkHeld is checkCollisions for a commit whose files are in the synced directory already: a checkout that a release before
+// this check made, or that was not finished, or a volume that was moved. Nothing of it is removed here.
+func (c *checkout) checkHeld(ctx context.Context, commit string) *Error {
+	refused := c.checkCollisions(ctx, commit)
+	if refused != nil && refused.Reason == ReasonCaseCollision && !c.CaseUnknown {
+		refused.Message += StartAgainHint(c.Layout.GitDir)
 	}
-	refused.Message += fmt.Sprintf(". The checkout was made before and holds one file of each pair: after the change in the "+
-		"repository, empty %s and the synced directory for Treebind to check out again. Commits that were not pushed are lost "+
-		"with it", c.Layout.GitDir)
 	return refused
 }
