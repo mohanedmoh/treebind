@@ -33,14 +33,15 @@ func APIBase(repositoryURL string) (string, error) {
 		return "", errors.New("the address of the repository must be an https:// address that names a host")
 	}
 	host := strings.ToLower(u.Hostname())
-	suffix := ""
-	if port := u.Port(); port != "" {
-		suffix = ":" + port
-	}
 	if host == "github.com" || strings.HasSuffix(host, ".ghe.com") {
+		suffix := ""
+		if port := u.Port(); port != "" {
+			suffix = ":" + port
+		}
 		return "https://api." + host + suffix, nil
 	}
-	return "https://" + host + suffix + "/api/v3", nil
+	// u.Host keeps the brackets of an address in IPv6 and the port.
+	return "https://" + strings.ToLower(u.Host) + "/api/v3", nil
 }
 
 // namePart is what GitHub allows in the name of an owner and of a repository.

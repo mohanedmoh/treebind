@@ -216,24 +216,37 @@ func shown(s string) string {
 type TokenSource interface {
 	// Ensure makes sure that the file holds a token that lasts. It is asked before each command that asks the repository.
 	Ensure(ctx context.Context) error
-	// Renew makes another token, after the host refused the one that is held, and says no when one was made a moment ago.
-	Renew(ctx context.Context) error
+	// Renew makes another token, after the host refused the one that is held. It says whether it did, which it does not when one
+	// was made a moment ago, and why when it could not.
+	Renew(ctx context.Context) (renewed bool, err error)
 }
 
-// ErrNoToken is the cause of the Error of a command that was not run, because the token that it needs could not be made. The
-// Error is an Auth one when the source says that the host refused its credentials, as AuthFailed does.
-var ErrNoToken = errors.New("the token for the command could not be made")
+// ErrNoToken is the cause of the Error of a command that was not run, because the token that it needs could not be made, and
+// ErrNoRenewedToken of one that the host refused and for which no other token could be made. The Error is an Auth one when the
+// source says that the host refused its credentials, as AuthFailed does.
+var (
+	ErrNoToken        = errors.New("the token for the command could not be made")
+	ErrNoRenewedToken = errors.New("the host refused the token, and no other could be made")
+)
 
 // tokenWait is what the loop is promised of a call for a token, which has a timeout of its own of half a minute.
 const tokenWait = time.Minute
 
-// tokenFailure is why a token could not be made, with the words of the source.
-type tokenFailure struct{ err error }
+// tokenFailure is why a token could not be made, with the words of the source, and renewal says that it is the one of a renewal.
+type tokenFailure struct {
+	err     error
+	renewal bool
+}
 
 func (f *tokenFailure) Error() string { return f.err.Error() }
 
-// Is makes errors.Is match ErrNoToken.
-func (f *tokenFailure) Is(target error) bool { return target == ErrNoToken }
+// Is makes errors.Is match ErrNoToken, or ErrNoRenewedToken.
+func (f *tokenFailure) Is(target error) bool {
+	if f.renewal {
+		return target == ErrNoRenewedToken
+	}
+	return target == ErrNoToken
+}
 
 func (f *tokenFailure) Unwrap() error { return f.err }
 

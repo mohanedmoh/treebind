@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,6 +45,8 @@ type theApp struct {
 	source  *Source
 	dir     string
 	keyFile string
+	// slow is how long a call takes, on the clock of the source.
+	slow time.Duration
 }
 
 type fakeClock struct {
@@ -69,6 +72,7 @@ func newApp(t *testing.T, write bool) *theApp {
 	a.status.Store(http.StatusCreated)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := a.mints.Add(1)
+		a.clock.pass(a.slow)
 		_, claims := verified(t, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), &appKey(t).PublicKey)
 		a.jwtIAT.Store(int64(claims["iat"].(float64)))
 		var sent struct {
@@ -172,12 +176,12 @@ func TestRenewMakesAnotherTokenButNotAtOnceAfterOne(t *testing.T) {
 	}
 
 	a.clock.pass(30 * time.Second)
-	if err := a.source.Renew(context.Background()); !errors.Is(err, ErrNoRenewal) || a.mints.Load() != 1 {
-		t.Errorf("Renew a moment after a token = %v with %d tokens, want ErrNoRenewal and no call", err, a.mints.Load())
+	if renewed, err := a.source.Renew(context.Background()); renewed || err != nil || a.mints.Load() != 1 {
+		t.Errorf("Renew a moment after a token = %t, %v with %d tokens, want no renewal and no call", renewed, err, a.mints.Load())
 	}
 	a.clock.pass(31 * time.Second)
-	if err := a.source.Renew(context.Background()); err != nil || a.mints.Load() != 2 || a.token() != "made-token-2" {
-		t.Errorf("Renew after a minute = %v with %d tokens and %q, want a second", err, a.mints.Load(), a.token())
+	if renewed, err := a.source.Renew(context.Background()); !renewed || err != nil || a.mints.Load() != 2 || a.token() != "made-token-2" {
+		t.Errorf("Renew after a minute = %t, %v with %d tokens and %q, want a second", renewed, err, a.mints.Load(), a.token())
 	}
 }
 
@@ -197,6 +201,11 @@ func TestAFailureToRenewKeepsTheTokenThatIsHeldWhileItLasts(t *testing.T) {
 	_ = a.source.Ensure(context.Background())
 	if a.mints.Load() != calls {
 		t.Errorf("the host was asked again 10 seconds after it failed")
+	}
+	a.clock.pass(21 * time.Second)
+	_ = a.source.Ensure(context.Background())
+	if a.mints.Load() != calls+1 {
+		t.Errorf("the host was asked %d more times 31 seconds after it failed, want one", a.mints.Load()-calls)
 	}
 
 	a.clock.pass(6 * time.Minute)
@@ -274,6 +283,7 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 		"a token file that is relative": func(o *Options) { o.File = "token" },
 		"an address that is ssh":        func(o *Options) { o.URL = "ssh://git@github.com/acme/x.git" },
 		"an address with no repository": func(o *Options) { o.URL = "https://github.com/acme" },
+		"no client for the API":         func(o *Options) { o.HTTP = nil },
 	} {
 		o := good
 		change(&o)
@@ -283,5 +293,108 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 	}
 	if _, err := New(good); err != nil {
 		t.Errorf("New(good) = %v", err)
+	}
+}
+
+// A token that has less than a minute left is not one to give a command: the host would refuse it before the command ends.
+func TestATokenWithLessThanAMinuteLeftIsNotGivenWhenItCannotBeRenewed(t *testing.T) {
+	a := newApp(t, true)
+	if err := a.source.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.status.Store(http.StatusInternalServerError)
+	a.clock.pass(59*time.Minute + 30*time.Second)
+
+	if err := a.source.Ensure(context.Background()); err == nil {
+		t.Error("a token with 30 seconds left was given")
+	}
+}
+
+// The wait after a failure counts from the end of the call, and a call that takes its whole timeout does not use it up.
+func TestTheWaitAfterAFailureCountsFromTheEndOfTheCall(t *testing.T) {
+	a := newApp(t, true)
+	if err := a.source.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.status.Store(http.StatusInternalServerError)
+	a.slow = 30 * time.Second
+	a.clock.pass(55 * time.Minute)
+	if err := a.source.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	calls := a.mints.Load()
+
+	for range 3 {
+		_ = a.source.Ensure(context.Background())
+	}
+
+	if a.mints.Load() != calls {
+		t.Errorf("the host that did not answer was asked %d more times at once, want none", a.mints.Load()-calls)
+	}
+}
+
+// When the host refuses the token that is held, the reason that the App is refused is what a person is told, and the host is not
+// asked again at every command.
+func TestARenewalThatGitHubRefusesSaysWhyAndDropsTheTokenThatWasRefused(t *testing.T) {
+	a := newApp(t, true)
+	if err := a.source.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.status.Store(http.StatusNotFound)
+	a.clock.pass(2 * time.Minute)
+
+	renewed, err := a.source.Renew(context.Background())
+
+	var failure *Error
+	if !renewed || !errors.As(err, &failure) || !failure.Auth || failure.Status != http.StatusNotFound {
+		t.Fatalf("Renew = %t, %v, want a renewal that failed with the 404 of an installation that is gone", renewed, err)
+	}
+	calls := a.mints.Load()
+	for range 3 {
+		if again := a.source.Ensure(context.Background()); again == nil || again.Error() != err.Error() {
+			t.Fatalf("Ensure after the refusal = %v, want the same reason", again)
+		}
+		if _, again := a.source.Renew(context.Background()); again == nil {
+			t.Fatal("Renew after the refusal said nothing")
+		}
+	}
+	if a.mints.Load() != calls {
+		t.Errorf("the host was asked %d more times, want none within 30 seconds", a.mints.Load()-calls)
+	}
+	// And once the host works, the next command has a token again.
+	a.status.Store(http.StatusCreated)
+	a.clock.pass(31 * time.Second)
+	if err := a.source.Ensure(context.Background()); err != nil || a.token() != "made-token-"+fmt.Sprint(a.mints.Load()) {
+		t.Errorf("Ensure when the host works again = %v, file %q", err, a.token())
+	}
+}
+
+// A directory that cannot hold the file is found before the host is asked for a token that would be thrown away, and it is not
+// said to be the sync volume that refuses a write.
+func TestATokenThatCannotBeWrittenIsNotAskedFor(t *testing.T) {
+	a := newApp(t, true)
+	if err := os.Remove(filepath.Join(a.dir, "token")); err != nil {
+		t.Fatal(err)
+	}
+
+	err := a.source.Ensure(context.Background())
+
+	var failure *Error
+	if !errors.As(err, &failure) || failure.Step != "file" || a.mints.Load() != 0 {
+		t.Errorf("error = %v, %d calls, want a failure of the file and no call to GitHub", err, a.mints.Load())
+	}
+	if errors.Is(err, fs.ErrNotExist) || failure.Err != nil {
+		t.Errorf("the error wraps %v, which a caller would take for the volume of the sync", failure.Err)
+	}
+}
+
+// No file is left when a token cannot be put in place.
+func TestNoTemporaryFileIsLeftBehind(t *testing.T) {
+	a := newApp(t, true)
+	a.status.Store(http.StatusInternalServerError)
+	_ = a.source.Ensure(context.Background())
+
+	if entries, _ := os.ReadDir(filepath.Join(a.dir, "token")); len(entries) != 0 {
+		t.Errorf("the directory holds %d files after a failure", len(entries))
 	}
 }

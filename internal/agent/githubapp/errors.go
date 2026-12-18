@@ -26,7 +26,7 @@ import (
 // not theirs, such as a host that does not answer or a rate limit, which is asked again. It holds nothing of the key and nothing of
 // the token.
 type Error struct {
-	// Step is what was being done: "key", "request" or "answer".
+	// Step is what was being done: "key", "file", "request" or "answer".
 	Step string
 	// Status is the HTTP status of the answer, or zero when there was none.
 	Status int

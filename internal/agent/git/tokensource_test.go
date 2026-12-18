@@ -39,7 +39,7 @@ const (
 type source struct {
 	mu     sync.Mutex
 	ensure func() error
-	renew  func() error
+	renew  func() (bool, error)
 	log    []string
 }
 
@@ -53,14 +53,14 @@ func (s *source) Ensure(context.Context) error {
 	return nil
 }
 
-func (s *source) Renew(context.Context) error {
+func (s *source) Renew(context.Context) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.log = append(s.log, "renew")
 	if s.renew != nil {
 		return s.renew()
 	}
-	return nil
+	return true, nil
 }
 
 // refusing is an error of a source that the host refuses, and unreachable one that it does not.
@@ -176,7 +176,7 @@ func TestAHostThatRefusesTheNewTokenAsWellIsNotAskedAgain(t *testing.T) {
 
 func TestACommandIsNotRunAgainWhenNoNewTokenCanBeMade(t *testing.T) {
 	dir := t.TempDir()
-	s := &source{renew: func() error { return errors.New("a token was made a moment ago") }}
+	s := &source{renew: func() (bool, error) { return false, nil }}
 	r := tokenRunner(t, s, failingFirst(dir, 5))
 
 	_, err := r.Run(context.Background(), subcommandLsRemote, "--", tokenHost)
@@ -218,5 +218,30 @@ func TestTheWaitForATokenIsPromisedToTheLoop(t *testing.T) {
 	// One for the call for a token, and one for the command: a call that takes half a minute is not a loop that is stuck.
 	if len(promised) != 2 || promised[0] < 30*time.Second {
 		t.Errorf("the loop was promised %v, want a wait for the token and then one for the command", promised)
+	}
+}
+
+// A renewal that the host refuses says why, which is more than the host did when it refused the token that was held.
+func TestARenewalThatTheHostRefusesIsWhatAPersonIsToldAndAnotherFailureIsNot(t *testing.T) {
+	for name, test := range map[string]struct {
+		renewal   refusing
+		wantAuth  bool
+		wantWords string
+	}{
+		"the App is refused":       {refusing{auth: true}, true, keyFailure},
+		"the host cannot be asked": {refusing{auth: false}, true, "Authentication failed"},
+	} {
+		dir := t.TempDir()
+		s := &source{renew: func() (bool, error) { return true, test.renewal }}
+		r := tokenRunner(t, s, failingFirst(dir, 5))
+
+		_, err := r.Run(context.Background(), "fetch", flagQuiet, "--", tokenHost, branchRef)
+
+		if AuthenticationFailed(err) != test.wantAuth || !strings.Contains(err.Error(), test.wantWords) {
+			t.Errorf("%s: error = %v (auth %t), want it to say %q", name, err, AuthenticationFailed(err), test.wantWords)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "refused2")); statErr == nil {
+			t.Errorf("%s: Git was run again", name)
+		}
 	}
 }

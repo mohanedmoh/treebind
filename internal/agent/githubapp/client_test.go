@@ -28,6 +28,7 @@ import (
 )
 
 const (
+	apiGitHub      = "https://api.github.com"
 	repositoryURL  = "https://github.com/acme/dashboards.git"
 	testAgent      = "treebind-agent/test"
 	appID          = 123456
@@ -123,8 +124,9 @@ func TestInstallationTokenSaysWhyGitHubDidNotGiveOne(t *testing.T) {
 		"the JWT is refused":                  {401, `{"message":"A JSON web token could not be decoded"}`, nil, true, []string{"401", "appID", "private key", "clock", "could not be decoded"}},
 		"the installation is not there":       {404, `{"message":"Not Found"}`, nil, true, []string{"404", "installationID", "7890123", "installed"}},
 		"the installation is suspended":       {403, `{"message":"This installation has been suspended"}`, nil, true, []string{"403", "suspended"}},
-		"a limit of the rate, by the header":  {403, `{"message":"API rate limit exceeded"}`, map[string]string{"X-RateLimit-Remaining": "0"}, false, []string{rateWord}},
-		"a limit of the rate, by Retry-After": {403, `{"message":"You have exceeded a secondary rate limit"}`, map[string]string{"Retry-After": "30"}, false, []string{rateWord}},
+		"a limit of the rate, by the header":  {403, `{"message":"Forbidden"}`, map[string]string{"X-RateLimit-Remaining": "0"}, false, []string{rateWord}},
+		"a limit of the rate, by its words":   {403, `{"message":"API rate limit exceeded"}`, nil, false, []string{rateWord}},
+		"a limit of the rate, by Retry-After": {403, `{"message":"Forbidden"}`, map[string]string{"Retry-After": "30"}, false, []string{rateWord}},
 		"too many requests":                   {429, `{}`, nil, false, []string{rateWord}},
 		"the repository or the permission":    {422, `{"message":"There is at least one repository that does not exist or is not accessible to the parent installation"}`, nil, true, []string{"422", `"dashboards"`, "contents", "not accessible"}},
 		"a failure of GitHub":                 {500, `<html>oops</html>`, nil, false, []string{"500"}},
@@ -184,5 +186,28 @@ func TestInstallationTokenStopsWhenItIsToldTo(t *testing.T) {
 
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("error = %v, want it to wrap the deadline", err)
+	}
+}
+
+// The call has a time of its own, whatever the client that it is given allows, because the loop is promised that it ends.
+func TestInstallationTokenEndsWithinItsOwnTimeWhateverTheClientAllows(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { time.Sleep(2 * time.Second) }))
+	t.Cleanup(server.Close)
+	hc := server.Client()
+	hc.Timeout = time.Hour
+	client := Client{HTTP: hc, Base: server.URL, Timeout: 100 * time.Millisecond}
+
+	began := time.Now()
+	_, err := client.InstallationToken(context.Background(), "x.y.z", installationID, dashboards, false)
+
+	var failure *Error
+	if !errors.As(err, &failure) || failure.Auth || time.Since(began) > time.Second {
+		t.Errorf("error = %v after %v, want a failure that is not the host's refusal, within the time of the call", err, time.Since(began))
+	}
+}
+
+func TestInstallationTokenWithNoClientIsAnErrorAndNoPanic(t *testing.T) {
+	if _, err := (Client{Base: apiGitHub}).InstallationToken(context.Background(), "x.y.z", 1, "x", false); err == nil {
+		t.Error("no error")
 	}
 }

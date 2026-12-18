@@ -756,10 +756,22 @@ func (r *Runner) run(ctx context.Context, timeout time.Duration, args []string) 
 func (r *Runner) runWithToken(ctx context.Context, timeout time.Duration, args []string) (Result, error) {
 	sub := args[0]
 	if err := r.askSource(ctx, r.source.Ensure); err != nil {
-		return Result{}, &Error{Subcommand: sub, Cause: &tokenFailure{err}, Auth: authFailed(err)}
+		return Result{}, &Error{Subcommand: sub, Cause: &tokenFailure{err: err}, Auth: authFailed(err)}
 	}
 	result, err := r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
-	if !AuthenticationFailed(err) || r.askSource(ctx, r.source.Renew) != nil {
+	if !AuthenticationFailed(err) {
+		return result, err
+	}
+	var renewed bool
+	renewErr := r.askSource(ctx, func(ctx context.Context) (err error) {
+		renewed, err = r.source.Renew(ctx)
+		return err
+	})
+	switch {
+	case renewErr != nil && authFailed(renewErr):
+		// The host refuses the App itself, which says more than that it refused the token that was held.
+		return result, &Error{Subcommand: sub, Cause: &tokenFailure{err: renewErr, renewal: true}, Auth: true}
+	case renewErr != nil || !renewed:
 		return result, err
 	}
 	return r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})

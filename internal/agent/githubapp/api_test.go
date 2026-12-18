@@ -28,11 +28,12 @@ const (
 
 func TestAPIBaseIsOfTheHostOfTheRepositoryAndOnlyOfIt(t *testing.T) {
 	for url, want := range map[string]string{
-		repositoryURL:                                 "https://api.github.com",
-		"https://GitHub.com/acme/dashboards":          "https://api.github.com",
+		repositoryURL:                                 apiGitHub,
+		"https://GitHub.com/acme/dashboards":          apiGitHub,
 		"https://acme.ghe.com/acme/dashboards.git":    "https://api.acme.ghe.com",
 		"https://ghe.example.org/acme/dashboards.git": "https://ghe.example.org/api/v3",
 		"https://ghe.example.org:8443/acme/x.git":     "https://ghe.example.org:8443/api/v3",
+		"https://[fd00::1]:8443/acme/x.git":           "https://[fd00::1]:8443/api/v3",
 		// A host that only looks like one of GitHub's is a server of its own.
 		"https://github.com.example.org/acme/x.git": "https://github.com.example.org/api/v3",
 		"https://evilgithub.com/acme/x.git":         "https://evilgithub.com/api/v3",

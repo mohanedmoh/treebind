@@ -105,6 +105,8 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("git: the subcommand %s is not one the agent may run", quote(e.Subcommand))
 	case errors.Is(e.Cause, ErrGitDirUntrusted):
 		return fmt.Sprintf("git %s was not run: %v", e.Subcommand, e.Cause)
+	case errors.Is(e.Cause, ErrNoRenewedToken):
+		return fmt.Sprintf("git %s failed because the host refused its token, and no other could be made: %v", e.Subcommand, e.Cause)
 	case errors.Is(e.Cause, ErrNoToken):
 		return fmt.Sprintf("git %s was not run, because the token for it could not be made: %v", e.Subcommand, e.Cause)
 	case errors.Is(e.Cause, ErrTimeout):

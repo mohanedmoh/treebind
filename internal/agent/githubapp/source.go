@@ -59,24 +59,22 @@ type Options struct {
 type Source struct {
 	o      Options
 	client Client
-	owner  string
-	name   string
+	// name is the repository that the token is narrowed to. Its owner is checked and not used: the installation is of the account
+	// that GitHub says, and a repository of another account is one that it does not have.
+	name string
 
 	mu sync.Mutex
 	// ends is when the token that is in the file ends, zero while there is none, and madeAt when it was made.
 	ends, madeAt time.Time
-	// retryAt is the time before which a failed renewal is not tried again, while the token that is held still lasts.
+	// retryAt is the time before which no call is made after one that failed, and lastErr is why that one failed.
 	retryAt time.Time
+	lastErr error
 }
-
-// ErrNoRenewal is what Renew says of a token that was made a moment ago: the host refused another one, and another would be refused
-// as well, so the command is not run again.
-var ErrNoRenewal = errors.New("a token was made a moment ago")
 
 const (
 	defaultRenewal = 10 * time.Minute
 	defaultGap     = time.Minute
-	// retryAfterFailure is how long a failed renewal waits before it is tried again, when the token that is held still lasts.
+	// retryAfterFailure is how long a call for a token waits before it is tried again after one that failed.
 	retryAfterFailure = 30 * time.Second
 	// stillUsable is how little a token needs left to be given to a command.
 	stillUsable = time.Minute
@@ -92,11 +90,15 @@ func New(o Options) (*Source, error) {
 	if !filepath.IsAbs(o.KeyFile) || !filepath.IsAbs(o.File) {
 		return nil, errors.New("githubapp: the file of the key and the file of the token must be absolute paths")
 	}
+	if o.HTTP == nil {
+		// The default client would take the proxy of the pod's environment, which the Treebind says (docs/adr/0072).
+		return nil, errors.New("githubapp: there is no client to call the API with")
+	}
 	base, err := APIBase(o.URL)
 	if err != nil {
 		return nil, fmt.Errorf("githubapp: %w", err)
 	}
-	owner, name, err := Repository(o.URL)
+	_, name, err := Repository(o.URL)
 	if err != nil {
 		return nil, fmt.Errorf("githubapp: %w", err)
 	}
@@ -109,52 +111,81 @@ func New(o Options) (*Source, error) {
 	if o.Gap <= 0 {
 		o.Gap = defaultGap
 	}
-	if o.HTTP == nil {
-		o.HTTP = &http.Client{}
-	}
-	return &Source{o: o, owner: owner, name: name, client: Client{HTTP: o.HTTP, Base: base, UserAgent: o.UserAgent, Now: o.Now}}, nil
+	return &Source{o: o, name: name, client: Client{HTTP: o.HTTP, Base: base, UserAgent: o.UserAgent, Now: o.Now}}, nil
 }
 
 // Ensure makes sure that the file holds a token that lasts: it makes one when there is none, or when the one that is there has
-// less than the renewal left. A renewal that fails while the token held still lasts is tried again after a short wait, and the
-// token held is used meanwhile; a first token, or one that is over, that cannot be made is an error.
+// less than the renewal left. A call that fails is not made again for half a minute, and the error is the same meanwhile; the
+// token that is held is used while it has more than a minute left, and when it has not, or there is none, the error is the
+// answer.
 func (s *Source) Ensure(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.o.Now()
-	if left := s.ends.Sub(now); !s.ends.IsZero() && left > s.o.Renewal {
+	left := s.ends.Sub(now)
+	held := !s.ends.IsZero()
+	if held && left > s.o.Renewal {
 		return nil
 	}
-	if !s.ends.IsZero() && s.ends.Sub(now) > stillUsable && now.Before(s.retryAt) {
-		return nil
+	if now.Before(s.retryAt) {
+		if held && left > stillUsable {
+			return nil
+		}
+		return s.lastErr
 	}
-	err := s.mint(ctx)
-	if err != nil && !s.ends.IsZero() && s.ends.Sub(now) > stillUsable {
-		s.retryAt = now.Add(retryAfterFailure)
-		return nil
+	if err := s.mint(ctx); err != nil {
+		// The wait counts from the end of the call, which can take all its time.
+		after := s.o.Now()
+		s.retryAt, s.lastErr = after.Add(retryAfterFailure), err
+		if held && s.ends.Sub(after) > stillUsable {
+			return nil
+		}
+		return err
 	}
-	return err
+	return nil
 }
 
-// Renew makes another token after the host refused the one that is held, and says ErrNoRenewal when a token was made less than
-// the gap ago, which a refusal of it cannot be the fault of.
-func (s *Source) Renew(ctx context.Context) error {
+// Renew makes another token after the host refused the one that is held. It says whether it did, which it does not when a token
+// was made less than the gap ago, which a refusal of it cannot be the fault of, and why when it could not: the token that the
+// host refused is then dropped, and Ensure says the same until the wait is over.
+func (s *Source) Renew(ctx context.Context) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.madeAt.IsZero() && s.o.Now().Sub(s.madeAt) < s.o.Gap {
-		return ErrNoRenewal
+	now := s.o.Now()
+	if !s.madeAt.IsZero() && now.Sub(s.madeAt) < s.o.Gap {
+		return false, nil
 	}
-	return s.mint(ctx)
+	if now.Before(s.retryAt) {
+		return true, s.lastErr
+	}
+	if err := s.mint(ctx); err != nil {
+		s.ends = time.Time{}
+		s.retryAt, s.lastErr = s.o.Now().Add(retryAfterFailure), err
+		return true, err
+	}
+	return true, nil
 }
 
-// mint makes a token and puts it in the file. The caller holds the lock. What was there stays when it fails.
+// mint makes a token and puts it in the file. The caller holds the lock. What was there stays when it fails. The file is made
+// before the host is asked, so that a token that cannot be kept is not asked for.
 func (s *Source) mint(ctx context.Context) error {
 	key, err := s.readKey()
 	if err != nil {
 		return err
 	}
-	now := s.o.Now()
-	jwt, err := Sign(key, s.o.AppID, now)
+	temporary, err := os.CreateTemp(filepath.Dir(s.o.File), ".installation-token-")
+	if err != nil {
+		return s.cannotPut(err)
+	}
+	name := temporary.Name()
+	kept := false
+	defer func() {
+		if !kept {
+			_ = temporary.Close()
+			_ = os.Remove(name)
+		}
+	}()
+	jwt, err := Sign(key, s.o.AppID, s.o.Now())
 	if err != nil {
 		return &Error{Step: "key", Auth: true, Message: "the App cannot sign with its private key", Err: err}
 	}
@@ -162,11 +193,25 @@ func (s *Source) mint(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.put(grant.Token); err != nil {
-		return err
+	_, err = temporary.WriteString(grant.Token)
+	if closeErr := temporary.Close(); err == nil {
+		err = closeErr
 	}
-	s.ends, s.madeAt, s.retryAt = grant.ExpiresAt, now, time.Time{}
+	if err == nil {
+		err = os.Rename(name, s.o.File)
+	}
+	if err != nil {
+		return s.cannotPut(err)
+	}
+	kept = true
+	s.ends, s.madeAt, s.retryAt, s.lastErr = grant.ExpiresAt, s.o.Now(), time.Time{}, nil
 	return nil
+}
+
+// cannotPut is the error of a token that cannot be put in the file. It does not wrap the error of the system, which a caller would
+// take for the sync volume that refuses a write.
+func (s *Source) cannotPut(err error) error {
+	return &Error{Step: "file", Message: fmt.Sprintf("the token cannot be put in %s: %v", s.o.File, pathless(err))}
 }
 
 // readKey reads and parses the file of the private key.
@@ -199,26 +244,4 @@ func pathless(err error) error {
 		return pathError.Err
 	}
 	return err
-}
-
-// put writes the token to the file by a rename in the same directory, so that a command that reads it sees the old token or the new
-// and never half of one, and the mode is 0600.
-func (s *Source) put(token string) error {
-	temporary, err := os.CreateTemp(filepath.Dir(s.o.File), ".installation-token-")
-	if err != nil {
-		return &Error{Step: "file", Message: fmt.Sprintf("the token cannot be put in %s: %v", s.o.File, pathless(err)), Err: err}
-	}
-	name := temporary.Name()
-	_, werr := temporary.WriteString(token)
-	if cerr := temporary.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(name, s.o.File)
-	}
-	if werr != nil {
-		_ = os.Remove(name)
-		return &Error{Step: "file", Message: fmt.Sprintf("the token cannot be put in %s: %v", s.o.File, pathless(werr)), Err: werr}
-	}
-	return nil
 }

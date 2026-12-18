@@ -41,6 +41,9 @@ type Client struct {
 	UserAgent string
 	// Now is the time against which the end of a token is judged, time.Now when it is nil.
 	Now func() time.Time
+	// Timeout is how long the call may take, whatever the timeout of HTTP is: callTimeout when it is zero. The loop of the agent
+	// is promised that the call ends.
+	Timeout time.Duration
 }
 
 // Grant is a token of an installation and when it ends.
@@ -50,6 +53,8 @@ type Grant struct {
 }
 
 const (
+	stepRequest = "request"
+	// callTimeout is how long a call may take.
 	callTimeout = 30 * time.Second
 	// maxAnswer is the most that is read of an answer, which holds a token and a few lines.
 	maxAnswer = 1 << 20
@@ -58,6 +63,16 @@ const (
 // InstallationToken trades the JWT of the App for a token of the installation that is narrowed to the repository and to the
 // permission contents, read or write. The JWT and the token are in no error that it returns.
 func (c Client) InstallationToken(ctx context.Context, jwt string, installation int64, repository string, write bool) (Grant, error) {
+	if c.HTTP == nil {
+		return Grant{}, &Error{Step: stepRequest, Message: "the agent has no client to call GitHub with"}
+	}
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = callTimeout
+	}
+	caller := ctx
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	permission := "read"
 	if write {
 		permission = "write"
@@ -71,7 +86,7 @@ func (c Client) InstallationToken(ctx context.Context, jwt string, installation 
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		c.Base+"/app/installations/"+strconv.FormatInt(installation, 10)+"/access_tokens", bytes.NewReader(body))
 	if err != nil {
-		return Grant{}, &Error{Step: "request", Message: "the request to GitHub cannot be made", Err: err}
+		return Grant{}, &Error{Step: stepRequest, Message: "the request to GitHub cannot be made", Err: err}
 	}
 	request.Header.Set("Authorization", "Bearer "+jwt)
 	request.Header.Set("Accept", "application/vnd.github+json")
@@ -81,17 +96,14 @@ func (c Client) InstallationToken(ctx context.Context, jwt string, installation 
 
 	client := *c.HTTP
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if client.Timeout == 0 {
-		client.Timeout = callTimeout
-	}
 	response, err := client.Do(request)
 	if err != nil {
-		return Grant{}, unreached(ctx, err)
+		return Grant{}, unreached(caller, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	answer, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer))
 	if err != nil {
-		return Grant{}, unreached(ctx, err)
+		return Grant{}, unreached(caller, err)
 	}
 	if response.StatusCode != http.StatusCreated {
 		return Grant{}, refused(response, answer, installation, repository, permission)
@@ -103,16 +115,17 @@ func (c Client) InstallationToken(ctx context.Context, jwt string, installation 
 	return grantOf(answer, now())
 }
 
-// unreached is the error of a call that got no answer. A call that the caller stopped says so, with its cause.
-func unreached(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("the request to GitHub was stopped: %w", ctx.Err())
+// unreached is the error of a call that got no answer. A call that the caller stopped says so, with its cause, and one that took
+// the time of the call is a host that does not answer.
+func unreached(caller context.Context, err error) error {
+	if caller.Err() != nil {
+		return fmt.Errorf("the request to GitHub was stopped: %w", caller.Err())
 	}
 	// What the transport says holds the address that was asked and no header, but the error of an url is only what is under it.
 	if wrapped, ok := errors.AsType[*url.Error](err); ok {
 		err = wrapped.Err
 	}
-	return &Error{Step: "request", Message: fmt.Sprintf("GitHub cannot be reached: %v", err), Err: err}
+	return &Error{Step: stepRequest, Message: fmt.Sprintf("GitHub cannot be reached: %v", err), Err: err}
 }
 
 // refused is the error of an answer that is not a token, by its status: what is wrong with the credentials of the App is an
