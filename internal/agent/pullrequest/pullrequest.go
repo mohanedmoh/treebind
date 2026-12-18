@@ -66,6 +66,15 @@ const (
 	ReasonPushFailed = "PushFailed"
 )
 
+// The reasons that the check of the agent has for the state of the pull request, which are not those of an Error: the pull request
+// is there, or it was closed by a person.
+const (
+	// ReasonPullRequestOpen means that the pull request of the branch is open, and waits for a person to merge it.
+	ReasonPullRequestOpen = "PullRequestOpen"
+	// ReasonPullRequestClosed means that a person closed it with no merge. The agent opens no other for the same commits.
+	ReasonPullRequestClosed = "PullRequestClosed"
+)
+
 // ErrExists is what an Error of Open wraps when the host says that a pull request of the branch is there already, which is another
 // agent or a person having made it between the look and the call.
 var ErrExists = errors.New("a pull request of the branch exists already")
