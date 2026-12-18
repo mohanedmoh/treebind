@@ -18,6 +18,7 @@ package controller
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -204,6 +205,67 @@ func TestDesiredStatefulSetVolumes(t *testing.T) {
 				t.Errorf("volume mounts = %+v, want %+v", got, tt.wantMounts)
 			}
 		})
+	}
+}
+
+// The key of a GitHub App is mounted as a directory, read-only, for the agent to read when it makes a token, and the agent is told
+// the App and the file by the environment and never the key. The pod gets the volume of temporary files, where the agent keeps
+// the token that it makes (docs/adr/0080).
+func TestDesiredStatefulSetMountsTheKeyOfAGitHubAppAndGivesTheAgentItsSettings(t *testing.T) {
+	plain := newTreebind(testTreebindName)
+	app := newTreebind(testTreebindName)
+	app.Spec.Repository.URL = "https://github.com/example/dashboards.git"
+	app.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}
+
+	pod := mustDesiredStatefulSet(t, app, testImage).Spec.Template.Spec
+
+	mode := sshKeyFileMode
+	wantKey := corev1.Volume{Name: "github-app", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+		SecretName: testAppKeyName, Items: []corev1.KeyToPath{{Key: testAppKeyKey, Path: testAppKeyKey}}, DefaultMode: &mode,
+	}}}
+	if !slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool { return reflect.DeepEqual(v, wantKey) }) {
+		t.Errorf("volumes = %+v, want the Secret of the key as a directory, with mode 0444", pod.Volumes)
+	}
+	mounts := pod.Containers[0].VolumeMounts
+	hasMount := func(want corev1.VolumeMount) bool {
+		return slices.ContainsFunc(mounts, func(m corev1.VolumeMount) bool { return reflect.DeepEqual(m, want) })
+	}
+	if !hasMount(corev1.VolumeMount{Name: "github-app", MountPath: "/etc/treebind/github-app", ReadOnly: true}) {
+		t.Errorf("volume mounts = %+v, want the key mounted read-only at /etc/treebind/github-app", mounts)
+	}
+	if !slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool { return v.Name == tmpVolumeName && v.EmptyDir != nil }) ||
+		!hasMount(corev1.VolumeMount{Name: tmpVolumeName, MountPath: agentconfig.SigningTempDir}) {
+		t.Errorf("the pod has no volume of temporary files for the token: %+v, %+v", pod.Volumes, mounts)
+	}
+	env := map[string]string{}
+	for _, v := range pod.Containers[0].Env {
+		env[v.Name] = v.Value
+		if v.ValueFrom != nil && strings.Contains(v.Name, "GITHUB_APP") {
+			t.Errorf("%s is taken from a Secret, and the key and the numbers are not", v.Name)
+		}
+	}
+	for name, want := range map[string]string{
+		agentconfig.EnvGitHubAppID: "123456", agentconfig.EnvGitHubAppInstallationID: "7890123",
+		agentconfig.EnvGitHubAppKeyFile: "/etc/treebind/github-app/" + testAppKeyKey,
+	} {
+		if env[name] != want {
+			t.Errorf("%s = %q, want %q", name, env[name], want)
+		}
+	}
+	if _, ok := env[agentconfig.EnvTokenFile]; ok {
+		t.Error("the agent is told a token file as well")
+	}
+
+	// A Treebind that has none has none of it, and is the pod that it was before.
+	before := mustDesiredStatefulSet(t, plain, testImage).Spec.Template
+	withApp := mustDesiredStatefulSet(t, app, testImage).Spec.Template
+	if reflect.DeepEqual(before, withApp) {
+		t.Error("an App changes nothing of the pod")
+	}
+	app.Spec.Repository.Auth = nil
+	app.Spec.Repository.URL = plain.Spec.Repository.URL
+	if after := mustDesiredStatefulSet(t, app, testImage).Spec.Template; !reflect.DeepEqual(before, after) {
+		t.Errorf("a Treebind with no App has another pod than before:\n%+v\n%+v", before, after)
 	}
 }
 
