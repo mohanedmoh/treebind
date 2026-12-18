@@ -239,6 +239,8 @@ func TestRealHelmRefusesMistypedKeysAndValuesOfTheWrongType(t *testing.T) {
 		notDigits = "does not match pattern"
 		gotString = "got string, want"
 		gotNumber = "got number, want"
+		// atHost is the first entry of agent.githubAppHosts.
+		atHost = "/agent/githubAppHosts/0"
 		// belowMinimum is what Helm says of a number that is too small.
 		belowMinimum = "minimum: got"
 	)
@@ -269,6 +271,17 @@ func TestRealHelmRefusesMistypedKeysAndValuesOfTheWrongType(t *testing.T) {
 		{"agent: {image: {tag: 20260101}}", "/agent/image/tag", gotNumber},
 		{"manager: {image: {pullPolicy: always}}", "/manager/image/pullPolicy", notOneOf},
 		{"manager: {args: --leader-elect}", "/manager/args", gotString},
+		{"agent: {githubAppHosts: ghe.example.org}", "/agent/githubAppHosts", "got string, want"},
+		{"agent: {githubAppHosts: [5]}", atHost, gotNumber},
+		// An entry with a comma would become two in the variable of the operator, and so would let in every host when one is '*'.
+		{"agent: {githubAppHosts: ['a.example.org,*']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['ghe.example.org/']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['https://ghe.example.org']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['*.example.org']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['ghe.example.org:99999']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['example.org']}", atHost, notDigits},
+		{"agent: {githubAppHosts: ['ghe']}", atHost, notDigits},
 		{"manager: {args: [--leader-elect, 5]}", "/manager/args/1", gotNumber},
 		{"manager: {nodeSelector: disk}", "/manager/nodeSelector", gotString},
 		{"manager: {resources: [cpu]}", "/manager/resources", "got array, want"},
@@ -341,13 +354,14 @@ func documentedFlags() map[string][]string {
 		return args
 	}
 	return map[string][]string{
-		"no flags":                           nil,
-		"images (development.md)":            set("manager.image.repository=localhost/op", "manager.image.tag=dev", "agent.image.repository=localhost/ag", "agent.image.tag=dev"),
-		"digests (the README of the chart)":  set("manager.image.repository=example.com/op@sha256:aa", "agent.image.repository=example.com/ag@sha256:bb"),
-		"one replica (operator-replicas.md)": set("manager.replicas=1"),
-		"namespaces (rbac.md)":               set("rbac.namespaced=true", "rbac.namespaces={apps,tools}"),
-		"the volume role (rbac.md)":          set("rbac.volumeRead.enabled=true"),
-		"any user ID (pod-security.md)":      set("agent.arbitraryUserID=true"),
+		"no flags":                                                        nil,
+		"images (development.md)":                                         set("manager.image.repository=localhost/op", "manager.image.tag=dev", "agent.image.repository=localhost/ag", "agent.image.tag=dev"),
+		"digests (the README of the chart)":                               set("manager.image.repository=example.com/op@sha256:aa", "agent.image.repository=example.com/ag@sha256:bb"),
+		"one replica (operator-replicas.md)":                              set("manager.replicas=1"),
+		"namespaces (rbac.md)":                                            set("rbac.namespaced=true", "rbac.namespaces={apps,tools}"),
+		"the volume role (rbac.md)":                                       set("rbac.volumeRead.enabled=true"),
+		"any user ID (pod-security.md)":                                   set("agent.arbitraryUserID=true"),
+		"GitHub Enterprise Server hosts (credentials.md)":                 set("agent.githubAppHosts={ghe.example.org,other.example.org:8443}"),
 		"sync pods replaced at a time (agent-status.md, test-upgrade.sh)": set("agent.maxUnavailable=2"),
 		"the table of the README of the chart": set("crd.keep=false", "metrics.secure=false", "metrics.port=8080",
 			"prometheus.enabled=true", "networkPolicy.enabled=true"),
@@ -429,7 +443,7 @@ manager:
   pod: null
   extraVolumes: null
   extraVolumeMounts: null
-agent: {image: {tag: null}, arbitraryUserID: null, maxUnavailable: null}
+agent: {image: {tag: null}, arbitraryUserID: null, maxUnavailable: null, githubAppHosts: null}
 rbac: {namespaced: null, namespaces: null}
 serviceAccount: {name: null, annotations: null, labels: null}
 crd: {enabled: null, keep: null}

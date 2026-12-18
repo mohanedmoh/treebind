@@ -52,6 +52,10 @@ type TreebindReconciler struct {
 	// AgentArbitraryUserID gives every sync pod the passwd file of the user that it runs
 	// as, so that it runs under any user ID (docs/adr/0042).
 	AgentArbitraryUserID bool
+	// GitHubAppHosts are the hosts, besides github.com and the ones under ghe.com, that a Treebind may use a GitHub App with, as
+	// githubapp.ParseHosts gives them: the setting AGENT_GITHUB_APP_HOSTS of the operator (docs/adr/0081). A reconciler without any
+	// allows GitHub's own hosts only.
+	GitHubAppHosts []string
 	// AgentMaxUnavailable is the most sync pods that are replaced at a time for a change of the pod template that the
 	// spec of a Treebind did not make, such as a new agent image (replacement.go, docs/adr/0060). A reconciler without it,
 	// as a test makes, replaces every sync pod at once, as the operators before it did.
@@ -206,14 +210,12 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			log.Error(keysErr, "Could not put the cluster's public signing keys where the sync agent reads them")
 		}
 	}
-	// The agent refuses an http:// address at start, so a sync pod made for one would only crash (repository_scheme.go).
-	plainHTTP := usesPlainHTTP(treebind.Spec.Repository.URL)
-	// The sync pod keeps runAsNonRoot, so the kubelet would refuse a pod for root (agent_overrides.go).
-	rootUser := runsAsRoot(treebind.Spec.Agent)
+	// A spec that the operator makes no sync pod for, and says so in Ready (refusal).
+	refused := r.refusal(treebind)
 	// The claim is read for every Treebind: the operator makes no sync objects for one that it refuses, but keeps the
 	// ones that are there (volume_ready.go).
 	claim := r.readClaim(ctx, treebind)
-	objects := r.applySyncObjects(ctx, treebind, claim, plainHTTP || rootUser)
+	objects := r.applySyncObjects(ctx, treebind, claim, refused != nil)
 	statefulSet, claimErr, ensureErr := objects.statefulSet, objects.claimErr, objects.ensureErr
 	r.followTheLine(req.NamespacedName, objects)
 	if ensureErr != nil && resolvesOnRetry(ctx, ensureErr) {
@@ -235,10 +237,8 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	changed = dropLocalChangesOfPull(treebind) || changed
 	var ready metav1.Condition
 	switch {
-	case plainHTTP:
-		ready = unsupportedRepositorySchemeCondition(treebind.Generation)
-	case rootUser:
-		ready = unsupportedAgentUserCondition(treebind.Generation)
+	case refused != nil:
+		ready = *refused
 	default:
 		ready = r.readyOfSyncObjects(ctx, treebind, objects, synced, volume)
 	}

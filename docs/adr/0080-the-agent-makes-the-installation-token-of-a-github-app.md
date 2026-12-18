@@ -8,7 +8,7 @@
   whose role has no grant on Secrets, [0007](0007-ssh-key-is-mounted-readable-by-the-agent.md), whose mount the key has,
   [0071](0071-a-treebind-names-the-certificate-authorities-of-its-git-host.md) and
   [0072](0072-a-treebind-names-the-https-proxy-of-its-git-host.md), whose settings the call to the API takes
-- Extended by: #62, which asks the same request for the permission to open a pull request
+- Extended by: [0081](0081-a-github-app-is-used-only-with-the-hosts-that-the-installation-allows.md), which limits the hosts the JWT goes to, and #62, which asks the same request for the permission to open a pull request
 
 ## Context
 
@@ -84,7 +84,9 @@ not made again for half a minute, and the token held is used meanwhile while it 
   namespace can name the Secret of any RSA key and a Git host of their own, and the agent sends that host a JWT that GitHub trades for
   a token of any installation of the App, with its permissions, for about ten minutes. The key is not sent. This is wider than the
   same reach of `tokenSecretRef`, which puts one token of one repository at stake, and it is in `docs/rbac.md`. What limits it is how
-  the App is made: one purpose, the permission *Contents* only, installed on the repositories that are needed. A list of the hosts that
-  the operator allows would close it, and is a decision for the owner of the installation of the operator, not taken here.
+  the App is made: one purpose, the permission *Contents* only, installed on the repositories that are needed. This record left it
+  open, and [ADR 0081](0081-a-github-app-is-used-only-with-the-hosts-that-the-installation-allows.md) closes it: the operator makes
+  no sync pod for an App on a host that the installation does not allow, nor for one that names both a proxy and certificate
+  authorities of its own.
 - The owner of the address is not compared with the account of the installation: a repository of that name in another account is one that
   the installation does not have, and GitHub says 422 or 404.

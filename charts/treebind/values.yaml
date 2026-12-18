@@ -166,6 +166,20 @@ agent:
   ##
   arbitraryUserID: false
 
+  ## The hosts of GitHub Enterprise Server that a Treebind may use a GitHub App with
+  ## (spec.repository.auth.githubApp), as fully qualified host names (three labels or
+  ## more), each with its port when it is not 443. github.com and the hosts under
+  ## ghe.com are always allowed. The JWT of an App is not narrowed to a repository and
+  ## goes to the API of the host of the repository, which whoever writes a Treebind
+  ## chooses, so the operator makes no sync pod for an App on another host and Ready
+  ## says GitHubAppHostNotAllowed. A Treebind with an App that names both its own proxy
+  ## and its own certificate authorities gets none either (GitHubAppNetworkNotAllowed).
+  ## "*" allows any host and any route: set it only where everyone who may create a
+  ## Treebind is trusted with the keys of the Apps in its namespace, and quote it in
+  ## YAML (docs/credentials.md#a-github-app, docs/adr/0081).
+  ##
+  githubAppHosts: []
+
   ## The most sync pods that the operator replaces at a time for a change that no
   ## Treebind's spec made: a new agent image, as at an upgrade, or a setting of the
   ## operator, such as arbitraryUserID. The next ones are replaced when those are

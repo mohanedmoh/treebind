@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
 	"github.com/mohanedmoh/treebind/internal/controller"
 	"github.com/mohanedmoh/treebind/internal/statusclient"
 	// +kubebuilder:scaffold:imports
@@ -94,6 +95,22 @@ func parseArbitraryUserID(value string) (bool, error) {
 	return on, nil
 }
 
+// githubAppHostsEnv is the variable that names the hosts, besides github.com and the ones under
+// ghe.com, that a Treebind may use a GitHub App with: the hosts of GitHub Enterprise Server of the
+// installation, separated by commas, each with its port when it is not 443, or * for any host. It is
+// empty by default (docs/adr/0081).
+const githubAppHostsEnv = "AGENT_GITHUB_APP_HOSTS"
+
+// parseGitHubAppHosts reads the setting of githubAppHostsEnv. A value that is not a list of host names, or *, stops the
+// operator.
+func parseGitHubAppHosts(value string) ([]string, error) {
+	hosts, err := githubapp.ParseHosts(value)
+	if err != nil {
+		return nil, fmt.Errorf("%s and --github-app-hosts take host names separated by commas: %w", githubAppHostsEnv, err)
+	}
+	return hosts, nil
+}
+
 // maxUnavailableEnv is the variable that says how many sync pods the operator replaces at a time for a change of the
 // pod template that the spec of a Treebind did not make, such as the new agent image of an upgrade (docs/adr/0060).
 const maxUnavailableEnv = "AGENT_MAX_UNAVAILABLE"
@@ -138,6 +155,7 @@ func main() {
 	var agentImage string
 	var arbitraryUserID string
 	var maxUnavailable string
+	var githubAppHosts string
 	var statusIssuer, statusSubject string
 	var watchNamespaces string
 	var tlsOpts []func(*tls.Config)
@@ -165,6 +183,10 @@ func main() {
 	flag.StringVar(&arbitraryUserID, "agent-arbitrary-user-id", os.Getenv(arbitraryUserIDEnv),
 		"true gives every sync pod the passwd file of the user it runs as, so that it runs under any user ID, "+
 			"and replaces every sync pod once. Defaults to the "+arbitraryUserIDEnv+" environment variable, and to false.")
+	flag.StringVar(&githubAppHosts, "github-app-hosts", os.Getenv(githubAppHostsEnv),
+		"The hosts of GitHub Enterprise Server, separated by commas, that a Treebind may use a GitHub App with, besides "+
+			"github.com and the hosts under ghe.com: a host name, with its port when it is not 443, or * for any host. "+
+			"Defaults to the "+githubAppHostsEnv+" environment variable, and to none.")
 	flag.StringVar(&maxUnavailable, "agent-max-unavailable", os.Getenv(maxUnavailableEnv),
 		"The most sync pods that are replaced at a time for a change that no Treebind's spec made, such as a new agent "+
 			"image: the next ones are replaced when those are ready. Defaults to the "+maxUnavailableEnv+
@@ -191,6 +213,12 @@ func main() {
 	agentArbitraryUserID, err := parseArbitraryUserID(arbitraryUserID)
 	if err != nil {
 		setupLog.Error(err, "Invalid --agent-arbitrary-user-id")
+		os.Exit(1)
+	}
+
+	gitHubAppHosts, err := parseGitHubAppHosts(githubAppHosts)
+	if err != nil {
+		setupLog.Error(err, "Invalid --github-app-hosts")
 		os.Exit(1)
 	}
 
@@ -334,6 +362,7 @@ func main() {
 		AgentImage: agentImage,
 
 		AgentArbitraryUserID: agentArbitraryUserID,
+		GitHubAppHosts:       gitHubAppHosts,
 		AgentMaxUnavailable:  agentMaxUnavailable,
 		StatusIssuer:         status.Issuer,
 		StatusSubject:        status.Subject,

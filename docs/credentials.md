@@ -142,10 +142,44 @@ with a passphrase.
   variable, log line, status or Event. The key is read at each token, and in no other way.
 - **It asks the API of the host of the repository and of that host only**: `api.github.com` for `github.com`,
   `api.<name>.ghe.com` for `<name>.ghe.com`, and `https://<host>/api/v3` for any other host, which is taken to be a GitHub Enterprise
-  Server. There is no field to say another address, so that the JWT of the App goes only where the repository is. The calls use the
+  Server. There is no field to say another address, so that the JWT of the App goes only where the repository is, and the operator
+  makes a sync pod for an App only on [a host that the installation allows](#the-hosts-an-app-may-be-used-with). The calls use the
   proxy and the certificate authorities of the Treebind ([reaching a Git host](restricted-networks.md)).
 - **It makes another token when the host refuses the one that it holds**, as when the token was revoked, and runs the command again
   once. When the App itself is refused, the `Checkout`, `Pull` or `Push` check says why, with `AuthenticationFailed`.
+
+### The hosts an App may be used with
+
+The JWT that the key of the App signs is not narrowed to a repository: GitHub trades it for a token of any installation of the App.
+It goes to the API of the host of `spec.repository.url`, which whoever writes a Treebind chooses, so the operator makes a sync pod
+for an App only on a host that the installation of the operator allows:
+
+- **`github.com` and the hosts under `ghe.com`** (GitHub Enterprise Cloud with data residency) are always allowed. Nothing is set.
+- **A GitHub Enterprise Server** is named once, for the whole install, in the chart value `agent.githubAppHosts`, as fully qualified
+  host names (three labels or more, as `ghe.example.org`) with their port when it is not 443:
+
+  ```sh
+  helm upgrade treebind charts/treebind --reuse-values --set 'agent.githubAppHosts={ghe.example.org}'
+  ```
+
+  With the kustomize install, set the variable `AGENT_GITHUB_APP_HOSTS` of the operator, host names separated by commas. The chart
+  refuses an entry that is not a host name, as `*.example.org` or one with a path, and so does the operator when it starts.
+- **`*`** allows any host. Set it only where everyone who may create a Treebind is trusted with the keys of the Apps of its
+  namespace: it gives back what the list protects ([the rights to create a Treebind](rbac.md#what-the-right-to-create-a-treebind-gives)).
+  Quote it in YAML (`githubAppHosts: ['*']`), where a bare `*` is an alias.
+
+On another host `Ready` is `False` with the reason `GitHubAppHostNotAllowed`, no sync pod is made or changed, and the message names
+the setting.
+
+The route of the call is checked too. A Treebind that names both its own proxy (`spec.agent.network.httpsProxy`) and its own
+certificate authorities (`spec.agent.network.caBundleConfigMapRef`) could have the JWT read by that proxy, even on github.com, so with
+an App it gets no sync pod, and `Ready` is `False` with the reason `GitHubAppNetworkNotAllowed`, unless `agent.githubAppHosts` holds
+`*`. A proxy alone, or authorities alone, are not refused. A cluster whose proxy makes the certificates of the hosts with an authority
+of its own needs `*` to use an App.
+
+**The operator does not stop a sync pod that is running.** When a host is taken off the list, or the list is set, the pod that
+the Treebind already has keeps its key and goes on making tokens: the operator makes and changes no sync object of a refused Treebind.
+To stop it, delete the StatefulSet (`kubectl delete statefulset <name>-sync`) or the Treebind. See [ADR 0081](adr/0081-a-github-app-is-used-only-with-the-hosts-that-the-installation-allows.md).
 
 ### When GitHub does not give a token
 

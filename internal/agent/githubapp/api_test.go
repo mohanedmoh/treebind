@@ -32,7 +32,7 @@ func TestAPIBaseIsOfTheHostOfTheRepositoryAndOnlyOfIt(t *testing.T) {
 		"https://GitHub.com/acme/dashboards":          apiGitHub,
 		"https://acme.ghe.com/acme/dashboards.git":    "https://api.acme.ghe.com",
 		"https://ghe.example.org/acme/dashboards.git": "https://ghe.example.org/api/v3",
-		"https://ghe.example.org:8443/acme/x.git":     "https://ghe.example.org:8443/api/v3",
+		enterpriseRepository:                          "https://ghe.example.org:8443/api/v3",
 		"https://[fd00::1]:8443/acme/x.git":           "https://[fd00::1]:8443/api/v3",
 		// A host that only looks like one of GitHub's is a server of its own.
 		"https://github.com.example.org/acme/x.git": "https://github.com.example.org/api/v3",
@@ -43,7 +43,7 @@ func TestAPIBaseIsOfTheHostOfTheRepositoryAndOnlyOfIt(t *testing.T) {
 			t.Errorf("APIBase(%q) = %q, %v, want %q", url, got, err, want)
 		}
 	}
-	for _, url := range []string{"ssh://git@github.com/acme/x.git", "http://github.com/acme/x.git", "github.com/acme/x", "https:///acme/x", ""} {
+	for _, url := range []string{sshGitHubRepository, "http://github.com/acme/x.git", "github.com/acme/x", "https:///acme/x", ""} {
 		if got, err := APIBase(url); err == nil || !strings.Contains(err.Error(), "https://") {
 			t.Errorf("APIBase(%q) = %q, %v, want an error that asks for an https:// address", url, got, err)
 		}

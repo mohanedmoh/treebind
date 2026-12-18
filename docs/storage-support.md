@@ -327,7 +327,7 @@ What it does not do:
   there ([a node that is lost](node-loss-and-drain.md#a-node-that-is-lost)).
 - A selector that also selects pods that do not mount the claim, on other nodes, can move the sync pod away from the
   application, at most once in 2 minutes. Name only pods that mount the claim.
-- While `Ready` is `False` with `ReconcileFailed`, `UnsupportedRepositoryScheme` or `UnsupportedAgentUser`, the operator
+- While `Ready` is `False` with `ReconcileFailed`, `UnsupportedRepositoryScheme`, `UnsupportedAgentUser`, `GitHubAppHostNotAllowed` or `GitHubAppNetworkNotAllowed`, the operator
   does not look, and the sync pod stays where it is until that is put right. Delete it by hand to move it sooner.
 - The waits are measured with the clock of the operator against the times on the pods, so they are as exact as the
   clocks of the cluster agree.

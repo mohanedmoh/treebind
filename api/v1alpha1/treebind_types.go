@@ -867,6 +867,16 @@ const (
 	// which the sync agent refuses at start. The operator creates no sync pod for it and
 	// leaves one that exists as it is, and the message says to use ssh:// or https://.
 	ReasonUnsupportedRepositoryScheme = "UnsupportedRepositoryScheme"
+	// ReasonGitHubAppHostNotAllowed means spec.repository.auth.githubApp is set for a repository whose host is not one that the
+	// installation of the operator allows an App to be used with: github.com, the hosts under ghe.com, and the ones that
+	// the setting agent.githubAppHosts names. The JWT of an App is not narrowed to a repository, so it does not go to a
+	// host that whoever writes a Treebind chooses. The operator creates no sync pod for it and leaves one that exists as it is.
+	ReasonGitHubAppHostNotAllowed = "GitHubAppHostNotAllowed"
+	// ReasonGitHubAppNetworkNotAllowed means spec.repository.auth.githubApp is set together with both spec.agent.network.httpsProxy and
+	// spec.agent.network.caBundleConfigMapRef, and the installation of the operator does not allow every host for an App. A proxy that a
+	// Treebind names, with the certificate authorities that it names, can present a certificate for the API of GitHub and read the JWT
+	// of the App. The operator creates no sync pod for it and leaves one that exists as it is.
+	ReasonGitHubAppNetworkNotAllowed = "GitHubAppNetworkNotAllowed"
 	// ReasonUnsupportedAgentUser means spec.agent.runAsUser is 0. The sync pod keeps
 	// runAsNonRoot, so the kubelet would refuse to start it as root. The operator creates
 	// no sync pod for it and leaves one that exists as it is.
