@@ -133,8 +133,8 @@ For `ClaimNotFound`, make the claim, or correct the name in a new Treebind: the 
 ## What the agent measures
 
 Besides the checks above, the sync agent measures what its volume does, once at each start, after the checks have passed
-([ADR 0078](adr/0078-the-agent-measures-what-its-volume-does-and-reports-it.md)). It never refuses a volume for what it finds:
-the answers are for the choices that come with [#102](https://github.com/mohanedmoh/treebind/issues/102).
+([ADR 0078](adr/0078-the-agent-measures-what-its-volume-does-and-reports-it.md)). It never refuses a volume for what it finds.
+What it finds changes how it syncs, as [below](#what-the-answers-change).
 
 | Measured | What it says | Answers |
 | :-- | :-- | :-- |
@@ -158,10 +158,23 @@ level=INFO msg="volume probe" symlinks=yes executableBit=yes case=keeps ownEvent
 A run of the [conformance suite](conformance.md) records the same answers as the measure `volume.probe`, so that a report says
 what the volume of a class does.
 
-The same five answers are the `probe` field of the [report of the agent](agent-status.md#what-the-report-holds). **Today they
-change nothing**: the scan interval of 30 seconds, the use of file events, the settle time and the Git settings are the same on
-every volume. A network file system makes no event for the write of another client, so the agent finds such a change by its scan,
-at the interval, which is what [the scan](local-changes.md) is for.
+The same five answers are the `probe` field of the [report of the agent](agent-status.md#what-the-report-holds).
+
+### What the answers change
+
+The answers never trade safety for speed: an answer that is `unknown` is treated like the weaker one
+([ADR 0079](adr/0079-the-agent-chooses-from-the-measurements-of-its-volume.md)). When something is changed, the log of the sync
+pod has a line `volume settings` that says what.
+
+| The volume | What the agent does |
+| :-- | :-- |
+| `case` is `folds` or `unknown` | It refuses a commit that has two names that differ only in case ([names that differ only in case](checkout.md#names-that-differ-only-in-case)) |
+| `case` is `folds` | It matches the patterns of `spec.paths` without regard to case, as Git does there |
+| `executableBit` is `no` or `unknown` | It takes no executable bit from the volume (`core.filemode=false`). A file that your application makes executable is committed without the bit, and a file that is executable in the repository stays so |
+
+The other answers change nothing today: the scan interval of 30 seconds, the use of file events and the settle time are the
+same on every volume. A network file system makes no event for the write of another client, so the agent finds such a change by
+its scan, at the interval, which is what [the scan](local-changes.md) is for.
 
 ## Report a result
 
