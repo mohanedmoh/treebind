@@ -202,6 +202,10 @@ const (
 	DefaultConflictPolicy = ConflictFollowRemote
 )
 
+// GitHubAppTokenDir is the directory, in the volume of temporary files of the pod, where the agent puts the token that it makes of a
+// GitHub App, for the credential helper of Git to read. Only the agent's user reads it.
+const GitHubAppTokenDir = "/tmp/treebind-github-app"
+
 // SigningTempDir is where Git writes the file of a commit that is signed, or of a signature that it checks, in the pod of a
 // Treebind that signs or verifies: the operator mounts a volume of the pod alone there, since the filesystem of the container is
 // read-only, and a claim that the application writes would let it change what gets signed or checked.

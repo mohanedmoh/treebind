@@ -905,6 +905,21 @@ const AuthenticationHint = "; the Git host did not let the agent in: when spec.r
 	"repository needs one; when the host in the words of Git is not the one of spec.repository.url, the host redirected " +
 	"there, which gets no credential, and spec.repository.url is what to correct"
 
+// GitHubAppHint is what the message of an AuthenticationFailed adds to the words of the source of tokens when the Treebind
+// authenticates as a GitHub App, and its token could not be made, or the host refused it and no other could be made.
+const GitHubAppHint = "; GitHub does not let the App in: check spec.repository.auth.githubApp, the appID, the installationID and " +
+	"the private key in its Secret, that the App is installed on the account of the repository, and that the installation has " +
+	"been given the permission Contents on it; the next try asks again, without a restart"
+
+// AuthenticationHintOf is the hint that the message of an AuthenticationFailed adds for the error err: the one of a GitHub App when
+// its token is what could not be made, and AuthenticationHint otherwise.
+func AuthenticationHintOf(err error) string {
+	if errors.Is(err, git.ErrNoToken) || errors.Is(err, git.ErrNoRenewedToken) {
+		return GitHubAppHint
+	}
+	return AuthenticationHint
+}
+
 // Unauthenticated returns the error with ReasonAuthenticationFailed when the Git command underneath it was not let
 // in by the host (git.AuthenticationFailed), and as it is otherwise. The pull and the push turn their failures that
 // did not reach the repository into the same reason with it.
@@ -912,7 +927,7 @@ func Unauthenticated(e *Error) *Error {
 	if !git.AuthenticationFailed(e.Err) {
 		return e
 	}
-	return &Error{Reason: ReasonAuthenticationFailed, Message: e.Message + AuthenticationHint, Err: e.Err}
+	return &Error{Reason: ReasonAuthenticationFailed, Message: e.Message + AuthenticationHintOf(e.Err), Err: e.Err}
 }
 
 // Refusal returns the *Error, with ReasonGitDirUnsafe, for an error that is a refusal to run

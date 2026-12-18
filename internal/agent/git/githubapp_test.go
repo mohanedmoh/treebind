@@ -35,6 +35,11 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
 )
 
+const (
+	cmdInit        = "init"
+	pemCertificate = "CERTIFICATE"
+)
+
 // appClock is the clock of a source that a test moves.
 type appClock struct {
 	mu  sync.Mutex
@@ -65,7 +70,7 @@ func TestARunnerWithTheTokenOfAGitHubAppIsLetInAndRenewsATokenThatTheHostRefuses
 	if err := os.MkdirAll(filepath.Dir(bare), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q", "--bare", bare}, {"--git-dir", bare, configFile, "http.receivepack", "true"}} {
+	for _, args := range [][]string{{cmdInit, "-q", "--bare", bare}, {"--git-dir", bare, configFile, "http.receivepack", "true"}} {
 		if out, err := f.repo.plainErr(nil, args...); err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
@@ -89,7 +94,7 @@ func TestARunnerWithTheTokenOfAGitHubAppIsLetInAndRenewsATokenThatTheHostRefuses
 	}))
 	t.Cleanup(api.Close)
 	apiCA := filepath.Join(t.TempDir(), "api-ca.pem")
-	if err := os.WriteFile(apiCA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}), 0o600); err != nil {
+	if err := os.WriteFile(apiCA, pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: api.Certificate().Raw}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

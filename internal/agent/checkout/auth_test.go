@@ -17,6 +17,7 @@ limitations under the License.
 package checkout
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -25,7 +26,7 @@ import (
 
 // refusedLogin is the Error of a Git command that the host did not let in.
 func refusedLogin() *git.Error {
-	return &git.Error{Subcommand: "fetch", ExitCode: 128, Auth: true, Stderr: "fatal: Authentication failed for 'https://h/r.git/'"}
+	return &git.Error{Subcommand: fetchCommand, ExitCode: 128, Auth: true, Stderr: "fatal: Authentication failed for 'https://h/r.git/'"}
 }
 
 func TestAFetchThatTheHostDidNotLetInIsAnAuthenticationFailure(t *testing.T) {
@@ -42,11 +43,36 @@ func TestAFetchThatTheHostDidNotLetInIsAnAuthenticationFailure(t *testing.T) {
 		}
 	}
 
-	unreachable := &git.Error{Subcommand: "fetch", ExitCode: 128, Stderr: "fatal: unable to access: Could not resolve host: h"}
+	unreachable := &git.Error{Subcommand: fetchCommand, ExitCode: 128, Stderr: "fatal: unable to access: Could not resolve host: h"}
 	if got := fail(ReasonFetchFailed, "the branch main cannot be fetched: %v", unreachable); got.Reason != ReasonFetchFailed {
 		t.Errorf("a host that cannot be reached gave %s, want FetchFailed", got.Reason)
 	}
 	if got := fail(ReasonCheckoutFailed, "the checkout cannot be made: %v", refusedLogin()); got.Reason != ReasonCheckoutFailed {
 		t.Errorf("a failure that is not of a fetch gave %s, want it kept", got.Reason)
+	}
+}
+
+// A GitHub App that is refused, or whose token cannot be made, is told what to put right of the App, which the Secret of a token or a
+// key is not.
+func TestAnAuthenticationFailureOfAGitHubAppSaysWhatToPutRightOfTheApp(t *testing.T) {
+	for name, cause := range map[string]error{
+		"the token could not be made":                       fmt.Errorf("%w: GitHub says no", git.ErrNoToken),
+		"the token was refused, and no other could be made": fmt.Errorf("%w: GitHub says no", git.ErrNoRenewedToken),
+	} {
+		failure := &git.Error{Subcommand: fetchCommand, Auth: true, Cause: cause}
+
+		got := fail(ReasonFetchFailed, "the branch main cannot be fetched: %v", failure)
+
+		if got.Reason != ReasonAuthenticationFailed || !strings.HasSuffix(got.Message, GitHubAppHint) {
+			t.Errorf("%s: fail = %+v, want AuthenticationFailed with the hint of the App", name, got)
+		}
+		for _, want := range []string{"spec.repository.auth.githubApp", "appID", "installationID", "private key", "Contents", "without a restart"} {
+			if !strings.Contains(got.Message, want) {
+				t.Errorf("%s: the message %q does not say %q", name, got.Message, want)
+			}
+		}
+		if strings.Contains(got.Message, "names a Secret") {
+			t.Errorf("%s: the message is the one of a token or a key: %q", name, got.Message)
+		}
 	}
 }

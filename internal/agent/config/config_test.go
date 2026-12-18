@@ -897,6 +897,9 @@ func TestFromEnvTakesATokenFileOnlyForAnHTTPSRepository(t *testing.T) {
 	}
 }
 
+// exponent is a number that is written with one, which the settings of an App do not take.
+const exponent = "1e3"
+
 func TestFromEnvTakesAGitHubAppOnlyWholeAndOnlyForAnHTTPSRepositoryOfOwnerAndName(t *testing.T) {
 	const appKeyFile = "/etc/treebind/github-app/private-key.pem"
 	app := func(env map[string]string) {
@@ -923,7 +926,7 @@ func TestFromEnvTakesAGitHubAppOnlyWholeAndOnlyForAnHTTPSRepositoryOfOwnerAndNam
 		"an App id of zero":           {func(e map[string]string) { e[EnvGitHubAppID] = "0" }, EnvGitHubAppID},
 		"an App id below zero":        {func(e map[string]string) { e[EnvGitHubAppID] = "-3" }, EnvGitHubAppID},
 		"an App id of text":           {func(e map[string]string) { e[EnvGitHubAppID] = "abc" }, EnvGitHubAppID},
-		"an installation of 1e3":      {func(e map[string]string) { e[EnvGitHubAppInstallationID] = "1e3" }, EnvGitHubAppInstallationID},
+		"an installation of 1e3":      {func(e map[string]string) { e[EnvGitHubAppInstallationID] = exponent }, EnvGitHubAppInstallationID},
 		"a key file that is relative": {func(e map[string]string) { e[EnvGitHubAppKeyFile] = "key.pem" }, EnvGitHubAppKeyFile},
 		"an ssh repository": {func(e map[string]string) {
 			e[EnvRepoURL], e[EnvSSHKeyFile], e[EnvKnownHostsFile] = sshURL, keyFile, hostFile

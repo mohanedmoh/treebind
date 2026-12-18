@@ -38,6 +38,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,6 +49,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
 	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/lock"
@@ -807,6 +809,47 @@ func nextCheckoutWait(wait time.Duration, fetched bool, limit time.Duration) tim
 // executable is the path of the agent's binary, which Git starts as its credential helper.
 var executable = os.Executable
 
+// The directory of the token of a GitHub App, and the API that it is asked of when it is not the host of the repository's, which
+// only a test changes.
+var (
+	gitHubAppTokenDir = config.GitHubAppTokenDir
+	gitHubAppAPIBase  string
+)
+
+// tokenOfTheRepository is how Git is given the token for an https:// repository, and what makes it when it is not a Secret that a
+// person keeps: the file that the credential helper reads, which is the Secret of the token or the file that a GitHub App's token
+// is put in, and the source that makes that token (docs/adr/0049, docs/adr/0080). It is none of them for a repository with no token.
+func (a *agent) tokenOfTheRepository() (git.Token, git.TokenSource, error) {
+	if a.Config.TokenFile == "" && a.Config.GitHubAppKeyFile == "" {
+		return git.Token{}, nil, nil
+	}
+	// Git asks the agent's own binary for the token.
+	helper, err := executable()
+	if err != nil {
+		return git.Token{}, nil, fmt.Errorf("the agent cannot find its own binary, which Git asks for the token: %w", err)
+	}
+	if a.Config.TokenFile != "" {
+		return git.Token{File: a.Config.TokenFile, URL: a.Config.RepoURL, Helper: helper}, nil, nil
+	}
+	if err := os.MkdirAll(gitHubAppTokenDir, 0o700); err != nil {
+		return git.Token{}, nil, fmt.Errorf("the directory for the token of the GitHub App cannot be made: %w", err)
+	}
+	file := filepath.Join(gitHubAppTokenDir, "installation-token")
+	source, err := githubapp.New(githubapp.Options{
+		AppID: a.Config.GitHubAppID, InstallationID: a.Config.GitHubAppInstallationID, KeyFile: a.Config.GitHubAppKeyFile,
+		URL: a.Config.RepoURL, Write: a.Config.SyncDirection == config.DirectionBidirectional, File: file,
+		UserAgent: "treebind-agent", APIBase: gitHubAppAPIBase,
+		// Made at each token, so that a changed bundle of authorities is used with no restart (docs/adr/0071).
+		NewHTTP: func() (*http.Client, error) {
+			return githubapp.NewHTTPClient(a.Config.HTTPSProxy, a.Config.CABundleFile)
+		},
+	})
+	if err != nil {
+		return git.Token{}, nil, fmt.Errorf("the GitHub App cannot be set up: %w", err)
+	}
+	return git.Token{File: file, URL: a.Config.RepoURL, Helper: helper}, source, nil
+}
+
 // checkoutOptions says what to check out and where from the settings of the pod. The
 // credentials are the files that the operator mounted, and never their content.
 func (a *agent) checkoutOptions() (checkout.Options, error) {
@@ -814,14 +857,9 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 	if err != nil {
 		return checkout.Options{}, err
 	}
-	var token git.Token
-	if a.Config.TokenFile != "" {
-		// Git asks the agent's own binary for the token (docs/adr/0049).
-		helper, err := executable()
-		if err != nil {
-			return checkout.Options{}, fmt.Errorf("the agent cannot find its own binary, which Git asks for the token: %w", err)
-		}
-		token = git.Token{File: a.Config.TokenFile, URL: a.Config.RepoURL, Helper: helper}
+	token, source, err := a.tokenOfTheRepository()
+	if err != nil {
+		return checkout.Options{}, err
 	}
 	// Only an agent that commits signs, as the operator only mounts a key for one (#299).
 	var signing git.Signing
@@ -848,6 +886,8 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 				KnownHostsFile: a.Config.KnownHostsFile,
 			},
 			Token: token,
+			// The token of a GitHub App is made by the agent, before the commands that ask the host (docs/adr/0080).
+			TokenSource: source,
 			// Every commit that goes to the repository is signed with it, and a pull that resolves a conflict makes one.
 			Signing: signing,
 			// An update is applied only when a listed key signed its commit, for the first checkout and for every pull.
