@@ -214,7 +214,13 @@ func skipped(check, message string) Result {
 // run executes a check and gives up on it when the context ends. A call that
 // hangs on a dead network file system cannot be cancelled, so it keeps its
 // goroutine until the call returns or the process exits, and nothing waits for it.
+// A check is not started on a context that has ended already: it would race with the end
+// of the context, so that the same call said what the check found or that it was
+// interrupted by chance, and it would go on in the background with nobody to wait for it.
 func run(ctx context.Context, check string, fn func() Result) Result {
+	if ctx.Err() != nil {
+		return ended(ctx, check)
+	}
 	done := make(chan Result, 1)
 	go func() { done <- fn() }()
 	return await(ctx, check, done)
@@ -234,6 +240,12 @@ func await(ctx context.Context, check string, done <-chan Result) Result {
 		return result
 	default:
 	}
+	return ended(ctx, check)
+}
+
+// ended is the result of a check that did not finish before its context did: a failure of the volume when the time ran out,
+// and no more than a skipped check when the agent was told to stop.
+func ended(ctx context.Context, check string) Result {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return Result{
 			Check:   check,

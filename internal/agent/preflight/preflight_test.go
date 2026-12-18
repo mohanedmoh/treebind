@@ -239,6 +239,43 @@ func TestRun(t *testing.T) {
 
 		wantResult(t, got, "X", Skipped, ReasonNotChecked)
 	})
+
+	// A check that is started on a context that has ended would race with the end of it: one that finishes before the select of
+	// await keeps its result, so the same call said Passed or Skipped by chance (#434), and it goes on in the background when
+	// nobody waits for it. A check that is not started has no result to keep.
+	for name, ended := range map[string]struct {
+		context func() (context.Context, context.CancelFunc)
+		outcome Outcome
+		reason  string
+	}{
+		"cancelled": {func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, cancel
+		}, Skipped, ReasonNotChecked},
+		"past its deadline": {func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		}, Failed, ReasonTimedOut},
+	} {
+		t.Run("does not start a check on a context that is "+name, func(t *testing.T) {
+			ctx, cancel := ended.context()
+			defer cancel()
+			started := make(chan struct{}, 1)
+
+			got := run(ctx, "X", func() Result {
+				started <- struct{}{}
+				return Result{Check: "X", Outcome: Passed, Message: "ran"}
+			})
+
+			wantResult(t, got, "X", ended.outcome, ended.reason)
+			// A check that was started would signal within microseconds, and one that was not never does.
+			select {
+			case <-started:
+				t.Error("the check was started although its context had ended")
+			case <-time.After(100 * time.Millisecond):
+			}
+		})
+	}
 }
 
 func TestAnyFailed(t *testing.T) {
