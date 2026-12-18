@@ -192,7 +192,7 @@ func New(o Options) (*Pusher, error) {
 	case o.Timeout < 0:
 		return nil, errors.New("push: the timeout must not be negative")
 	}
-	if err := checkBranch(o.Branch); err != nil {
+	if err := git.CheckBranchName(o.Branch); err != nil {
 		return nil, fmt.Errorf("push: %w", err)
 	}
 	if o.Timeout == 0 {
@@ -213,24 +213,6 @@ func New(o Options) (*Pusher, error) {
 		}
 	}
 	return p, nil
-}
-
-// checkBranch refuses a name that is not a branch of the shape that Git takes, or that would be read as more
-// than one: the refspec is made of it, and the Runner holds the refspec to a branch as well.
-func checkBranch(name string) error {
-	switch {
-	case name == "":
-		return errors.New("the branch has no name")
-	case strings.HasPrefix(name, "-") || strings.HasPrefix(name, "+") || strings.HasPrefix(name, "/"):
-		return fmt.Errorf("the branch %q must not start with -, + or /", name)
-	case strings.ContainsAny(name, " ~^:?*[\\") || strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r == 0x7f }):
-		return fmt.Errorf("the branch %q has a character that a branch name does not", name)
-	case strings.Contains(name, "..") || strings.Contains(name, "@{") || strings.Contains(name, "//"):
-		return fmt.Errorf("the branch %q is not a name of a branch", name)
-	case strings.HasSuffix(name, "/") || strings.HasSuffix(name, ".") || strings.HasSuffix(name, ".lock"):
-		return fmt.Errorf("the branch %q must not end with /, . or .lock", name)
-	}
-	return nil
 }
 
 // Push sends the commits that the repository lacks. It makes at most one push, and none when there is nothing to
