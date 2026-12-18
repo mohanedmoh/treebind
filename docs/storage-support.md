@@ -172,9 +172,14 @@ pod has a line `volume settings` that says what.
 | `case` is `folds` | Git takes two such names for one (`core.ignorecase=true`), so that a file that the volume gives back in another case is no new file, and the patterns of `spec.paths` match without regard to case |
 | `executableBit` is `no` or `unknown` | It takes no executable bit from the volume (`core.filemode=false`). A file that your application makes executable is committed without the bit, and a file that is executable in the repository stays so |
 
-The other answers change nothing today: the scan interval of 30 seconds, the use of file events and the settle time are the
-same on every volume. A network file system makes no event for the write of another client, so the agent finds such a change by
-its scan, at the interval, which is what [the scan](local-changes.md) is for.
+| `ownEvents` is `no` | It makes no watcher: the watches come from a limit that every pod of the node shares. A scan every 30 seconds finds the changes |
+| `otherClientsEvents` is `thisNodeOnly` or `unknown` | The events stay, and a scan is still the only thing that finds the write of another client. The scans keep their 30 seconds, until one is slow: the next waits 20 times the longest of the last five, in steps of 30 seconds, 1, 2 and 5 minutes. They are as often as ever once the slow scan is five scans back |
+
+What the agent chose is in [`status.volume`](agent-status.md#the-claim-in-statusvolume): `scanInterval`, and `fileEvents`, which is
+`All` where the events cover every writer, `ThisNodeOnly` where they cover this node, and `None` where there is no watcher.
+
+The settle time is the one of the Treebind on every volume, and so is the use of `symlinks`. A network file system makes no event
+for the write of another client, so the agent finds such a change by its scan, which is what [the scan](local-changes.md) is for.
 
 ## Report a result
 

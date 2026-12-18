@@ -880,7 +880,7 @@ func TestHowTheLocalChangesAreFoundOfAReport(t *testing.T) {
 		{"an interval below zero", bidirectional, found(bidirectional, -5, status.EventsNone), before},
 		{"an interval of more than a day", bidirectional, found(bidirectional, 86401, status.EventsNone), before},
 		{"events that this release does not know", bidirectional, found(bidirectional, 60, "Sometimes"), before},
-		{"a report of another template", bidirectional, outdated, before},
+		{"a report of the template before", bidirectional, outdated, before},
 		{"no report", bidirectional, nil, before},
 		{"a Treebind that only pulls", pullOnly, syncReport(pullOnly, commitOne), treebindv1alpha1.VolumeStatus{Driver: csiDriver}},
 	} {

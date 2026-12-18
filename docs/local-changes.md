@@ -22,7 +22,8 @@ kubectl describe treebind <name>
 ## What it does
 
 - **It scans.** A scan is one read of your directory by Git, which lists the files that differ from the commit.
-  The first scan is as soon as the checkout is made, and the next is 30 seconds after the end of the one before.
+  The first scan is as soon as the checkout is made, and the next is 30 seconds after the end of the one before, or later on a
+  volume where the events do not cover every writer and a scan is slow ([what the answers change](storage-support.md#what-the-answers-change)).
   A scan changes nothing: it does not touch the index or take a lock, so a scan cannot leave a stale lock behind.
 - **It listens, to scan sooner.** The agent watches your directories for events of the file system and scans a
   second after one. An event never says what changed, and a missed event costs up to 30 seconds and never a
