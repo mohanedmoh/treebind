@@ -902,31 +902,38 @@ func topSlot(t *testing.T, lockDir string) uint64 {
 // The merge of an update drains for up to WorkGrace after the stop, and writes under the lock while it does, so the
 // heartbeat goes on until it has ended: another agent that waits for the lock sees it renewed, and does not take it
 // beside the merge (docs/adr/0028).
+//
+// The beats are the time that passes on the clock of the lock, and the test makes it pass one beat at a time and waits for the
+// slot that each makes. It does not count the beats that fit in a stretch of real time: a beat makes its slot durable, which a
+// loaded disk can take a long while to do, and that is not what the test is there to find (#422).
 func TestKeepsTheHeartbeatOfTheLockWhileAPullThatIsStoppingHasNotEnded(t *testing.T) {
 	root, lockDir := claimWithState(t)
 	s := &slowToStop{began: make(chan struct{}), stopping: make(chan struct{}), finish: make(chan struct{})}
 	change, _ := withPuller(newFakePuller(), &loopClock{})
+	clock := newFakeClock()
 	r := start(t, func(o *Options) {
 		takesTheLock(root, cloned)(o)
 		change(o)
 		o.NewPuller = func(pull.Options) (Puller, error) { return s, nil }
+		o.LockClock = clock
 	})
 	t.Cleanup(s.end) // after start, so that it runs before the cleanup of start, which waits for the agent
 	<-s.began
 
 	r.cancel()
 	<-s.stopping
-	before := topSlot(t, lockDir)
-	// Three TTLs: a holder whose heartbeat had stopped at the stop would have been taken over by now.
-	time.Sleep(3 * lockTTL)
-	after := topSlot(t, lockDir)
-
-	if after < before+2 {
-		t.Errorf("the highest slot of the lock was %d when the pull began to stop and %d three TTLs later: the heartbeat "+
-			"stopped while the pull was still stopping, and another agent could take the lock beside it", before, after)
-	}
-	if lastSlotReleased(t, lockDir) {
-		t.Error("the lock was given up while the pull was still stopping")
+	// Three TTLs: a holder whose heartbeat had stopped at the stop would have been taken over by now. The beats are every third
+	// of a TTL, so nine of them are due, and each one has to make the next slot.
+	const beat, beats = lockTTL / 3, 3 * 3
+	for i := range beats {
+		eventually(t, "the keeper to wait for its next beat while the pull is stopping", func() bool { return clock.pending() > 0 })
+		before := topSlot(t, lockDir)
+		clock.Advance(beat)
+		eventually(t, fmt.Sprintf("the keeper to make the slot of the beat %d while the pull is stopping", i+1),
+			func() bool { return topSlot(t, lockDir) > before })
+		if lastSlotReleased(t, lockDir) {
+			t.Fatal("the lock was given up while the pull was still stopping")
+		}
 	}
 	s.end()
 	if err := r.waitStopped(t); err != nil {
