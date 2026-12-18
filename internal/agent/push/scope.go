@@ -116,7 +116,7 @@ func (p *Pusher) guard(ctx context.Context, base, sent string) error {
 			return err
 		}
 	}
-	tip, found, err := p.remoteTip(ctx)
+	tip, found, err := p.remoteTipOf(ctx, p.o.Branch)
 	if err != nil {
 		return err
 	}
@@ -145,13 +145,13 @@ func (p *Pusher) guard(ctx context.Context, base, sent string) error {
 	return p.checkRange(ctx, tip, sent)
 }
 
-// remoteTip asks the repository for the commit that its branch is at, and says whether it has the branch.
-func (p *Pusher) remoteTip(ctx context.Context) (string, bool, error) {
-	ref := headsPrefix + p.o.Branch
+// remoteTipOf asks the repository for the commit that a branch of it is at, and says whether it has the branch.
+func (p *Pusher) remoteTipOf(ctx context.Context, branch string) (string, bool, error) {
+	ref := headsPrefix + branch
 	out, err := p.git.Run(ctx, "ls-remote", "--", p.o.URL, ref)
 	if err != nil {
 		return "", false, p.fail(err, "the branch %s cannot be pushed, because the repository cannot be asked where its branch is, "+
-			"which the check of what a push sends needs: %v", p.o.Branch, err)
+			"which the check of what a push sends needs: %v", branch, err)
 	}
 	for line := range strings.Lines(string(out.Stdout)) {
 		commit, name, ok := strings.Cut(strings.TrimRight(line, "\r\n"), "\t")
@@ -160,7 +160,7 @@ func (p *Pusher) remoteTip(ctx context.Context) (string, bool, error) {
 		}
 		if !objectName(commit) {
 			return "", false, &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf("nothing was pushed, because the repository "+
-				"said that the branch %s is at %q, which is not the name of a commit", p.o.Branch, commit)}
+				"said that the branch %s is at %q, which is not the name of a commit", branch, commit)}
 		}
 		return commit, true, nil
 	}

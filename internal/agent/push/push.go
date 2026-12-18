@@ -121,6 +121,12 @@ type Result struct {
 	From, To string
 	// Commits is how many commits were sent.
 	Commits int
+	// OwnBranch is true when the push went to the own branch, which Branch then names. The followed branch is not at the head of
+	// the checkout for it, so it is no agreement with the repository (docs/adr/0082).
+	OwnBranch bool
+	// Replaced is true when the own branch was replaced by a push that is not a fast-forward, over the commit that the agent had
+	// pushed there.
+	Replaced bool
 	// FromSource and ToSource are, for a directory of the repository, the commits of the repository that the push moved the
 	// branch between, which are the ones a person can look up: From and To are the checkout's own commits. Both are empty for the
 	// whole repository.
@@ -151,6 +157,10 @@ type Options struct {
 	// URL is the repository, and Branch the branch of it that the checkout follows, which is the branch that is
 	// pushed.
 	URL, Branch string
+	// OwnBranch, when it is set, is the branch of the repository that the commits are pushed to in place of Branch, for a Treebind
+	// that makes pull requests (docs/adr/0082). It is not Branch, and it is a branch of the agent's own: the agent replaces it, over
+	// the commit that it pushed there last, and never writes over anything else. The followed branch is not pushed to.
+	OwnBranch string
 	// Git are the settings of the Runner. The directories and the look at the Git directory are taken from Layout.
 	Git git.Options
 	// Timeout is how long a push may take. DefaultTimeout when it is zero.
@@ -195,10 +205,22 @@ func New(o Options) (*Pusher, error) {
 	if err := git.CheckBranchName(o.Branch); err != nil {
 		return nil, fmt.Errorf("push: %w", err)
 	}
+	if o.OwnBranch != "" {
+		switch err := git.CheckBranchName(o.OwnBranch); {
+		case err != nil:
+			return nil, fmt.Errorf("push: the own branch: %w", err)
+		case o.OwnBranch == o.Branch:
+			return nil, fmt.Errorf("push: the own branch %q is the branch that the checkout follows, which the agent never forces", o.OwnBranch)
+		case o.Path != "":
+			return nil, errors.New("push: an own branch is not made for a directory of the repository (spec.repository.path)")
+		}
+	}
 	if o.Timeout == 0 {
 		o.Timeout = DefaultTimeout
 	}
-	runner, err := git.New(checkout.RunnerOptions(o.Layout, o.Git))
+	gitOptions := o.Git
+	gitOptions.OwnBranch = o.OwnBranch
+	runner, err := git.New(checkout.RunnerOptions(o.Layout, gitOptions))
 	if err != nil {
 		return nil, fmt.Errorf("push: %w", err)
 	}
@@ -248,6 +270,9 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 				"so the push would not be a fast-forward, and it is not sent. The agent does not force it", branch)}
 		}
 	}
+	if p.o.OwnBranch != "" {
+		return p.pushOwn(ctx, local, known, has, waiting)
+	}
 	// What is sent is the head of the checkout, or for a directory of the repository the commit of the repository that the head is
 	// made again as, by its name, so that what is sent is what the guard checked whatever moves the ref in the meantime.
 	sent, refspec, commits := local, local+":"+headsPrefix+branch, waiting
@@ -284,21 +309,9 @@ func (p *Pusher) Push(ctx context.Context) (Result, error) {
 	}
 
 	out, err := p.git.RunTimeout(ctx, p.o.Timeout, "push", "--porcelain", "--no-verify", "--", p.o.URL, refspec)
-	status := parsePorcelain(string(out.Stdout), headsPrefix+branch)
-	switch {
-	// A push whose pack-objects the kernel killed for memory sends a part of a pack, and the repository answers that it cannot
-	// unpack it, which reads as its refusal and is none.
-	case status.found && status.flag == '!' && !git.KilledForMemory(err):
-		reason, message := rejection(status, out.Stderr, branch)
-		return Result{}, &Error{Reason: reason, Message: message, Err: err}
-	case err != nil:
-		return Result{}, p.fail(err, "the branch %s cannot be pushed: %v", branch, err)
-	case status.found && status.flag == '+':
-		// Nothing in the agent asks for this: the Runner refuses a force. It is not counted as a push that worked.
-		return Result{}, &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf("the branch %s of the repository was updated by force, "+
-			"which the agent never asks for, so the push is not counted as one that worked", branch)}
-	case !status.found || !pushedFlag(status.flag):
-		return Result{}, &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf("Git pushed the branch %s and said nothing that the agent can read about it", branch)}
+	status, failure := p.judge(out, err, branch, false)
+	if failure != nil {
+		return Result{}, failure
 	}
 
 	result := Result{Outcome: Pushed, Branch: branch, From: known, To: local, Commits: commits}
@@ -401,6 +414,30 @@ func (p *Pusher) isAncestor(ctx context.Context, commit, branch string) (bool, e
 	return found, err
 }
 
+// judge says what came of a push: the status of the branch in the output of Git, and an *Error when the push did not work. A push
+// that replaced the branch has a forced update for its flag, which no other push may have: the Runner refuses a force for them, and
+// one that is reported is not counted as a push that worked.
+func (p *Pusher) judge(out git.Result, err error, branch string, replaced bool) (refStatus, *Error) {
+	status := parsePorcelain(string(out.Stdout), headsPrefix+branch)
+	worked := pushedFlag(status.flag) || replaced && status.flag == '+'
+	switch {
+	// A push whose pack-objects the kernel killed for memory sends a part of a pack, and the repository answers that it cannot
+	// unpack it, which reads as its refusal and is none.
+	case status.found && status.flag == '!' && !git.KilledForMemory(err):
+		reason, message := rejection(status, out.Stderr, branch)
+		return status, &Error{Reason: reason, Message: message, Err: err}
+	case err != nil:
+		return status, p.fail(err, "the branch %s cannot be pushed: %v", branch, err)
+	case status.found && status.flag == '+' && !replaced:
+		// Nothing in the agent asks for this: the Runner refuses a force. It is not counted as a push that worked.
+		return status, &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf("the branch %s of the repository was updated by force, "+
+			"which the agent never asks for, so the push is not counted as one that worked", branch)}
+	case !status.found || !worked:
+		return status, &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf("Git pushed the branch %s and said nothing that the agent can read about it", branch)}
+	}
+	return status, nil
+}
+
 // noteTheTip records that the repository is at the commit that was sent: for the whole repository the tracking ref is moved to the
 // head, which is what was sent, and for a directory the checkout is put at the snapshot of the commit of the repository that was
 // sent (docs/adr/0036).
@@ -415,6 +452,11 @@ func (p *Pusher) noteTheTip(ctx context.Context, head, sent string) error {
 // it checks the writer lock again, and does nothing without it. It is not given up by a stop that came in the middle
 // of the push that it follows.
 func (p *Pusher) moveTrackingRef(ctx context.Context, commit string) error {
+	return p.moveRef(ctx, remotePrefix+p.o.Branch, commit)
+}
+
+// moveRef is moveTrackingRef for any ref.
+func (p *Pusher) moveRef(ctx context.Context, ref, commit string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateTimeout)
 	defer cancel()
 	if p.o.Fence != nil {
@@ -422,7 +464,7 @@ func (p *Pusher) moveTrackingRef(ctx context.Context, commit string) error {
 			return fmt.Errorf("the writer lock could not be checked: %w", err)
 		}
 	}
-	_, err := p.git.Run(ctx, "update-ref", remotePrefix+p.o.Branch, commit)
+	_, err := p.git.Run(ctx, "update-ref", ref, commit)
 	return err
 }
 
@@ -505,6 +547,10 @@ func rejection(status refStatus, stderr, branch string) (reason, message string)
 	if strings.HasPrefix(status.summary, "[rejected]") && (status.reason == "fetch first" || status.reason == "non-fast-forward") {
 		return ReasonNonFastForward, fmt.Sprintf("the branch %s of the repository has commits that the checkout does not have, so the push is "+
 			"not a fast-forward. The agent does not force it", branch)
+	}
+	if strings.HasPrefix(status.summary, "[rejected]") && status.reason == "stale info" {
+		return ReasonPushRejected, fmt.Sprintf("the branch %s of the repository moved after the agent looked at it, so the agent did not "+
+			"replace it: a person pushed to it, or the agent's note of what it pushed there is not true any more", branch)
 	}
 	message = fmt.Sprintf("the repository refused the push of the branch %s", branch)
 	if status.reason != "" {
