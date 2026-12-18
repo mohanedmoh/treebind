@@ -35,8 +35,21 @@ import (
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 )
 
-// enterpriseHost is a host of a GitHub Enterprise Server.
-const enterpriseHost = "ghe.example.org"
+// enterpriseHost is a host of a GitHub Enterprise Server, and the others are the address of a repository of GitHub and of a proxy.
+const (
+	enterpriseHost   = "ghe.example.org"
+	githubRepository = "https://github.com/example/dashboards.git"
+	proxyAddress     = "http://proxy.example:3128"
+)
+
+// bothOfTheNetwork is the proxy and the certificate authorities that a Treebind names.
+func bothOfTheNetwork() *treebindv1alpha1.NetworkSpec {
+	return &treebindv1alpha1.NetworkSpec{HTTPSProxy: proxyAddress, CABundleConfigMapRef: corporateCA()}
+}
+
+func corporateCA() *treebindv1alpha1.KeySelector {
+	return &treebindv1alpha1.KeySelector{Name: "corporate-ca", Key: "ca.crt"}
+}
 
 // The JWT of a GitHub App is not narrowed to a repository, so the operator makes no sync pod for an App on a host that the
 // installation does not allow (docs/adr/0081).
@@ -117,7 +130,7 @@ var _ = Describe("A Treebind that authenticates as a GitHub App", func() {
 	app := func() *treebindv1alpha1.AuthSpec { return &treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()} }
 
 	It("gets a sync pod on github.com with nothing set", func() {
-		make("https://github.com/example/dashboards.git", app())
+		make(githubRepository, app())
 
 		reconcileOnce(reconcilerFor())
 
@@ -155,6 +168,39 @@ var _ = Describe("A Treebind that authenticates as a GitHub App", func() {
 		}
 	})
 
+	// A proxy that a Treebind names, with the authorities that it names, can present a certificate for the API of GitHub and read the
+	// JWT, so the two together are for an installation that trusts whoever may create a Treebind (docs/adr/0081). Either alone cannot:
+	// a proxy only carries what TLS to the real host protects, and authorities only judge the certificate of the host that is called.
+	DescribeTable("makes no sync pod when the proxy and the authorities of the Treebind are both its own, unless every host is allowed",
+		func(address string, network *treebindv1alpha1.NetworkSpec, hosts []string, wantPod bool) {
+			make(address, app())
+			resource := get()
+			resource.Spec.Agent = &treebindv1alpha1.AgentSpec{Network: network}
+			Expect(k8sClient.Update(ctx, resource)).To(Succeed())
+
+			reconcileOnce(reconcilerFor(hosts...))
+
+			_, found := statefulSet()
+			Expect(found).To(Equal(wantPod))
+			if wantPod {
+				Expect(ready().Reason).NotTo(Equal(treebindv1alpha1.ReasonGitHubAppNetworkNotAllowed))
+				return
+			}
+			got := ready()
+			Expect(got.Status).To(Equal(metav1.ConditionFalse))
+			Expect(got.Reason).To(Equal(treebindv1alpha1.ReasonGitHubAppNetworkNotAllowed))
+			Expect(got.Message).To(And(ContainSubstring("httpsProxy"), ContainSubstring("caBundleConfigMapRef"),
+				ContainSubstring("agent.githubAppHosts"), ContainSubstring("*"), ContainSubstring("No sync pod")))
+			Expect(got.Message).NotTo(ContainSubstring("proxy.example"), "the message holds no address")
+		},
+		Entry("both, on github.com", githubRepository, bothOfTheNetwork(), nil, false),
+		Entry("both, on a host that the installation names", enterprise, bothOfTheNetwork(), []string{enterpriseHost}, false),
+		Entry("both, where every host is allowed", enterprise, bothOfTheNetwork(), []string{"*"}, true),
+		Entry("the proxy alone", githubRepository, &treebindv1alpha1.NetworkSpec{HTTPSProxy: proxyAddress}, nil, true),
+		Entry("the authorities alone", githubRepository, &treebindv1alpha1.NetworkSpec{CABundleConfigMapRef: corporateCA()}, nil, true),
+		Entry("neither", githubRepository, &treebindv1alpha1.NetworkSpec{}, nil, true),
+	)
+
 	It("is not asked about a Treebind that uses no App, whatever its host", func() {
 		make(enterprise, &treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef()})
 
@@ -176,7 +222,7 @@ var _ = Describe("A Treebind that authenticates as a GitHub App", func() {
 	})
 
 	It("leaves the sync pod that a Treebind had as it was when its address moves to a host that is not allowed", func() {
-		make("https://github.com/example/dashboards.git", app())
+		make(githubRepository, app())
 		reconciler := reconcilerFor()
 		reconcileOnce(reconciler)
 		before, found := statefulSet()
