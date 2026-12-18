@@ -38,6 +38,8 @@ const (
 	testSSHKeyKey    = "id_ed25519"
 	testTokenName    = "dashboards-token"
 	testTokenKey     = "token"
+	testAppKeyName   = "dashboards-app"
+	testAppKeyKey    = "private-key.pem"
 	testHostsName    = "git-known-hosts"
 	testHostsKey     = "known_hosts"
 	testClaimName    = "grafana-data"
@@ -68,6 +70,15 @@ func sshKeyRef() *treebindv1alpha1.KeySelector {
 
 func tokenRef() *treebindv1alpha1.KeySelector {
 	return &treebindv1alpha1.KeySelector{Name: testTokenName, Key: testTokenKey}
+}
+
+func appKeyRef() *treebindv1alpha1.KeySelector {
+	return &treebindv1alpha1.KeySelector{Name: testAppKeyName, Key: testAppKeyKey}
+}
+
+// gitHubApp is a GitHub App with a key in a Secret.
+func gitHubApp() *treebindv1alpha1.GitHubAppSpec {
+	return &treebindv1alpha1.GitHubAppSpec{AppID: 123456, InstallationID: 7890123, PrivateKeySecretRef: *appKeyRef()}
 }
 
 func knownHostsRef() *treebindv1alpha1.KeySelector {

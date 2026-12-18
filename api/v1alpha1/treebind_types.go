@@ -104,11 +104,48 @@ type AuthSpec struct {
 	// https:// url.
 	// +optional
 	TokenSecretRef *KeySelector `json:"tokenSecretRef,omitempty"`
+
+	// githubApp makes the sync authenticate as a GitHub App that is installed on the
+	// account of the repository, for an https:// repository of GitHub or of GitHub
+	// Enterprise. The agent makes a token of the installation, limited to this one
+	// repository and to the right to read for a Treebind that only pulls and to
+	// read and write for one that syncs in both directions, and renews it before it
+	// ends, so there is no token to make or to rotate. It is not set together with
+	// sshKeySecretRef or tokenSecretRef.
+	// +optional
+	GitHubApp *GitHubAppSpec `json:"githubApp,omitempty"`
+}
+
+// GitHubAppSpec says which GitHub App, and which installation of it, the agent
+// authenticates as, and where the private key of the App is. The operator mounts
+// the Secret and never reads it.
+type GitHubAppSpec struct {
+	// appID is the number that GitHub gives the App, which the settings page of the
+	// App shows as its App ID.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	AppID int64 `json:"appID"`
+
+	// installationID is the number of the installation of the App on the account that
+	// owns the repository, which the address of the settings page of the installation
+	// ends with.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	InstallationID int64 `json:"installationID"`
+
+	// privateKeySecretRef points to the Secret key that holds a private key of the
+	// App in PEM form, as GitHub gives it. The key is read again at every token, so a
+	// rotated key is used without a restart.
+	// +required
+	PrivateKeySecretRef KeySelector `json:"privateKeySecretRef"`
 }
 
 // RepositorySpec describes the Git repository to sync with.
 // +kubebuilder:validation:XValidation:rule="!has(self.auth) || !has(self.auth.tokenSecretRef) || !has(self.auth.sshKeySecretRef)",message="auth.tokenSecretRef and auth.sshKeySecretRef must not both be set: a repository takes a token over https:// or a key over ssh://"
 // +kubebuilder:validation:XValidation:rule="!has(self.auth) || !has(self.auth.tokenSecretRef) || (isURL(self.url) && url(self.url).getScheme() == 'https')",message="auth.tokenSecretRef needs an https:// url: a token is never sent over another transport"
+// +kubebuilder:validation:XValidation:rule="!has(self.auth) || !has(self.auth.githubApp) || !has(self.auth.sshKeySecretRef)",message="auth.githubApp and auth.sshKeySecretRef must not both be set: a repository takes one way to authenticate"
+// +kubebuilder:validation:XValidation:rule="!has(self.auth) || !has(self.auth.githubApp) || !has(self.auth.tokenSecretRef)",message="auth.githubApp and auth.tokenSecretRef must not both be set: a repository takes one way to authenticate"
+// +kubebuilder:validation:XValidation:rule="!has(self.auth) || !has(self.auth.githubApp) || self.url.matches(r'^https://[^/@?#]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\\.git)?/?$')",message="auth.githubApp needs an address of the form https://host/owner/name: the token of the App is for that one repository, and is never sent over another transport"
 // +kubebuilder:validation:XValidation:rule="!isURL(self.url) || url(self.url).getScheme() != 'ssh' || (has(self.auth) && has(self.auth.sshKeySecretRef) && has(self.auth.knownHostsConfigMapRef))",message="an ssh:// repository needs auth.sshKeySecretRef and auth.knownHostsConfigMapRef; host keys are always verified"
 type RepositorySpec struct {
 	// url is the address of the repository, for example

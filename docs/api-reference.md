@@ -534,6 +534,9 @@ Validation rules:
 
 - auth.tokenSecretRef and auth.sshKeySecretRef must not both be set: a repository takes a token over https:// or a key over ssh:// (`!has(self.auth) || !has(self.auth.tokenSecretRef) || !has(self.auth.sshKeySecretRef)`)
 - auth.tokenSecretRef needs an https:// url: a token is never sent over another transport (`!has(self.auth) || !has(self.auth.tokenSecretRef) || (isURL(self.url) && url(self.url).getScheme() == 'https')`)
+- auth.githubApp and auth.sshKeySecretRef must not both be set: a repository takes one way to authenticate (`!has(self.auth) || !has(self.auth.githubApp) || !has(self.auth.sshKeySecretRef)`)
+- auth.githubApp and auth.tokenSecretRef must not both be set: a repository takes one way to authenticate (`!has(self.auth) || !has(self.auth.githubApp) || !has(self.auth.tokenSecretRef)`)
+- auth.githubApp needs an address of the form https://host/owner/name: the token of the App is for that one repository, and is never sent over another transport (`!has(self.auth) || !has(self.auth.githubApp) || self.url.matches(r'^https://[^/@?#]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?/?$')`)
 - an ssh:// repository needs auth.sshKeySecretRef and auth.knownHostsConfigMapRef; host keys are always verified (`!isURL(self.url) || url(self.url).getScheme() != 'ssh' || (has(self.auth) && has(self.auth.sshKeySecretRef) && has(self.auth.knownHostsConfigMapRef))`)
 
 Fields: [`auth`](#specrepositoryauth), [`branch`](#specrepositorybranch), [`path`](#specrepositorypath), [`url`](#specrepositoryurl), [`verification`](#specrepositoryverification).
@@ -544,7 +547,47 @@ Type `object`, optional.
 
 auth names the credentials for the repository.
 
-Fields: [`knownHostsConfigMapRef`](#specrepositoryauthknownhostsconfigmapref), [`sshKeySecretRef`](#specrepositoryauthsshkeysecretref), [`tokenSecretRef`](#specrepositoryauthtokensecretref).
+Fields: [`githubApp`](#specrepositoryauthgithubapp), [`knownHostsConfigMapRef`](#specrepositoryauthknownhostsconfigmapref), [`sshKeySecretRef`](#specrepositoryauthsshkeysecretref), [`tokenSecretRef`](#specrepositoryauthtokensecretref).
+
+### `spec.repository.auth.githubApp`
+
+Type `object`, optional.
+
+githubApp makes the sync authenticate as a GitHub App that is installed on the account of the repository, for an https:// repository of GitHub or of GitHub Enterprise. The agent makes a token of the installation, limited to this one repository and to the right to read for a Treebind that only pulls and to read and write for one that syncs in both directions, and renews it before it ends, so there is no token to make or to rotate. It is not set together with sshKeySecretRef or tokenSecretRef.
+
+Fields: [`appID`](#specrepositoryauthgithubappappid), [`installationID`](#specrepositoryauthgithubappinstallationid), [`privateKeySecretRef`](#specrepositoryauthgithubappprivatekeysecretref).
+
+### `spec.repository.auth.githubApp.appID`
+
+Type `integer`, required, format `int64`, at least 1.
+
+appID is the number that GitHub gives the App, which the settings page of the App shows as its App ID.
+
+### `spec.repository.auth.githubApp.installationID`
+
+Type `integer`, required, format `int64`, at least 1.
+
+installationID is the number of the installation of the App on the account that owns the repository, which the address of the settings page of the installation ends with.
+
+### `spec.repository.auth.githubApp.privateKeySecretRef`
+
+Type `object`, required.
+
+privateKeySecretRef points to the Secret key that holds a private key of the App in PEM form, as GitHub gives it. The key is read again at every token, so a rotated key is used without a restart.
+
+Fields: [`key`](#specrepositoryauthgithubappprivatekeysecretrefkey), [`name`](#specrepositoryauthgithubappprivatekeysecretrefname).
+
+### `spec.repository.auth.githubApp.privateKeySecretRef.key`
+
+Type `string`, required, from 1 to 253 characters.
+
+key is the key inside the Secret or ConfigMap that holds the value.
+
+### `spec.repository.auth.githubApp.privateKeySecretRef.name`
+
+Type `string`, required, from 1 to 253 characters.
+
+name is the name of the Secret or ConfigMap.
 
 ### `spec.repository.auth.knownHostsConfigMapRef`
 

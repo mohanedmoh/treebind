@@ -857,6 +857,49 @@ var _ = Describe("Treebind schema", func() {
 			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef()}, "auth.tokenSecretRef needs an https:// url"),
 	)
 
+	DescribeTable("takes a GitHub App only alone and only for an https repository of owner and name",
+		func(name, url string, auth *treebindv1alpha1.AuthSpec, refusal string) {
+			tb := newTreebind(name)
+			tb.Spec.Repository.URL = url
+			tb.Spec.Repository.Auth = auth
+
+			err := k8sClient.Create(ctx, tb)
+			if refusal == "" {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Delete(ctx, tb)).To(Succeed())
+				return
+			}
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
+			Expect(err).To(MatchError(ContainSubstring(refusal)))
+		},
+		Entry("an App for a repository of GitHub", "schema-app-https", "https://github.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}, ""),
+		Entry("an App for an address with no .git", "schema-app-no-git", "https://github.com/example/dashboards",
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}, ""),
+		Entry("an App for a server of GitHub Enterprise, with a port", "schema-app-ghes", "https://ghe.example.org:8443/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}, ""),
+		Entry("an App beside known hosts, which https ignores", "schema-app-hosts", "https://github.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp(), KnownHostsConfigMapRef: knownHostsRef()}, ""),
+		Entry("an App and a token", "schema-app-token", "https://github.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp(), TokenSecretRef: tokenRef()},
+			"auth.githubApp and auth.tokenSecretRef must not both be set"),
+		Entry("an App and an ssh key", "schema-app-ssh-key", "https://github.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp(), SSHKeySecretRef: sshKeyRef()},
+			"auth.githubApp and auth.sshKeySecretRef must not both be set"),
+		Entry("an App for an ssh repository", "schema-app-ssh-url", sshRepositoryURL,
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp(), KnownHostsConfigMapRef: knownHostsRef()},
+			"auth.githubApp needs an address of the form https://host/owner/name"),
+		Entry("an App for an address with no repository", "schema-app-owner-only", "https://github.com/example",
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}, "auth.githubApp needs an address of the form https://host/owner/name"),
+		Entry("an App for an address with a path of more than owner and name", "schema-app-deep", "https://github.com/example/a/b.git",
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}, "auth.githubApp needs an address of the form https://host/owner/name"),
+		Entry("an App for an address with a query", "schema-app-query", "https://github.com/example/a.git?x=1",
+			&treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}, "auth.githubApp needs an address of the form https://host/owner/name"),
+		Entry("an App with no number", "schema-app-zero", "https://github.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{GitHubApp: &treebindv1alpha1.GitHubAppSpec{InstallationID: 7, PrivateKeySecretRef: *appKeyRef()}},
+			"should be greater than or equal to 1"),
+	)
+
 	DescribeTable("takes a CA bundle only for an https repository",
 		func(name, url string, network *treebindv1alpha1.NetworkSpec, refusal string) {
 			tb := newTreebind(name)
