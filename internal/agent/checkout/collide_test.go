@@ -34,7 +34,7 @@ const (
 )
 
 // colliding is a branch with two files whose names differ only in case, which a volume that folds case holds as one.
-var colliding = map[string]string{upperName: oneContent, mixedName: "two\n"}
+var colliding = map[string]string{upperName: oneContent, mixedName: "another\n"}
 
 // folding are the options for a volume that folds case. The tests run on one that does not, so that what is written is seen.
 func folding(f *fixture, l layout.Layout) Options {

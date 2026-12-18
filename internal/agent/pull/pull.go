@@ -117,6 +117,9 @@ const (
 	// ReasonGitDirUnsafe means the Git directory holds something the agent did not put there.
 	// It is the reason of the checkout and of the preflight check for the same cause.
 	ReasonGitDirUnsafe = checkout.ReasonGitDirUnsafe
+	// ReasonCaseCollision means the update would bring in two names that differ only in case, on a volume that holds one
+	// file for both. It is the reason of the checkout for the same.
+	ReasonCaseCollision = checkout.ReasonCaseCollision
 	// ReasonTooManyDeletions means the update would remove more files from the directory than a
 	// pull removes at once, or every file of the branch. Nothing was written. A person who means it
 	// removes the files, and the next pull goes on (docs/adr/0026).
@@ -191,6 +194,9 @@ type Options struct {
 	// repository. What the pull compares and applies is then the snapshots of that directory (docs/adr/0036), and the commits
 	// that its Result names are the snapshots', with the commits of the repository that they are of beside them.
 	Path string
+	// FoldsCase says that the volume holds one file for two names that differ only in case, so an update that would
+	// bring such a pair in is refused (docs/adr/0079).
+	FoldsCase bool
 	// Git are the settings of the Runner: the git binary, ssh and the CA bundle. The directories
 	// and the look at the Git directory are taken from Layout.
 	Git git.Options
@@ -626,6 +632,22 @@ func (p *Puller) fastForward(ctx context.Context, from, to string) (Result, erro
 	return p.apply(ctx, from, to, move{keep: true})
 }
 
+// checkCollisions refuses, for a volume that folds case, an update to a commit that has names that differ only in case, as
+// the first checkout does (docs/adr/0079). It only reads.
+func (p *Puller) checkCollisions(ctx context.Context, to string) error {
+	if !p.o.FoldsCase {
+		return nil
+	}
+	refused := checkout.CheckCollisions(ctx, p.git, to)
+	switch {
+	case refused == nil:
+		return nil
+	case refused.Reason == ReasonCaseCollision:
+		return &Error{Reason: refused.Reason, Message: refused.Message + unchanged, Err: refused.Err}
+	}
+	return p.fail(ReasonPullFailed, "the files of the update cannot be listed: %v", refused.Err)
+}
+
 // move says how the checkout is brought to a commit.
 type move struct {
 	// switching brings the checkout to a commit that is not a descendant of the one it is at, which a merge does not,
@@ -647,6 +669,9 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 		// A failure to list the files of the update. The reason of the checkout for it is not one of
 		// a pull's, and a refusal of the Git directory keeps its own through fail.
 		return Result{}, p.fail(ReasonPullFailed, "the files of the update cannot be listed: %v", refused.Err)
+	}
+	if err := p.checkCollisions(ctx, to); err != nil {
+		return Result{}, err
 	}
 	if err := p.checkDeletions(ctx, from, to); err != nil {
 		return Result{}, err

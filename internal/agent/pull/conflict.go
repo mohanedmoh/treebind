@@ -168,6 +168,11 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 	if err := p.room(p.o.Layout.WorkTree, writes, "nothing was resolved", unchanged); err != nil {
 		return Result{}, err
 	}
+	// Before the ref and the commit: an update that is refused for its names is refused at every interval, and apply, which looks
+	// too, would come after them.
+	if err := p.checkCollisions(running, target); err != nil {
+		return Result{}, err
+	}
 	var refs []recoveryRef
 	if toTip {
 		if res.Local, refs, err = p.keepRef(ctx, localPrefix, "local", head, "the resolution"); err != nil {
