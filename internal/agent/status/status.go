@@ -101,6 +101,23 @@ type Report struct {
 	// own writes, and whether the events cover the writes of the other clients (docs/adr/0078). It is absent until the volume
 	// checks have passed, when they did not measure it, and from an agent of an earlier release. The operator does not read it.
 	Probe *Probe `json:"probe,omitempty"`
+	// LocalChanges says how the agent finds the files that change on the volume, for a Treebind that syncs in both
+	// directions once it scans (docs/adr/0079). It is absent otherwise, and from an agent of an earlier release.
+	LocalChanges *LocalChanges `json:"localChanges,omitempty"`
+}
+
+// Which writes of the volume the file events of the sync pod cover, the values of LocalChanges.FileEvents.
+const (
+	EventsAll          = "All"
+	EventsThisNodeOnly = "ThisNodeOnly"
+	EventsNone         = "None"
+)
+
+// LocalChanges is how the files that change on the volume are found: how long the agent waits at most between two looks,
+// and which writes the file events cover, All, ThisNodeOnly or None. The names are API in the sense of docs/adr/0004.
+type LocalChanges struct {
+	ScanIntervalSeconds int64  `json:"scanIntervalSeconds"`
+	FileEvents          string `json:"fileEvents"`
 }
 
 // Probe is what the agent measured of its volume. Symlinks, ExecutableBit and OwnEvents are yes, no or unknown, Case is folds,

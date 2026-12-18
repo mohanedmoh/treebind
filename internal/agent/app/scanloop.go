@@ -39,6 +39,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
 	"github.com/mohanedmoh/treebind/internal/agent/secretscan"
 	"github.com/mohanedmoh/treebind/internal/agent/settle"
+	"github.com/mohanedmoh/treebind/internal/agent/status"
 	"github.com/mohanedmoh/treebind/internal/agent/syncloop"
 	"github.com/mohanedmoh/treebind/internal/agent/watch"
 )
@@ -149,7 +150,14 @@ type scans struct {
 	// watcher is nil when there are no events: none was given, or it could not be made, and watchErr says why.
 	watcher  Watcher
 	watchErr error
-	tracker  *settle.Tracker
+	// noEvents is true when no watcher was made because the volume delivers no events, and coversAll when the events of the
+	// volume cover every writer of it.
+	noEvents, coversAll bool
+	// backoff makes slow scans come less often; took are the lengths of the last scans, and wait is how long the next one waits.
+	backoff bool
+	took    []time.Duration
+	wait    time.Duration
+	tracker *settle.Tracker
 	// interval is how often a scan is made at the latest, for the message, and how often the directories
 	// are walked for the watches that they lack.
 	interval time.Duration
@@ -166,9 +174,13 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 	if s.interval <= 0 {
 		s.interval = syncloop.DefaultScanInterval
 	}
+	probe := probeOf(p.volume)
+	chosen := choose(probe)
+	s.wait, s.backoff, s.noEvents = s.interval, chosen.slowScanBackoff, chosen.noWatcher
+	s.coversAll = probe != nil && probe.OtherClientsEvents == preflight.CoverageComplete
 	l := done.options.Layout
 	filter, err := paths.NewFilter(a.Config.PathsInclude, a.Config.PathsExclude, l.NeverSynced(),
-		paths.Options{FoldCase: choose(probeOf(p.volume)).foldPatterns})
+		paths.Options{FoldCase: chosen.foldPatterns})
 	if err == nil {
 		s.scanner, err = a.NewScanner(scan.Options{Layout: l, Git: done.options.Git, Filter: filter})
 	}
@@ -231,7 +243,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 			s.pusher, s.pushPending = pusher, true
 		}
 	}
-	if a.NewWatcher != nil {
+	if a.NewWatcher != nil && !s.noEvents {
 		made, watchErr := a.NewWatcher(watch.Options{Root: l.WorkTree, Skip: filter.SkipsDir})
 		if watchErr != nil {
 			s.watchErr = watchErr
@@ -239,6 +251,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 			s.watcher = made
 		}
 	}
+	s.tellLocalChanges()
 	a.publish(p)
 	return s
 }
@@ -258,6 +271,55 @@ func (s *scans) close() {
 	}
 }
 
+// Where slow scans come less often, the next one waits scanBackoff times the length of the longest of the last
+// scansRemembered, in the steps of scanSteps times the interval: 30 seconds, 1, 2 or 5 minutes.
+const (
+	scanBackoff     = 20
+	scansRemembered = 5
+)
+
+var scanSteps = [...]time.Duration{1, 2, 4, 10}
+
+// timed takes how long a scan took, sets how long to wait after it, and says it in the report.
+func (s *scans) timed(took time.Duration) {
+	if s.backoff {
+		s.took = append(s.took, took)
+		if len(s.took) > scansRemembered {
+			s.took = s.took[1:]
+		}
+		want := scanBackoff * slices.Max(s.took)
+		for _, times := range scanSteps {
+			if s.wait = times * s.interval; s.wait >= want {
+				break
+			}
+		}
+	}
+	s.tellLocalChanges()
+}
+
+// nextWait is how long the loop waits after a scan for the next one.
+func (s *scans) nextWait() time.Duration { return s.wait }
+
+// tellLocalChanges puts how the changes on the volume are found in what the report says next.
+func (s *scans) tellLocalChanges() {
+	events := status.EventsThisNodeOnly
+	switch {
+	case s.watcher == nil:
+		events = status.EventsNone
+	case s.coversAll:
+		events = status.EventsAll
+	}
+	s.p.localChanges = &status.LocalChanges{ScanIntervalSeconds: int64(s.wait / time.Second), FileEvents: events}
+}
+
+// loopTime is the time of the clock of the loop, by which a scan is timed.
+func (a *agent) loopTime() time.Time {
+	if clock, ok := a.SyncClock.(syncloop.WallClock); ok {
+		return clock.Now()
+	}
+	return time.Now()
+}
+
 // once makes one scan at the time now, puts what came of it in the report, and says how long until a change
 // that it found settles, which is when the loop is to scan again if that is soonest. It reports nothing of a
 // scan that was cut short by a stop.
@@ -275,6 +337,7 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	if ctx.Err() != nil {
 		return 0
 	}
+	s.timed(s.a.loopTime().Sub(now))
 	if err != nil {
 		reason := scan.ReasonScanFailed
 		if failure, ok := errors.AsType[*scan.Error](err); ok {
@@ -800,10 +863,13 @@ func (s *scans) message(result scan.Result, seen settle.Observation) string {
 func (s *scans) watchNote() string {
 	if s.watcher == nil {
 		note := "; no events of the file system"
+		if s.noEvents {
+			note = "; the volume delivers no file events"
+		}
 		if s.watchErr != nil {
 			note += fmt.Sprintf(" (%v)", s.watchErr)
 		}
-		return note + fmt.Sprintf(", so a scan every %s finds the changes", s.interval)
+		return note + fmt.Sprintf(", so a scan every %s finds the changes", s.wait)
 	}
 	var note string
 	stats := s.watcher.Stats()

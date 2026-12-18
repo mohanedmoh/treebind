@@ -906,3 +906,21 @@ func TestAnEventThatCutsAWaitShortIsFollowedByABeatForTheWaitThatReplacesIt(t *t
 		t.Errorf("beats = %v, want %v", b.got, want)
 	}
 }
+
+func TestTheWaitAfterAScanIsTheOneThatTheScansAskFor(t *testing.T) {
+	r, ctx := newTurns(3)
+	o := r.options()
+	o.ScanInterval = 30 * time.Second
+	waits := []time.Duration{45 * time.Second, 0}
+	o.ScanWait = func() time.Duration {
+		wait := waits[0]
+		waits = waits[1:]
+		return wait
+	}
+
+	if err := Run(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	// The scan says how long to wait, and when it says nothing the interval is the wait.
+	wantTurns(t, r, "scan@0", "scan@45", "scan@75")
+}

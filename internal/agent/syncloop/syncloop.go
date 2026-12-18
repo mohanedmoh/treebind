@@ -105,6 +105,9 @@ type Options struct {
 	Scan func(ctx context.Context, now time.Time) (next time.Duration)
 	// ScanInterval is the longest wait between two scans. DefaultScanInterval when it is zero.
 	ScanInterval time.Duration
+	// ScanWait, when it is set and says more than zero, is the wait from the end of a scan to the next in place of
+	// ScanInterval: it is asked after each scan.
+	ScanWait func() time.Duration
 	// ScanGap is the shortest time from the end of a scan to the next one that an event calls for.
 	// DefaultScanGap when it is zero.
 	ScanGap time.Duration
@@ -292,7 +295,13 @@ func runWithScans(ctx context.Context, o Options) error {
 				return nil
 			}
 			lastScanEnd = clock.Now()
-			scanAt = lastScanEnd.Add(o.ScanInterval)
+			every := o.ScanInterval
+			if o.ScanWait != nil {
+				if asked := o.ScanWait(); asked > 0 {
+					every = asked
+				}
+			}
+			scanAt = lastScanEnd.Add(every)
 			if settles := started.Add(next); next > 0 && settles.Before(scanAt) {
 				// The file settles when the scan began plus next. A scan of a large tree can end after that, and
 				// scans that follow one another with nothing between them are all that the tree would do, so
