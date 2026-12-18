@@ -41,6 +41,8 @@ type theApp struct {
 	status  atomic.Int32
 	clock   *fakeClock
 	repo    atomic.Value
+	pulls   atomic.Value
+	asked   atomic.Int32
 	jwtIAT  atomic.Int64
 	source  *Source
 	dir     string
@@ -68,7 +70,13 @@ func (c *fakeClock) pass(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-func newApp(t *testing.T, write bool) *theApp {
+// firstToken is the token that the stand-in gives first.
+const firstToken = "made-token-1"
+
+func newApp(t *testing.T, write bool) *theApp { return newAppFor(t, write, false) }
+
+// newAppFor is newApp for a Treebind that does, or does not, make pull requests.
+func newAppFor(t *testing.T, write, pullRequests bool) *theApp {
 	t.Helper()
 	a := &theApp{t: t, clock: &fakeClock{now: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)}, dir: t.TempDir()}
 	a.status.Store(http.StatusCreated)
@@ -82,6 +90,8 @@ func newApp(t *testing.T, write bool) *theApp {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&sent)
 		a.repo.Store(sent.Permissions["contents"])
+		a.pulls.Store(sent.Permissions["pull_requests"])
+		a.asked.Store(int32(len(sent.Permissions)))
 		w.WriteHeader(int(a.status.Load()))
 		if a.status.Load() == http.StatusCreated {
 			_, _ = fmt.Fprintf(w, `{"token":"made-token-%d","expires_at":%q}`, n, a.clock.Now().Add(time.Hour).Format(time.RFC3339))
@@ -94,7 +104,7 @@ func newApp(t *testing.T, write bool) *theApp {
 	}
 	source, err := New(Options{
 		AppID: appID, InstallationID: installationID, KeyFile: a.keyFile, URL: repositoryURL,
-		Write: write, File: filepath.Join(a.dir, "token", "installation-token"), UserAgent: testAgent,
+		Write: write, PullRequests: pullRequests, File: filepath.Join(a.dir, "token", "installation-token"), UserAgent: testAgent,
 		APIBase: server.URL,
 		NewHTTP: func() (*http.Client, error) { a.clients.Add(1); return server.Client(), nil },
 		Now:     a.clock.Now,
@@ -127,7 +137,7 @@ func TestEnsureMakesTheTokenOnceAndPutsItInAFileOnlyTheAgentReads(t *testing.T) 
 		}
 	}
 
-	if a.mints.Load() != 1 || a.token() != "made-token-1" {
+	if a.mints.Load() != 1 || a.token() != firstToken {
 		t.Errorf("%d tokens were made and the file holds %q, want one, made-token-1", a.mints.Load(), a.token())
 	}
 	info, err := os.Stat(filepath.Join(a.dir, "token", "installation-token"))
@@ -137,7 +147,7 @@ func TestEnsureMakesTheTokenOnceAndPutsItInAFileOnlyTheAgentReads(t *testing.T) 
 	if entries, _ := os.ReadDir(filepath.Join(a.dir, "token")); len(entries) != 1 {
 		t.Errorf("the directory has %d files, want only the token", len(entries))
 	}
-	if a.repo.Load() != "write" {
+	if a.repo.Load() != permissionWrite {
 		t.Errorf("the token was asked for with contents: %v, want write", a.repo.Load())
 	}
 	if want := a.clock.Now().Add(-time.Minute).Unix(); a.jwtIAT.Load() != want {
@@ -195,7 +205,7 @@ func TestAFailureToRenewKeepsTheTokenThatIsHeldWhileItLasts(t *testing.T) {
 	a.status.Store(http.StatusInternalServerError)
 
 	a.clock.pass(55 * time.Minute)
-	if err := a.source.Ensure(context.Background()); err != nil || a.token() != "made-token-1" {
+	if err := a.source.Ensure(context.Background()); err != nil || a.token() != firstToken {
 		t.Fatalf("with 5 minutes left and a host that fails: %v, file %q, want the held token to be used", err, a.token())
 	}
 	calls := a.mints.Load()
@@ -426,5 +436,60 @@ func TestTheClientIsMadeAgainForEachTokenAndItsFailureIsNotARefusalOfTheApp(t *t
 	var failure *Error
 	if !errors.As(err, &failure) || failure.Auth || !strings.Contains(err.Error(), "no certificate") {
 		t.Errorf("error = %v, want a failure of the call that says why, and not a refusal of the App", err)
+	}
+}
+
+func TestATreebindThatMakesPullRequestsAsksForThemBesideContentsAndNoOtherTreebindDoes(t *testing.T) {
+	pulls := newAppFor(t, true, true)
+	if err := pulls.source.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if pulls.repo.Load() != permissionWrite || pulls.pulls.Load() != permissionWrite || pulls.asked.Load() != 2 {
+		t.Errorf("asked contents %v and pull_requests %v of %v permissions, want write and write of two", pulls.repo.Load(), pulls.pulls.Load(), pulls.asked.Load())
+	}
+	for _, write := range []bool{true, false} {
+		plain := newApp(t, write)
+		if err := plain.source.Ensure(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if plain.pulls.Load() != "" || plain.asked.Load() != 1 {
+			t.Errorf("write %t: asked pull_requests %q of %v permissions, want only contents", write, plain.pulls.Load(), plain.asked.Load())
+		}
+	}
+}
+
+func TestTokenGivesTheTokenThatIsInTheFileAndTheErrorThatThereIsNone(t *testing.T) {
+	a := newApp(t, true)
+
+	for range 2 {
+		got, err := a.source.Token(context.Background())
+		if err != nil || got != firstToken {
+			t.Fatalf("Token = %q, %v, want made-token-1: one token is made and read twice", got, err)
+		}
+	}
+	if a.mints.Load() != 1 {
+		t.Errorf("%d tokens were made, want one", a.mints.Load())
+	}
+
+	broken := newApp(t, true)
+	broken.status.Store(http.StatusUnauthorized)
+	got, err := broken.source.Token(context.Background())
+	if err == nil || got != "" {
+		t.Errorf("Token = %q, %v, want the error of Ensure and no token", got, err)
+	}
+	if err != nil && strings.Contains(err.Error(), "made-token") {
+		t.Errorf("the error holds a token: %v", err)
+	}
+}
+
+func TestNewRefusesPullRequestsForATreebindThatOnlyReads(t *testing.T) {
+	dir := t.TempDir()
+	_, err := New(Options{
+		AppID: appID, InstallationID: installationID, KeyFile: filepath.Join(dir, "k.pem"), URL: repositoryURL,
+		PullRequests: true, File: filepath.Join(dir, "t"), UserAgent: testAgent, APIBase: "https://example.invalid",
+		NewHTTP: func() (*http.Client, error) { return http.DefaultClient, nil },
+	})
+	if err == nil || !strings.Contains(err.Error(), "pull requests need the right to write") {
+		t.Errorf("New = %v, want a refusal that says pull requests need the right to write", err)
 	}
 }

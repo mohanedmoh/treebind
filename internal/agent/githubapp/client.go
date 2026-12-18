@@ -44,6 +44,9 @@ type Client struct {
 	// Timeout is how long the call may take, whatever the timeout of HTTP is: callTimeout when it is zero. The loop of the agent
 	// is promised that the call ends.
 	Timeout time.Duration
+	// PullRequests asks for the right to make pull requests beside the one to write the contents, for a Treebind that sends its
+	// commits to a branch of its own (docs/adr/0082). It needs the right to write.
+	PullRequests bool
 }
 
 // Grant is a token of an installation and when it ends.
@@ -54,6 +57,9 @@ type Grant struct {
 
 const (
 	stepRequest = "request"
+	stepFile    = "file"
+	// permissionWrite is the right to write that a token is asked for.
+	permissionWrite = "write"
 	// callTimeout is how long a call may take.
 	callTimeout = 30 * time.Second
 	// maxAnswer is the most that is read of an answer, which holds a token and a few lines.
@@ -61,7 +67,8 @@ const (
 )
 
 // InstallationToken trades the JWT of the App for a token of the installation that is narrowed to the repository and to the
-// permission contents, read or write. The JWT and the token are in no error that it returns.
+// permission contents, read or write, and to pull_requests: write when the Client is asked for it. The JWT and the token are in no
+// error that it returns.
 func (c Client) InstallationToken(ctx context.Context, jwt string, installation int64, repository string, write bool) (Grant, error) {
 	if c.HTTP == nil {
 		return Grant{}, &Error{Step: stepRequest, Message: "the agent has no client to call GitHub with"}
@@ -75,11 +82,13 @@ func (c Client) InstallationToken(ctx context.Context, jwt string, installation 
 	defer cancel()
 	permission := "read"
 	if write {
-		permission = "write"
+		permission = permissionWrite
 	}
-	body, err := json.Marshal(map[string]any{
-		"repositories": []string{repository}, "permissions": map[string]string{"contents": permission},
-	})
+	permissions, asked := map[string]string{"contents": permission}, "contents: "+permission
+	if c.PullRequests {
+		permissions["pull_requests"], asked = permissionWrite, asked+" and pull_requests: write"
+	}
+	body, err := json.Marshal(map[string]any{"repositories": []string{repository}, "permissions": permissions})
 	if err != nil {
 		return Grant{}, err
 	}
@@ -106,7 +115,7 @@ func (c Client) InstallationToken(ctx context.Context, jwt string, installation 
 		return Grant{}, unreached(caller, err)
 	}
 	if response.StatusCode != http.StatusCreated {
-		return Grant{}, refused(response, answer, installation, repository, permission)
+		return Grant{}, refused(response, answer, installation, repository, asked)
 	}
 	now := time.Now
 	if c.Now != nil {
@@ -130,7 +139,7 @@ func unreached(caller context.Context, err error) error {
 
 // refused is the error of an answer that is not a token, by its status: what is wrong with the credentials of the App is an
 // authentication failure, and what is not theirs, a limit of the rate or a failure of GitHub, is not.
-func refused(response *http.Response, answer []byte, installation int64, repository, permission string) error {
+func refused(response *http.Response, answer []byte, installation int64, repository, asked string) error {
 	var said struct {
 		Message string `json:"message"`
 	}
@@ -155,8 +164,8 @@ func refused(response *http.Response, answer []byte, installation int64, reposit
 	case status == http.StatusForbidden:
 		return failure(true, "GitHub refused the request of the App (403), as for an installation that is suspended")
 	case status == http.StatusUnprocessableEntity:
-		return failure(true, "GitHub cannot give a token for the repository %q with contents: %s (422): the repository is not one "+
-			"of the installation, or the App has not been granted that permission on it", repository, permission)
+		return failure(true, "GitHub cannot give a token for the repository %q with %s (422): the repository is not one "+
+			"of the installation, or the App has not been granted that permission on it", repository, asked)
 	case status >= 300 && status < 400:
 		return failure(false, "GitHub answered with a redirect (%d), which the agent does not follow", status)
 	}
