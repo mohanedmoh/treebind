@@ -100,6 +100,10 @@ type Options struct {
 	// directory is made by the agent with an empty template.
 	VerifyGitDir bool
 
+	// IgnoreFileMode makes every command take the executable bit of the files of the work tree for unknown
+	// (core.filemode=false), for a volume on which it cannot be trusted (docs/adr/0079).
+	IgnoreFileMode bool
+
 	// SSH says how Git connects to an ssh:// repository.
 	SSH SSH
 
@@ -195,6 +199,7 @@ type Result struct {
 type Runner struct {
 	git          string
 	gitDir       string
+	ignoreMode   bool
 	workTree     string
 	verify       bool
 	path         string
@@ -365,6 +370,7 @@ func New(o Options) (*Runner, error) {
 		gitDir:       o.GitDir,
 		workTree:     o.WorkTree,
 		verify:       o.VerifyGitDir,
+		ignoreMode:   o.IgnoreFileMode,
 		path:         defaultPath,
 		ssh:          o.SSH,
 		token:        o.Token,

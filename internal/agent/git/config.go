@@ -153,6 +153,11 @@ func (r *Runner) configArgs() []string {
 	for _, s := range fixedSettings {
 		args = append(args, "-c", s.key+"="+s.value)
 	}
+	if r.ignoreMode {
+		// It beats what init found out about the volume and wrote in the config, which the volume may no longer be. It is only
+		// ever forced to false: forcing it to true would read the modes of a volume that has none.
+		args = append(args, "-c", "core.filemode=false")
+	}
 	if r.proxy != "" {
 		// After the empty http.proxy of the fixed settings, which it beats: the only proxy that a command goes
 		// through is the one of the Treebind.
