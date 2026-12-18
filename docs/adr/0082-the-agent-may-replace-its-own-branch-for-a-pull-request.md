@@ -23,9 +23,12 @@ without a way to write the branch again the mode stalls at the first move of the
 ## Decision
 
 **The agent pushes the commits of its checkout to the branch `treebind/<namespace>/<name>`, or the one the Treebind names, in place
-of the followed branch.** The followed branch is not pushed to, its tracking ref is not moved, and what is sent is checked against
-what the Treebind syncs (ADR 0053) from the last known tip of the followed branch. The branch is not the followed one, is a branch
-name that Git takes, and is not used with `spec.repository.path`, which pushes commits that are made again.
+of the followed branch.** The followed branch is not pushed to and its tracking ref is not moved. What is sent is checked against what
+the Treebind syncs as for a push to the followed branch (ADR 0053): from the last known tip of that branch and from where the
+repository says it is, because the tracking ref is a file that whoever planted a commit could move (ADR 0045), and a commit that reaches
+any branch runs the workflows of the repository with its secrets. The branch passes the checks of the name of the followed branch, does
+not clash with it (the same name in another case, or one in the directory of the other), and is not used with `spec.repository.path`,
+which pushes commits that are made again.
 
 **The branch is the agent's, and it is written in the ways that cannot lose what a person put there:**
 
@@ -36,7 +39,8 @@ name that Git takes, and is not used with `spec.repository.path`, which pushes c
   ref of the own branch (`refs/remotes/origin/<branch>`) holds, and with a lease on that commit, so that one that a person pushes
   between the look and the push is not written over either. This is the one exception to "never force" (FR-4).
 - Any other state of the branch is a commit that the agent did not push, which it does not write over. The push is refused as
-  `PushRejected`, and the message says where the branch is and that a person looks at it.
+  `PushRejected`, and the message says where the branch is and that a person looks at it. So is a branch that a person pushed to
+  between the look and the push: for the followed branch the next pull puts a moved repository right, and for this one it does not.
 
 **The exception is in one place, and narrow.** `Runner.PushReplacing` builds the command itself: `--force-with-lease=refs/heads/<own>:<commit>`
 for the branch that the Runner was given as `Options.OwnBranch`, with the commit that is sent and the one that is expected given as full
@@ -63,7 +67,8 @@ branch, and where the branch was and is.
   that it owns. A person's commit on the branch is never replaced.
 - A checkout that is made again, a new claim, loses the note of what it pushed. A branch that has to be replaced is then refused until
   a person deletes it, which is said in the message. The same happens to two clusters that have the same namespace and name on one
-  repository and so the same branch.
+  repository and so the same branch. A note that could not be made after a push that the repository took is put right at the next
+  look, which finds the branch at the head.
 - The mode is no guard. The token that makes the pull request keeps its permission to write to the repository, so only a protection
   rule that requires a review, which the App may not bypass, keeps the commits off the followed branch.
 - The branch of a merged pull request is not deleted by the agent.

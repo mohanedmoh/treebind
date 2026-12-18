@@ -58,8 +58,8 @@ func CheckBranchName(name string) error {
 	return nil
 }
 
-// isObjectName says whether a word is the full name of an object, in SHA-1 or SHA-256: lowercase hexadecimal digits, 40 or 64.
-func isObjectName(word string) bool {
+// IsObjectName says whether a word is the full name of an object, in SHA-1 or SHA-256: lowercase hexadecimal digits, 40 or 64.
+func IsObjectName(word string) bool {
 	if len(word) != 40 && len(word) != 64 {
 		return false
 	}
@@ -80,7 +80,7 @@ func (r *Runner) PushReplacing(ctx context.Context, timeout time.Duration, url, 
 	switch {
 	case r.ownBranch == "":
 		return refuse("--force-with-lease (the Runner has no branch of its own)")
-	case !isObjectName(sent) || !isObjectName(expected):
+	case !IsObjectName(sent) || !IsObjectName(expected):
 		return refuse("--force-with-lease (not a full object name)")
 	}
 	ref := headsPrefix + r.ownBranch

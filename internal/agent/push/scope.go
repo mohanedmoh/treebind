@@ -158,21 +158,13 @@ func (p *Pusher) remoteTipOf(ctx context.Context, branch string) (string, bool, 
 		if !ok || name != ref {
 			continue
 		}
-		if !objectName(commit) {
+		if !git.IsObjectName(commit) {
 			return "", false, &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf("nothing was pushed, because the repository "+
 				"said that the branch %s is at %q, which is not the name of a commit", branch, commit)}
 		}
 		return commit, true, nil
 	}
 	return "", false, nil
-}
-
-// objectName says whether a word is the full name of an object, in SHA-1 or SHA-256.
-func objectName(word string) bool {
-	if len(word) != 40 && len(word) != 64 {
-		return false
-	}
-	return strings.Trim(word, "0123456789abcdef") == ""
 }
 
 // checkRange checks every commit that tip has and base has not, all of them when base is empty, a batch at a time, and then

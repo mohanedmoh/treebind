@@ -672,7 +672,8 @@ func refusesShort(arg, letters string) bool {
 }
 
 // refusedRefspec returns the first refspec of a push that is not a branch: one that forces (+), deletes (an
-// empty source), matches many refs (*), or has a destination that is not under refs/heads/. A push with no refspec
+// empty source), matches many refs (*), or has a destination that is not under refs/heads/, or that has a colon, which no ref
+// name has: Git splits a refspec at its last colon, so a second one hides a destination that is not a branch. A push with no refspec
 // is refused too, as "(none)": it leaves what is pushed to Git, by a setting that the Runner does not pin. The
 // arguments are the ones after "push": the repository is the first word that is not an option, and what comes
 // after it is the refspecs. Nothing after "--" is an option.
@@ -697,7 +698,7 @@ func refusedRefspec(args []string) (string, bool) {
 		if !hasDestination {
 			destination = source
 		}
-		if source == "" || strings.HasPrefix(spec, "+") || strings.Contains(spec, "*") ||
+		if source == "" || strings.HasPrefix(spec, "+") || strings.Contains(spec, "*") || strings.Contains(destination, ":") ||
 			!strings.HasPrefix(destination, "refs/heads/") || len(destination) == len("refs/heads/") {
 			return spec, true
 		}

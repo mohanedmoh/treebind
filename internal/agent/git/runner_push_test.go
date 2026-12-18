@@ -83,11 +83,13 @@ func TestAPushThatCouldForceDeleteOrWriteMoreThanTheBranchIsRefusedBeforeGitRuns
 		"--receive-pack (before)":     pushWith([]string{"--receive-pack=x"}, pushBranch),
 		"--exec (as before)":          pushWith([]string{optExecX}, pushBranch),
 		// A refspec that forces, deletes, matches many refs or writes outside the branches.
-		"a refspec with a +":                     pushWith(nil, "+"+pushBranch),
-		"a refspec that deletes":                 pushWith(nil, ":refs/heads/main"),
-		"a refspec with a glob":                  pushWith(nil, "refs/heads/*:refs/heads/*"),
-		"a refspec to a tag":                     pushWith(nil, "refs/heads/main:refs/tags/v1"),
-		"a refspec to a bare name":               pushWith(nil, "refs/heads/main:main"),
+		"a refspec with a +":       pushWith(nil, "+"+pushBranch),
+		"a refspec that deletes":   pushWith(nil, ":refs/heads/main"),
+		"a refspec with a glob":    pushWith(nil, "refs/heads/*:refs/heads/*"),
+		"a refspec to a tag":       pushWith(nil, "refs/heads/main:refs/tags/v1"),
+		"a refspec to a bare name": pushWith(nil, "refs/heads/main:main"),
+		// Git splits a refspec at its last colon and the guard at its first, so a second colon hides a destination that is not a branch.
+		"a refspec with a colon in the destination": pushWith(nil, "HEAD:refs/heads/a:refs/tags/t"),
 		"a bare name":                            pushWith(nil, "main"),
 		"a second refspec that forces":           pushWith(nil, pushBranch, "+refs/heads/other:refs/heads/other"),
 		"a refspec to a note":                    pushWith(nil, "refs/heads/main:refs/notes/x"),

@@ -40,8 +40,9 @@ import (
 //     one that a person made in the meantime is not written over either.
 //   - Anything else is a commit that the agent did not push, which it does not write over: it says so, and a person decides.
 //
-// What is sent is checked against the scope as for the followed branch, from the last known tip of that branch, and the followed
-// branch and its tracking ref are not touched.
+// What is sent is checked against the scope as for a push to the followed branch (p.guard, docs/adr/0053): from the last known tip of
+// that branch and from where the repository says it is, because the tracking ref is a file that whoever planted a commit could move,
+// and a commit that reaches any branch runs the workflows of the repository. The followed branch and its tracking ref are not touched.
 func (p *Pusher) pushOwn(ctx context.Context, local, known string, has bool, waiting int) (Result, error) {
 	own := p.o.OwnBranch
 	ref := headsPrefix + own
@@ -53,7 +54,7 @@ func (p *Pusher) pushOwn(ctx context.Context, local, known string, has bool, wai
 	if has {
 		base = known
 	}
-	if err := p.checkRange(ctx, base, local); err != nil {
+	if err := p.guard(ctx, base, local); err != nil {
 		return Result{}, err
 	}
 	tip, onHost, err := p.remoteTipOf(ctx, own)
@@ -64,7 +65,17 @@ func (p *Pusher) pushOwn(ctx context.Context, local, known string, has bool, wai
 	from, commits, replace := "", waiting, false
 	if onHost {
 		if tip == local {
-			return Result{Outcome: NothingToPush, Branch: own, OwnBranch: true, From: tip, To: tip}, nil
+			result := Result{Outcome: NothingToPush, Branch: own, OwnBranch: true, From: tip, To: tip}
+			// A push that the repository took, whose note could not be made, left the record behind the branch, and a branch that has to
+			// be replaced later would be refused for it. The branch is at the head, which is a commit that the agent made, so it is its own.
+			recorded, hasRecord, err := p.try(ctx, "rev-parse", "--verify", "--quiet", remotePrefix+own+"^{commit}")
+			if err != nil {
+				return Result{}, p.fail(err, "the last commit pushed to the branch %s cannot be read: %v", own, err)
+			}
+			if !hasRecord || recorded != local {
+				result.Warning = p.noteOwnTip(ctx, local)
+			}
+			return result, nil
 		}
 		behind, err := p.isBehind(ctx, tip, local)
 		if err != nil {
@@ -102,6 +113,12 @@ func (p *Pusher) pushOwn(ctx context.Context, local, known string, has bool, wai
 	}
 	status, failure := p.judge(out, err, own, replace)
 	if failure != nil {
+		if failure.Reason == ReasonNonFastForward {
+			// The repository moved between the look and the push. For the followed branch the next pull puts that right, and for this one
+			// it does not: it is a commit of a person on the own branch, which the next look refuses to write over.
+			failure = &Error{Reason: ReasonPushRejected, Err: failure.Err, Message: fmt.Sprintf("the branch %s of the repository moved after the "+
+				"agent looked at it, so the agent did not push to it: a person pushed there. The agent does not write over it", own)}
+		}
 		return Result{}, failure
 	}
 
@@ -110,11 +127,20 @@ func (p *Pusher) pushOwn(ctx context.Context, local, known string, has bool, wai
 		// The repository had the commits already, from another way, and the checkout did not know.
 		result.Outcome, result.Commits, result.From, result.Replaced = NothingToPush, 0, local, false
 	}
-	if err := p.moveRef(ctx, remotePrefix+own, local); err != nil {
-		result.Warning = fmt.Sprintf("the repository took the push, but the checkout's note of what it pushed to the branch %s (%s) could "+
-			"not be moved, so a later push that has to replace the branch is refused until a person deletes it: %v", own, remotePrefix+own, err)
-	}
+	result.Warning = p.noteOwnTip(ctx, local)
 	return result, nil
+}
+
+// noteOwnTip records that the own branch is at the commit, which is what the agent pushed there last, and returns what to say when
+// it could not: a write that is made without the writer lock is not made. Without the note a branch that has to be replaced later is
+// refused until a person deletes it, or until the next look finds the branch at the head and puts the note right.
+func (p *Pusher) noteOwnTip(ctx context.Context, commit string) string {
+	if err := p.moveRef(ctx, remotePrefix+p.o.OwnBranch, commit); err != nil {
+		return fmt.Sprintf("the repository took the push, but the checkout's note of what it pushed to the branch %s (%s) could "+
+			"not be moved, so a later push that has to replace the branch is refused until the note is put right: %v",
+			p.o.OwnBranch, remotePrefix+p.o.OwnBranch, err)
+	}
+	return ""
 }
 
 // isBehind says whether the commit that a branch of the repository is at is one that the head has below it: that the checkout has

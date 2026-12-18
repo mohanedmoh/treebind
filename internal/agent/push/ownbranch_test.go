@@ -31,6 +31,9 @@ import (
 const (
 	ownName = "treebind/team/dashboards"
 	ownRef  = headsPrefix + ownName
+
+	// followedWithADirectory is a followed branch that has a branch below it, which the own branch must not be.
+	followedWithADirectory = "feature/x"
 )
 
 // ownWorld is a world whose agent pushes to the branch ownName.
@@ -60,17 +63,17 @@ func (w *world) record() string {
 	return strings.TrimSpace(out)
 }
 
-// aPersonCommits puts a commit of a person on a ref of the repository, on top of what the ref is at, or of main when it has none,
-// and returns it.
-func (w *world) aPersonCommits(ref string) string {
+// aPersonCommits puts a commit of a person on the own branch of the repository, on top of what it is at, or of main when it has
+// none, and returns it.
+func (w *world) aPersonCommits() string {
 	w.t.Helper()
-	parent := w.hostRef(ref)
+	parent := w.hostRef(ownRef)
 	if parent == "" {
 		parent = w.hostRef(headsPrefix + branchMain)
 	}
 	tree := strings.TrimSpace(w.f.Plain(w.f.Bare, "rev-parse", parent+"^{tree}"))
 	commit := strings.TrimSpace(w.f.Plain(w.f.Bare, "commit-tree", tree, "-p", parent, "-m", "a person"))
-	w.f.Plain(w.f.Bare, "update-ref", ref, commit)
+	w.f.Plain(w.f.Bare, "update-ref", ownRef, commit)
 	return commit
 }
 
@@ -157,7 +160,7 @@ func TestAPersonsCommitOnTheOwnBranchIsNeverWrittenOver(t *testing.T) {
 			w := ownWorld(t)
 			first := w.commit(fileB, "b\n")
 			w.mustPush()
-			person := w.aPersonCommits(ownRef)
+			person := w.aPersonCommits()
 			change(w)
 
 			_, err := w.push()
@@ -178,7 +181,7 @@ func TestAPersonsCommitOnTheOwnBranchIsNeverWrittenOver(t *testing.T) {
 
 func TestABranchThatWasThereBeforeIsNotTaken(t *testing.T) {
 	w := ownWorld(t)
-	person := w.aPersonCommits(ownRef)
+	person := w.aPersonCommits()
 	w.commit(fileB, "b\n")
 
 	_, err := w.push()
@@ -290,7 +293,7 @@ func TestAnOwnBranchThatMovedAfterTheLookIsNotReplacedAndSaysSo(t *testing.T) {
 	// The branch is looked at, found where the agent left it, and a person pushes before the agent does.
 	w.fence = func(context.Context) error {
 		if w.fenced.Load() == 5 {
-			person = w.aPersonCommits(ownRef)
+			person = w.aPersonCommits()
 		}
 		return nil
 	}
@@ -329,5 +332,110 @@ func TestNewRefusesAnOwnBranchThatCannotWork(t *testing.T) {
 	o.Path = ""
 	if _, err := New(o); err != nil {
 		t.Errorf("New refused a good own branch: %v", err)
+	}
+}
+
+// The tracking ref says where the checkout last saw the repository, and anyone who planted a commit could move it too (docs/adr/0045).
+// What is checked is from where the repository says the followed branch is, as for a push to that branch (docs/adr/0053): a commit
+// that reaches the own branch runs the workflows of the repository there, with its secrets, as one on the followed branch does.
+func TestTheGuardOfAnOwnBranchPushCannotBeSkippedByAForgedTrackingRef(t *testing.T) {
+	for name, forge := range map[string]func(w *world, planted string){
+		"moved to the planted commit": func(w *world, planted string) {
+			w.f.InCheckout(w.l, "update-ref", remotePrefix+branchMain, planted)
+		},
+		"removed": func(w *world, planted string) {
+			w.f.InCheckout(w.l, "update-ref", "-d", remotePrefix+branchMain)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := ownWorld(t)
+			planted := w.plant(workflow, onPush)
+			forge(w, planted)
+			w.commit(fileB, "mine\n")
+
+			_, err := w.push()
+
+			w.refused(err, planted, workflow)
+			if w.hostRef(ownRef) != "" {
+				t.Error("the planted commit reached the own branch")
+			}
+		})
+	}
+}
+
+// A push that the repository took, whose note could not be made, leaves the record behind the branch. The next look finds the
+// branch at the head, and puts the record right: left as it was, the next branch that has to be replaced is refused for good.
+func TestARecordThatWasLeftBehindIsPutRightWhenTheBranchIsFoundAtTheHead(t *testing.T) {
+	w := ownWorld(t)
+	first := w.commit(fileB, "b\n")
+	w.mustPush()
+	second := w.commit(fileB, "b again\n")
+	w.fenced.Store(0)
+	w.fence = func(context.Context) error {
+		if w.fenced.Load() > 2 {
+			return errors.New("the writer lock is another agent's")
+		}
+		return nil
+	}
+	got := w.mustPush()
+	if w.hostRef(ownRef) != second || w.record() != first || got.Warning == "" {
+		t.Fatalf("the test needs a push that worked and a record left behind: host %q, record %q, result %+v", w.hostRef(ownRef), w.record(), got)
+	}
+	w.fence = func(context.Context) error { return nil }
+
+	got = w.mustPush()
+
+	if got.Outcome != NothingToPush || w.record() != second {
+		t.Errorf("result = %+v, record = %q, want nothing to push and the record put right, at %s", got, w.record(), second)
+	}
+	again := w.rewrite()
+	if got := w.mustPush(); !got.Replaced || w.hostRef(ownRef) != again {
+		t.Errorf("result = %+v, own branch at %q, want the branch replaced by %s", got, w.hostRef(ownRef), again)
+	}
+}
+
+// A person who pushes to the own branch between the look and a push that adds commits is the repository having moved in a way that
+// the next pull does not put right, so it is a refusal of the push and not a NonFastForward, which says that it will.
+func TestAPersonWhoPushesToTheOwnBranchBeforeAPlainPushIsAPushRejected(t *testing.T) {
+	for name, prepare := range map[string]func(w *world){
+		"a new branch":              func(w *world) { w.commit(fileB, "b\n") },
+		"commits added to a branch": func(w *world) { w.commit(fileB, "b\n"); w.mustPush(); w.commit(fileB, "more\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := ownWorld(t)
+			prepare(w)
+			var person string
+			next := w.fenced.Load() + 2
+			w.fence = func(context.Context) error {
+				if w.fenced.Load() == next {
+					person = w.aPersonCommits()
+				}
+				return nil
+			}
+
+			_, err := w.push()
+
+			failure := w.wantFailure(err, ReasonPushRejected)
+			if !strings.Contains(failure.Message, "moved") {
+				t.Errorf("message = %q, want it to say that the branch moved", failure.Message)
+			}
+			if person == "" || w.hostRef(ownRef) != person {
+				t.Errorf("the own branch is at %q, want the commit of the person, %q", w.hostRef(ownRef), person)
+			}
+		})
+	}
+}
+
+func TestNewRefusesAnOwnBranchThatClashesWithTheFollowedOne(t *testing.T) {
+	w := newWorld(t, base)
+	for name, names := range map[string][2]string{
+		"another case, which a volume that folds case takes for the same ref": {followedWithADirectory, "Feature/X"},
+		"a directory of the followed branch":                                  {"main", "main/pr"},
+		"a branch below the own one":                                          {followedWithADirectory, "feature"},
+	} {
+		o := Options{Layout: w.l, URL: w.f.URL, Branch: names[0], OwnBranch: names[1], Git: w.f.GitOptions()}
+		if _, err := New(o); err == nil {
+			t.Errorf("New took the own branch %q beside the followed %q: %s", names[1], names[0], name)
+		}
 	}
 }

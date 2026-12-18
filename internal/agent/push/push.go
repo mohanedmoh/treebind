@@ -209,8 +209,9 @@ func New(o Options) (*Pusher, error) {
 		switch err := git.CheckBranchName(o.OwnBranch); {
 		case err != nil:
 			return nil, fmt.Errorf("push: the own branch: %w", err)
-		case o.OwnBranch == o.Branch:
-			return nil, fmt.Errorf("push: the own branch %q is the branch that the checkout follows, which the agent never forces", o.OwnBranch)
+		case branchesClash(o.OwnBranch, o.Branch):
+			return nil, fmt.Errorf("push: the own branch %q clashes with the branch %q that the checkout follows (the same name, in another case, "+
+				"or one in the directory of the other), which the agent never forces", o.OwnBranch, o.Branch)
 		case o.Path != "":
 			return nil, errors.New("push: an own branch is not made for a directory of the repository (spec.repository.path)")
 		}
@@ -235,6 +236,13 @@ func New(o Options) (*Pusher, error) {
 		}
 	}
 	return p, nil
+}
+
+// branchesClash says whether two branch names are one ref, or cannot both exist: the same name in another case, which a volume that
+// folds case takes for one file (docs/adr/0079), or one that is the directory of the other, as main and main/pr.
+func branchesClash(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
 // Push sends the commits that the repository lacks. It makes at most one push, and none when there is nothing to
