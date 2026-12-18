@@ -954,7 +954,8 @@ spec:
                 - message: 'auth.githubApp needs an address of the form https://host/owner/name:
                     the token of the App is for that one repository, and is never
                     sent over another transport'
-                  rule: '!has(self.auth) || !has(self.auth.githubApp) || self.url.matches(r''^https://[^/@?#]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?/?$'')'
+                  rule: '!has(self.auth) || !has(self.auth.githubApp) || (self.url.matches(r''^https://[^/@?#]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?/?$'')
+                    && !self.url.matches(r''^https://[^/]+/\.{1,2}/'') && !self.url.matches(r''/(\.{1,2}|\.{0,2}\.git)/?$''))'
                 - message: an ssh:// repository needs auth.sshKeySecretRef and auth.knownHostsConfigMapRef;
                     host keys are always verified
                   rule: '!isURL(self.url) || url(self.url).getScheme() != ''ssh''

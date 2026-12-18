@@ -80,5 +80,11 @@ not made again for half a minute, and the token held is used meanwhile while it 
 - **It has not been tried against GitHub itself.** The tests run the real Git and the real credential helper against a server that asks
   for the token and a stand-in of the API that checks the JWT with the public key and the body of the request. What GitHub and GitHub
   Enterprise Server word in their answers, and whether an older Server takes the version header and the narrowing, is not shown.
+- **The JWT goes to the host of the repository, which the author of the Treebind chooses.** Whoever may create a Treebind in the
+  namespace can name the Secret of any RSA key and a Git host of their own, and the agent sends that host a JWT that GitHub trades for
+  a token of any installation of the App, with its permissions, for about ten minutes. The key is not sent. This is wider than the
+  same reach of `tokenSecretRef`, which puts one token of one repository at stake, and it is in `docs/rbac.md`. What limits it is how
+  the App is made: one purpose, the permission *Contents* only, installed on the repositories that are needed. A list of the hosts that
+  the operator allows would close it, and is a decision for the owner of the installation of the operator, not taken here.
 - The owner of the address is not compared with the account of the installation: a repository of that name in another account is one that
   the installation does not have, and GitHub says 422 or 404.

@@ -536,7 +536,7 @@ Validation rules:
 - auth.tokenSecretRef needs an https:// url: a token is never sent over another transport (`!has(self.auth) || !has(self.auth.tokenSecretRef) || (isURL(self.url) && url(self.url).getScheme() == 'https')`)
 - auth.githubApp and auth.sshKeySecretRef must not both be set: a repository takes one way to authenticate (`!has(self.auth) || !has(self.auth.githubApp) || !has(self.auth.sshKeySecretRef)`)
 - auth.githubApp and auth.tokenSecretRef must not both be set: a repository takes one way to authenticate (`!has(self.auth) || !has(self.auth.githubApp) || !has(self.auth.tokenSecretRef)`)
-- auth.githubApp needs an address of the form https://host/owner/name: the token of the App is for that one repository, and is never sent over another transport (`!has(self.auth) || !has(self.auth.githubApp) || self.url.matches(r'^https://[^/@?#]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?/?$')`)
+- auth.githubApp needs an address of the form https://host/owner/name: the token of the App is for that one repository, and is never sent over another transport (`!has(self.auth) || !has(self.auth.githubApp) || (self.url.matches(r'^https://[^/@?#]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?/?$') && !self.url.matches(r'^https://[^/]+/\.{1,2}/') && !self.url.matches(r'/(\.{1,2}|\.{0,2}\.git)/?$'))`)
 - an ssh:// repository needs auth.sshKeySecretRef and auth.knownHostsConfigMapRef; host keys are always verified (`!isURL(self.url) || url(self.url).getScheme() != 'ssh' || (has(self.auth) && has(self.auth.sshKeySecretRef) && has(self.auth.knownHostsConfigMapRef))`)
 
 Fields: [`auth`](#specrepositoryauth), [`branch`](#specrepositorybranch), [`path`](#specrepositorypath), [`url`](#specrepositoryurl), [`verification`](#specrepositoryverification).
