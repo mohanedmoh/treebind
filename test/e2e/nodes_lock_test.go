@@ -177,7 +177,7 @@ func drainTheHolder(t syncTarget, w nodesWorkers, written []string) []string {
 	t.expectAddedOnce(all)
 
 	By("checking in the slots of the lock that the old agent gave it up, and the new one took it at the next slot")
-	expectHandedOver(watchedSlots(Default, t), epochBefore, epochAfter, true)
+	expectHandedOver(Default, watchedSlots(Default, t), epochBefore, epochAfter, true)
 	_, _ = fmt.Fprintf(GinkgoWriter, "the drain took %s; the old agent stopped %s after it began, and the new one took the lock %s "+
 		"after that, from epoch %d to %d, which is how long the sync was down; the new sync pod was ready %s, and the Treebind Synced "+
 		"%s, after the drain began; %d files were written on both sides\n", drainTook.Round(time.Second),
@@ -304,7 +304,7 @@ func loseTheHolder(t syncTarget, w nodesWorkers, written []string) {
 		"the old agent did not say that it lost the lock")
 
 	By("checking in the slots of the lock that the old agent made none after the new one took over")
-	last := expectHandedOver(watchedSlots(Default, t), epochBefore, epochAfter, false)
+	last := expectHandedOver(Default, watchedSlots(Default, t), epochBefore, epochAfter, false)
 	Expect(last.Time).To(BeTemporally("<", frozen), "the old agent made its last slot after the node was paused")
 	// The new agent saw that slot for the first time after it was made, and waits a TTL of its own clock from then.
 	Expect(took.Sub(last.Time)).To(BeNumerically(">=", failureLockTTL),
@@ -560,23 +560,32 @@ func watchedSlots(g Gomega, t syncTarget) map[uint64]lockSlot {
 // that made a slot after the takeover, a heartbeat, the check before a write or a release, would have one above it, which the second
 // holder does not remove: it removes only the slots below its own, and it would find itself lost at its next check. It returns that
 // last slot.
-func expectHandedOver(slots map[uint64]lockSlot, from, to uint64, released bool) lockSlot {
+//
+// The last slot of a first holder that was lost has to be seen: the second holder waits a TTL for it (failureLockTTL, 30 seconds),
+// and the watch looks every second. The last slot of one that gave the lock up need not be: an agent that already waits for the lock
+// takes it as soon as the release is written, and the slots below its first are removed in its first step, so the release may live
+// for less than a look of the watch (#422). Then there is nothing to say about it, and the rest of the handover is checked as it is.
+// One that was seen has to say released, and a holder that did not give the lock up cannot go unseen, so a holder that was lost does
+// not pass for one that released.
+func expectHandedOver(g Gomega, slots map[uint64]lockSlot, from, to uint64, released bool) lockSlot {
 	_, _ = fmt.Fprintf(GinkgoWriter, "the slots of the lock that the watch saw: %+v\n", slots)
 	first, second := slots[from], slots[to]
-	Expect(first.Holder).NotTo(BeEmpty(), "the watch did not see the slot %d, where the tenure of the first holder began", from)
-	Expect(second.Holder).NotTo(BeEmpty(), "the watch did not see the slot %d, where the tenure of the second holder began", to)
-	Expect(second.Holder).NotTo(Equal(first.Holder), "the lock did not go to another holder")
+	g.Expect(first.Holder).NotTo(BeEmpty(), "the watch did not see the slot %d, where the tenure of the first holder began", from)
+	g.Expect(second.Holder).NotTo(BeEmpty(), "the watch did not see the slot %d, where the tenure of the second holder began", to)
+	g.Expect(second.Holder).NotTo(Equal(first.Holder), "the lock did not go to another holder")
 	last, seen := slots[to-1]
-	Expect(seen).To(BeTrue(), "the watch did not see the slot %d, just below the epoch %d", to-1, to)
-	Expect(last.Released).To(Equal(released), "the last slot of the first holder says released: %t", last.Released)
+	if !released || seen {
+		g.Expect(seen).To(BeTrue(), "the watch did not see the slot %d, just below the epoch %d", to-1, to)
+		g.Expect(last.Released).To(Equal(released), "the last slot of the first holder says released: %t", last.Released)
+	}
 	for number, slot := range slots {
 		switch {
 		case number >= to:
-			Expect(slot.Holder).To(Equal(second.Holder), "the slot %d, after the takeover, is of %q", number, slot.Holder)
-			Expect(slot.Epoch).To(Equal(to), "the slot %d, after the takeover, has the epoch %d", number, slot.Epoch)
+			g.Expect(slot.Holder).To(Equal(second.Holder), "the slot %d, after the takeover, is of %q", number, slot.Holder)
+			g.Expect(slot.Epoch).To(Equal(to), "the slot %d, after the takeover, has the epoch %d", number, slot.Epoch)
 		case number >= from:
-			Expect(slot.Holder).To(Equal(first.Holder), "the slot %d, before the takeover, is of %q", number, slot.Holder)
-			Expect(slot.Epoch).To(Equal(from), "the slot %d, before the takeover, has the epoch %d", number, slot.Epoch)
+			g.Expect(slot.Holder).To(Equal(first.Holder), "the slot %d, before the takeover, is of %q", number, slot.Holder)
+			g.Expect(slot.Epoch).To(Equal(from), "the slot %d, before the takeover, has the epoch %d", number, slot.Epoch)
 		}
 	}
 	return last
@@ -664,8 +673,9 @@ spec:
 // written, and looks every second. A holder removes the slots below the one that it makes, but for the first of its tenure, at its
 // heartbeat every 10 seconds and at the check before each write, so a slot of a check in a run of writes can be gone within
 // milliseconds and the watch does not see every slot. The first slot of a tenure stays for the whole tenure, and the last stays until
-// the next holder makes its first, which is seconds after a release and a TTL after a holder that was lost: those are the ones that
-// expectHandedOver needs. It runs as root, which reads the directory of the agent's state, on the whole claim, which it mounts
+// the next holder makes its first, which is a TTL after a holder that was lost and as soon as the next holder looks after a release,
+// which may be before the next look of the watch: expectHandedOver needs the first slots and the last one of a holder that was lost,
+// and takes the last one of a holder that gave the lock up only when it is there. It runs as root, which reads the directory of the agent's state, on the whole claim, which it mounts
 // read-only.
 const lockWatchScript = `seen=" "
 while :; do
