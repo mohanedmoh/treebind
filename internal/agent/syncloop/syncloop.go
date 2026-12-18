@@ -105,6 +105,13 @@ type Options struct {
 	Scan func(ctx context.Context, now time.Time) (next time.Duration)
 	// ScanInterval is the longest wait between two scans. DefaultScanInterval when it is zero.
 	ScanInterval time.Duration
+	// ScanWait, when it is set and says more than zero, is the wait from the end of a scan to the next in place of
+	// ScanInterval: it is asked after each scan.
+	ScanWait func() time.Duration
+	// Soon, when it is set, delivers a signal when something that is no event of the file system, as a commit that a pull made
+	// and that waits for a push, calls for a scan sooner than the wait. It is treated as Wake is, and a signal that comes while a
+	// turn runs is seen before the next wait.
+	Soon <-chan struct{}
 	// ScanGap is the shortest time from the end of a scan to the next one that an event calls for.
 	// DefaultScanGap when it is zero.
 	ScanGap time.Duration
@@ -237,9 +244,32 @@ func runWithScans(ctx context.Context, o Options) error {
 	pullAt, scanAt := now.Add(o.Phase), now
 	var lastScanEnd time.Time
 	failures := 0
-	wake := o.Wake
+	wake, soon := o.Wake, o.Soon
+	// soonest makes the scan due at the gap after the last one, or at once when that is past, if that is sooner than it was due.
+	soonest := func(now time.Time) {
+		at := now
+		if gapEnds := lastScanEnd.Add(o.ScanGap); gapEnds.After(at) {
+			at = gapEnds
+		}
+		if at.Before(scanAt) {
+			scanAt = at
+		}
+	}
 	for {
 		now = clock.Now()
+		// A signal that a turn gave is seen before the wait that follows it is made.
+		for pending := soon != nil; pending; {
+			select {
+			case _, open := <-soon:
+				if !open {
+					soon, pending = nil, false
+					continue
+				}
+				soonest(now)
+			default:
+				pending = false
+			}
+		}
 		due := pullAt
 		if scanAt.Before(due) {
 			due = scanAt
@@ -257,13 +287,14 @@ func runWithScans(ctx context.Context, o Options) error {
 			}
 			// Something may have changed: scan once the gap since the last scan has passed, if that is
 			// sooner than the scan was due. The events that come meanwhile are one scan.
-			soonest := now
-			if gapEnds := lastScanEnd.Add(o.ScanGap); gapEnds.After(soonest) {
-				soonest = gapEnds
+			soonest(now)
+			continue
+		case _, open := <-soon:
+			if !open {
+				soon = nil
+				continue
 			}
-			if soonest.Before(scanAt) {
-				scanAt = soonest
-			}
+			soonest(now)
 			continue
 		}
 		// A wait that has passed and a stop that has come are both ready at times, and the stop wins.
@@ -292,7 +323,13 @@ func runWithScans(ctx context.Context, o Options) error {
 				return nil
 			}
 			lastScanEnd = clock.Now()
-			scanAt = lastScanEnd.Add(o.ScanInterval)
+			every := o.ScanInterval
+			if o.ScanWait != nil {
+				if asked := o.ScanWait(); asked > 0 {
+					every = asked
+				}
+			}
+			scanAt = lastScanEnd.Add(every)
 			if settles := started.Add(next); next > 0 && settles.Before(scanAt) {
 				// The file settles when the scan began plus next. A scan of a large tree can end after that, and
 				// scans that follow one another with nothing between them are all that the tree would do, so

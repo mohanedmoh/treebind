@@ -232,6 +232,7 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	changed = meta.SetStatusCondition(&treebind.Status.Conditions, volume) || changed
 	// The driver of the volume is read for status.volume alone, with the optional role (volume_driver.go).
 	changed = setVolumeStatus(&treebind.Status, claim, r.readDriver(ctx, claim)) || changed
+	changed = dropLocalChangesOfPull(treebind) || changed
 	var ready metav1.Condition
 	switch {
 	case plainHTTP:

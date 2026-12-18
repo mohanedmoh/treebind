@@ -35,6 +35,8 @@ which happens only when the volume checks could not look at the volume, nothing 
 | `case` is not `keeps` | A commit that has two names, of files or of directories, that differ only in case is refused with the reason `CaseCollision`: at the first checkout, at the start of a checkout that is there, before a pull applies an update, and before a resolution writes its ref and its commit |
 | `case` is `folds` | Every Git command runs with `core.ignorecase=true`, and the patterns of `spec.paths` match without regard to case |
 | `executableBit` is not `yes` | Every Git command runs with `core.filemode=false`. It is never set to `true` |
+| `ownEvents` is `no` | No watcher is made. When it is `unknown` one is tried, as before: a watcher costs watches and loses nothing |
+| `otherClientsEvents` is not `complete` | A slow scan makes the next wait longer: 20 times the longest of the last five scans, rounded up to 1, 2, 4 or 10 times the interval of 30 seconds, so at most 5 minutes. The events stay |
 
 - **The refusal writes nothing** and takes nothing away. A checkout that already holds such a pair, made by an earlier release or
   while the volume was taken to keep case, is refused at its start and kept, since it may hold commits that were not pushed. So
@@ -52,8 +54,17 @@ which happens only when the volume checks could not look at the volume, nothing 
 - **The names are compared as Unicode folds letters one by one.** It is what the file systems do for the letters that a repository
   is likely to have, and is not the table of any one of them: the dotless `ı`, which an SMB share takes for `I`, is not.
 - **A volume that keeps case pays nothing:** no command is added for it.
-- **The answers about links and events change nothing here.** A volume with no symbolic links fails a checkout that has one, with
-  what Git said of it. The use of events, the scan interval and the fields of the status follow in the next change of #102.
+- **The answer about links changes nothing.** A volume with no symbolic links fails a checkout that has one, with what Git said
+  of it.
+- **Events are not turned off where they do not cover every writer.** An event only makes a scan come sooner, and never commits
+  anything by itself, so turning it off protects nothing and slows down the writes of this node. What is slow there is the scan,
+  and it is the scan that waits longer, up to 5 minutes, and never less than the 30 seconds.
+- **A long wait does not delay a push.** What a conflict resolution made asks the loop for a scan at once, at the gap after the
+  last one, and a push that was refused makes the next scan come when its wait is over. The time of a scan counts the walk for
+  the watches, which costs a network volume what the scan does.
+- **The status says it.** `status.volume.scanInterval` and `status.volume.fileEvents` come from the report of the agent, as
+  `fsType` does, for a Treebind that syncs in both directions. The five scans that are remembered keep the interval from
+  changing at every scan, and so the status from being written at every poll.
 - **The settle time stays the one of the Treebind.** No measurement justifies another: the agent opens each file again before it
   commits it (ADR 0052).
 

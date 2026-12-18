@@ -1173,6 +1173,18 @@ spec:
                       name of a CSI driver is at most 63.
                     maxLength: 317
                     type: string
+                  fileEvents:
+                    description: |-
+                      fileEvents says which writes of the volume the file events of the sync
+                      pod cover, and so which changes are found at once and not only at the
+                      next look: All, ThisNodeOnly, for a volume that another node can write,
+                      or one of which this is not known, and None. It is written and absent
+                      as scanInterval is.
+                    enum:
+                    - All
+                    - ThisNodeOnly
+                    - None
+                    type: string
                   fsType:
                     description: |-
                       fsType is the type of the file system of the volume, as the mount table of
@@ -1193,6 +1205,19 @@ spec:
                     maxLength: 263
                     pattern: ^[!-~]+$
                     type: string
+                  scanInterval:
+                    description: |-
+                      scanInterval is the longest that the sync agent waits between two looks
+                      for files that changed on the volume, for a Treebind that syncs in both
+                      directions. It is 30s, and longer on a volume where file events do not
+                      cover every writer and a look is slow, up to 5m0s. The operator writes it
+                      from the report of the sync agent, as it does fsType. It is absent for a
+                      Treebind that only pulls, and until a report has it.
+                    maxLength: 32
+                    type: string
+                    x-kubernetes-validations:
+                    - message: scanInterval must be at least 1s
+                      rule: duration(self) >= duration('1s')
                   storageClassName:
                     description: |-
                       storageClassName is the storage class that the claim names, its

@@ -246,6 +246,8 @@ type checked struct {
 	probe *status.Probe
 	// room is what the agent measured of the claim at the last pull, or nil.
 	room *status.Volume
+	// localChanges is how the scans find the changes on the volume, or nil where there are none.
+	localChanges *status.LocalChanges
 }
 
 // Run serves the status endpoint and checks the volume until ctx is done, and then
@@ -428,7 +430,7 @@ func (a *agent) report() status.Report {
 	if latest := a.checks.Load(); latest != nil {
 		report.CheckedAt, report.Checks, report.LastSynced = latest.at, latest.checks, latest.synced
 		report.LeftOut, report.Reachability, report.FSType = latest.leftOut, latest.reachability, latest.fsType
-		report.Volume, report.Probe = latest.room, latest.probe
+		report.Volume, report.Probe, report.LocalChanges = latest.room, latest.probe, latest.localChanges
 	}
 	return report
 }
@@ -465,6 +467,9 @@ type progress struct {
 	// room is the report's Volume, which lookAtRoom makes at each pull and each try of the checkout, and is nil while nothing is
 	// measured. It is replaced and never changed in place.
 	room *status.Volume
+	// localChanges is the report's LocalChanges, which the scans make. It is nil until one is set up, and is replaced and
+	// never changed in place.
+	localChanges *status.LocalChanges
 }
 
 // prepare checks the volume, and once it is in order takes the writer lock, which is held
@@ -615,7 +620,8 @@ func (a *agent) publish(p *progress) {
 			results = append(results, *step)
 		}
 	}
-	published := &checked{at: a.Now().UTC(), checks: status.ChecksFrom(results), synced: p.synced, leftOut: p.leftOut, room: p.room}
+	published := &checked{at: a.Now().UTC(), checks: status.ChecksFrom(results), synced: p.synced, leftOut: p.leftOut, room: p.room,
+		localChanges: p.localChanges}
 	if p.reachability != nil {
 		published.reachability = &status.ChecksFrom([]preflight.Result{*p.reachability})[0]
 	}

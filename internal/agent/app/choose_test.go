@@ -34,20 +34,36 @@ func TestChooseTakesTheWeakerAnswerForWhatItDoesNotKnow(t *testing.T) {
 	}{
 		"no probe": {nil, choice{}},
 		"keeps case and has the bit": {
-			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes}, choice{},
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OtherClientsEvents: preflight.CoverageComplete}, choice{},
 		},
 		"folds case": {
-			&preflight.Probe{Case: preflight.CaseFolds, ExecutableBit: preflight.Yes},
+			&preflight.Probe{Case: preflight.CaseFolds, ExecutableBit: preflight.Yes, OtherClientsEvents: preflight.CoverageComplete},
 			choice{foldsCase: true, ignoreCase: true, foldPatterns: true},
 		},
 		"case unknown": {
-			&preflight.Probe{Case: preflight.CaseUnknown, ExecutableBit: preflight.Yes}, choice{foldsCase: true, caseUnknown: true},
+			&preflight.Probe{Case: preflight.CaseUnknown, ExecutableBit: preflight.Yes, OtherClientsEvents: preflight.CoverageComplete}, choice{foldsCase: true, caseUnknown: true},
 		},
 		"no executable bit": {
-			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.No}, choice{ignoreFileMode: true},
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.No, OtherClientsEvents: preflight.CoverageComplete}, choice{ignoreFileMode: true},
+		},
+		"no events of its own": {
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OwnEvents: preflight.No, OtherClientsEvents: preflight.CoverageComplete},
+			choice{noWatcher: true},
+		},
+		"events of its own unknown": {
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OwnEvents: preflight.Unknown, OtherClientsEvents: preflight.CoverageComplete},
+			choice{},
+		},
+		"events that cover this node only": {
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OwnEvents: preflight.Yes, OtherClientsEvents: preflight.CoverageThisNodeOnly},
+			choice{slowScanBackoff: true},
+		},
+		"events that cover who is not known": {
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OwnEvents: preflight.Yes, OtherClientsEvents: preflight.CoverageUnknown},
+			choice{slowScanBackoff: true},
 		},
 		"executable bit unknown": {
-			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Unknown}, choice{ignoreFileMode: true},
+			&preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Unknown, OtherClientsEvents: preflight.CoverageComplete}, choice{ignoreFileMode: true},
 		},
 	} {
 		if got := choose(test.probe); got != test.want {
@@ -73,10 +89,10 @@ func TestWhatTheVolumeProbeMeasuredChangesWhatIsSynced(t *testing.T) {
 		foldsCase, mode, foldNames bool
 	}{
 		"a volume that folds case and has no executable bit": {
-			preflight.Probe{Case: preflight.CaseFolds, ExecutableBit: preflight.No}, true, true, true,
+			preflight.Probe{Case: preflight.CaseFolds, ExecutableBit: preflight.No, OtherClientsEvents: preflight.CoverageComplete}, true, true, true,
 		},
 		"a volume that keeps case and has the bit": {
-			preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes}, false, false, false,
+			preflight.Probe{Case: preflight.CaseKeeps, ExecutableBit: preflight.Yes, OtherClientsEvents: preflight.CoverageComplete}, false, false, false,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

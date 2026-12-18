@@ -28,6 +28,9 @@ type choice struct {
 	ignoreCase, foldPatterns bool
 	// ignoreFileMode takes no executable bit from the volume.
 	ignoreFileMode bool
+	// noWatcher makes no watcher on a volume that delivers no events, and slowScanBackoff makes slow scans come less often
+	// where the events do not cover every writer of the volume.
+	noWatcher, slowScanBackoff bool
 }
 
 // choose is the choice for what was measured. With no measurement, which only a volume has whose checks could not look at
@@ -45,6 +48,9 @@ func choose(probe *preflight.Probe) choice {
 		ignoreCase:     folds,
 		foldPatterns:   folds,
 		ignoreFileMode: probe.ExecutableBit != preflight.Yes,
+		// Without knowing that the volume delivers none, the events are tried: a watcher costs watches and loses nothing.
+		noWatcher:       probe.OwnEvents == preflight.No,
+		slowScanBackoff: probe.OtherClientsEvents != preflight.CoverageComplete,
 	}
 }
 
@@ -52,6 +58,7 @@ func choose(probe *preflight.Probe) choice {
 func (a *agent) logChoice(volume []preflight.Result) {
 	if c := choose(probeOf(volume)); c != (choice{}) {
 		a.Logger.Info("volume settings", "foldsCase", c.foldsCase, "caseUnknown", c.caseUnknown, "ignoreCase", c.ignoreCase,
-			"foldPatterns", c.foldPatterns, "ignoreFileMode", c.ignoreFileMode)
+			"foldPatterns", c.foldPatterns, "ignoreFileMode", c.ignoreFileMode, "noWatcher", c.noWatcher,
+			"slowScanBackoff", c.slowScanBackoff)
 	}
 }

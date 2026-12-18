@@ -220,7 +220,7 @@ For a claim of the class `standard` that is bound to a volume of 10 GiB of the C
 system of ext4, it prints:
 
 ```
-{"accessModes":["ReadWriteOnce"],"capacity":"10Gi","driver":"ebs.csi.aws.com","fsType":"ext4","storageClassName":"standard"}
+{"accessModes":["ReadWriteOnce"],"capacity":"10Gi","driver":"ebs.csi.aws.com","fileEvents":"All","fsType":"ext4","scanInterval":"30s","storageClassName":"standard"}
 ```
 
 | Field | What it says |
@@ -230,6 +230,8 @@ system of ext4, it prints:
 | `capacity` | The size of the volume that the claim is bound to, its `status.capacity.storage`, which can be more than the claim asks for. It is absent while the claim is not `Bound`, as when its volume is lost |
 | `driver` | The driver of the volume. For a claim that is `Bound`, the CSI driver of its PersistentVolume, `spec.csi.driver`. For a volume of a plugin that is built into Kubernetes, the CSI driver that Kubernetes marked it as migrated to, in the annotation `pv.kubernetes.io/migrated-to`, or else the kind of the volume, such as `nfs`, `hostPath` or `local`. While the claim is `Pending`, the provisioner of its storage class. It needs the optional role that lets the operator get PersistentVolumes and StorageClasses ([read volumes and storage classes](rbac.md#read-volumes-and-storage-classes-optional)) |
 | `fsType` | The type of the file system of the volume, as the mount table of the sync agent shows it, such as `ext4`, `xfs`, `nfs4` or, for a FUSE file system that gives a subtype, `fuse.sshfs`. It comes from the [report](#what-the-report-holds) of the agent, and needs no role |
+| `scanInterval` | The longest that the sync agent waits between two looks for files that changed on the volume: `30s`, and longer, `1m0s`, `2m0s` or `5m0s`, on a volume where file events do not cover every writer and a look is slow ([what the answers change](storage-support.md#what-the-answers-change)). It comes from the report, as `fsType` does, and is absent for a Treebind that only pulls |
+| `fileEvents` | Which writes of the volume the file events of the sync pod cover: `All`, `ThisNodeOnly` for a volume that another node can write or of which this is not known, where only a look finds the writes of the others, or `None`, for a volume that delivers no events or when the sync pod could not set up its watcher. Absent as `scanInterval` is |
 
 A claim that is refused is described too: `VolumeReady` says whether the claim is taken, and `status.volume` what it is.
 `status.volume` is absent while the claim is not there, and a read of the claim that fails leaves it as it was, while
@@ -584,7 +586,9 @@ The report lists the agent's checks, in the order the agent runs them, each with
 `Commit`, `Push` and `Conflict` can each fail with `InsufficientSpace`, for a volume with too little
 [room](git-directory.md#room-on-the-claim). Beside the checks, `fsType` is the type of the file system of the volume, from the
 mount that the `Mount` check found, such as `ext4`, with nothing else of that mount. It is absent until the check has found the
-mounted volume, and the operator copies it into [`status.volume.fsType`](#the-claim-in-statusvolume). `leftOut` counts the
+mounted volume, and the operator copies it into [`status.volume.fsType`](#the-claim-in-statusvolume). For a Treebind that syncs in
+both directions, `localChanges` says how the changes on the volume are found, `scanIntervalSeconds` and `fileEvents`, which the
+operator copies into [`status.volume`](#the-claim-in-statusvolume) as `scanInterval` and `fileEvents`. `leftOut` counts the
 changed files that are left out of the commits, by reason ([`FilesLeftOut`](#filesleftout)), and `reachability` is a check
 named `Reachability` that says whether the Git host answered, with what the probe found and the host and the address it tried
 ([`GitHostReachable`](#githostreachable)). It is a field of its own and not one of the checks, because it is no step of the
