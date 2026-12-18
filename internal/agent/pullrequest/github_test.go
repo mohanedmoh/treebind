@@ -38,6 +38,8 @@ const (
 	testAgent     = "treebind-agent/test"
 	pullsPath     = "/repos/acme/dashboards/pulls"
 	headCommit    = "0123456789abcdef0123456789abcdef01234567"
+	// cannotBeReached is the sentence of a host that did not answer.
+	cannotBeReached = "GitHub cannot be reached"
 	// needsPermission is what a refusal tells to give the App.
 	needsPermission = "Pull requests: write"
 )
@@ -229,7 +231,7 @@ func TestATokenThatCannotBeMadeIsReportedAsItsKindAndNothingIsAsked(t *testing.T
 		reason string
 	}{
 		"the credentials of the App are refused": {&githubapp.Error{Step: "answer", Status: 401, Auth: true, Message: "GitHub did not accept the signed request"}, ReasonAuthenticationFailed},
-		"GitHub cannot be reached":               {&githubapp.Error{Step: "request", Message: "GitHub cannot be reached"}, ReasonPushFailed},
+		cannotBeReached:                          {&githubapp.Error{Step: "request", Message: cannotBeReached}, ReasonPushFailed},
 		"something else":                         {errors.New("the disk"), ReasonPushFailed},
 	} {
 		t.Run(name, func(t *testing.T) {
