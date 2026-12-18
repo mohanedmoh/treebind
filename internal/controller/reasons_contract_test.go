@@ -52,10 +52,12 @@ var operatorReasons = []struct{ name, spelling string }{
 
 // agentReasonsOfNoFailure are the reasons that the agent has and that Synced does not take as the reason of a step that
 // failed: NotChecked is the reason of a step that was skipped, which fails nothing, and ConflictResolved is the reason
-// of the Conflict check when it says a conflict was resolved, which is the reason of Conflict False.
+// of the Conflict check when it says a conflict was resolved, which is the reason of Conflict False. PullRequestOpen is the reason
+// of the PullRequest check while the pull request waits for a person to merge it, which is no failure either.
 var agentReasonsOfNoFailure = []string{
 	preflight.ReasonNotChecked,
 	treebindv1alpha1.ReasonConflictResolved,
+	treebindv1alpha1.ReasonPullRequestOpen,
 }
 
 // reasonConstants are the constants called Reason... that a scan of the agent's source found: the ones that have a

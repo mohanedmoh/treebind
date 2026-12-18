@@ -141,6 +141,11 @@ type Options struct {
 	// settled, and again at each scan while they are still there (docs/adr/0031). It defaults to none, so that
 	// nothing is committed: the agent starts with commit.New.
 	NewCommitter func(options commit.Options) (Committer, error)
+	// PullRequests, when it is set, is what makes and looks at the pull request of the branch that the agent pushes to, for a Treebind
+	// that makes pull requests (docs/adr/0082). It is called after a push to that branch, and with nothing to do most of the time while
+	// a pull request is open. Nil means none: the agent pushes to the branch that it follows and makes no pull request.
+	PullRequests PullRequests
+
 	// NewPusher makes what pushes the commits of the checkout to the branch that it follows, once the checkout is
 	// made, for a Treebind that syncs in both directions and has a scanner. The push is made in the scan turn,
 	// after the commit, never beside a pull (docs/adr/0033). It is called with the fence of the writer lock and
@@ -454,6 +459,8 @@ type progress struct {
 	// changes is the scan for local changes, which only a Treebind that syncs in both directions has, commit is
 	// what came of the last commit of the files that the scans found settled, and push of the last push.
 	changes, commit, push *preflight.Result
+	// pullRequest is what came of the pull request of the own branch, which only a Treebind that makes pull requests has.
+	pullRequest *preflight.Result
 	// conflict is what the last resolution of a conflict did, or that it could not be made, which only a Treebind that
 	// syncs in both directions has.
 	conflict *preflight.Result
@@ -493,6 +500,9 @@ func (a *agent) prepare(ctx context.Context) {
 	}
 	if a.pushesFollow() {
 		p.push = notTried(CheckPush, "not tried, because the checkout is not made yet")
+	}
+	if a.pullRequestsFollow() {
+		p.pullRequest = notTried(CheckPullRequest, notPushedYet)
 	}
 	if a.pullsFollow() && a.Config.SyncDirection == config.DirectionBidirectional {
 		p.conflict = notTried(CheckConflict, "not tried, because the checkout is not made yet")
@@ -595,6 +605,12 @@ func (a *agent) waitingForTheVolume(volume []preflight.Result, failed bool) *pro
 			p.push = notTried(CheckPush, later)
 		}
 	}
+	if a.pullRequestsFollow() {
+		p.pullRequest = notTried(CheckPullRequest, notPushedYet)
+		if failed {
+			p.pullRequest = notTried(CheckPullRequest, later)
+		}
+	}
 	if a.pullsFollow() && a.Config.SyncDirection == config.DirectionBidirectional {
 		p.conflict = notTried(CheckConflict, "not tried, because the checkout is not made yet")
 		if failed {
@@ -617,7 +633,7 @@ func notTried(check, message string) *preflight.Result {
 // the steps that there are.
 func (a *agent) publish(p *progress) {
 	results := append([]preflight.Result(nil), p.volume...)
-	for _, step := range []*preflight.Result{p.lock, p.checkout, p.pulling, p.changes, p.commit, p.push, p.conflict} {
+	for _, step := range []*preflight.Result{p.lock, p.checkout, p.pulling, p.changes, p.commit, p.push, p.pullRequest, p.conflict} {
 		if step != nil {
 			results = append(results, *step)
 		}
