@@ -297,6 +297,11 @@ type Options struct {
 	// repository. The files of the checkout are then the ones of that directory at the root, and its branch is a branch of
 	// snapshots of it (docs/adr/0036).
 	Path string
+	// FoldsCase says that the volume holds one file for two names that differ only in case, so a commit that has such a
+	// pair is refused (docs/adr/0079).
+	FoldsCase bool
+	// CaseUnknown says that FoldsCase is set because the volume could not be measured, and may not fold.
+	CaseUnknown bool
 	// Git are the settings of the Runner: the git binary, ssh and the CA bundle. GitDir,
 	// WorkTree and AllowGitDirInWorkTree are taken from Layout, and VerifyGitDir is always
 	// set.
@@ -308,6 +313,9 @@ type Options struct {
 	// nil.
 	Free diskspace.Probe
 }
+
+// ReasonCaseCollision means a commit has two names that differ only in case, and the volume holds one of such a pair.
+const ReasonCaseCollision = "CaseCollision"
 
 // Result is what Open made.
 type Result struct {
@@ -573,6 +581,12 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 	if err := c.checkReserved(ctx, tip); err != nil {
 		return Result{}, c.refuse(err)
 	}
+	// Nothing is written of a commit that the volume cannot hold as it is.
+	if err := c.checkCollisions(ctx, tip); err != nil {
+		// The next try fetches the whole branch again, so it waits longer each time.
+		err.Fetched = err.Reason == ReasonCaseCollision
+		return Result{}, c.refuse(err)
+	}
 	// Before the room for the files is asked and before the first file or the marker is written.
 	if err := c.checkSigned(ctx, tip); err != nil {
 		return Result{}, c.refuse(err)
@@ -659,6 +673,9 @@ func (c *checkout) adopt(ctx context.Context, tip string) (Result, error) {
 // a sync that follows the remote could otherwise overwrite local work with.
 func (c *checkout) reopen(ctx context.Context, remote remoteState) (Result, error) {
 	c.removeMarker()
+	if err := c.checkHeld(ctx, "HEAD"); err != nil {
+		return Result{}, err
+	}
 	if remote.tip == "" {
 		// The repository has no commits: there is nothing to compare with.
 		return c.result(ctx, Reopened)
@@ -719,6 +736,9 @@ func (c *checkout) resume(ctx context.Context, sha string, remote remoteState) (
 	// before it writes more. Nothing is taken back: files of the unfinished checkout may be there, and the marker and the Git
 	// directory are what tell the next start that they are the agent's, so that it finishes the checkout once the key is listed again.
 	if err := c.checkSigned(ctx, sha); err != nil {
+		return Result{}, err
+	}
+	if err := c.checkHeld(ctx, sha); err != nil {
 		return Result{}, err
 	}
 	if err := c.roomForFiles(ctx, sha); err != nil {

@@ -114,6 +114,7 @@ its section here is for the page that the last column names.
 | `ObjectStoreVolume`, `NoExclusiveCreate`, `NoAtomicRename` | `Mount`, `POSIX` | `False` | [Storage that is refused](storage-support.md#storage-that-is-refused): the claim has to be of storage that can hold a checkout |
 | `DirectoryNotEmpty`, `BranchNotFound`, `ReservedPath`, `CheckoutFailed` | `Checkout` | `False` | [The checkout](checkout.md) |
 | `RepositoryMismatch` | `Checkout`, and `Pull` after a start that had [no room](git-directory.md#room-on-the-claim) to fetch | `False` | [The checkout](checkout.md) |
+| `CaseCollision` | `Checkout`, `Pull` | `False` | [Names that differ only in case](checkout.md#names-that-differ-only-in-case): the volume holds one file for two names of the branch |
 | `PathNotFound`, `PathMismatch` | `Checkout`, `Pull` | `False` | [The directory of the repository](repository-path.md) |
 | `BranchGone` | `Pull` | `False` | [Pulling](pull.md#when-it-does-not-work) |
 | `SyncFailed` | any | `False` | A reason that this release of the operator does not define, as an agent of another release gives: the log of the sync pod says which, and the operator and the agent should be of one release |
@@ -304,7 +305,7 @@ finding a conflict puts `Conflict` back.
 
 - **It does not move the checkout and writes none of your files.** They are as the application left them, and the application can go
   on writing. It may have made the ref that keeps your commits, which does no harm ([conflicts](conflicts.md#getting-back-a-version-that-lost)).
-- **It asks again at every interval**, for `Blocked`, `TooManyDeletions` and `TooManyCommits`, and after a longer wait, up to ten
+- **It asks again at every interval**, for `Blocked`, `TooManyDeletions`, `TooManyCommits` and `CaseCollision`, and after a longer wait, up to ten
   minutes, for `PullFailed` and `Refused`. It goes on at the first pull that can resolve it, with no restart.
 - **It keeps committing** what the application writes, and keeps the commits. Nothing is pushed while the pull cannot resolve: the push
   is `NonFastForward` and is not sent, which is the same conflict again.
@@ -318,6 +319,7 @@ Read the `Pull` check ([the log](#reading-the-agents-log-and-report): `grep 'che
 | `Blocked` | A file that the resolution would change has an edit that is not committed, or an untracked file is in its way | In a `bidirectional` Treebind nothing, usually: the agent commits the edit at its next scan and the pull goes on. It stays `Blocked` when the file is one that the agent does not commit: a file that a `.gitignore` hides, or one that `Changes` says is `left out:` (a secret by its name, a file that `spec.paths` leaves out). Revert it, remove it or move it |
 | `TooManyDeletions` | The resolution would remove more files than `spec.sync.maxDeletions` allows, 100 by default, or every file of the branch | Check what the repository removed. If it is meant, raise `spec.sync.maxDeletions` to the number in the message, or remove the files yourself ([the deletion guard](deletion-guard.md#letting-the-update-through)) |
 | `TooManyCommits` | The resolution needs a commit, and the agent made as many in the last hour as `spec.commit.maxPerHour` allows, 60 by default. The `Commit` check says it too when the files that settle cannot be committed | Wait: it goes on when one commit of the hour is an hour old. If it keeps coming back, something writes in a loop ([echo loops](echo-loops.md)) |
+| `CaseCollision` | What the resolution would make has two names that differ only in case, on a volume that holds one file for both | Rename or remove one of the pair in the repository, or the file of your application ([names that differ only in case](checkout.md#names-that-differ-only-in-case)) |
 | `Refused` | The agent could not check that it still holds the writer lock | [Another agent holds the lock](#another-agent-holds-the-lock) |
 | `PullFailed` | Git failed on the volume, or the checkout is not what a pull expects | The message says which. A lock file that a killed Git left is removed by the agent, which says so |
 

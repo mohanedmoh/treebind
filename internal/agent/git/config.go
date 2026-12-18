@@ -153,6 +153,17 @@ func (r *Runner) configArgs() []string {
 	for _, s := range fixedSettings {
 		args = append(args, "-c", s.key+"="+s.value)
 	}
+	if r.ignoreMode {
+		// It beats what init found out about the volume and wrote in the config, which the volume may no longer be. It is only
+		// ever forced to false: forcing it to true would read the modes of a volume that has none.
+		args = append(args, "-c", "core.filemode=false")
+	}
+	if r.ignoreCase {
+		// The config says what the volume of the Git directory did at init, which can be another than the one of the work tree
+		// is now. Without it, a name that the volume gives back in another case would be a new file beside the tracked one, and a
+		// commit would hold both.
+		args = append(args, "-c", "core.ignorecase=true")
+	}
 	if r.proxy != "" {
 		// After the empty http.proxy of the fixed settings, which it beats: the only proxy that a command goes
 		// through is the one of the Treebind.

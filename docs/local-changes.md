@@ -45,6 +45,9 @@ kubectl describe treebind <name>
   the repository. See [ADR 0022](adr/0022-the-agent-decides-what-it-syncs-with-gitignore-patterns-of-its-own.md).
   It also leaves out [a SQLite database while it is in use](#sqlite-databases), and the files beside it, and
   [a file that is larger than a limit](#it-leaves-out-a-file-that-is-larger-than-a-limit), 100 MiB unless you say otherwise.
+- **It follows what the volume can do** ([what the answers change](storage-support.md#what-the-answers-change)). On a volume that
+  folds case the patterns of `spec.paths` match without regard to case. On one that does not keep the executable bit, or where
+  the agent could not tell, no executable bit is committed from the volume.
 
 ## It commits only what had settled
 

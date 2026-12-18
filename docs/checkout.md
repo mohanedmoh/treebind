@@ -54,6 +54,7 @@ restart.
 | `PathNotFound` | The branch has no directory at `spec.repository.path`, or has something there that is not one. Nothing was written | Check the name, or make the directory in the repository first, as [the page about the directory](repository-path.md) says |
 | `PathMismatch` | The checkout was made for another directory of the repository, or for the whole repository, and the Treebind names another now. Every file was left where it is | Remove or set back `spec.repository.path` to keep what is there, or empty the synced directory and `.treebind/git` to start again with the new one: see [the page about the directory](repository-path.md) |
 | `ReservedPath` | The branch has a file named `.treebind` at its root, where the agent keeps its state when the whole claim is synced | Use a `subPath`, or rename the file |
+| `CaseCollision` | The volume holds one file for two names that differ only in case, and the branch has such a pair. Nothing was written | [Names that differ only in case](#names-that-differ-only-in-case) |
 | `FetchFailed` | The repository cannot be reached, or the known hosts revoke the key of the host. Or the kernel killed Git for memory, which the message says | The message has what Git said. Check the address and the known hosts. `Could not resolve hostname` and `Connection timed out` can be a network policy that blocks the sync pod ([network policies](network-policies.md#the-sync-agents-egress)). For a kill, see [memory and room](#memory-and-room-for-a-large-repository) |
 | `HostKeyMismatch`, `HostKeyUnknown` | The known hosts do not have the key that the Git host offered: they list other keys for it, or none | [Host keys](host-keys.md) |
 | `CertificateNotTrusted` | The certificate of the `https://` host does not verify or does not name it, or the CA bundle holds no certificate | Name the authority that signed it in `spec.agent.network.caBundleConfigMapRef` ([reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority)) |
@@ -62,6 +63,29 @@ restart.
 | `VerificationFailed` | `spec.repository.verification` is set, and the tip of the branch is not signed by a key that it lists, or the file of its format cannot be used. Nothing was written | Sign the tip with a listed key, or list its key ([it verifies what it pulls](pull.md#it-verifies-what-it-pulls)). The next try reads the files again |
 | `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): the branch was not fetched or its files were not written, or a full volume or a quota refused a write. A first checkout that fetched and lacks the room for what comes after the fetch is taken back, and fetched again at the next try. That one, and a try whose fetch a full volume refused, wait longer each time, up to ten minutes | Make the claim larger, or free room on it ([room on the claim](git-directory.md#room-on-the-claim)) |
 | `CheckoutFailed` | The agent could not write to the volume, as to a read-only one, or its settings are wrong | The message says which |
+
+## Names that differ only in case
+
+Some volumes, such as SMB shares, hold one file for `README` and `Readme`. The sync agent finds that out when it starts
+([what the agent measures](storage-support.md#what-the-agent-measures)). On such a volume Git would write one of the two files
+over the other, and the agent would take the result for an edit of your application, commit it and push it. So the agent refuses
+a commit of the repository that has two names, of files or of directories, that differ only in case, with the reason
+`CaseCollision`: at the first checkout, at every start, and before a pull applies an update. It writes nothing of it, and the
+message names the pairs.
+
+**What to do.** Rename or remove one of each pair in the repository. A first checkout and a pull that were refused go on by
+themselves then.
+
+**When the agent could not tell** whether the volume folds case, as when the volume was too slow to be measured, it refuses such
+a commit too, and the message says so. If your volume keeps case, restart the sync pod, which measures it again, and remove
+nothing.
+
+**When files of the pair are in the synced directory already**, as for a checkout that a release without this check made, for a
+first checkout that was cut off or for an update that was, the change in the repository is not enough, and the message says so.
+After the change, empty `.treebind/git` and the synced directory, and the agent checks out again. That removes every file there,
+also those that Treebind does not commit, such as the files that `spec.paths` or `.gitignore` leave out, secrets and large
+files, and the commits that were not pushed, so copy out first what you need. Look at the history of the branch too: an earlier
+release can have committed one file's content under the other's name, or removed one of them.
 
 ## Memory and room for a large repository
 

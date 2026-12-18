@@ -31,6 +31,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 )
 
@@ -144,6 +145,15 @@ func (p *Puller) recoverUpdate(ctx context.Context, head string, j journal, prob
 	case head != j.From:
 		return fmt.Sprintf("the journal of the update from %s to %s was removed: the checkout is at %s, which is neither",
 			commitName(j.From), short(j.To), commitName(head)), p.dropJournal()
+	}
+	// An update that a release without the check left half applied, and that brings in such a pair, is not undone: the volume
+	// holds one file for the two names, so removing what the update added removes the file that was there, which the next scan
+	// would commit. The journal stays, so that nothing is committed.
+	if refused := p.checkCollisions(ctx, j.To); refused != nil {
+		if refused.Reason == ReasonCaseCollision && !p.o.CaseUnknown {
+			refused.Message += checkout.StartAgainHint(p.o.Layout.GitDir)
+		}
+		return "", refused
 	}
 	return p.undo(ctx, j)
 }

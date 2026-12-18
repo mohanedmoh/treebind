@@ -58,7 +58,7 @@ change whether the agent is ready.
 A resolution that cannot be made, for a file with a local edit, an untracked file in the way, too many deletions or the limit
 of commits of the hour, is a failed `Pull` whose message begins with `the conflict between the checkout and the branch ... was
 not resolved`, and it makes the `Conflict` check `Failed` with the reason of the update: `Blocked`, `TooManyDeletions`,
-`TooManyCommits`, `Refused`, `InsufficientSpace` or `PullFailed`. An update that is no conflict fails with the same reasons and leaves the check as
+`TooManyCommits`, `CaseCollision`, `Refused`, `InsufficientSpace` or `PullFailed`. An update that is no conflict fails with the same reasons and leaves the check as
 it was. The next pull that passes without a conflict puts the check back to what it said before, the last resolution or
 `Skipped`, and a pull that fails for another cause leaves it as it was. The push of what a resolution made is tried at the next scan, without waiting for the interval of a push
 that was refused. A resolution that made no commit has nothing new to push, and leaves that wait as it was.

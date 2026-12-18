@@ -167,7 +167,8 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 		s.interval = syncloop.DefaultScanInterval
 	}
 	l := done.options.Layout
-	filter, err := paths.NewFilter(a.Config.PathsInclude, a.Config.PathsExclude, l.NeverSynced(), paths.Options{})
+	filter, err := paths.NewFilter(a.Config.PathsInclude, a.Config.PathsExclude, l.NeverSynced(),
+		paths.Options{FoldCase: choose(probeOf(p.volume)).foldPatterns})
 	if err == nil {
 		s.scanner, err = a.NewScanner(scan.Options{Layout: l, Git: done.options.Git, Filter: filter})
 	}

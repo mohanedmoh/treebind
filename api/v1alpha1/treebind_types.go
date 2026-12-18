@@ -1046,6 +1046,9 @@ const (
 	// ReasonReservedPath means the branch has a file where the agent keeps its own state,
 	// and a checkout or an update would write it there.
 	ReasonReservedPath = "ReservedPath"
+	// ReasonCaseCollision means a commit of the branch has two names that differ only in
+	// case, and the volume holds one file for both. Nothing of the commit was written.
+	ReasonCaseCollision = "CaseCollision"
 	// ReasonFetchFailed means a command that asks the repository failed: the host cannot
 	// be reached, its host key is not trusted for another cause than the two below, as
 	// for one that known_hosts marks as revoked, or the repository does not exist. A host

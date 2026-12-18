@@ -162,6 +162,8 @@ var failedStepReasons = map[string]string{
 		"another branch",
 	treebindv1alpha1.ReasonBranchNotFound: "the repository has no such branch, or no default branch to follow",
 	treebindv1alpha1.ReasonReservedPath:   "the branch has a file where the agent keeps its own state",
+	treebindv1alpha1.ReasonCaseCollision: "the branch has names that differ only in case, which the volume holds as " +
+		"one file: see the log of the sync pod",
 	treebindv1alpha1.ReasonFetchFailed: "the repository could not be asked: the host cannot be reached, its host key " +
 		"is not trusted, or the repository does not exist",
 	treebindv1alpha1.ReasonAuthenticationFailed: "the Git host did not let the agent in: it refused the token or " +
