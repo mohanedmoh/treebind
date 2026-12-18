@@ -28,6 +28,7 @@ import (
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
 )
 
 // The agent clones the repository the Treebind names (docs/adr/0018). That takes three
@@ -362,3 +363,84 @@ func TestTheAgentIsToldTheFileOfTheTokenAndNeverTheToken(t *testing.T) {
 		t.Errorf("%s is set for a Treebind without a token", agentconfig.EnvTokenFile)
 	}
 }
+
+// githubAppURLCandidates are addresses that sit on both sides of the rule of the API server for a GitHub App, which is that the
+// address is https://host/owner/name, and of the agent, which reads the owner and the name from it to narrow a token to them.
+func githubAppURLCandidates() []string {
+	return []string{
+		"https://github.com/acme/dashboards.git", "https://github.com/acme/dashboards", "https://github.com/acme/dashboards/",
+		"https://github.com/acme/dashboards.git/", "https://github.com:443/acme/dashboards.git", "https://github.com:99999/acme/x.git",
+		"https://ghe.example.org:8443/acme/x.git", "https://acme.ghe.com/acme/x.git", "https://[::1]:8443/acme/x.git",
+		"https://[fd00::1%25eth0]/acme/x.git", "https://GitHub.com/acme/x.git", "HTTPS://github.com/acme/x.git",
+		"https://user@github.com/acme/x.git", "https://user:pw@github.com/acme/x.git", "https://github.com/acme",
+		"https://github.com/", "https://github.com", "https://github.com/acme/x/y", "https://github.com/acme/x/y.git",
+		"https://github.com/acme/x.git?a=b", "https://github.com/acme/x.git#f", "https://github.com//x", "https://github.com/acme//x",
+		"https://github.com/acme.git/dashboards", "https://github.com/acme/dash.git.board", "https://github.com/a-b/c_d.e",
+		"https://github.com/acme/.git", "https://github.com/acme/..git", "https://github.com/acme/...git", "https://github.com/./x",
+		"https://github.com/../x", "https://github.com/acme/.", "https://github.com/acme/..", "https://github.com/acme/.x",
+		"https://github.com/acme/x.", "https://github.com/acme/-x", "https://github.com/acme/a%20b", "https://github.com/acme/a b",
+		"https://github.com/acme/%2e%2e", "https://github.com/acme/é", "https://github.com/éacme/x", "https://éxample.com/a/b.git",
+		"https://github.com/acme/" + strings.Repeat("a", 2000), "https://github.com/acme/" + strings.Repeat("a", 2040),
+		sshRepositoryURL, httpRepositoryURL, "https:///acme/x.git", "https://:443/acme/x.git", "",
+	}
+}
+
+var _ = Describe("repository.auth.githubApp", func() {
+	var counter int
+
+	created := func(ctx context.Context, address string) bool {
+		GinkgoHelper()
+		counter++
+		treebind := newTreebind(fmt.Sprintf("app-url-%d", counter))
+		treebind.Spec.Repository.URL = address
+		treebind.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}
+		err := k8sClient.Create(ctx, treebind)
+		if err == nil {
+			Expect(k8sClient.Delete(ctx, treebind)).To(Succeed())
+		}
+		return err == nil
+	}
+
+	// agentTakes says whether the agent starts in the pod that the operator makes for the Treebind, and can make the token: the
+	// settings that the operator gives it pass its own checks, and the address gives an API and a repository.
+	agentTakes := func(address string) error {
+		treebind := newTreebind(testTreebindName)
+		treebind.Namespace = testNamespace
+		treebind.Spec.Repository.URL = address
+		treebind.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}
+		statefulSet, err := desiredStatefulSet(treebind, agentSettings{Image: testImage, StatusIssuer: testIssuer, StatusSubject: testSubject})
+		if err != nil {
+			return err
+		}
+		env := agentEnvironmentOf(statefulSet.Spec.Template.Spec.Containers[0])
+		config, err := agentconfig.FromEnv(func(name string) string { return env[name] })
+		if err != nil {
+			return err
+		}
+		if _, err := githubapp.APIBase(config.RepoURL); err != nil {
+			return err
+		}
+		_, _, err = githubapp.Repository(config.RepoURL)
+		return err
+	}
+
+	It("is taken by the agent whenever the API server takes it", func() {
+		ctx := context.Background()
+		var accepted, refused int
+		for _, address := range githubAppURLCandidates() {
+			ok := created(ctx, address)
+			if err := agentTakes(address); ok && err != nil {
+				Fail(fmt.Sprintf("address %q: the API server accepts it for a GitHub App, the agent refuses it (%v): "+
+					"a value that the API server takes and the agent refuses leaves a sync pod that exits at start for ever",
+					address, err))
+			}
+			if ok {
+				accepted++
+			} else {
+				refused++
+			}
+		}
+		Expect(accepted).To(BeNumerically(">", 8))
+		Expect(refused).To(BeNumerically(">", 8))
+	})
+})

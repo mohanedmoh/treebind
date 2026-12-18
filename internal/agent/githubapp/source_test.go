@@ -47,6 +47,8 @@ type theApp struct {
 	keyFile string
 	// slow is how long a call takes, on the clock of the source.
 	slow time.Duration
+	// clients is how often the source asked for a client to call the API with.
+	clients atomic.Int32
 }
 
 type fakeClock struct {
@@ -92,14 +94,14 @@ func newApp(t *testing.T, write bool) *theApp {
 	}
 	source, err := New(Options{
 		AppID: appID, InstallationID: installationID, KeyFile: a.keyFile, URL: repositoryURL,
-		Write: write, File: filepath.Join(a.dir, "token", "installation-token"), HTTP: server.Client(), UserAgent: testAgent,
-		Now: a.clock.Now,
+		Write: write, File: filepath.Join(a.dir, "token", "installation-token"), UserAgent: testAgent,
+		APIBase: server.URL,
+		NewHTTP: func() (*http.Client, error) { a.clients.Add(1); return server.Client(), nil },
+		Now:     a.clock.Now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The API is the stand-in's, and not the one that the address of the repository gives.
-	source.client.Base = server.URL
 	if err := os.MkdirAll(filepath.Join(a.dir, "token"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +276,8 @@ func TestTwoCommandsAtOnceMakeOneToken(t *testing.T) {
 }
 
 func TestNewRefusesWhatCannotWork(t *testing.T) {
-	good := Options{AppID: 1, InstallationID: 2, KeyFile: "/k", URL: "https://github.com/acme/x.git", File: "/t/token", HTTP: http.DefaultClient}
+	good := Options{AppID: 1, InstallationID: 2, KeyFile: "/k", URL: "https://github.com/acme/x.git", File: "/t/token",
+		NewHTTP: func() (*http.Client, error) { return http.DefaultClient, nil }}
 	for name, change := range map[string]func(*Options){
 		"no app":                        func(o *Options) { o.AppID = 0 },
 		"no installation":               func(o *Options) { o.InstallationID = -1 },
@@ -283,7 +286,7 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 		"a token file that is relative": func(o *Options) { o.File = "token" },
 		"an address that is ssh":        func(o *Options) { o.URL = "ssh://git@github.com/acme/x.git" },
 		"an address with no repository": func(o *Options) { o.URL = "https://github.com/acme" },
-		"no client for the API":         func(o *Options) { o.HTTP = nil },
+		"no client for the API":         func(o *Options) { o.NewHTTP = nil },
 	} {
 		o := good
 		change(&o)
@@ -396,5 +399,32 @@ func TestNoTemporaryFileIsLeftBehind(t *testing.T) {
 
 	if entries, _ := os.ReadDir(filepath.Join(a.dir, "token")); len(entries) != 0 {
 		t.Errorf("the directory holds %d files after a failure", len(entries))
+	}
+}
+
+// The client is made again for each token, so that a bundle of authorities that was changed is the one that the call trusts, and a
+// client that cannot be made is a failure of the call and not of the credentials of the App.
+func TestTheClientIsMadeAgainForEachTokenAndItsFailureIsNotARefusalOfTheApp(t *testing.T) {
+	a := newApp(t, true)
+	if err := a.source.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.clock.pass(55 * time.Minute)
+	if err := a.source.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if a.clients.Load() != 2 || a.mints.Load() != 2 {
+		t.Errorf("%d clients for %d tokens, want one for each", a.clients.Load(), a.mints.Load())
+	}
+
+	a.source.o.NewHTTP = func() (*http.Client, error) {
+		return nil, errors.New("the file of the authorities holds no certificate")
+	}
+	a.clock.pass(59*time.Minute + 30*time.Second)
+	err := a.source.Ensure(context.Background())
+
+	var failure *Error
+	if !errors.As(err, &failure) || failure.Auth || !strings.Contains(err.Error(), "no certificate") {
+		t.Errorf("error = %v, want a failure of the call that says why, and not a refusal of the App", err)
 	}
 }

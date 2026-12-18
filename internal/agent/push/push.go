@@ -473,7 +473,7 @@ func (p *Pusher) fail(err error, format string, args ...any) *Error {
 		return &Error{Reason: reason, Message: fmt.Sprintf(format, args...) + hint, Err: err}
 	}
 	if git.AuthenticationFailed(err) {
-		return &Error{Reason: ReasonAuthenticationFailed, Message: fmt.Sprintf(format, args...) + checkout.AuthenticationHint, Err: err}
+		return &Error{Reason: ReasonAuthenticationFailed, Message: fmt.Sprintf(format, args...) + checkout.AuthenticationHintOf(err), Err: err}
 	}
 	if git.CertificateNotTrusted(err) {
 		return &Error{Reason: ReasonCertificateNotTrusted, Message: fmt.Sprintf(format, args...) + checkout.CertificateHintOf(err), Err: err}

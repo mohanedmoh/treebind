@@ -955,7 +955,7 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 		if why, hint, refused := checkout.RefusedHostKey(e.Err); refused {
 			e.Reason, e.Message = why, e.Message+hint
 		} else if git.AuthenticationFailed(e.Err) {
-			e.Reason, e.Message = ReasonAuthenticationFailed, e.Message+checkout.AuthenticationHint
+			e.Reason, e.Message = ReasonAuthenticationFailed, e.Message+checkout.AuthenticationHintOf(e.Err)
 		} else if git.CertificateNotTrusted(e.Err) {
 			e.Reason, e.Message = ReasonCertificateNotTrusted, e.Message+checkout.CertificateHintOf(e.Err)
 		}

@@ -65,6 +65,9 @@ type Error struct {
 	// Auth is set when a command that failed says that the host refused its credentials, or asked for credentials
 	// that it was not given (see AuthenticationFailed).
 	Auth bool
+	// FromSource is set, with Auth, when the token that the host refused was one that a TokenSource made, so that what is said of the
+	// failure is about the App and not about a Secret that a person keeps.
+	FromSource bool
 	// Certificate is set when a command that failed says that the certificate of an https:// host does not verify, or
 	// that the file of certificate authorities could not be used (see CertificateNotTrusted).
 	Certificate bool

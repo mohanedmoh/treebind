@@ -135,6 +135,13 @@ func goldenTreebinds() map[string]struct {
 	signedByEither := signedBySSH.DeepCopy()
 	signedByEither.Spec.Repository.Verification.OpenPGPKeysConfigMapRef = &treebindv1alpha1.KeySelector{Name: "pgp-keys", Key: "pgp-keys.asc"}
 
+	// A GitHub App puts the key and a volume in memory for the token into the pod, and the numbers into its environment. Only a
+	// Treebind that names one has them (docs/adr/0080).
+	asApp := smallest()
+	asApp.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{GitHubApp: &treebindv1alpha1.GitHubAppSpec{
+		AppID: 123456, InstallationID: 7890123, PrivateKeySecretRef: treebindv1alpha1.KeySelector{Name: "dashboards-app", Key: "private-key.pem"},
+	}}
+
 	anyUserID := settings
 	anyUserID.ArbitraryUserID = true
 	return map[string]struct {
@@ -147,6 +154,7 @@ func goldenTreebinds() map[string]struct {
 		"the smallest Treebind, with any user ID set":                    {smallest(), anyUserID},
 		"a Treebind that verifies the signatures of SSH":                 {signedBySSH, settings},
 		"a Treebind that verifies the signatures of SSH and OpenPGP":     {signedByEither, settings},
+		"a Treebind that authenticates as a GitHub App":                  {asApp, settings},
 	}
 }
 

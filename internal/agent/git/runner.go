@@ -753,10 +753,11 @@ func (r *Runner) run(ctx context.Context, timeout time.Duration, args []string) 
 
 // runWithToken runs a command that asks the repository, with the token that the source makes: the source is asked before it, and
 // a command that the host refuses is run once more after a renewal, which the source refuses when it made a token a moment ago.
+// The error of a command that the host refused says that the token was the source's.
 func (r *Runner) runWithToken(ctx context.Context, timeout time.Duration, args []string) (Result, error) {
 	sub := args[0]
 	if err := r.askSource(ctx, r.source.Ensure); err != nil {
-		return Result{}, &Error{Subcommand: sub, Cause: &tokenFailure{err: err}, Auth: authFailed(err)}
+		return Result{}, &Error{Subcommand: sub, Cause: &tokenFailure{err: err}, Auth: authFailed(err), FromSource: true}
 	}
 	result, err := r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
 	if !AuthenticationFailed(err) {
@@ -770,11 +771,19 @@ func (r *Runner) runWithToken(ctx context.Context, timeout time.Duration, args [
 	switch {
 	case renewErr != nil && authFailed(renewErr):
 		// The host refuses the App itself, which says more than that it refused the token that was held.
-		return result, &Error{Subcommand: sub, Cause: &tokenFailure{err: renewErr, renewal: true}, Auth: true}
-	case renewErr != nil || !renewed:
-		return result, err
+		return result, &Error{Subcommand: sub, Cause: &tokenFailure{err: renewErr, renewal: true}, Auth: true, FromSource: true}
+	case renewErr == nil && renewed:
+		result, err = r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
 	}
-	return r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
+	return result, fromSource(err)
+}
+
+// fromSource marks the error of a command that the host refused as one of a token that a source made.
+func fromSource(err error) error {
+	if failure, ok := errors.AsType[*Error](err); ok && failure.Auth {
+		failure.FromSource = true
+	}
+	return err
 }
 
 // askSource calls the source with the loop promised that it takes a while.

@@ -34,6 +34,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
+	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/reach"
 )
@@ -68,6 +69,12 @@ const (
 	// auth.tokenSecretRef and its key (docs/adr/0049). It is a path and never the token, and it is not set when the
 	// Treebind has no token, so that a pod template that never had it does not change.
 	EnvTokenFile = "TREEBIND_TOKEN_FILE"
+	// EnvGitHubAppID, EnvGitHubAppInstallationID and EnvGitHubAppKeyFile say which GitHub App the agent authenticates as, which
+	// installation of it, and the file, in the pod, of its private key: the mount path of the Secret of
+	// spec.repository.auth.githubApp (docs/adr/0080). They are set together or not at all.
+	EnvGitHubAppID             = "TREEBIND_GITHUB_APP_ID"
+	EnvGitHubAppInstallationID = "TREEBIND_GITHUB_APP_INSTALLATION_ID"
+	EnvGitHubAppKeyFile        = "TREEBIND_GITHUB_APP_KEY_FILE"
 	// EnvSyncInterval is how often the agent pulls, as a Go duration such as 30s. The default is
 	// the one of the CRD when it is not set. EnvSyncDirection is pull or bidirectional.
 	EnvSyncInterval  = "TREEBIND_SYNC_INTERVAL"
@@ -195,6 +202,10 @@ const (
 	DefaultConflictPolicy = ConflictFollowRemote
 )
 
+// GitHubAppTokenDir is the directory, in the volume of temporary files of the pod, where the agent puts the token that it makes of a
+// GitHub App, for the credential helper of Git to read. Only the agent's user reads it.
+const GitHubAppTokenDir = "/tmp/treebind-github-app"
+
 // SigningTempDir is where Git writes the file of a commit that is signed, or of a signature that it checks, in the pod of a
 // Treebind that signs or verifies: the operator mounts a volume of the pod alone there, since the filesystem of the container is
 // read-only, and a claim that the application writes would let it change what gets signed or checked.
@@ -226,6 +237,10 @@ type Config struct {
 	// TokenFile is the file of the token for an https:// repository, or empty when there is none. The agent never reads
 	// it: Git asks the agent's binary, started as its credential helper, which reads it at every question.
 	TokenFile string
+	// GitHubAppID, GitHubAppInstallationID and GitHubAppKeyFile are the App, the installation and the file of the key of a
+	// GitHub App, or zero and empty when the repository does not use one. The key is read when a token is made and never held.
+	GitHubAppID, GitHubAppInstallationID int64
+	GitHubAppKeyFile                     string
 
 	// SyncInterval is how often the agent pulls, and SyncDirection says whether it also commits
 	// and pushes the application's edits: pull, or bidirectional.
@@ -289,6 +304,8 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	get := func(name string) string { return strings.TrimSpace(getenv(name)) }
 	interval, intervalErr := CheckSyncInterval(get(EnvSyncInterval))
 	settleTime, settleTimeErr := CheckSettleTime(get(EnvSyncSettleTime))
+	appID, appIDErr := checkAppNumber(get(EnvGitHubAppID))
+	installation, installationErr := checkAppNumber(get(EnvGitHubAppInstallationID))
 	maxDeletions, maxDeletionsErr := CheckMaxDeletions(get(EnvSyncMaxDeletions))
 	commitMaxPerHour, commitMaxPerHourErr := CheckCommitMaxPerHour(get(EnvCommitMaxPerHour))
 	maxFileMiB, maxFileMiBErr := CheckMaxFileMiB(get(EnvCommitMaxFileMiB))
@@ -311,6 +328,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		CABundleFile:   get(EnvCABundleFile),
 		HTTPSProxy:     get(EnvHTTPSProxy),
 		TokenFile:      get(EnvTokenFile),
+		GitHubAppID:    appID, GitHubAppInstallationID: installation, GitHubAppKeyFile: get(EnvGitHubAppKeyFile),
 		SyncInterval:   interval,
 		SettleTime:     settleTime,
 		SyncDirection:  get(EnvSyncDirection),
@@ -355,7 +373,63 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	if maxFileMiBErr != nil {
 		err = errors.Join(fmt.Errorf("%s %w", EnvCommitMaxFileMiB, maxFileMiBErr), err)
 	}
+	if appIDErr != nil {
+		err = errors.Join(fmt.Errorf("%s %w", EnvGitHubAppID, appIDErr), err)
+	}
+	if installationErr != nil {
+		err = errors.Join(fmt.Errorf("%s %w", EnvGitHubAppInstallationID, installationErr), err)
+	}
+	err = errors.Join(err, config.checkGitHubApp(get(EnvGitHubAppID) != "", get(EnvGitHubAppInstallationID) != ""))
 	return config, errors.Join(err, includeErr, excludeErr, notScannedErr)
+}
+
+// checkAppNumber returns the number of an App or of an installation that a value stands for, zero when it is empty, or the reason
+// it cannot be one: digits and nothing else, above zero, in 63 bits. GitHub gives both as whole numbers.
+func checkAppNumber(raw string) (int64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	value, err := strconv.ParseUint(raw, 10, 63)
+	if err != nil || value == 0 {
+		return 0, errors.New("must be a whole number above zero")
+	}
+	return int64(value), nil
+}
+
+// checkGitHubApp says what is wrong with the settings of a GitHub App, when there are any: the three are set together, the key is
+// a file with an absolute path, the repository is an https:// address of owner and name, and no token or ssh key is set beside
+// them. The CRD says the same of the spec, and a value that it accepts and the agent refuses would leave a sync pod that exits
+// at start for ever.
+func (c Config) checkGitHubApp(idSet, installationSet bool) error {
+	if !idSet && !installationSet && c.GitHubAppKeyFile == "" {
+		return nil
+	}
+	var problems []error
+	for _, setting := range []struct {
+		env string
+		set bool
+	}{{EnvGitHubAppID, idSet}, {EnvGitHubAppInstallationID, installationSet}, {EnvGitHubAppKeyFile, c.GitHubAppKeyFile != ""}} {
+		if !setting.set {
+			problems = append(problems, fmt.Errorf("%s is not set, and the settings of a GitHub App are set together", setting.env))
+		}
+	}
+	if c.GitHubAppKeyFile != "" && !cleanAbsolute(c.GitHubAppKeyFile) {
+		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvGitHubAppKeyFile))
+	}
+	if !strings.HasPrefix(strings.ToLower(c.RepoURL), SchemeHTTPS+"://") {
+		problems = append(problems, fmt.Errorf("%s is set, and only an https:// repository takes a GitHub App: the token of the "+
+			"App is never sent over another transport", EnvGitHubAppKeyFile))
+	} else if _, _, err := githubapp.Repository(c.RepoURL); err != nil {
+		problems = append(problems, fmt.Errorf("%s is set, and the address of the repository is not one that a token of an App can be "+
+			"narrowed to: %w", EnvGitHubAppKeyFile, err))
+	}
+	if c.TokenFile != "" {
+		problems = append(problems, fmt.Errorf("%s and %s are both set, and a repository takes one of them", EnvGitHubAppKeyFile, EnvTokenFile))
+	}
+	if c.SSHKeyFile != "" {
+		problems = append(problems, fmt.Errorf("%s and %s are both set, and a repository takes one of them", EnvGitHubAppKeyFile, EnvSSHKeyFile))
+	}
+	return errors.Join(problems...)
 }
 
 func orDefault(value, fallback string) string {

@@ -36,6 +36,17 @@ func TestAPullThatTheHostDidNotLetInIsAnAuthenticationFailure(t *testing.T) {
 	}
 }
 
+func TestAPullThatTheHostRefusedTheTokenOfAGitHubAppForSaysWhatToPutRightOfTheApp(t *testing.T) {
+	refused := &git.Error{Subcommand: killedCommand, ExitCode: 128, Auth: true, FromSource: true, Stderr: "fatal: Authentication failed for 'https://h/r.git/'"}
+	p := &Puller{o: Options{Branch: branchMain}}
+
+	got := p.fail(ReasonFetchFailed, "the branch main cannot be fetched: %v", refused)
+
+	if got.Reason != ReasonAuthenticationFailed || !strings.HasSuffix(got.Message, checkout.GitHubAppHint) {
+		t.Errorf("fail = %+v, want AuthenticationFailed with the hint of the App", got)
+	}
+}
+
 // killedCommand is the subcommand of the error of a fetch that was killed.
 const killedCommand = "fetch"
 

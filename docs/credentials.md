@@ -7,12 +7,13 @@ The sync agent reaches a repository with one credential, in a Secret that the sy
 | :-- | :-- | :-- |
 | `ssh://` | `sshKeySecretRef` and `knownHostsConfigMapRef` | A deploy key, and the host keys that the host is checked against ([the quickstart](quickstart.md)) |
 | `https://` | `tokenSecretRef` | A token of the Git host, given as a password |
+| `https://` on GitHub | `githubApp` | A [GitHub App](#a-github-app): the agent makes a token of one repository, and no token is made by a person |
 | `https://`, public | nothing | No credential |
 
 Whoever may create or change a Treebind in a namespace can use these credentials, and can send a token, or any other one-line
 value of a Secret there, to a server of their choice: [what those rights give](rbac.md#what-the-right-to-create-a-treebind-gives).
 
-A Treebind has a token or a key, never both, and a token only with an `https://` address: the API server refuses anything else
+A Treebind has a token, a key or a GitHub App, never two of them, and a token or an App only with an `https://` address: the API server refuses anything else
 when the Treebind is applied. How the token is handled is in
 [ADR 0049](adr/0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md).
 
@@ -79,6 +80,91 @@ value over 16 KiB are refused, and the `Checkout` or `Pull` check says so, namin
 - **It never writes it down.** The token is in no URL, argument, environment variable, file of the claim, log line, status, Event or
   error. Git asks the agent's own binary for it, which reads the file of the Secret at that moment, and the certificate of the host is
   always verified.
+
+## A GitHub App
+
+A GitHub App gives the sync access to one repository without the token of a person. The installation of the App chooses the
+repositories and the permissions, and the token that the agent makes of it lives for an hour and is made again before it ends, so
+there is no token to make, to rotate or to lose when a person leaves. It is for repositories of GitHub, of GitHub Enterprise Cloud
+with data residency (`*.ghe.com`) and of GitHub Enterprise Server, through an `https://` address.
+
+> **Not yet tried against GitHub itself.** The tests run the agent against a stand-in of the API that checks what GitHub checks: the
+> signature of the JWT, the permission and the repository that the token is asked for. The first real run needs an App that is
+> installed on a test repository.
+
+### Make the App
+
+On the account or the organization that owns the repository, under Settings, Developer settings, GitHub Apps, New GitHub App:
+
+- **Webhook**: clear *Active*. The sync never receives one.
+- **Repository permissions**: *Contents*, *Read-only* for a Treebind that only pulls, *Read and write* for one that is
+  `bidirectional`. *Metadata: Read-only* is added by GitHub. Nothing else: the agent asks for the one permission, and the token
+  is never larger than the installation allows.
+- **Where can this GitHub App be installed**: only on this account.
+
+Then, on the page of the App, note the **App ID** and make a **private key**, which GitHub downloads as a `.pem` file. Install the
+App on the account, with *Only select repositories* and the one repository. The number at the end of the address of the settings
+page of the installation, `https://github.com/settings/installations/<number>`, is the **installation ID**.
+
+### The Secret and the Treebind
+
+Put the key in a Secret in the namespace of the Treebind:
+
+```sh
+kubectl -n apps create secret generic dashboards-app --from-file=private-key.pem=./private-key.pem
+```
+
+```yaml
+spec:
+  repository:
+    url: https://github.com/acme/dashboards.git
+    branch: main
+    auth:
+      githubApp:
+        appID: 123456
+        installationID: 7890123
+        privateKeySecretRef:
+          name: dashboards-app
+          key: private-key.pem
+```
+
+The address has to be of the form `https://host/owner/name`, with or without `.git`. `githubApp` is not set together with
+`tokenSecretRef` or `sshKeySecretRef`. The key is taken as GitHub gives it (PKCS#1) or as `openssl` writes it (PKCS#8), and not
+with a passphrase.
+
+### What the agent does with it
+
+- **It makes the token itself**, before the first command that asks the host and again when less than ten minutes of the hour are
+  left. It signs a short JWT with the key and trades it for a token of the installation that is **limited to the one repository of
+  the address and to the permission *Contents*, read for `pull` and write for `bidirectional`**. The operator never reads the Secret.
+- **It sends the token as the password of the user `x-access-token`**, only to the host, the scheme and the port of the address, as for
+  any token. The token is in a file that only the agent reads, in a volume in memory of its own, which is not on the disk of the node, and in no argument,
+  variable, log line, status or Event. The key is read at each token, and in no other way.
+- **It asks the API of the host of the repository and of that host only**: `api.github.com` for `github.com`,
+  `api.<name>.ghe.com` for `<name>.ghe.com`, and `https://<host>/api/v3` for any other host, which is taken to be a GitHub Enterprise
+  Server. There is no field to say another address, so that the JWT of the App goes only where the repository is. The calls use the
+  proxy and the certificate authorities of the Treebind ([reaching a Git host](restricted-networks.md)).
+- **It makes another token when the host refuses the one that it holds**, as when the token was revoked, and runs the command again
+  once. When the App itself is refused, the `Checkout`, `Pull` or `Push` check says why, with `AuthenticationFailed`.
+
+### When GitHub does not give a token
+
+| What the message says | What it means | What to do |
+| :-- | :-- | :-- |
+| `GitHub did not accept the signed request of the App (401)` | The `appID` is not the App's, the key is not one of its keys, or the clock of the node is far off | Check the App ID, make a key again, and check the time of the node |
+| `GitHub does not know the installation ... (404)` | The `installationID` is wrong, or the App is not installed on the account of the repository | Check the number, and install the App on the account that owns the repository |
+| `GitHub refused the request of the App (403)` | The installation is suspended | Unsuspend it in the settings of the installation |
+| `GitHub cannot give a token for the repository ... (422)` | The repository is not one of the installation, or the App was not given *Contents* at that level | Add the repository to the installation, and give the App the permission |
+| `the private key of the App in ... is no key that can be used` | The Secret has no key under that name, or the file is not a PEM key without a passphrase | Put the key in the Secret as GitHub gave it |
+| `GitHub cannot be reached`, `GitHub limited the rate of the requests` | The API host does not answer, or a limit applies: the sync asks again, and `Ready` stays as it was | [Allow the egress to the API host](network-policies.md#the-git-host) |
+
+Each is `AuthenticationFailed` except the last, which is `FetchFailed` and clears by itself. The next try reads the Secret and asks
+again, with no restart.
+
+### Rotating the key of an App
+
+Make a second key in the settings of the App, apply it to the Secret as for [a token](#rotating-a-token-or-a-key), wait for the
+kubelet, and delete the first key in the settings of the App once a sync has passed. The agent reads the file at each token.
 
 ## Rotating a token or a key
 

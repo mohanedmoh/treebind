@@ -897,6 +897,62 @@ func TestFromEnvTakesATokenFileOnlyForAnHTTPSRepository(t *testing.T) {
 	}
 }
 
+// exponent is a number that is written with one, which the settings of an App do not take.
+const exponent = "1e3"
+
+func TestFromEnvTakesAGitHubAppOnlyWholeAndOnlyForAnHTTPSRepositoryOfOwnerAndName(t *testing.T) {
+	const appKeyFile = "/etc/treebind/github-app/private-key.pem"
+	app := func(env map[string]string) {
+		env[EnvRepoURL] = "https://github.com/acme/dashboards.git"
+		env[EnvGitHubAppID], env[EnvGitHubAppInstallationID], env[EnvGitHubAppKeyFile] = "123456", "7890123", appKeyFile
+	}
+	env := complete()
+	app(env)
+	config, err := fromMap(env)
+	if err != nil || config.GitHubAppID != 123456 || config.GitHubAppInstallationID != 7890123 || config.GitHubAppKeyFile != appKeyFile {
+		t.Fatalf("FromEnv = %+v, %v, want the App taken", config, err)
+	}
+	if plain, err := fromMap(complete()); err != nil || plain.GitHubAppID != 0 || plain.GitHubAppKeyFile != "" {
+		t.Errorf("FromEnv with no App = %+v, %v", plain, err)
+	}
+
+	for name, test := range map[string]struct {
+		change func(map[string]string)
+		names  string
+	}{
+		"no App id":                   {func(e map[string]string) { delete(e, EnvGitHubAppID) }, EnvGitHubAppID},
+		"no installation":             {func(e map[string]string) { delete(e, EnvGitHubAppInstallationID) }, EnvGitHubAppInstallationID},
+		"no key file":                 {func(e map[string]string) { delete(e, EnvGitHubAppKeyFile) }, EnvGitHubAppKeyFile},
+		"an App id of zero":           {func(e map[string]string) { e[EnvGitHubAppID] = "0" }, EnvGitHubAppID},
+		"an App id below zero":        {func(e map[string]string) { e[EnvGitHubAppID] = "-3" }, EnvGitHubAppID},
+		"an App id of text":           {func(e map[string]string) { e[EnvGitHubAppID] = "abc" }, EnvGitHubAppID},
+		"an installation of 1e3":      {func(e map[string]string) { e[EnvGitHubAppInstallationID] = exponent }, EnvGitHubAppInstallationID},
+		"a key file that is relative": {func(e map[string]string) { e[EnvGitHubAppKeyFile] = "key.pem" }, EnvGitHubAppKeyFile},
+		"an ssh repository": {func(e map[string]string) {
+			e[EnvRepoURL], e[EnvSSHKeyFile], e[EnvKnownHostsFile] = sshURL, keyFile, hostFile
+		}, EnvGitHubAppKeyFile},
+		// Its own message: the ssh key beside would be a problem too, so the case above does not say that the address is.
+		"an ssh address with the files that ssh needs, and the App alone": {func(e map[string]string) {
+			e[EnvRepoURL], e[EnvKnownHostsFile] = sshURL, hostFile
+		}, "only an https:// repository takes a GitHub App"},
+		"a token beside":              {func(e map[string]string) { e[EnvTokenFile] = "/etc/treebind/token/token" }, EnvGitHubAppKeyFile},
+		"an ssh key beside":           {func(e map[string]string) { e[EnvSSHKeyFile] = keyFile }, EnvGitHubAppKeyFile},
+		"an address of no repository": {func(e map[string]string) { e[EnvRepoURL] = "https://github.com/acme" }, EnvGitHubAppKeyFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := complete()
+			app(env)
+			test.change(env)
+
+			_, err := fromMap(env)
+
+			if err == nil || !strings.Contains(err.Error(), test.names) {
+				t.Errorf("FromEnv = %v, want a problem that names %s", err, test.names)
+			}
+		})
+	}
+}
+
 const caFile = "/etc/treebind/ca/ca.crt"
 
 func TestFromEnvTakesTheCertificateAuthoritiesOfAnHTTPSRepository(t *testing.T) {

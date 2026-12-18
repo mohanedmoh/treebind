@@ -61,6 +61,9 @@ The host is an address outside the cluster, and the rule names it as an `ipBlock
 ([GitHub's page](https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port)).
 A Treebind with `spec.agent.network.httpsProxy` connects to the proxy only, so the rule is for the proxy's address and port, and
 none is needed for the Git host ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)).
+A Treebind that authenticates as a [GitHub App](credentials.md#a-github-app) also calls the API of the host, to make its token, on
+port 443: `api.github.com` for `github.com`, `api.<name>.ghe.com` for `<name>.ghe.com`, and the Git host itself, at `/api/v3`, for a
+GitHub Enterprise Server. The rule names those addresses as well.
 List only the ports that the Treebinds of the namespace use. The known hosts of a host on port 443 have the entry `[ssh.github.com]:443`,
 which `ssh-keyscan -p 443` writes ([host keys](host-keys.md)).
 

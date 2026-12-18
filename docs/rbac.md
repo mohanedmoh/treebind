@@ -52,6 +52,14 @@ namespace and mount its claims.**
   the namespace, the Git token of another Treebind too, and the agent gives its value as a password to the host of
   `repository.url`, which the same person writes. Any value of one line without spaces, up to 16 KiB, goes that way: a
   password, an API key, the token of a service account.
+- **The key of a GitHub App can sign for a server of their choice.** `auth.githubApp.privateKeySecretRef` may name any key of any
+  Secret of the namespace. The agent reads it only if it is an RSA key in PEM form, and sends not the key but a JWT that the key
+  signed, to the API of the host of `repository.url`, which the same person writes (`https://<host>/api/v3` for a host that is not
+  GitHub's). That JWT lives for about ten minutes, and **GitHub gives a token for any installation of the App for it, with every
+  permission that the installation was granted and on every repository of it**, which is more than the token of one repository
+  that `tokenSecretRef` puts at stake. A server that answers 401 makes the agent sign another about once a minute. Keep an App
+  for one purpose, give it the permission *Contents* and nothing else, and install it on the repositories that Treebinds of the
+  namespace need and on no others ([a GitHub App](credentials.md#a-github-app)).
 - **A deploy key can be used.** `auth.sshKeySecretRef` may name any SSH key that a Secret of the namespace holds. The key is
   not sent to the server, but the sync reads, and writes where the key may, a repository of their choice that the key opens.
 - **A signing key can sign their commits.** `commit.signing.sshKeySecretRef` may name any SSH key with no passphrase that a
