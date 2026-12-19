@@ -153,13 +153,29 @@ type slotRecord struct {
 // lastRecord is the record of the last slot of the lock that has one. A slot is made before its record is written (makeSlot
 // in the lock package), so the last may be empty for a moment, and the holder removes the slots before the one that it made
 // last, so a slot that was listed may be gone when it is read. A reader of the lock expects both, and so does this: it takes
-// the slot before an empty one, and lists again after one that is gone. A lock with no record at all gives the zero record.
+// the slot before an empty one, and lists again after one that is gone or after a listing that finds none. A lock with no record
+// at all gives the zero record.
 func lastRecord(t *testing.T, lockDir string) slotRecord {
 	t.Helper()
+	record, err := readLastRecord(os.ReadDir, lockDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+// readLastRecord is lastRecord with the listing of the directory given, and the failure returned.
+func readLastRecord(list func(string) ([]os.DirEntry, error), lockDir string) (slotRecord, error) {
 	for range 100 {
-		entries, err := os.ReadDir(lockDir)
-		if err != nil || len(entries) == 0 {
-			t.Fatalf("the lock directory holds no slot: %v", err)
+		entries, err := list(lockDir)
+		if err != nil {
+			return slotRecord{}, fmt.Errorf("the lock directory cannot be listed: %w", err)
+		}
+		if len(entries) == 0 {
+			// The holder is always there, but not at every moment of a listing: it makes the next slot and removes the one
+			// before it, and a listing that is held up between two reads of the directory may have none of them (#442). Another
+			// listing finds the slot that is there now.
+			continue
 		}
 		names := make([]string, 0, len(entries))
 		for _, e := range entries {
@@ -174,23 +190,22 @@ func lastRecord(t *testing.T, lockDir string) slotRecord {
 				break
 			}
 			if err != nil {
-				t.Fatal(err)
+				return slotRecord{}, err
 			}
 			if len(data) == 0 {
 				continue
 			}
 			var record slotRecord
 			if err := json.Unmarshal(data, &record); err != nil {
-				t.Fatalf("the slot %s is not a record: %v: %q", name, err, data)
+				return slotRecord{}, fmt.Errorf("the slot %s is not a record: %v: %q", name, err, data)
 			}
-			return record
+			return record, nil
 		}
 		if !gone {
-			return slotRecord{}
+			return slotRecord{}, nil
 		}
 	}
-	t.Fatal("the slots of the lock were removed under every look at them")
-	return slotRecord{}
+	return slotRecord{}, errors.New("the lock directory holds no slot, or the slots were removed, under every look at it")
 }
 
 // holderOf returns the holder in the last slot of the lock that has a record.
@@ -226,6 +241,63 @@ func TestTheLastSlotOfTheLockThatHasNoRecordYetIsNeitherARecordNorARelease(t *te
 	}
 	if got := holderOf(t, lockDir); got != "a-holder" {
 		t.Errorf("the holder was %q, want the one of the last slot that has a record", got)
+	}
+}
+
+// A listing of the directory that is made while the holder replaces its slot may find none, because no slot is there from the
+// start of the listing to its end, and a file system gives only the entries that are (#442). It is not a lock with no slot, and the
+// reader lists again.
+func TestAListingOfTheLockThatFindsNoSlotIsMadeAgain(t *testing.T) {
+	_, lockDir := claimWithState(t)
+	if err := os.WriteFile(slotFile(lockDir, 1), []byte(`{"holder":"a-holder","released":false}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listings := 0
+	list := func(dir string) ([]os.DirEntry, error) {
+		listings++
+		if listings <= 2 {
+			return nil, nil
+		}
+		return os.ReadDir(dir)
+	}
+
+	got, err := readLastRecord(list, lockDir)
+
+	if err != nil || got.Holder != "a-holder" {
+		t.Errorf("the record is %+v, %v, want the holder of the slot that the third listing found", got, err)
+	}
+	if listings != 3 {
+		t.Errorf("the directory was listed %d times, want 3", listings)
+	}
+}
+
+// A directory that is empty under every look at it is not a lock that a test can read, and the failure says so.
+func TestALockDirectoryThatHoldsNoSlotUnderEveryLookIsReported(t *testing.T) {
+	_, lockDir := claimWithState(t)
+
+	_, err := readLastRecord(func(string) ([]os.DirEntry, error) { return nil, nil }, lockDir)
+
+	if err == nil || !strings.Contains(err.Error(), "holds no slot") {
+		t.Errorf("error = %v, want one that says that the lock directory holds no slot", err)
+	}
+}
+
+// A listing that fails is not made again: it is a volume that cannot be read, and not a moment of the lock.
+func TestAListingOfTheLockThatFailsIsReportedAtOnce(t *testing.T) {
+	_, lockDir := claimWithState(t)
+	listings := 0
+	list := func(string) ([]os.DirEntry, error) {
+		listings++
+		return nil, errors.New("the volume cannot be read")
+	}
+
+	_, err := readLastRecord(list, lockDir)
+
+	if err == nil || !strings.Contains(err.Error(), "the volume cannot be read") {
+		t.Errorf("error = %v, want the one of the listing", err)
+	}
+	if listings != 1 {
+		t.Errorf("the directory was listed %d times, want once", listings)
 	}
 }
 
