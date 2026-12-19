@@ -53,8 +53,8 @@ Before you point Treebind at a real directory:
   files of an OCI image or artifact in a Pod, if your container runtime supports it.
 - **The application has a Git integration that understands its data.** Use that.
   [Grafana Git Sync](https://grafana.com/docs/grafana/latest/as-code/git-sync/) works in both directions, from the UI and
-  from the repository, and can require pull requests. Treebind does not open pull requests, and when both sides changed a
-  file, [one whole file wins](conflicts.md).
+  from the repository, and can require pull requests. Treebind can open a [pull request](pull-requests.md) for what the
+  application changed, but it does not review it, and when both sides changed a file, [one whole file wins](conflicts.md).
 - **The data is large, binary or changes all the time.** Treebind fetches
   [the whole history of the branch](checkout.md#memory-and-room-for-a-large-repository) to the volume, does not commit a
   file until it has been quiet for a while, and [limits its commits per hour](echo-loops.md). Use

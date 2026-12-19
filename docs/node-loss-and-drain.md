@@ -177,7 +177,7 @@ What goes wrong when the node still runs:
   ([ADR 0012](adr/0012-the-writer-lock-is-a-chain-of-exclusively-created-slots.md)): an agent that was frozen or cut off after its
   last check of the lock, in the middle of a step, finishes that step when it wakes up.
   - A push is a compare-and-swap: the Git host moves the branch only while it is still at the commit that the agent read, and the
-    agent never forces, so an agent that wakes up does not write over what the new one pushed.
+    agent never forces the branch that it follows, so an agent that wakes up does not write over what the new one pushed.
   - A commit and the fast-forward of a pull are compare-and-swaps of the branch of the checkout, and fail when the new agent has
     moved it.
   - The files that an update writes into your directory, and three updates of refs that ADR 0012 names, are not guarded by a

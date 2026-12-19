@@ -98,8 +98,9 @@ On the account or the organization that owns the repository, under Settings, Dev
 
 - **Webhook**: clear *Active*. The sync never receives one.
 - **Repository permissions**: *Contents*, *Read-only* for a Treebind that only pulls, *Read and write* for one that is
-  `bidirectional`. *Metadata: Read-only* is added by GitHub. Nothing else: the agent asks for the one permission, and the token
-  is never larger than the installation allows.
+  `bidirectional`. *Pull requests: Read and write* as well for a Treebind that makes [pull requests](pull-requests.md), and for
+  no other. *Metadata: Read-only* is added by GitHub. Nothing else: the agent asks for no other permission, and the token is never
+  larger than the installation allows.
 - **Where can this GitHub App be installed**: only on this account.
 
 Then, on the page of the App, note the **App ID** and make a **private key**, which GitHub downloads as a `.pem` file. Install the
@@ -136,7 +137,8 @@ with a passphrase.
 
 - **It makes the token itself**, before the first command that asks the host and again when less than ten minutes of the hour are
   left. It signs a short JWT with the key and trades it for a token of the installation that is **limited to the one repository of
-  the address and to the permission *Contents*, read for `pull` and write for `bidirectional`**. The operator never reads the Secret.
+  the address and to the permission *Contents*, read for `pull` and write for `bidirectional`**, and to *Pull requests: write* as
+  well for a Treebind that makes pull requests. The operator never reads the Secret.
 - **It sends the token as the password of the user `x-access-token`**, only to the host, the scheme and the port of the address, as for
   any token. The token is in a file that only the agent reads, in a volume in memory of its own, which is not on the disk of the node, and in no argument,
   variable, log line, status or Event. The key is read at each token, and in no other way.

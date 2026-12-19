@@ -93,7 +93,8 @@ say `NoConflict`, when `Synced` is `False` for another step, until a pull finds 
   and the pull goes on.
 - **It does not remove many files.** The cap of [the deletion guard](deletion-guard.md) applies to what a resolution removes.
 - **It does not force and does not rewrite.** The repository's refs are never written by a pull, and the push that follows
-  is the fast-forward of [pushing](local-changes.md).
+  is the fast-forward of [pushing](local-changes.md). With [pull requests](pull-requests.md) the push is to a branch of the agent's
+  own, which may be replaced when the commits are made again.
 - **A file that cannot be put on the winner's tree** because it has a file where your directory needs a directory, or the
   other way round, is left out, named in the check, and kept in the ref with `followRemote`. When that leaves nothing to put on
   the repository's tip, `followRemote` makes no commit and the checkout is moved to the tip.
