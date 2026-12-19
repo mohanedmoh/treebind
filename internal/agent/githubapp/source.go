@@ -41,6 +41,8 @@ type Options struct {
 	URL string
 	// Write asks for the right to write to the repository, and not only to read it.
 	Write bool
+	// PullRequests asks for the right to make pull requests as well, which needs Write (docs/adr/0082).
+	PullRequests bool
 	// File is where the token is put, for the credential helper of Git to read at every question: a file in a directory that only
 	// the agent can write in.
 	File string
@@ -85,6 +87,8 @@ const (
 	stillUsable = time.Minute
 	// maxKey is the most that is read of the file of the key, which holds a key of a few kilobytes.
 	maxKey = 64 << 10
+	// maxToken is the most that is read of the file of the token, which holds one of a few hundred bytes.
+	maxToken = 4 << 10
 )
 
 // New makes a Source, and refuses what cannot work: it reads neither the key nor the host.
@@ -94,6 +98,9 @@ func New(o Options) (*Source, error) {
 	}
 	if !filepath.IsAbs(o.KeyFile) || !filepath.IsAbs(o.File) {
 		return nil, errors.New("githubapp: the file of the key and the file of the token must be absolute paths")
+	}
+	if o.PullRequests && !o.Write {
+		return nil, errors.New("githubapp: pull requests need the right to write")
 	}
 	if o.NewHTTP == nil {
 		// The default client would take the proxy of the pod's environment, which the Treebind says (docs/adr/0072).
@@ -122,7 +129,7 @@ func New(o Options) (*Source, error) {
 	if o.Gap <= 0 {
 		o.Gap = defaultGap
 	}
-	return &Source{o: o, name: name, client: Client{Base: base, UserAgent: o.UserAgent, Now: o.Now}}, nil
+	return &Source{o: o, name: name, client: Client{Base: base, UserAgent: o.UserAgent, Now: o.Now, PullRequests: o.PullRequests}}, nil
 }
 
 // Ensure makes sure that the file holds a token that lasts: it makes one when there is none, or when the one that is there has
@@ -154,6 +161,25 @@ func (s *Source) Ensure(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// Token is Ensure, and the token that the file holds, for the calls to the API that are not Git's: the pull requests of a Treebind
+// that makes them. It is what the credential helper reads too, so it is no more than what Git is given. The error is the one of
+// Ensure.
+func (s *Source) Token(ctx context.Context) (string, error) {
+	if err := s.Ensure(ctx); err != nil {
+		return "", err
+	}
+	f, err := os.Open(s.o.File)
+	if err != nil {
+		return "", &Error{Step: stepFile, Message: fmt.Sprintf("the token cannot be read from %s: %v", s.o.File, pathless(err))}
+	}
+	defer func() { _ = f.Close() }()
+	content, err := io.ReadAll(io.LimitReader(f, maxToken+1))
+	if err != nil || len(content) > maxToken || len(content) == 0 {
+		return "", &Error{Step: stepFile, Message: fmt.Sprintf("the file %s does not hold a token", s.o.File)}
+	}
+	return string(content), nil
 }
 
 // Renew makes another token after the host refused the one that is held. It says whether it did, which it does not when a token
@@ -227,7 +253,7 @@ func (s *Source) mint(ctx context.Context) error {
 // cannotPut is the error of a token that cannot be put in the file. It does not wrap the error of the system, which a caller would
 // take for the sync volume that refuses a write.
 func (s *Source) cannotPut(err error) error {
-	return &Error{Step: "file", Message: fmt.Sprintf("the token cannot be put in %s: %v", s.o.File, pathless(err))}
+	return &Error{Step: stepFile, Message: fmt.Sprintf("the token cannot be put in %s: %v", s.o.File, pathless(err))}
 }
 
 // readKey reads and parses the file of the private key.

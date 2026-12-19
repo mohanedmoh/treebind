@@ -94,6 +94,7 @@ its section here is for the page that the last column names.
 | `NonFastForward` | `Push` | stays `True` for a `bidirectional` Treebind | [A push that the host refused](#a-push-that-the-host-refused): the next pull puts it right |
 | `PushFailed` | `Push` | stays `True` | [A push that the host refused](#a-push-that-the-host-refused): the host or the key |
 | `PushOutOfScope` | `Push` | `False` | [A push that the agent refused](#a-push-that-the-agent-refused-a-commit-outside-what-the-treebind-syncs) |
+| `PullRequestClosed` | `PullRequest` | `False` | [The agent's own branch](adr/0082-the-agent-may-replace-its-own-branch-for-a-pull-request.md): a person closed the pull request with no merge, and the agent opens no other for the same change; a change of a file opens one |
 | `FetchFailed` | `Checkout`, `Pull` | stays `True` | [A push that the host refused](#a-push-that-the-host-refused): the host or the key |
 | `AuthenticationFailed` | `Checkout`, `Pull`, `Push` | `False` | [Credentials](credentials.md#when-the-host-does-not-let-the-agent-in): the token or the key |
 | `HostKeyMismatch`, `HostKeyUnknown` | `Checkout`, `Pull`, `Push` | `False` | [Host keys](host-keys.md): ssh did not accept the key of the Git host |

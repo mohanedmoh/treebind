@@ -35,6 +35,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
+	"github.com/mohanedmoh/treebind/internal/agent/pullrequest"
 	"github.com/mohanedmoh/treebind/internal/agent/push"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
 	"github.com/mohanedmoh/treebind/internal/agent/secretscan"
@@ -56,6 +57,13 @@ const CheckCommit = "Commit"
 // the report after the commit, for a Treebind that syncs in both directions and pushes.
 const CheckPush = "Push"
 
+// CheckPullRequest is the name of the check that says what came of the pull request of the branch that the agent pushes to. It is in
+// the report after the push, and only for a Treebind that makes pull requests (docs/adr/0082).
+const CheckPullRequest = "PullRequest"
+
+// notPushedYet is what the pull request check says until the first push to the own branch.
+const notPushedYet = "not tried, because nothing is pushed to the branch of the agent's own yet"
+
 const (
 	// commitNotSettled is what the Commit check says before a file has settled.
 	commitNotSettled = "not tried, because no file has settled yet"
@@ -70,6 +78,15 @@ const (
 // Pusher pushes the commits of the checkout to the branch that it follows. The Pusher of package push is one.
 type Pusher interface {
 	Push(ctx context.Context) (push.Result, error)
+}
+
+// PullRequests makes and looks at the pull request of the branch that the agent pushes to. The Step of package pullrequest is one.
+type PullRequests interface {
+	// AfterPush is for a push that left the own branch at the commit head, or found it there. same says whether two commits carry the
+	// same change, or is nil when the pusher cannot say.
+	AfterPush(ctx context.Context, head string, same pullrequest.SameChange) (pullrequest.Status, error)
+	// Look looks at the pull request again when it is time to, and says whether it did.
+	Look(ctx context.Context) (pullrequest.Status, bool, error)
 }
 
 // Committer commits the changes that have settled. The Committer of package commit is one.
@@ -104,6 +121,9 @@ func (a *agent) scansFollow() bool {
 // commitsFollow says whether the scans are followed by commits: there are scans, and something to commit with.
 func (a *agent) commitsFollow() bool { return a.scansFollow() && a.NewCommitter != nil }
 
+// pullRequestsFollow says whether the pushes are followed by pull requests: there are pushes, and something to make them with.
+func (a *agent) pullRequestsFollow() bool { return a.pushesFollow() && a.PullRequests != nil }
+
 // pushesFollow says whether the scans are followed by pushes: there are scans, and something to push with. The push
 // does not depend on the commit step: commits that an earlier run left are pushed by this one.
 func (a *agent) pushesFollow() bool { return a.scansFollow() && a.NewPusher != nil }
@@ -131,6 +151,13 @@ type scans struct {
 	pushAfter    time.Time
 	pushFailures int
 	loggedPush   []string
+	// pullRequestPending says that the pull request of the own branch is to be made or looked for, for the commit pullRequestHead: a
+	// push left the own branch there, or found it there. It is tried again after pullRequestAfter when it did not work.
+	pullRequestPending  bool
+	pullRequestHead     string
+	pullRequestAfter    time.Time
+	pullRequestFailures int
+	loggedPullRequest   []string
 	// committer is what commits the settled changes. It is nil when it could not be made, which the Commit
 	// check says, and when the agent has none.
 	committer Committer
@@ -369,7 +396,11 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	}
 	// The push is of what the turn committed, in the same turn, and never beside a pull (docs/adr/0024).
 	s.pushStep(ctx, now, committed)
+	s.pullRequestStep(ctx, now)
 	next := seen.Next
+	if due := s.pullRequestAfter.Sub(now); s.pullRequestPending && due > 0 && (next == 0 || due < next) {
+		next = due
+	}
 	if due := s.pushAfter.Sub(now); s.pushPending && due > 0 && (next == 0 || due < next) {
 		// A push that was refused is tried at the scan after its wait, which a long wait of the scans would pass.
 		next = due
@@ -434,10 +465,97 @@ func (s *scans) pushStep(ctx context.Context, now time.Time, committed bool) {
 		return
 	}
 	s.pushPending, s.pushFailures, s.pushAfter = false, 0, time.Time{}
+	if result.OwnBranch && s.a.PullRequests != nil && (result.Outcome == push.Pushed || result.Outcome == push.NothingToPush) {
+		// The commits are on the own branch, and the pull request of it is made or looked for next.
+		s.pullRequestPending, s.pullRequestHead, s.pullRequestAfter, s.pullRequestFailures = true, result.To, time.Time{}, 0
+	}
 	// The report holds the push before the probe says that the agent is ready.
 	if result.Outcome == push.Pushed {
 		s.a.becomeReady("the first push worked, and the agent reports itself ready")
 	}
+}
+
+// pullRequestStep makes the pull request of the own branch after a push to it, tries again after a wait when that did not work, and
+// otherwise asks the step to look at an open one, which it does only now and then. It reports nothing when nothing was done.
+func (s *scans) pullRequestStep(ctx context.Context, now time.Time) {
+	pulls := s.a.PullRequests
+	if pulls == nil {
+		return
+	}
+	if s.pullRequestPending {
+		if now.Before(s.pullRequestAfter) {
+			return
+		}
+		got, err := pulls.AfterPush(ctx, s.pullRequestHead, s.sameChange())
+		if ctx.Err() != nil {
+			return
+		}
+		checked, reason := pullRequestResult(got, err)
+		s.reportPullRequest(checked)
+		if err != nil {
+			if backsOffPush(reason) {
+				s.pullRequestFailures++
+			} else {
+				s.pullRequestFailures = 0
+			}
+			s.pullRequestAfter = now.Add(syncloop.Next(s.a.Config.SyncInterval, syncloop.DefaultMaxWait, s.pullRequestFailures, s.a.draw()))
+			return
+		}
+		s.pullRequestPending, s.pullRequestFailures, s.pullRequestAfter = false, 0, time.Time{}
+		return
+	}
+	got, looked, err := pulls.Look(ctx)
+	if ctx.Err() != nil || !looked {
+		return
+	}
+	checked, _ := pullRequestResult(got, err)
+	s.reportPullRequest(checked)
+}
+
+// sameChange is the comparison of the pusher of whether two heads carry the same change, which is what makes a pull request that a
+// person closed stay closed when the commits are made again with other names, or nil for a pusher that has none.
+func (s *scans) sameChange() pullrequest.SameChange {
+	if comparing, ok := s.pusher.(interface {
+		SameChange(ctx context.Context, closedHead, head string) (bool, error)
+	}); ok {
+		return comparing.SameChange
+	}
+	return nil
+}
+
+// reportPullRequest puts the result of the pull request in the report and in the log, which has a line when what it says changes.
+func (s *scans) reportPullRequest(result preflight.Result) {
+	s.p.pullRequest = &result
+	s.a.publish(s.p)
+	s.loggedPullRequest = s.a.logChanges("pull request", []preflight.Result{result}, s.loggedPullRequest)
+}
+
+// pullRequestResult turns what the step found, or why it could not, into the result of the check, and says the reason of a failure.
+// A pull request that is open passes, with the reason that says so; one that a person closed with no merge fails, because the commits
+// wait for a person; one that was merged passes with nothing to say, which the pull of the next turn takes in.
+func pullRequestResult(got pullrequest.Status, err error) (preflight.Result, string) {
+	if err != nil {
+		reason := pullrequest.ReasonPushFailed
+		if failure, ok := errors.AsType[*pullrequest.Error](err); ok {
+			reason = failure.Reason
+		}
+		return preflight.Result{Check: CheckPullRequest, Outcome: preflight.Failed, Reason: reason, Message: shortened(err.Error())}, reason
+	}
+	pr := got.PullRequest
+	switch pr.State {
+	case pullrequest.Closed:
+		return preflight.Result{Check: CheckPullRequest, Outcome: preflight.Failed, Reason: pullrequest.ReasonPullRequestClosed, Message: shortened(fmt.Sprintf(
+				"pull request #%d was closed with no merge: %s. The agent opens no other for the same change, and a change of a file opens one",
+				pr.Number, pr.URL))},
+			pullrequest.ReasonPullRequestClosed
+	case pullrequest.Merged:
+		return preflight.Result{Check: CheckPullRequest, Outcome: preflight.Passed, Message: shortened(fmt.Sprintf("pull request #%d was merged: %s", pr.Number, pr.URL))}, ""
+	}
+	message := fmt.Sprintf("pull request #%d is open: %s", pr.Number, pr.URL)
+	if got.Opened {
+		message = fmt.Sprintf("opened pull request #%d: %s", pr.Number, pr.URL)
+	}
+	return preflight.Result{Check: CheckPullRequest, Outcome: preflight.Passed, Reason: pullrequest.ReasonPullRequestOpen, Message: shortened(message)}, ""
 }
 
 // reportPush puts the result of a push in the report and in the log, which has a line when what it says changes and

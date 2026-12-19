@@ -78,7 +78,7 @@ func ask(t *testing.T, g *github, write bool) (Grant, error) {
 }
 
 func TestInstallationTokenAsksWhatGitHubAsksFor(t *testing.T) {
-	for write, permission := range map[bool]string{false: "read", true: "write"} {
+	for write, permission := range map[bool]string{false: "read", true: permissionWrite} {
 		g := &github{t: t, status: http.StatusCreated, body: `{"token":"` + theToken + `","expires_at":"` +
 			time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"}`}
 
@@ -209,5 +209,55 @@ func TestInstallationTokenEndsWithinItsOwnTimeWhateverTheClientAllows(t *testing
 func TestInstallationTokenWithNoClientIsAnErrorAndNoPanic(t *testing.T) {
 	if _, err := (Client{Base: apiGitHub}).InstallationToken(context.Background(), "x.y.z", 1, "x", false); err == nil {
 		t.Error("no error")
+	}
+}
+
+func TestInstallationTokenAsksForPullRequestsOnlyWhenTheModeNeedsThem(t *testing.T) {
+	g := &github{t: t, status: http.StatusCreated, body: `{"token":"` + theToken + `","expires_at":"` +
+		time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"}`}
+	server := httptest.NewTLSServer(g)
+	t.Cleanup(server.Close)
+	jwt, err := Sign(appKey(t), appID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := Client{HTTP: server.Client(), Base: server.URL, UserAgent: testAgent, PullRequests: true}
+	if _, err := client.InstallationToken(context.Background(), jwt, installationID, dashboards, true); err != nil {
+		t.Fatal(err)
+	}
+
+	permissions, _ := g.sent["permissions"].(map[string]any)
+	if len(permissions) != 2 || permissions["contents"] != permissionWrite || permissions["pull_requests"] != permissionWrite {
+		t.Errorf("permissions = %v, want contents: write and pull_requests: write and nothing else", g.sent["permissions"])
+	}
+}
+
+func TestTheRefusalOfAPermissionNamesEveryPermissionThatWasAsked(t *testing.T) {
+	g := &github{t: t, status: http.StatusUnprocessableEntity, body: `{"message":"Validation Failed"}`}
+	server := httptest.NewTLSServer(g)
+	t.Cleanup(server.Close)
+	jwt, err := Sign(appKey(t), appID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for pullRequests, want := range map[bool][]string{
+		true:  {"contents: write", "pull_requests: write"},
+		false: {"contents: write"},
+	} {
+		client := Client{HTTP: server.Client(), Base: server.URL, UserAgent: testAgent, PullRequests: pullRequests}
+		_, err := client.InstallationToken(context.Background(), jwt, installationID, dashboards, true)
+		if err == nil {
+			t.Fatal("a refused request gave a token")
+		}
+		for _, text := range want {
+			if !strings.Contains(err.Error(), text) {
+				t.Errorf("pull requests %t: the error %q does not name %q", pullRequests, err, text)
+			}
+		}
+		if !pullRequests && strings.Contains(err.Error(), "pull_requests") {
+			t.Errorf("the error names a permission that was not asked: %v", err)
+		}
 	}
 }
