@@ -163,6 +163,9 @@ type scans struct {
 	pullRequestAfter    time.Time
 	pullRequestFailures int
 	loggedPullRequest   []string
+	// pullRequestIdle is true once a pull saw the volume and the followed branch agree, so that no commit waits in a pull request:
+	// there is none to look at until a push makes or finds one.
+	pullRequestIdle bool
 	// committer is what commits the settled changes. It is nil when it could not be made, which the Commit
 	// check says, and when the agent has none.
 	committer Committer
@@ -476,6 +479,7 @@ func (s *scans) pushStep(ctx context.Context, now time.Time, committed bool) {
 	if result.OwnBranch && s.pulls != nil && (result.Outcome == push.Pushed || result.Outcome == push.NothingToPush) {
 		// The commits are on the own branch, and the pull request of it is made or looked for next.
 		s.pullRequestPending, s.pullRequestHead, s.pullRequestAfter, s.pullRequestFailures = true, result.To, time.Time{}, 0
+		s.pullRequestIdle = false
 	}
 	// The report holds the push before the probe says that the agent is ready.
 	if result.Outcome == push.Pushed {
@@ -512,6 +516,9 @@ func (s *scans) pullRequestStep(ctx context.Context, now time.Time) {
 		s.pullRequestPending, s.pullRequestFailures, s.pullRequestAfter = false, 0, time.Time{}
 		return
 	}
+	if s.pullRequestIdle {
+		return
+	}
 	got, looked, err := pulls.Look(ctx)
 	if ctx.Err() != nil || !looked {
 		return
@@ -540,6 +547,26 @@ func (s *scans) makePullRequests(done checkedOut) PullRequests {
 		return nil
 	}
 	return pulls
+}
+
+// nothingWaits is called in the turn of a pull that saw the volume and the followed branch agree, so that no commit of the volume waits to
+// be merged: what the check says of a pull request is about a change that is not waiting any more, as of one that a person merged, or
+// closed and then took the change out of the volume or out of the branch. Synced and Ready follow the check, so it says that nothing
+// waits, instead of staying open or closed until a push or a restart. A check that is not yet tried, or that says the pull request was
+// merged, is left as it is.
+func (s *scans) nothingWaits() {
+	if s.pulls == nil {
+		return
+	}
+	said := s.p.pullRequest
+	waited := said != nil && (said.Outcome == preflight.Failed || said.Reason == pullrequest.ReasonPullRequestOpen)
+	s.pullRequestPending, s.pullRequestIdle = false, true
+	if waited {
+		s.reportPullRequest(preflight.Result{
+			Check: CheckPullRequest, Outcome: preflight.Passed,
+			Message: "no pull request waits: the volume and the followed branch agree",
+		})
+	}
 }
 
 // sameChange is the comparison of the pusher of whether two heads carry the same change, which is what makes a pull request that a

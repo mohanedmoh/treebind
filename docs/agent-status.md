@@ -76,7 +76,8 @@ fails and a poll that fails clear nothing.
 | `Unknown` | `AgentOutdated` | The report is of another pod template than the spec gives now, as while the sync pod is replaced after a change of the spec, or of an agent of the release before, which reports none. A change of only the pod affinity (`spec.placement.appSelector`) does not count: it changes nothing that the agent does, and neither does a template that waits for a new agent image ([upgrading the operator](#upgrading-the-operator)) | Wait for the new pod. If it lasts, `Ready` says whether the sync objects could not be updated (`ReconcileFailed`), and `kubectl describe pod` says why the new pod does not run |
 | `Unknown` | `AgentUnreachable` | The operator has not read a report for 3 minutes, whatever the reason, so it does not know what the sync does: `AgentUnreachable` is `True`, or it is `Unknown` because the sync pod does not run (`AgentNotRunning`) or the operator cannot make the call (`TokenUnavailable`, `KeysUnavailable`). For the second, the 3 minutes count only once a report has been read: a Treebind that was never read keeps `AwaitingAgentReport`. The next report puts it back | `AgentUnreachable` says why, and `Ready` says why the sync pod does not run |
 
-- **It follows the steps, not the files.** `True` says that no step failed and that the agent has seen the two agree, and not
+- **It follows the steps, not the files.** `True` says that no step failed and that the agent has seen the two agree, or, with
+  `PullRequestOpen`, that the commits wait in a pull request, and not
   that nothing waits. Files that the application wrote and that have not settled, files that have settled and are not
   committed yet, and commits of the checkout that are not pushed yet are no failure, so they do not make `Synced` `False`.
   `status.lastSyncedCommit` says at which commit the volume and the repository last agreed.

@@ -35,7 +35,10 @@ spec:
 | Field | What it is |
 | :-- | :-- |
 | `sync.pullRequest` | Turns the mode on. The API server takes it only with `direction: bidirectional` and `auth.githubApp`, and not with `repository.path` |
-| `sync.pullRequest.branch` | The branch of the agent's own. It is `treebind/<namespace>/<name>` when it is not set. It is not the followed branch, the same in another case, or in the directory of it |
+| `sync.pullRequest.branch` | The branch of the agent's own, which the pull request is made from. It is `treebind/<namespace>/<name>` when it is not set, and then `repository.branch` must not be `treebind` or in it. Setting it needs `repository.branch`, which it must not be, the same in another case, or in the directory of. Name a new branch: one that is there already and that the followed branch contains is taken over |
+
+The App needs the permission *Pull requests* before the field is set. Without it GitHub gives no token at all, so the
+`Checkout`, `Pull` and `Push` checks say `AuthenticationFailed` and the Treebind stops pulling too.
 
 ## What the agent does
 
@@ -67,13 +70,24 @@ delete the branch.
 | :-- | :-- |
 | Merges it | The next pull brings the merge. A merge commit moves the checkout forward, and a squash or rebase merge leaves the same files, so the checkout moves to it with no commit of its own. A change after that opens a new pull request |
 | Closes it without a merge | Opens no other for the same change, also when the followed branch moves and the commits are made again. `Synced` is `False` with `PullRequestClosed`, and `Ready` is `False`. A change of a file makes a new change and so a new pull request, which holds the closed changes too |
-| Reopens it | Notices it within ten minutes, and `Synced` is `True` with `PullRequestOpen` again |
+| Reopens it | Notices it within ten minutes, and `Synced` is `True` with `PullRequestOpen` again. GitHub may not let you: it refuses to reopen a pull request whose branch was forced or made again since it was closed, as the agent does when the followed branch moves |
+| Takes the change out of the volume, or out of the followed branch | The next pull sees the two agree, and the check says that no pull request waits |
 
 A change that is the same is one that adds, changes and removes the same files with the same content, as against the followed
 branch. A merge that GitHub makes with its button is signed with GitHub's own key: a Treebind with
 `spec.repository.verification` lists it, or the merged commit is refused ([a commit that GitHub
 made](pull.md#a-commit-that-github-made)). A rebase merge is not signed with it, so use a merge or a squash merge with such a
 Treebind.
+
+## Turn it off, or change the branch
+
+Removing `sync.pullRequest`, or naming another branch, replaces the sync pod, which leaves the open pull request and the agent's own
+branch behind: close the pull request and delete the branch by hand.
+
+- **Without the field, the commits that wait go to the followed branch**, when it takes them, also those of a pull request that a
+  person closed. Take out of the volume what must not reach the branch before you remove the field
+  ([recovering](recovering-from-a-conflict-or-a-rejected-push.md)).
+- **With another branch**, the agent opens a second pull request from it, with the same commits.
 
 ## What the status says
 

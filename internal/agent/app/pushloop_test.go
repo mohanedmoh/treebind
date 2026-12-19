@@ -105,6 +105,8 @@ type pushWorld struct {
 	pusher *fakePusher
 	seq    *sequence
 	opts   chan push.Options
+	// puller is the pulls of the pull request tests (pullrequestloop_test.go).
+	puller *aheadPuller
 	// pushErr, when it is set, is why the pusher cannot be made.
 	pushErr error
 }
@@ -116,7 +118,7 @@ func newPushWorld() *pushWorld {
 		seq.add("commit")
 		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: len(changes)}, nil
 	}
-	return &pushWorld{world: w, pusher: &fakePusher{seq: seq}, seq: seq, opts: make(chan push.Options, 10)}
+	return &pushWorld{world: w, pusher: &fakePusher{seq: seq}, seq: seq, opts: make(chan push.Options, 10), puller: &aheadPuller{}}
 }
 
 // with is the options of the world and a pusher, and then what the test changes.

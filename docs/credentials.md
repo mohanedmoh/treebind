@@ -190,7 +190,7 @@ To stop it, delete the StatefulSet (`kubectl delete statefulset <name>-sync`) or
 | `GitHub did not accept the signed request of the App (401)` | The `appID` is not the App's, the key is not one of its keys, or the clock of the node is far off | Check the App ID, make a key again, and check the time of the node |
 | `GitHub does not know the installation ... (404)` | The `installationID` is wrong, or the App is not installed on the account of the repository | Check the number, and install the App on the account that owns the repository |
 | `GitHub refused the request of the App (403)` | The installation is suspended | Unsuspend it in the settings of the installation |
-| `GitHub cannot give a token for the repository ... (422)` | The repository is not one of the installation, or the App was not given *Contents* at that level | Add the repository to the installation, and give the App the permission |
+| `GitHub cannot give a token for the repository ... (422)` | The repository is not one of the installation, or the App was not given *Contents* at that level, or *Pull requests* for a Treebind that makes [pull requests](pull-requests.md) | Add the repository to the installation, and give the App the permission |
 | `the private key of the App in ... is no key that can be used` | The Secret has no key under that name, or the file is not a PEM key without a passphrase | Put the key in the Secret as GitHub gave it |
 | `GitHub cannot be reached`, `GitHub limited the rate of the requests` | The API host does not answer, or a limit applies: the sync asks again, and `Ready` stays as it was | [Allow the egress to the API host](network-policies.md#the-git-host) |
 

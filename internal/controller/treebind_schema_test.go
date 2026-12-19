@@ -930,9 +930,27 @@ var _ = Describe("Treebind schema", func() {
 		Entry("a branch that only starts like the followed one", "schema-pr-prefix", func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Sync.PullRequest.Branch = "ma"
 		}, ""),
+		// A followed branch that is not named is the repository's default, which the API server cannot know, so a branch of the agent's
+		// own needs the followed one to be named, to tell them apart.
 		Entry("a branch when the followed one is not named", "schema-pr-no-followed", func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Repository.Branch = ""
 			tb.Spec.Sync.PullRequest.Branch = branchMain
+		}, "sync.pullRequest.branch needs repository.branch"),
+		Entry("no branch of its own and no followed branch", "schema-pr-nothing-named", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = ""
+		}, ""),
+		Entry("the default branch of its own beside a followed branch that is its directory", "schema-pr-default-dir", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = dirTreebind
+		}, "repository.branch must not be treebind or in it"),
+		Entry("the default branch of its own beside a followed branch in its directory, in another case", "schema-pr-default-in", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = "Treebind/default"
+		}, "repository.branch must not be treebind or in it"),
+		Entry("a followed branch that only starts like the directory of the default one", "schema-pr-default-like", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = "treebind-docs"
+		}, ""),
+		Entry("a branch of its own beside a followed branch in the directory of the default one", "schema-pr-own-named", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = "treebind/docs"
+			tb.Spec.Sync.PullRequest.Branch = "sync/dashboards"
 		}, ""),
 		Entry("a Treebind that only pulls", "schema-pr-pull", func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Sync.Direction = treebindv1alpha1.SyncDirectionPull

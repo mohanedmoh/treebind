@@ -61,6 +61,8 @@ Validation rules:
 - sync.pullRequest needs repository.auth.githubApp: the pull request is made with the token of the App, which has the permission to make pull requests (`!has(self.sync.pullRequest) || (has(self.repository.auth) && has(self.repository.auth.githubApp))`)
 - sync.pullRequest does not go with repository.path: the commits that the agent sends for a directory of the repository are made again, and are not the ones of the pull request (`!has(self.sync.pullRequest) || !has(self.repository.path)`)
 - sync.pullRequest.branch must not be the branch that the checkout follows, differ from it only in case, or be in the directory of it or have it in its own: a volume that folds case takes them for one ref, and Git has one for a name and not for a directory of the same name (`!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || !has(self.repository.branch) || (self.sync.pullRequest.branch.lowerAscii() != self.repository.branch.lowerAscii() && !self.sync.pullRequest.branch.lowerAscii().startsWith(self.repository.branch.lowerAscii() + '/') && !self.repository.branch.lowerAscii().startsWith(self.sync.pullRequest.branch.lowerAscii() + '/'))`)
+- sync.pullRequest.branch needs repository.branch: the pull request is into the followed branch, which the branch of the agent's own must not be (`!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || size(self.sync.pullRequest.branch) == 0 || (has(self.repository.branch) && size(self.repository.branch) > 0)`)
+- sync.pullRequest with no branch sends the commits to treebind/\<namespace\>/\<name\>, so repository.branch must not be treebind or in it: set sync.pullRequest.branch (`!has(self.sync.pullRequest) || (has(self.sync.pullRequest.branch) && size(self.sync.pullRequest.branch) > 0) || !has(self.repository.branch) || (self.repository.branch.lowerAscii() != 'treebind' && !self.repository.branch.lowerAscii().startsWith('treebind/'))`)
 
 Fields: [`agent`](#specagent), [`commit`](#speccommit), [`paths`](#specpaths), [`placement`](#specplacement), [`repository`](#specrepository), [`sync`](#specsync), [`target`](#spectarget).
 
@@ -792,7 +794,7 @@ Fields: [`branch`](#specsyncpullrequestbranch).
 
 Type `string`, optional, at most 200 characters.
 
-branch is the branch of the agent's own that the commits are sent to, and that the pull request is made from. It is treebind/\<namespace\>/\<name\> when it is empty, which is a branch of this Treebind only. It is not the branch that is followed, in another case or in the directory of it: the agent never writes over what it did not push there, and it replaces this branch with a lease over the commit that it pushed last when a pull makes its commits again.
+branch is the branch of the agent's own that the commits are sent to, and that the pull request is made from: the pull request is into repository.branch, which has to be set when this is. It is treebind/\<namespace\>/\<name\> when it is empty, which is a branch of this Treebind only. Name a new branch: one that is there already and that the followed branch contains is taken over. Removing sync.pullRequest, or naming another branch, leaves the open pull request and its branch behind, and the commits that wait are pushed to the followed branch when it takes them (docs/pull-requests.md). It is not the branch that is followed, in another case or in the directory of it: the agent never writes over what it did not push there, and it replaces this branch with a lease over the commit that it pushed last when a pull makes its commits again.
 
 Validation rules:
 

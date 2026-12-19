@@ -17,7 +17,9 @@ gets, and what the conditions say while commits wait for a person.
 
 **`spec.sync.pullRequest` turns the mode on, with one field, `branch`.** The API server takes it only with `direction: bidirectional`
 and `auth.githubApp`, and not with `repository.path`, which pushes commits that are made again of the ones of the checkout. A branch
-has the rules of `repository.branch` and is not the followed one, in another case, or in the directory of it.
+has the rules of `repository.branch`, needs `repository.branch` to be set, and is not that one, in another case, or in the directory of
+it. With no branch of its own, the followed one must not be `treebind` or in it, so that a clash with the default branch is refused
+when the Treebind is written and not found by an agent that cannot push.
 
 **The operator computes the branch and passes it in `TREEBIND_PULL_REQUEST_BRANCH`**: the one the spec names, or
 `treebind/<namespace>/<name>`, so that the default is in one place. A Treebind without the field has the pod that it had.
@@ -29,7 +31,8 @@ Treebind. It opens one pull request into the followed branch, and never merges, 
 **A pull request that a person closed with no merge stays closed for the same change**, the files that the commits add, change and
 remove against the followed branch with their content, and not only for the same commit: a resolution that follows the repository
 makes the commits again with other names when the followed branch moves. A change of a file opens a new one. A closed one is looked at
-as often as an open one, every ten minutes, so that a person who reopens it is noticed.
+as often as an open one, every ten minutes, so that a person who reopens it is noticed. A pull that sees the volume and the followed
+branch agree says that nothing waits, whatever the check said before.
 
 **The conditions.** While a pull request is open, `Synced` is `True` with `PullRequestOpen` in place of `InSync` or `SyncPending`,
 because the volume and the followed branch do not agree until a person merges it, and a step that failed is said first. A pull request

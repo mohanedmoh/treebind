@@ -1012,8 +1012,11 @@ spec:
                     properties:
                       branch:
                         description: |-
-                          branch is the branch of the agent's own that the commits are sent to, and that the pull request is made from. It is
-                          treebind/<namespace>/<name> when it is empty, which is a branch of this Treebind only. It is not the branch that is
+                          branch is the branch of the agent's own that the commits are sent to, and that the pull request is made from: the pull request
+                          is into repository.branch, which has to be set when this is. It is treebind/<namespace>/<name> when it is empty, which is a
+                          branch of this Treebind only. Name a new branch: one that is there already and that the followed branch contains is taken over.
+                          Removing sync.pullRequest, or naming another branch, leaves the open pull request and its branch behind, and the commits that
+                          wait are pushed to the followed branch when it takes them (docs/pull-requests.md). It is not the branch that is
                           followed, in another case or in the directory of it: the agent never writes over what it did not push there, and it replaces
                           this branch with a lease over the commit that it pushed last when a pull makes its commits again.
                         maxLength: 200
@@ -1143,6 +1146,17 @@ spec:
                 != self.repository.branch.lowerAscii() && !self.sync.pullRequest.branch.lowerAscii().startsWith(self.repository.branch.lowerAscii()
                 + ''/'') && !self.repository.branch.lowerAscii().startsWith(self.sync.pullRequest.branch.lowerAscii()
                 + ''/''))'
+            - message: 'sync.pullRequest.branch needs repository.branch: the pull
+                request is into the followed branch, which the branch of the agent''s
+                own must not be'
+              rule: '!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch)
+                || size(self.sync.pullRequest.branch) == 0 || (has(self.repository.branch)
+                && size(self.repository.branch) > 0)'
+            - message: 'sync.pullRequest with no branch sends the commits to treebind/<namespace>/<name>,
+                so repository.branch must not be treebind or in it: set sync.pullRequest.branch'
+              rule: '!has(self.sync.pullRequest) || (has(self.sync.pullRequest.branch)
+                && size(self.sync.pullRequest.branch) > 0) || !has(self.repository.branch)
+                || (self.repository.branch.lowerAscii() != ''treebind'' && !self.repository.branch.lowerAscii().startsWith(''treebind/''))'
           status:
             description: status defines the observed state of Treebind
             properties:

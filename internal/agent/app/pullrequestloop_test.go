@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/pullrequest"
 	"github.com/mohanedmoh/treebind/internal/agent/push"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
@@ -91,10 +92,26 @@ func pullRequestCheck(t *testing.T, r *running) (status.Check, bool) {
 	return status.Check{}, false
 }
 
-// withPullRequests gives the agent what makes the pull request of the own branch, and a pusher that pushes to it.
+// aheadPuller pulls a checkout that has commits that the followed branch lacks, as it has while a pull request waits, until it is told
+// that the two agree, as they do once a person merged it or the change is gone.
+type aheadPuller struct{ agreed atomic.Bool }
+
+func (p *aheadPuller) Pull(context.Context) (pull.Result, error) {
+	outcome := pull.Ahead
+	if p.agreed.Load() {
+		outcome = pull.UpToDate
+	}
+	return pull.Result{Outcome: outcome, Branch: testBranch, From: testCommit, To: testCommit}, nil
+}
+
+// withPullRequests gives the agent what makes the pull request of the own branch, a pusher that pushes to it and pulls of a checkout
+// that waits for it.
 func (w *pushWorld) withPullRequests(f *fakePullRequests, outcome push.Outcome) func(*Options) {
 	w.pusher.answer = func(int) (push.Result, error) { return ownPush(outcome), nil }
-	return w.with(func(o *Options) { o.PullRequests = f })
+	return w.with(func(o *Options) {
+		o.PullRequests = f
+		o.NewPuller = func(pull.Options) (Puller, error) { return w.puller, nil }
+	})
 }
 
 func TestAPushToTheOwnBranchOpensThePullRequestAndTheReportSaysSo(t *testing.T) {
@@ -317,5 +334,61 @@ func TestAPusherWithNoComparisonGivesThePullRequestStepNone(t *testing.T) {
 	<-f.heads
 	if f.comparison != nil {
 		t.Error("the pull request step was given a comparison that the pusher cannot make")
+	}
+}
+
+// A pull that sees the volume and the followed branch agree says that nothing waits: a pull request that a person merged, or closed and
+// then took its change out of the volume or out of the branch, is no more, and what the check said of it would otherwise stay until a
+// push or a restart, with Synced and Ready saying so.
+func TestAPullThatSeesTheTwoAgreeSaysThatNoPullRequestWaits(t *testing.T) {
+	for name, state := range map[string]pullrequest.State{"a pull request that waits": pullrequest.Open, "one that was closed": pullrequest.Closed} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorld()
+			f := newFakePullRequests()
+			f.after = func(int) (pullrequest.Status, error) {
+				return pullrequest.Status{PullRequest: pullrequest.PullRequest{Number: 12, URL: pullRequestAt, State: state}}, nil
+			}
+			r := start(t, w.withPullRequests(f, push.Pushed))
+			w.settle(t, changed(fileOne, scan.Modified, 1))
+			if got, _ := pullRequestCheck(t, r); got.Reason == "" {
+				t.Fatalf("pull request check = %+v, want it to say that the pull request is there", got)
+			}
+
+			w.puller.agreed.Store(true)
+			nothingWaits := func() bool {
+				got, _ := pullRequestCheck(t, r)
+				return got.Outcome == outcomePassed && got.Reason == "" && strings.HasPrefix(got.Message, "no pull request waits")
+			}
+			for i := 0; i < 40 && !nothingWaits(); i++ {
+				w.next(t, scanAnswer{})
+			}
+			if !nothingWaits() {
+				got, _ := pullRequestCheck(t, r)
+				t.Fatalf("pull request check = %+v, want it to say that no pull request waits, after a pull that saw the two agree", got)
+			}
+
+			// Nothing waits, so the pull request is not looked at again, until a push makes a new one.
+			looks := f.lookCalls.Load()
+			for range 5 {
+				w.next(t, scanAnswer{})
+			}
+			if got := f.lookCalls.Load(); got != looks {
+				t.Errorf("the pull request was looked at %d times after nothing waits", got-looks)
+			}
+			w.puller.agreed.Store(false)
+			f.after = func(int) (pullrequest.Status, error) { return opened(13), nil }
+			w.settleNext(t, changed(fileOne, scan.Modified, 2))
+			if got, _ := pullRequestCheck(t, r); got.Reason != pullrequest.ReasonPullRequestOpen {
+				t.Errorf("pull request check = %+v, want the pull request of the new change", got)
+			}
+			// The push makes a pull request that waits, which is looked at again.
+			looks = f.lookCalls.Load()
+			for range 3 {
+				w.next(t, scanAnswer{})
+			}
+			if f.lookCalls.Load() == looks {
+				t.Error("the pull request of the new change is not looked at")
+			}
+		})
 	}
 }
