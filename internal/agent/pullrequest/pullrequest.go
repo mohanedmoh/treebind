@@ -47,10 +47,16 @@ type PullRequest struct {
 	Head string
 }
 
+// SameChange says whether the commit head carries the same change as the commit closedHead did: the files that it adds, changes and
+// removes, with the same content, as against the branch that it is made into. A pull request is of a change and not of a commit, and a
+// resolution that follows the repository makes the commits again on the new tip of the branch, so that their names change and the change
+// does not. It is the pusher that knows the commits, and the error is of a comparison that could not be made.
+type SameChange func(ctx context.Context, closedHead, head string) (bool, error)
+
 // Host is the API of the host of the repository, as far as the agent needs it.
 type Host interface {
-	// Find returns the pull requests whose head is the branch of the repository itself, newest first, in any state: at most five.
-	Find(ctx context.Context, branch string) ([]PullRequest, error)
+	// Find returns the pull requests from the branch of the repository itself into base, newest first, in any state: at most five.
+	Find(ctx context.Context, branch, base string) ([]PullRequest, error)
 	// Open makes a pull request of the branch into base, with the title and the body that it is given.
 	Open(ctx context.Context, branch, base, title, body string) (PullRequest, error)
 }
@@ -71,7 +77,7 @@ const (
 const (
 	// ReasonPullRequestOpen means that the pull request of the branch is open, and waits for a person to merge it.
 	ReasonPullRequestOpen = "PullRequestOpen"
-	// ReasonPullRequestClosed means that a person closed it with no merge. The agent opens no other for the same commits.
+	// ReasonPullRequestClosed means that a person closed it with no merge. The agent opens no other for the same change.
 	ReasonPullRequestClosed = "PullRequestClosed"
 )
 

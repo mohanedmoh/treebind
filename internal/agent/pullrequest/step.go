@@ -67,27 +67,33 @@ func (s *Step) every() time.Duration {
 }
 
 // AfterPush is for a push to the branch that left it at the commit head, or found it there. It finds the pull requests of the
-// branch, and says what the newest one is:
+// branch into the followed one, and says what the newest one is:
 //   - open: the push has updated it, whatever commit the host says it is at yet;
-//   - closed with no merge, when it was closed for this commit: it is, and no other is opened for the same commits, which a person
-//     decided against; a change of a file makes a new commit and so a new pull request;
-//   - anything else, none, merged, or closed for another commit: the commits that wait are not in one, so one is opened.
+//   - closed with no merge, when it was closed for this commit or for another that carries the same change (same, which is nil when
+//     there is no way to tell): it is, and no other is opened for the same change, which a person decided against. A resolution that
+//     follows the repository makes the commits again with other names when the followed branch moves, and that is no new change; a
+//     change of a file makes one;
+//   - anything else, none, merged, or closed for another change: the commits that wait are not in one, so one is opened.
 //
 // A host that says that the pull request is there already, because another agent or a person made it between the look and the
 // call, is looked at again and its open pull request is taken. An error leaves what the Step knows as it was.
-func (s *Step) AfterPush(ctx context.Context, head string) (Status, error) {
-	found, err := s.Host.Find(ctx, s.Branch)
+func (s *Step) AfterPush(ctx context.Context, head string, same SameChange) (Status, error) {
+	found, err := s.Host.Find(ctx, s.Branch, s.Base)
+	if err != nil {
+		return Status{}, err
+	}
+	closed, err := s.closedForTheChange(ctx, found, head, same)
 	if err != nil {
 		return Status{}, err
 	}
 	var status Status
 	switch {
-	case len(found) > 0 && found[0].State == Open, len(found) > 0 && found[0].State == Closed && found[0].Head == head:
+	case len(found) > 0 && found[0].State == Open, closed:
 		status = Status{PullRequest: found[0]}
 	default:
 		opened, err := s.Host.Open(ctx, s.Branch, s.Base, s.Title, s.Body)
 		if errors.Is(err, ErrExists) {
-			if again, findErr := s.Host.Find(ctx, s.Branch); findErr == nil && len(again) > 0 && again[0].State == Open {
+			if again, findErr := s.Host.Find(ctx, s.Branch, s.Base); findErr == nil && len(again) > 0 && again[0].State == Open {
 				s.remember(again[0])
 				return Status{PullRequest: again[0]}, nil
 			}
@@ -101,15 +107,31 @@ func (s *Step) AfterPush(ctx context.Context, head string) (Status, error) {
 	return status, nil
 }
 
+// closedForTheChange says whether the newest pull request is one that a person closed with no merge for the change that is to be sent:
+// for this commit, or for another that carries the same change. A comparison that cannot be made is an error, and not a pull request
+// that is opened for what may be a change that was refused.
+func (s *Step) closedForTheChange(ctx context.Context, found []PullRequest, head string, same SameChange) (bool, error) {
+	if len(found) == 0 || found[0].State != Closed {
+		return false, nil
+	}
+	if found[0].Head == head {
+		return true, nil
+	}
+	if same == nil {
+		return false, nil
+	}
+	return same(ctx, found[0].Head, head)
+}
+
 // Look is for the loop of the agent, which calls it often. It looks at the pull request again only while the last one that it found
-// is open and Every has passed since it looked, and says whether it did. A look that failed is not made again before Every has
-// passed either.
+// is open or closed, and Every has passed since it looked, and says whether it did: a person may close an open one, merge it, or
+// reopen one that they closed, and one that was merged stays so. A look that failed is not made again before Every has passed either.
 func (s *Step) Look(ctx context.Context) (Status, bool, error) {
-	if !s.known || s.last.State != Open || s.now().Sub(s.looked) < s.every() {
+	if !s.known || s.last.State == Merged || s.now().Sub(s.looked) < s.every() {
 		return Status{}, false, nil
 	}
 	s.looked = s.now()
-	found, err := s.Host.Find(ctx, s.Branch)
+	found, err := s.Host.Find(ctx, s.Branch, s.Base)
 	if err != nil {
 		return Status{}, true, err
 	}

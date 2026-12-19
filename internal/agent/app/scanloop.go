@@ -82,8 +82,9 @@ type Pusher interface {
 
 // PullRequests makes and looks at the pull request of the branch that the agent pushes to. The Step of package pullrequest is one.
 type PullRequests interface {
-	// AfterPush is for a push that left the own branch at the commit head, or found it there.
-	AfterPush(ctx context.Context, head string) (pullrequest.Status, error)
+	// AfterPush is for a push that left the own branch at the commit head, or found it there. same says whether two commits carry the
+	// same change, or is nil when the pusher cannot say.
+	AfterPush(ctx context.Context, head string, same pullrequest.SameChange) (pullrequest.Status, error)
 	// Look looks at the pull request again when it is time to, and says whether it did.
 	Look(ctx context.Context) (pullrequest.Status, bool, error)
 }
@@ -485,7 +486,7 @@ func (s *scans) pullRequestStep(ctx context.Context, now time.Time) {
 		if now.Before(s.pullRequestAfter) {
 			return
 		}
-		got, err := pulls.AfterPush(ctx, s.pullRequestHead)
+		got, err := pulls.AfterPush(ctx, s.pullRequestHead, s.sameChange())
 		if ctx.Err() != nil {
 			return
 		}
@@ -511,6 +512,17 @@ func (s *scans) pullRequestStep(ctx context.Context, now time.Time) {
 	s.reportPullRequest(checked)
 }
 
+// sameChange is the comparison of the pusher of whether two heads carry the same change, which is what makes a pull request that a
+// person closed stay closed when the commits are made again with other names, or nil for a pusher that has none.
+func (s *scans) sameChange() pullrequest.SameChange {
+	if comparing, ok := s.pusher.(interface {
+		SameChange(ctx context.Context, closedHead, head string) (bool, error)
+	}); ok {
+		return comparing.SameChange
+	}
+	return nil
+}
+
 // reportPullRequest puts the result of the pull request in the report and in the log, which has a line when what it says changes.
 func (s *scans) reportPullRequest(result preflight.Result) {
 	s.p.pullRequest = &result
@@ -533,10 +545,11 @@ func pullRequestResult(got pullrequest.Status, err error) (preflight.Result, str
 	switch pr.State {
 	case pullrequest.Closed:
 		return preflight.Result{Check: CheckPullRequest, Outcome: preflight.Failed, Reason: pullrequest.ReasonPullRequestClosed, Message: shortened(fmt.Sprintf(
-				"pull request #%d was closed with no merge, and the agent opens no other for these commits: a change of a file opens one", pr.Number))},
+				"pull request #%d was closed with no merge: %s. The agent opens no other for the same change, and a change of a file opens one",
+				pr.Number, pr.URL))},
 			pullrequest.ReasonPullRequestClosed
 	case pullrequest.Merged:
-		return preflight.Result{Check: CheckPullRequest, Outcome: preflight.Passed, Message: fmt.Sprintf("pull request #%d was merged", pr.Number)}, ""
+		return preflight.Result{Check: CheckPullRequest, Outcome: preflight.Passed, Message: shortened(fmt.Sprintf("pull request #%d was merged: %s", pr.Number, pr.URL))}, ""
 	}
 	message := fmt.Sprintf("pull request #%d is open: %s", pr.Number, pr.URL)
 	if got.Opened {

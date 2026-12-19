@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/pullrequest"
 	"github.com/mohanedmoh/treebind/internal/agent/push"
@@ -38,6 +39,12 @@ const (
 type fakePullRequests struct {
 	afterCalls, lookCalls atomic.Int32
 	heads                 chan string
+	// comparison is what the last call was given to tell whether a change is the same, and compare, when it is set, the two heads that
+	// the call asks it about, with the answer in compared.
+	comparison  pullrequest.SameChange
+	compare     *[2]string
+	compared    bool
+	comparedErr error
 	// after and look answer the nth call of each.
 	after func(n int) (pullrequest.Status, error)
 	look  func(n int) (pullrequest.Status, bool, error)
@@ -45,9 +52,13 @@ type fakePullRequests struct {
 
 func newFakePullRequests() *fakePullRequests { return &fakePullRequests{heads: make(chan string, 20)} }
 
-func (f *fakePullRequests) AfterPush(_ context.Context, head string) (pullrequest.Status, error) {
+func (f *fakePullRequests) AfterPush(ctx context.Context, head string, same pullrequest.SameChange) (pullrequest.Status, error) {
 	n := int(f.afterCalls.Add(1))
 	f.heads <- head
+	f.comparison = same
+	if f.compare != nil && same != nil {
+		f.compared, f.comparedErr = same(ctx, f.compare[0], f.compare[1])
+	}
 	if f.after != nil {
 		return f.after(n)
 	}
@@ -187,11 +198,11 @@ func TestAClosedPullRequestIsReportedWithItsReasonAndOtherFailuresWithTheirs(t *
 		"closed with no merge": {
 			status:  pullrequest.Status{PullRequest: pullrequest.PullRequest{Number: 12, URL: pullRequestAt, State: pullrequest.Closed}},
 			outcome: outcomeFailed, reason: pullrequest.ReasonPullRequestClosed,
-			message: "pull request #12 was closed with no merge, and the agent opens no other for these commits: a change of a file opens one",
+			message: "pull request #12 was closed with no merge: " + pullRequestAt + ". The agent opens no other for the same change, and a change of a file opens one",
 		},
 		"merged": {
 			status:  pullrequest.Status{PullRequest: pullrequest.PullRequest{Number: 12, URL: pullRequestAt, State: pullrequest.Merged}},
-			outcome: outcomePassed, message: "pull request #12 was merged",
+			outcome: outcomePassed, message: "pull request #12 was merged: " + pullRequestAt,
 		},
 		"rejected by the host": {
 			err:     &pullrequest.Error{Reason: pullrequest.ReasonPushRejected, Message: "GitHub refused to make the pull request of the branch: No commits between main and the branch"},
@@ -238,7 +249,7 @@ func TestLookIsCalledInTheLoopAndAMergeShowsInTheCheck(t *testing.T) {
 		t.Errorf("the step was asked to look %d times, want it at every scan, which decides whether to", n)
 	}
 	got, _ := pullRequestCheck(t, r)
-	if got.Outcome != outcomePassed || got.Message != "pull request #12 was merged" {
+	if got.Outcome != outcomePassed || got.Message != "pull request #12 was merged: "+pullRequestAt {
 		t.Errorf("pull request check = %+v, want it to say that the pull request was merged", got)
 	}
 }
@@ -254,5 +265,57 @@ func TestWithNoPullRequestsTheReportHasNoPullRequestCheck(t *testing.T) {
 	}
 	if names := checkNames(t, r); strings.Contains(names, "PullRequest") {
 		t.Errorf("checks = %s", names)
+	}
+}
+
+// comparingPusher is a pusher that can tell whether two heads carry the same change, as the Pusher of package push can.
+type comparingPusher struct {
+	*fakePusher
+	asked  chan [2]string
+	answer bool
+}
+
+func (c *comparingPusher) SameChange(_ context.Context, closedHead, head string) (bool, error) {
+	c.asked <- [2]string{closedHead, head}
+	return c.answer, nil
+}
+
+// A pull request is of a change and not of a commit, and it is the pusher that knows the commits: the agent gives the step the
+// comparison of the pusher, and a pusher that has none gives it none (docs/adr/0082).
+func TestThePullRequestStepIsGivenTheComparisonOfThePusherThatHasOne(t *testing.T) {
+	w := newPushWorld()
+	pusher := &comparingPusher{fakePusher: w.pusher, asked: make(chan [2]string, 5), answer: true}
+	f := newFakePullRequests()
+	f.compare = &[2]string{tipBefore, tipAfter}
+	w.pusher.answer = func(int) (push.Result, error) { return ownPush(push.Pushed), nil }
+	start(t, w.world.with(func(o *Options) {
+		o.Config.SyncInterval = 30 * time.Second
+		o.NewPusher = func(push.Options) (Pusher, error) { return pusher, nil }
+		o.PullRequests = f
+	}))
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	if f.comparison == nil {
+		t.Fatal("the pull request step was given no comparison, and the pusher has one")
+	}
+	if got := <-pusher.asked; got != [2]string{tipBefore, tipAfter} {
+		t.Errorf("the pusher was asked about %v, want what the step asked", got)
+	}
+	if !f.compared || f.comparedErr != nil {
+		t.Errorf("the step was told %t, %v, want what the pusher said: the same change", f.compared, f.comparedErr)
+	}
+}
+
+func TestAPusherWithNoComparisonGivesThePullRequestStepNone(t *testing.T) {
+	w := newPushWorld()
+	f := newFakePullRequests()
+	start(t, w.withPullRequests(f, push.Pushed))
+
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+
+	<-f.heads
+	if f.comparison != nil {
+		t.Error("the pull request step was given a comparison that the pusher cannot make")
 	}
 }

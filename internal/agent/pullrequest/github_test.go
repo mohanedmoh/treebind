@@ -52,17 +52,26 @@ type stand struct {
 	seen    *http.Request
 	sent    map[string]any
 	delay   time.Duration
+	// answers, when there are any, are the statuses of the first requests, in order, and status is the one of the rest.
+	answers []int
+	// tokens are the Authorization headers of the requests that came, in order.
+	tokens []string
 }
 
 func (s *stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.seen = r
+	s.tokens = append(s.tokens, r.Header.Get("Authorization"))
+	status := s.status
+	if len(s.answers) > 0 {
+		status, s.answers = s.answers[0], s.answers[1:]
+	}
 	s.sent = map[string]any{}
 	_ = json.NewDecoder(r.Body).Decode(&s.sent)
 	time.Sleep(s.delay)
 	for name, value := range s.headers {
 		w.Header().Set(name, value)
 	}
-	w.WriteHeader(s.status)
+	w.WriteHeader(status)
 	_, _ = w.Write([]byte(s.body))
 }
 
@@ -99,7 +108,7 @@ func item(number int, state, mergedAt string) string {
 func TestFindAsksForThePullRequestsOfTheBranchOfTheRepositoryAndReadsTheirStates(t *testing.T) {
 	s := &stand{status: http.StatusOK, body: "[" + item(3, "open", "") + "," + item(2, "closed", "2026-12-18T10:00:00Z") + "," + item(1, "closed", "") + "]"}
 
-	got, err := client(t, s).Find(context.Background(), branch)
+	got, err := client(t, s).Find(context.Background(), branch, baseBranch)
 
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +130,9 @@ func TestFindAsksForThePullRequestsOfTheBranchOfTheRepositoryAndReadsTheirStates
 		t.Errorf("the request is %s %s", s.seen.Method, s.seen.URL.Path)
 	}
 	query := s.seen.URL.Query()
-	for name, want := range map[string]string{"head": "acme:" + branch, "state": "all", "sort": "created", "direction": "desc", "per_page": "5"} {
+	for name, want := range map[string]string{
+		"head": "acme:" + branch, "base": baseBranch, "state": "all", "sort": "created", "direction": "desc", "per_page": "5",
+	} {
 		if query.Get(name) != want {
 			t.Errorf("query %s = %q, want %q", name, query.Get(name), want)
 		}
@@ -169,7 +180,7 @@ func TestEachStatusIsTheReasonThatTheCheckSays(t *testing.T) {
 		exists  bool
 		says    string
 	}{
-		"401 on a look":                  {status: 401, body: `{"message":"Bad credentials"}`, reason: ReasonAuthenticationFailed, says: needsPermission},
+		"401 on a look":                  {status: 401, body: `{"message":"Bad credentials"}`, reason: ReasonAuthenticationFailed, says: "did not accept the token"},
 		"403 on a look":                  {status: 403, body: `{"message":"Resource not accessible by integration"}`, reason: ReasonAuthenticationFailed, says: needsPermission},
 		"404 on a look":                  {status: 404, body: `{"message":"Not Found"}`, reason: ReasonAuthenticationFailed, says: needsPermission},
 		"a rate limit with its headers":  {status: 403, headers: map[string]string{"X-RateLimit-Remaining": "0"}, body: `{"message":"API rate limit exceeded"}`, reason: ReasonPushFailed, says: "limited the rate"},
@@ -189,7 +200,7 @@ func TestEachStatusIsTheReasonThatTheCheckSays(t *testing.T) {
 			if tt.open {
 				_, err = client(t, s).Open(context.Background(), branch, "main", "t", "b")
 			} else {
-				_, err = client(t, s).Find(context.Background(), branch)
+				_, err = client(t, s).Find(context.Background(), branch, baseBranch)
 			}
 
 			failure, ok := errors.AsType[*Error](err)
@@ -218,7 +229,7 @@ func TestNoRedirectIsFollowedAndNoTokenGoesWithOne(t *testing.T) {
 	t.Cleanup(elsewhere.Close)
 	s := &stand{status: http.StatusFound, headers: map[string]string{"Location": elsewhere.URL}}
 
-	_, err := client(t, s).Find(context.Background(), branch)
+	_, err := client(t, s).Find(context.Background(), branch, baseBranch)
 
 	if err == nil || reached.Load() != 0 {
 		t.Errorf("Find = %v, and the other host was reached %d times, want a refusal and none", err, reached.Load())
@@ -238,7 +249,7 @@ func TestATokenThatCannotBeMadeIsReportedAsItsKindAndNothingIsAsked(t *testing.T
 			s := &stand{status: http.StatusOK, body: "[]"}
 			g := client(t, s, func(g *GitHub) { g.Token = func(context.Context) (string, error) { return "", tt.cause } })
 
-			_, err := g.Find(context.Background(), branch)
+			_, err := g.Find(context.Background(), branch, baseBranch)
 
 			if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != tt.reason {
 				t.Errorf("error = %v, want a %s", err, tt.reason)
@@ -255,7 +266,7 @@ func TestACallThatTakesTooLongEnds(t *testing.T) {
 	g := client(t, s, func(g *GitHub) { g.Timeout = 100 * time.Millisecond })
 
 	started := time.Now()
-	_, err := g.Find(context.Background(), branch)
+	_, err := g.Find(context.Background(), branch, baseBranch)
 
 	failure, ok := errors.AsType[*Error](err)
 	if !ok || failure.Reason != ReasonPushFailed || time.Since(started) > 2*time.Second {
@@ -283,10 +294,68 @@ func TestNewGitHubRefusesWhatCannotWork(t *testing.T) {
 	if err != nil || good == nil {
 		t.Fatalf("NewGitHub(good) = %v", err)
 	}
-	if _, err := good.Find(context.Background(), "-x"); err == nil {
+	if _, err := good.Find(context.Background(), "-x", baseBranch); err == nil {
 		t.Error("Find took a branch that is no name of one")
 	}
 	if _, err := good.Open(context.Background(), "a b", "main", "t", "b"); err == nil {
 		t.Error("Open took a branch that is no name of one")
+	}
+}
+
+// The installation token lasts an hour and the agent makes another before it ends, so a 401 is a token that was revoked or a clock that
+// is wrong, and not a permission that is lacking: the agent makes another token once and asks again, and says what the host said.
+func TestARefusedTokenIsRenewedOnceAndTheCallIsMadeAgain(t *testing.T) {
+	s := &stand{status: http.StatusOK, body: "[]", answers: []int{http.StatusUnauthorized}}
+	token, renewed := "old-token", 0
+	g := client(t, s, func(g *GitHub) {
+		g.Token = func(context.Context) (string, error) { return token, nil }
+		g.Renew = func(context.Context) (bool, error) { renewed++; token = "new-token"; return true, nil }
+	})
+
+	if _, err := g.Find(context.Background(), branch, baseBranch); err != nil {
+		t.Fatalf("Find = %v, want the second call to have worked", err)
+	}
+
+	if renewed != 1 || len(s.tokens) != 2 || s.tokens[0] != "Bearer old-token" || s.tokens[1] != "Bearer new-token" {
+		t.Errorf("renewed %d times, the host saw %q, want one renewal and the new token on the second call", renewed, s.tokens)
+	}
+}
+
+func TestATokenThatIsRefusedAgainIsNotTheFaultOfThePermission(t *testing.T) {
+	for name, tt := range map[string]struct {
+		renew func(context.Context) (bool, error)
+		calls int
+	}{
+		"after a renewal":                {func(context.Context) (bool, error) { return true, nil }, 2},
+		"when it is too soon to renew":   {func(context.Context) (bool, error) { return false, nil }, 1},
+		"when the renewal does not work": {func(context.Context) (bool, error) { return true, errors.New("the App is refused") }, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &stand{status: http.StatusUnauthorized, body: `{"message":"Bad credentials"}`}
+			g := client(t, s, func(g *GitHub) { g.Renew = tt.renew })
+
+			_, err := g.Find(context.Background(), branch, baseBranch)
+
+			failure, ok := errors.AsType[*Error](err)
+			if !ok || failure.Reason != ReasonAuthenticationFailed || !strings.Contains(failure.Message, "401") {
+				t.Fatalf("error = %v, want an AuthenticationFailed that says 401", err)
+			}
+			if strings.Contains(failure.Message, needsPermission) {
+				t.Errorf("message = %q, which tells to give a permission for a token that was refused", failure.Message)
+			}
+			if len(s.tokens) != tt.calls {
+				t.Errorf("the host was asked %d times, want %d: a second call only after a token was made", len(s.tokens), tt.calls)
+			}
+		})
+	}
+}
+
+func TestACallWithNoWayToRenewIsRefusedAtOnceByA401(t *testing.T) {
+	s := &stand{status: http.StatusUnauthorized}
+
+	_, err := client(t, s).Find(context.Background(), branch, baseBranch)
+
+	if failure, ok := errors.AsType[*Error](err); !ok || failure.Reason != ReasonAuthenticationFailed || len(s.tokens) != 1 {
+		t.Errorf("error = %v after %d calls, want one call and an AuthenticationFailed", err, len(s.tokens))
 	}
 }

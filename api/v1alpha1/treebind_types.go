@@ -1223,7 +1223,7 @@ const (
 	// pull request of it, while the pull request is open: the commits wait for a person to merge it (docs/adr/0082).
 	ReasonPullRequestOpen = "PullRequestOpen"
 	// ReasonPullRequestClosed means that a person closed the pull request of the agent's branch with no merge. The agent opens no other
-	// for the same commits, and a person decides: a change of a file makes a new commit, and a new pull request.
+	// for the same change, and a person decides: a change of a file makes a new commit, and a new pull request.
 	ReasonPullRequestClosed = "PullRequestClosed"
 
 	// ConditionAgentUnreachable is the type of the condition that says whether the

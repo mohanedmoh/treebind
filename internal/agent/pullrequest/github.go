@@ -61,6 +61,10 @@ type GitHub struct {
 	APIBase string
 	// Timeout is how long a call may take: callTimeout when it is zero.
 	Timeout time.Duration
+	// Renew, when it is set, makes another token after the host refused the one that was used, and says whether it did and why not. It
+	// is the one of the token source of the agent, which makes none when one was made a moment ago. With none, a refused token is the
+	// answer.
+	Renew func(ctx context.Context) (bool, error)
 
 	base, owner, name string
 }
@@ -118,13 +122,17 @@ func (r reply) pullRequest() (PullRequest, bool) {
 	return PullRequest{Number: r.Number, URL: r.URL, State: state, Head: r.Head.SHA}, true
 }
 
-// Find returns the pull requests of the branch, newest first, in any state.
-func (g *GitHub) Find(ctx context.Context, branch string) ([]PullRequest, error) {
-	if err := git.CheckBranchName(branch); err != nil {
-		return nil, fmt.Errorf("pullrequest: %w", err)
+// Find returns the pull requests of the branch into base, newest first, in any state. A pull request that a person made from the
+// branch into another branch is not the agent's.
+func (g *GitHub) Find(ctx context.Context, branch, base string) ([]PullRequest, error) {
+	for _, name := range []string{branch, base} {
+		if err := git.CheckBranchName(name); err != nil {
+			return nil, fmt.Errorf("pullrequest: %w", err)
+		}
 	}
 	query := url.Values{
-		"head": {g.owner + ":" + branch}, "state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {strconv.Itoa(perPage)},
+		"head": {g.owner + ":" + branch}, "base": {base}, "state": {"all"}, "sort": {"created"}, "direction": {"desc"},
+		"per_page": {strconv.Itoa(perPage)},
 	}
 	status, header, answer, err := g.call(ctx, http.MethodGet, "/pulls?"+query.Encode(), nil)
 	if err != nil {
@@ -177,9 +185,22 @@ func (g *GitHub) Open(ctx context.Context, branch, base, title, body string) (Pu
 	return pr, nil
 }
 
-// call makes one call to the pulls of the repository, with the token, and returns the status, the headers and the answer. It
-// follows no redirect.
+// call makes one call to the pulls of the repository, and returns the status, the headers and the answer. A 401 is a token that the
+// host does not take, which is no fault of the permission: the agent makes another once, when it has a way to, and calls again.
 func (g *GitHub) call(ctx context.Context, method, path string, body []byte) (int, http.Header, []byte, error) {
+	status, header, answer, err := g.callOnce(ctx, method, path, body)
+	if err != nil || status != http.StatusUnauthorized || g.Renew == nil {
+		return status, header, answer, err
+	}
+	renewed, renewErr := g.Renew(ctx)
+	if renewErr != nil || !renewed {
+		return status, header, answer, nil
+	}
+	return g.callOnce(ctx, method, path, body)
+}
+
+// callOnce makes one call to the pulls of the repository, with the token. It follows no redirect.
+func (g *GitHub) callOnce(ctx context.Context, method, path string, body []byte) (int, http.Header, []byte, error) {
 	timeout := g.Timeout
 	if timeout <= 0 {
 		timeout = callTimeout
@@ -266,7 +287,10 @@ func refused(status int, header http.Header, answer []byte, doing string, openin
 	switch {
 	case limited:
 		return &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf("GitHub limited the rate of the requests (%d), so the agent asks again later", status)}
-	case status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound:
+	case status == http.StatusUnauthorized:
+		return &Error{Reason: ReasonAuthenticationFailed, Message: fmt.Sprintf("GitHub did not accept the token of the App (401) when the agent "+
+			"tried to %s: it may have been revoked, or the clock of the node may be wrong, and the agent makes another%s", doing, says)}
+	case status == http.StatusForbidden || status == http.StatusNotFound:
 		return &Error{Reason: ReasonAuthenticationFailed, Message: fmt.Sprintf("GitHub did not let the agent %s (%d): give the App the "+
 			"permission Pull requests: write on the repository, and check that it is installed on it%s", doing, status, says)}
 	case opening && status == http.StatusUnprocessableEntity:
