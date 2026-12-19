@@ -150,11 +150,10 @@ func TestTheHashVariableChangesWithTheTemplateAndOnlyWithIt(t *testing.T) {
 			tb.Spec.Commit = &treebindv1alpha1.CommitSpec{}
 			tb.Spec.Paths = &treebindv1alpha1.PathsSpec{Include: []string{}, Exclude: []string{}}
 		}},
-		{name: "what the operator ignores of spec.agent, and spec.placement", mutate: func(tb *treebindv1alpha1.Treebind) {
+		{name: "what the operator ignores of spec.agent", mutate: func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Agent = &treebindv1alpha1.AgentSpec{Resources: &corev1.ResourceRequirements{
 				Claims: []corev1.ResourceClaim{{Name: testResourceClaim}},
 			}}
-			tb.Spec.Placement.Mode = treebindv1alpha1.PlacementModeSidecar
 		}},
 		{name: "spec.agent", mutate: func(tb *treebindv1alpha1.Treebind) {
 			tb.Spec.Agent = newAgentSpec()

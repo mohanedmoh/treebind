@@ -379,6 +379,9 @@ func desiredPodTemplate(
 // so this is the one place it is computed: a poller that computed it another way would take every report for one of
 // another template.
 func agentTemplateHash(treebind *treebindv1alpha1.Treebind, agent agentSettings) (string, error) {
+	if sidecarMode(treebind) {
+		return sidecarHash(treebind, agent)
+	}
 	template, err := podTemplateWithoutHash(treebind, agent)
 	if err != nil {
 		return "", err
@@ -386,9 +389,21 @@ func agentTemplateHash(treebind *treebindv1alpha1.Treebind, agent agentSettings)
 	return templateHash(template)
 }
 
-// podTemplateWithoutHash returns the pod template that the spec and the settings of the operator say, without the variable
-// that holds its hash and without the affinity.
-func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSettings) (corev1.PodTemplateSpec, error) {
+// agentPieces is what the agent needs of a pod beside the volume of the claim, which is the sync pod's own volume or the
+// application's: the volumes and the mounts of the Secrets and the ConfigMaps that the spec names, and the environment of the
+// agent. The sync pod and the sidecar are both made of it, so that the two cannot drift (docs/adr/0041).
+type agentPieces struct {
+	// mountPath is where the claim is mounted, in its shortest form.
+	mountPath string
+	// volumes and mounts are those that come after the volume of the claim and its mount.
+	volumes []corev1.Volume
+	mounts  []corev1.VolumeMount
+	env     []corev1.EnvVar
+}
+
+// agentPiecesOf returns the pieces that the spec and the settings of the operator say, for an agent that serves its status
+// on the port.
+func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, port int32) (agentPieces, error) {
 	mountPath := treebind.Spec.Target.MountPath
 	if mountPath == "" {
 		mountPath = defaultMountPath
@@ -397,15 +412,8 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 	// which the spec allows and the kubelet treats like /work.
 	mountPath = path.Clean(mountPath)
 
-	volumes := []corev1.Volume{{
-		Name: dataVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-				ClaimName: treebind.Spec.Target.ClaimName,
-			},
-		},
-	}}
-	mounts := []corev1.VolumeMount{{Name: dataVolumeName, MountPath: mountPath}}
+	var volumes []corev1.Volume
+	var mounts []corev1.VolumeMount
 
 	optional := true
 	volumes = append(volumes, corev1.Volume{
@@ -561,13 +569,13 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 	// What to sync, when spec.paths says (docs/adr/0022).
 	paths, err := pathsEnv(treebind.Spec.Paths)
 	if err != nil {
-		return corev1.PodTemplateSpec{}, err
+		return agentPieces{}, err
 	}
 	env = append(env, paths...)
 	// Who commits, with what message, and what is scanned for secrets, when spec.commit says (docs/adr/0031, 0055).
 	commit, err := commitEnv(treebind.Spec.Commit)
 	if err != nil {
-		return corev1.PodTemplateSpec{}, err
+		return agentPieces{}, err
 	}
 	env = append(env, commit...)
 	if auth := treebind.Spec.Repository.Auth; auth != nil {
@@ -596,12 +604,32 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvHTTPSProxy, Value: proxy})
 	}
 	env = append(env,
-		corev1.EnvVar{Name: agentconfig.EnvStatusAddr, Value: fmt.Sprintf(":%d", statusPort)},
+		corev1.EnvVar{Name: agentconfig.EnvStatusAddr, Value: fmt.Sprintf(":%d", port)},
 		corev1.EnvVar{Name: agentconfig.EnvStatusIssuer, Value: agent.StatusIssuer},
 		corev1.EnvVar{Name: agentconfig.EnvStatusAudience, Value: statusAudience(treebind)},
 		corev1.EnvVar{Name: agentconfig.EnvStatusSubject, Value: agent.StatusSubject},
 		corev1.EnvVar{Name: agentconfig.EnvStatusKeysFile, Value: path.Join(statusKeysMountPath, statusKeysFile)},
 	)
+	return agentPieces{mountPath: mountPath, volumes: volumes, mounts: mounts, env: env}, nil
+}
+
+// podTemplateWithoutHash returns the pod template that the spec and the settings of the operator say, without the variable
+// that holds its hash and without the affinity.
+func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSettings) (corev1.PodTemplateSpec, error) {
+	pieces, err := agentPiecesOf(treebind, agent, statusPort)
+	if err != nil {
+		return corev1.PodTemplateSpec{}, err
+	}
+	volumes := append([]corev1.Volume{{
+		Name: dataVolumeName,
+		VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+				ClaimName: treebind.Spec.Target.ClaimName,
+			},
+		},
+	}}, pieces.volumes...)
+	mounts := append([]corev1.VolumeMount{{Name: dataVolumeName, MountPath: pieces.mountPath}}, pieces.mounts...)
+	env := pieces.env
 
 	runAsNonRoot, noEscalation, readOnlyRoot, noToken := true, false, true, false
 	onRootMismatch := corev1.FSGroupChangeOnRootMismatch
@@ -659,9 +687,14 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 // statusProbe is an HTTP probe of one of the probe paths of the agent. They need
 // no token.
 func statusProbe(probePath string) *corev1.Probe {
+	return statusProbeOn(probePath, intstr.FromString(statusPortName))
+}
+
+// statusProbeOn is the probe of the path on the port, which is a name or a number.
+func statusProbeOn(probePath string, port intstr.IntOrString) *corev1.Probe {
 	return &corev1.Probe{
 		ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
-			Path: probePath, Port: intstr.FromString(statusPortName),
+			Path: probePath, Port: port,
 		}},
 		PeriodSeconds:    probePeriodSeconds,
 		TimeoutSeconds:   probeTimeoutSeconds,

@@ -66,6 +66,9 @@ type claimVerdict struct {
 	volumeName string
 	// err is the failure of the read, but for a claim that is not there.
 	err error
+	// sidecar says that the Treebind runs its agent in the pods of the application, which share a claim of
+	// ReadWriteOncePod by being the one pod that uses it.
+	sidecar bool
 }
 
 // readClaim reads the claim of the Treebind, for its access modes, its volume mode and status.volume. The claim is read
@@ -75,7 +78,7 @@ type claimVerdict struct {
 // such a pass is asked for again after about syncPodRecheck. The size of the volume changes when the claim is bound or
 // resized, and status.volume shows it at the next pass.
 func (r *TreebindReconciler) readClaim(ctx context.Context, treebind *treebindv1alpha1.Treebind) claimVerdict {
-	verdict := claimVerdict{name: treebind.Spec.Target.ClaimName}
+	verdict := claimVerdict{name: treebind.Spec.Target.ClaimName, sidecar: sidecarMode(treebind)}
 	if r.APIReader == nil {
 		return verdict
 	}
@@ -171,13 +174,13 @@ func (c claimVerdict) refusal() (reason, message string) {
 		return treebindv1alpha1.ReasonBlockVolume, fmt.Sprintf("The claim %s asks for volumeMode Block, a raw device "+
 			"with no file system, and the sync agent works on the files of a directory. Use a claim of volumeMode "+
 			"Filesystem, the default", c.name)
-	case slices.Contains(c.modes, corev1.ReadWriteOncePod):
+	case slices.Contains(c.modes, corev1.ReadWriteOncePod) && !c.sidecar:
 		return treebindv1alpha1.ReasonReadWriteOncePodClaim, fmt.Sprintf("The claim %s asks for the access mode "+
 			"ReadWriteOncePod, which lets only one pod use it, so the sync pod and the application cannot both. Use a "+
-			"claim that asks for ReadWriteOnce or ReadWriteMany: a sync pod in the pod of the application, "+
-			"spec.placement.mode sidecar, is not implemented yet", c.name)
+			"claim that asks for ReadWriteOnce or ReadWriteMany, or run the sync container in the pod of the "+
+			"application with spec.placement.mode sidecar", c.name)
 	case len(c.modes) > 0 && !slices.Contains(c.modes, corev1.ReadWriteOnce) &&
-		!slices.Contains(c.modes, corev1.ReadWriteMany):
+		!slices.Contains(c.modes, corev1.ReadWriteMany) && !slices.Contains(c.modes, corev1.ReadWriteOncePod):
 		return treebindv1alpha1.ReasonReadOnlyClaim, fmt.Sprintf("The claim %s asks only for the access mode "+
 			"ReadOnlyMany, and the sync agent writes to the volume. Use a claim that asks for ReadWriteOnce or "+
 			"ReadWriteMany", c.name)

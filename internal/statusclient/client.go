@@ -31,8 +31,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"syscall"
@@ -112,6 +114,11 @@ type Target struct {
 	Namespace, Name string
 	// Audience is the aud claim of the token the agent accepts.
 	Audience string
+	// PodIP and Port are the address of an agent that runs as a container of the application's pod, which no Service
+	// names. Both are empty for the sync pod of a Treebind, whose address its name gives. Port is the agent's port
+	// when it is zero.
+	PodIP string
+	Port  int
 }
 
 // TokenSource gives the operator's token for an audience.
@@ -169,6 +176,9 @@ func NewHTTPClient() *http.Client {
 // refuses a name that could not be a part of that host, so that what a Treebind is
 // called cannot make the operator call something else.
 func AgentAddress(target Target) (string, error) {
+	if target.PodIP != "" {
+		return podAddress(target)
+	}
 	for _, label := range []string{target.Namespace, target.Name, target.Name + podSuffix} {
 		if problems := validation.IsDNS1123Label(label); len(problems) > 0 {
 			return "", fmt.Errorf("the Treebind %q in %q cannot name a sync pod: %q is not a DNS label: %s",
@@ -178,6 +188,28 @@ func AgentAddress(target Target) (string, error) {
 	service := target.Name + podSuffix
 	host := service + "-0." + service + "." + target.Namespace + ".svc"
 	return net.JoinHostPort(host, strconv.Itoa(Port)), nil
+}
+
+// podAddress returns the address of an agent that runs in a pod, from the address that the status of the pod gives. The
+// token goes to it, so it has to be the address of a pod: one IP address as the net package reads it, that is not the
+// address of the operator itself, of a link of the node, of a group or of everyone, which a pod cannot have.
+func podAddress(target Target) (string, error) {
+	ip, err := netip.ParseAddr(target.PodIP)
+	// A pod's address is as the kubelet writes it: plain, with no zone, not an IPv4 address in the form of an IPv6 one, which
+	// dials the address that it holds, and in the shortest form of the net package.
+	if err != nil || ip.String() != target.PodIP || ip.Is4In6() || ip.Zone() != "" || ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) ||
+		ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() {
+		return "", fmt.Errorf("the pod of the Treebind %q in %q has no address that the operator calls", target.Name, target.Namespace)
+	}
+	port := target.Port
+	if port == 0 {
+		port = Port
+	}
+	if port < 1 || port > math.MaxUint16 {
+		return "", fmt.Errorf("the port %d of the pod of the Treebind %q in %q is no port", port, target.Name, target.Namespace)
+	}
+	return net.JoinHostPort(ip.String(), strconv.Itoa(port)), nil
 }
 
 // Fetch asks the agent of the Treebind for its report.

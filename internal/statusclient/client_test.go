@@ -700,3 +700,46 @@ func TestAddressRefusesNamesThatCannotNameASyncPod(t *testing.T) {
 		})
 	}
 }
+
+// A sidecar is called at the address of its pod, since no Service names it, and on the port that it serves its status on.
+func TestAddressOfAPodIsItsAddressAndThePortOfThePod(t *testing.T) {
+	tests := []struct {
+		name   string
+		target Target
+		want   string
+	}{
+		{"an IPv4 address with a port", Target{Namespace: appsNS, Name: grafanaName, PodIP: "10.244.1.7", Port: 18080}, "10.244.1.7:18080"},
+		{"no port is the port of the agent", Target{Namespace: appsNS, Name: grafanaName, PodIP: "10.244.1.7"}, "10.244.1.7:8080"},
+		{"an IPv6 address is in brackets", Target{Namespace: appsNS, Name: grafanaName, PodIP: "fd00::7", Port: 18080}, "[fd00::7]:18080"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := AgentAddress(tt.target)
+			if err != nil || got != tt.want {
+				t.Errorf("AgentAddress = %q, %v, want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// The token goes to the address, so an address that is not the address of a pod on the network of the cluster is refused: the
+// status of a pod is written by the kubelet, and the operator does not take what it says on trust.
+func TestAddressOfAPodRefusesWhatCannotBeAPodsAddress(t *testing.T) {
+	for _, ip := range []string{
+		"not-an-ip", "10.0.0.7:80", "10.0.0.7/8", "grafana.apps.svc", "0.0.0.0", "::", "127.0.0.1", "::1", "169.254.169.254",
+		"fe80::1", "224.0.0.1", "ff02::1", " 10.0.0.7", "10.0.0.7\n", "fd00::7%eth0", "::ffff:127.0.0.1", "::ffff:0.0.0.0",
+		"255.255.255.255", "010.000.000.007", "FD00::7", "::ffff:10.0.0.7",
+	} {
+		t.Run(ip, func(t *testing.T) {
+			address, err := AgentAddress(Target{Namespace: appsNS, Name: grafanaName, PodIP: ip, Port: 18080})
+			if err == nil || address != "" {
+				t.Errorf("AgentAddress = %q, %v, want it refused", address, err)
+			}
+		})
+	}
+	for _, port := range []int{-1, 70000} {
+		if address, err := AgentAddress(Target{Namespace: appsNS, Name: grafanaName, PodIP: "10.0.0.7", Port: port}); err == nil {
+			t.Errorf("port %d: AgentAddress = %q, want it refused", port, address)
+		}
+	}
+}

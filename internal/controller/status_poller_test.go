@@ -1155,12 +1155,16 @@ func TestThePollerWillNotStartWithoutWhatItNeeds(t *testing.T) {
 		"keys of nothing":         {Agents: &fakeAgents{}, StatusKeys: &StatusKeyPublisher{}},
 		"no issuer of the token":  {Agents: &fakeAgents{}, StatusKeys: keys, AgentImage: testImage, StatusSubject: testSubject},
 		"no subject of the token": {Agents: &fakeAgents{}, StatusKeys: keys, AgentImage: testImage, StatusIssuer: testIssuer},
+		"no reader of the pods": {
+			Agents: &fakeAgents{}, StatusKeys: keys, AgentImage: testImage, StatusIssuer: testIssuer, StatusSubject: testSubject,
+			Recorder: &capturedEvents{}, Metrics: mustMetrics(t),
+		},
 	} {
 		// The manager is nil, so an error of the controller builder would pass for the
 		// refusal: the text has to be the operator's own.
 		err := poller.SetupWithManager(nil)
 		if err == nil || (!strings.Contains(err.Error(), "reader of the sync agents") &&
-			!strings.Contains(err.Error(), "public signing keys") &&
+			!strings.Contains(err.Error(), "public signing keys") && !strings.Contains(err.Error(), "reader of the pods") &&
 			!strings.Contains(err.Error(), "issuer and the subject of the operator's token")) {
 			t.Errorf("%s: SetupWithManager returned %v, want the refusal of the operator", name, err)
 		}
@@ -1251,4 +1255,14 @@ func TestThePollerExpectsTheHashThatTheReconcileOfTheSpecGivesTheAgent(t *testin
 		}
 		seen[expected] = name
 	}
+}
+
+// mustMetrics is the metrics of the Treebinds in a registry of their own.
+func mustMetrics(t *testing.T) *Metrics {
+	t.Helper()
+	metrics, err := NewMetrics(prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return metrics
 }

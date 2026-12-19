@@ -65,6 +65,10 @@ const (
 		"step has failed: the lock, the checkout, the first pull or the first push is still to come"
 	agentOutdatedMessage = "The sync agent's report is not of the pod template that the spec gives now, as while the " +
 		"sync pod is replaced, so it says nothing of the sync of this spec"
+	// sidecarOutdatedMessage is the same for a sync container in the pods of the application, which the operator cannot replace: the
+	// pods have to be made again.
+	sidecarOutdatedMessage = "The sync agent's report is not of the pod template that the spec gives now, which the sync container of " +
+		"a pod keeps from the time that the pod was made, so it says nothing of the sync of this spec: restart the pods"
 	readMoreSentence  = "The log of the sync pod says more"
 	retriesSentence   = "The sync agent tries again by itself"
 	noConflictMessage = "The sync agent knows of no conflict between the volume and the repository that waits to be " +
@@ -302,6 +306,9 @@ func syncStatusOf(
 		return syncStatus{}
 	case report.TemplateHash == "" || report.TemplateHash != templateHash:
 		// An empty hash of the spec, which no caller passes, matches no report rather than the reports that have none.
+		if sidecarMode(treebind) {
+			return unknownSyncStatus(treebindv1alpha1.ReasonAgentOutdated, sidecarOutdatedMessage, generation)
+		}
 		return unknownSyncStatus(treebindv1alpha1.ReasonAgentOutdated, agentOutdatedMessage, generation)
 	}
 

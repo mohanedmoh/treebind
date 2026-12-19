@@ -102,6 +102,30 @@ func needsPasswdFile(agent *treebindv1alpha1.AgentSpec) bool {
 	return agent != nil && agent.RunAsUser != nil && *agent.RunAsUser != imageUserID
 }
 
+// agentIDs returns the user and the group that spec.agent says the agent runs as, and nil for one that it leaves to the
+// image or to the platform. A user without a group runs in group 0, the default of the runtime, and not in the group that
+// the files of the claim are shared with, so a user that is set alone gets the image's group (docs/adr/0044). A pod with a
+// group and no user does not start: the runtime refuses it. So a group that is set alone gets the image's user, unless the
+// platform gives the pods their users, where it gives this one too.
+func agentIDs(agent *treebindv1alpha1.AgentSpec, platformGivesTheUser bool) (user, group *int64) {
+	if agent == nil {
+		return nil, nil
+	}
+	if agent.RunAsUser != nil {
+		user = new(*agent.RunAsUser)
+	}
+	switch {
+	case agent.RunAsGroup != nil:
+		group = new(*agent.RunAsGroup)
+	case agent.RunAsUser != nil:
+		group = new(imageGroupID)
+	}
+	if agent.RunAsGroup != nil && agent.RunAsUser == nil && !platformGivesTheUser {
+		user = new(imageUserID)
+	}
+	return user, group
+}
+
 // withAgentPodSpec applies to the template what spec.agent says of the pod: the resources of the sync container, where the
 // pod may run, its priority, the Secrets to pull the image with, its user and group, the group of the claim, and its SELinux
 // options and their change policy. It adds to the pod security context and never takes from it: runAsNonRoot, the seccomp
@@ -126,26 +150,7 @@ func withAgentPodSpec(template *corev1.PodTemplateSpec, agent *treebindv1alpha1.
 	if len(agent.ImagePullSecrets) > 0 {
 		spec.ImagePullSecrets = slices.Clone(agent.ImagePullSecrets)
 	}
-	if agent.RunAsUser != nil {
-		user := *agent.RunAsUser
-		spec.SecurityContext.RunAsUser = &user
-	}
-	// A user without a group runs in group 0, the default of the runtime, and not in the group that the files of the
-	// claim are shared with, so a user that is set alone gets the image's group (docs/adr/0044).
-	switch {
-	case agent.RunAsGroup != nil:
-		group := *agent.RunAsGroup
-		spec.SecurityContext.RunAsGroup = &group
-	case agent.RunAsUser != nil:
-		group := imageGroupID
-		spec.SecurityContext.RunAsGroup = &group
-	}
-	// A pod with a group and no user does not start: the runtime refuses it. So a group that is set alone gets the image's
-	// user, unless the platform gives the pods their users, where it gives this one too.
-	if agent.RunAsGroup != nil && agent.RunAsUser == nil && !platformGivesTheUser {
-		user := imageUserID
-		spec.SecurityContext.RunAsUser = &user
-	}
+	spec.SecurityContext.RunAsUser, spec.SecurityContext.RunAsGroup = agentIDs(agent, platformGivesTheUser)
 	// The group that the kubelet gives the claim, and every container of the pod as a supplementary group, whatever the
 	// user and the group above (#96). With the change policy of every sync pod the kubelet walks the claim only while its
 	// root does not have the group, and the agent takes its state directory back after such a walk (docs/adr/0045, 0061).

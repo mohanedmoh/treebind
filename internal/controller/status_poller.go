@@ -95,6 +95,9 @@ type StatusPollerReconciler struct {
 
 	// Agents reads the reports.
 	Agents AgentReader
+	// APIReader reads the pods of the application, past the cache, for a Treebind that runs its agent in them: the operator
+	// may list pods and not watch them.
+	APIReader client.Reader
 	// StatusKeys puts the keys where the agents read them.
 	StatusKeys *StatusKeyPublisher
 
@@ -233,9 +236,7 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if keysErr := r.StatusKeys.Ensure(ctx, r.Client, r.Scheme, treebind); keysErr != nil {
 		log.V(1).Info("Could not put the keys where the sync agent reads them", "error", keysErr.Error())
 	}
-	report, err := r.Agents.Fetch(ctx, statusclient.Target{
-		Namespace: treebind.Namespace, Name: treebind.Name, Audience: statusAudience(treebind),
-	})
+	report, pod, err := r.fetch(ctx, treebind)
 	var outcome pollOutcome
 	if err != nil {
 		var failure *statusclient.Error
@@ -245,7 +246,8 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{}, nil
 		case !errors.As(err, &failure):
 			// The name of the Treebind cannot name a sync pod, which the spec forbids, so
-			// this does not happen. It is not a fact about the agent, so it is no condition.
+			// this does not happen, or the pods of the application could not be listed. It is not
+			// a fact about the agent, so it is no condition.
 			log.Error(err, "Cannot poll the sync agent")
 			return ctrl.Result{RequeueAfter: jittered(statusPollRetryInterval)}, nil
 		}
@@ -257,7 +259,7 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			outcome.keysFailed = r.StatusKeys.Ensure(ctx, r.Client, r.Scheme, treebind) != nil
 		}
 	} else {
-		log.V(1).Info("Read the sync agent's report", "checks", len(report.Checks))
+		log.V(1).Info("Read the sync agent's report", "checks", len(report.Checks), "pod", pod)
 		specHash = r.expectedTemplateHash(ctx, treebind, report, specHash)
 	}
 
@@ -338,7 +340,8 @@ func (r *StatusPollerReconciler) report(
 func (r *StatusPollerReconciler) expectedTemplateHash(
 	ctx context.Context, treebind *treebindv1alpha1.Treebind, report *status.Report, specHash string,
 ) string {
-	if report.TemplateHash == "" || report.TemplateHash == specHash {
+	// A sidecar is changed by whoever makes the pod, and no StatefulSet holds a template that waits.
+	if report.TemplateHash == "" || report.TemplateHash == specHash || sidecarMode(treebind) {
 		return specHash
 	}
 	statefulSet := &appsv1.StatefulSet{}
@@ -427,6 +430,10 @@ func (r *StatusPollerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	if r.Metrics == nil {
 		return errors.New("the metrics of the Treebinds are required")
+	}
+	// Without it every Treebind that runs its agent in the pods of the application would say that no pod runs it.
+	if r.APIReader == nil {
+		return errors.New("a reader of the pods of the application, past the cache, is required")
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		// The polls schedule themselves. A change of the status, which this controller

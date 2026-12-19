@@ -150,6 +150,10 @@ const awaitingReportMessage = "No report from the sync agent has been received y
 // the claim that fails leaves that as it was (docs/adr/0064). It names the driver of the volume there too, when it may
 // read the PersistentVolume or the StorageClass (docs/adr/0065).
 //
+// A Treebind in sidecar mode gets none either: its agent is a container of the pods of the application, and the operator
+// stops a sync pod that an earlier mode made. Ready says whether such pods are there and run the container
+// (sidecar_pods.go), and the status poller reads the report of the one that holds the writer lock (sidecar_poll.go).
+//
 // A Treebind whose repository address has the scheme http gets no sync objects, because the agent refuses it at
 // start: Ready is False with the reason UnsupportedRepositoryScheme, and no error is returned, since only a change of
 // the spec puts it right.
@@ -273,8 +277,9 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if keysErr != nil {
 		after = jittered(statusKeysRetry)
 	}
-	// Without a reader of the pod a pass sooner learns nothing new.
-	if r.APIReader != nil && slices.Contains(syncPodNotReadyReasons, ready.Reason) {
+	// Without a reader of the pod a pass sooner learns nothing new. The pods of the application come and go with nothing
+	// that the operator watches, so a pass looks at them again often (sidecar_pods.go).
+	if r.APIReader != nil && (slices.Contains(syncPodNotReadyReasons, ready.Reason) || sidecarMode(treebind)) {
 		after = min(after, jittered(syncPodRecheck))
 	}
 	if followAgain > 0 {
@@ -329,6 +334,9 @@ type syncObjects struct {
 	kept, refused       bool
 	// replacement is what the pass did about a change of the pod template that is the operator's own (replacement.go).
 	replacement replacementOutcome
+	// sidecar is what the pass found of the pods of the application, for a Treebind that runs its agent in them, and nil
+	// for one that does not (sidecar_pods.go).
+	sidecar *sidecarPods
 }
 
 // applySyncObjects creates or updates the sync objects of the Treebind, unless skip says that it has none, or the claim is
@@ -337,6 +345,17 @@ func (r *TreebindReconciler) applySyncObjects(
 	ctx context.Context, treebind *treebindv1alpha1.Treebind, claim claimVerdict, skip bool,
 ) syncObjects {
 	var objects syncObjects
+	if sidecarMode(treebind) {
+		// The sync pod is the application's own pod, which has the container. The operator makes none, and stops one
+		// that an earlier mode made.
+		if objects.ensureErr = r.stopSyncPod(ctx, treebind); objects.ensureErr != nil {
+			return objects
+		}
+		found, err := r.readSidecarPods(ctx, treebind)
+		objects.ensureErr = err
+		objects.sidecar = &found
+		return objects
+	}
 	if skip {
 		return objects
 	}
@@ -363,6 +382,16 @@ func (r *TreebindReconciler) readyOfSyncObjects(
 		return reconcileFailedCondition(objects.ensureErr, treebind.Generation)
 	case objects.refused:
 		return refusedReadyCondition(volume, treebind.Generation)
+	case objects.sidecar != nil:
+		ready := sidecarReadyCondition(treebind, *objects.sidecar, synced)
+		// A claim that the operator refuses, which no pod can use, and a volume that is not ready where there is no pod to
+		// say so, are said before anything about the pods.
+		if volume.Status == metav1.ConditionFalse &&
+			(slices.Contains(sidecarNotReadyReasons, ready.Reason) || slices.Contains(refusedClaimReasons, volume.Reason)) {
+			ready.Status = metav1.ConditionFalse
+			return volumeNotReadyCondition(ready, volume)
+		}
+		return ready
 	}
 	ready := readyCondition(objects.statefulSet, synced, treebind.Spec.Sync.Direction, treebind.Generation)
 	if objects.replacement.waits {
@@ -393,12 +422,13 @@ func (r *TreebindReconciler) ensureSyncObjects(
 }
 
 // unimplementedFields returns the dotted JSON paths of the spec fields that are
-// set but have no effect yet, sorted: the sidecar placement and the claims of
-// spec.agent.resources. A collection counts as set once it has an entry.
+// set but have no effect, sorted: the claims of spec.agent.resources, and for a
+// Treebind in sidecar mode the fields that say something of a pod of the operator's
+// own (sidecarIgnoredFields). A collection counts as set once it has an entry.
 func unimplementedFields(spec *treebindv1alpha1.TreebindSpec) []string {
 	var fields []string
 	if spec.Placement.Mode == treebindv1alpha1.PlacementModeSidecar {
-		fields = append(fields, "spec.placement.mode")
+		fields = sidecarIgnoredFields(spec)
 	}
 
 	// The rest of spec.agent is applied to the sync pod (agent_overrides.go). The claims of the resources have no

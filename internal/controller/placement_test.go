@@ -527,9 +527,9 @@ var _ = Describe("The placement of the sync pod", func() {
 		Entry("ReadOnlyMany alone, with appSelector", corev1.ReadOnlyMany, appSelector(),
 			treebindv1alpha1.ReasonReadOnlyClaim, string(corev1.ReadOnlyMany)),
 		Entry("ReadWriteOncePod alone", corev1.ReadWriteOncePod, nil, treebindv1alpha1.ReasonReadWriteOncePodClaim,
-			"sidecar, is not implemented yet"),
+			"spec.placement.mode sidecar"),
 		Entry("ReadWriteOncePod, with appSelector", corev1.ReadWriteOncePod, appSelector(),
-			treebindv1alpha1.ReasonReadWriteOncePodClaim, "sidecar, is not implemented yet"),
+			treebindv1alpha1.ReasonReadWriteOncePodClaim, "spec.placement.mode sidecar"),
 	)
 
 	// The kubelet does not start a pod that mounts a claim of volumeMode Block through volumeMounts, as the sync pod would.
