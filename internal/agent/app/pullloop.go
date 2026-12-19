@@ -143,6 +143,7 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 			loop.ScanWait, loop.Soon = s.nextWait, s.soon
 			// What a resolution made is pushed at the next scan, and not after the interval of a push that was refused.
 			l.resolved = s.pushSoon
+			l.agreedAt = s.nothingWaits
 		}
 	}
 	err := syncloop.Run(ctx, loop)
@@ -170,6 +171,8 @@ type pulls struct {
 	// resolved is called when a pull resolved a conflict by making a commit, and is nil when there are no scans, so that
 	// nothing is pushed.
 	resolved func()
+	// agreedAt, when it is set, is called after a pull that saw the checkout and the branch agree.
+	agreedAt func()
 	// maintainer packs the objects of the Git directory, and is made at the first pull that passed, and again after an hour
 	// when it could not be made. No maintenance is looked for before maintainAfter.
 	maintainer    Maintainer
@@ -343,6 +346,10 @@ func (l *pulls) report(ctx context.Context, result pull.Result, err error, notes
 	}
 	checked, failed := pullResult(result, err)
 	l.a.agreedByPull(l.p, result, err)
+	// The volume and the followed branch agree, so that no commit of the volume waits to be merged by anyone (docs/adr/0083).
+	if l.agreedAt != nil && pullAgreed(result, err) != "" {
+		l.agreedAt()
+	}
 	for _, note := range notes {
 		if note != "" {
 			checked.Message += "; " + note

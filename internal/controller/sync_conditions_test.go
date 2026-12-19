@@ -992,6 +992,7 @@ func TestTheStepsAreNamedAsTheAgentNamesThem(t *testing.T) {
 		{checkChanges, app.CheckChanges},
 		{checkCommit, app.CheckCommit},
 		{checkPush, app.CheckPush},
+		{checkPullRequest, app.CheckPullRequest},
 		{checkConflict, app.CheckConflict},
 	} {
 		if step.operator != step.agent {
@@ -1000,7 +1001,7 @@ func TestTheStepsAreNamedAsTheAgentNamesThem(t *testing.T) {
 	}
 	for _, check := range []string{
 		preflight.CheckMount, preflight.CheckWritable, preflight.CheckGitDir, preflight.CheckPOSIX, app.CheckLock, app.CheckCheckout,
-		app.CheckPull, app.CheckChanges, app.CheckCommit, app.CheckPush, app.CheckConflict,
+		app.CheckPull, app.CheckChanges, app.CheckCommit, app.CheckPush, app.CheckPullRequest, app.CheckConflict,
 	} {
 		if phrase := stepPhrase(check); phrase == unknownStepPhrase || phrase == "" {
 			t.Errorf("the message of a failed %s step does not say which step it is", check)

@@ -28,6 +28,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,14 +47,33 @@ type anApp struct {
 	a        *agent
 	tokenDir string
 	asked    chan map[string]any
+	// pulls are the calls that the stand-in got to the pull requests of the repository, in order.
+	pulls chan pullCall
+}
+
+// pullCall is a call to the pull requests of the repository, as the stand-in of the API saw it.
+type pullCall struct {
+	method, path, query, authorization string
+	body                               map[string]any
 }
 
 func newAnApp(t *testing.T, direction string) *anApp {
 	t.Helper()
 	asked := make(chan map[string]any, 4)
+	pulls := make(chan pullCall, 16)
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := map[string]any{}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if strings.HasPrefix(r.URL.Path, "/repos/") {
+			pulls <- pullCall{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization"), body}
+			if r.Method == http.MethodPost {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = fmt.Fprint(w, `{"number":12,"html_url":"https://github.com/acme/dashboards/pull/12","state":"open","merged_at":null,"head":{"sha":"1111111111111111111111111111111111111111"}}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, "[]")
+			return
+		}
 		asked <- body
 		w.WriteHeader(http.StatusCreated)
 		_, _ = fmt.Fprintf(w, `{"token":%q,"expires_at":%q}`, appTestToken, time.Now().Add(time.Hour).Format(time.RFC3339))
@@ -85,7 +105,7 @@ func newAnApp(t *testing.T, direction string) *anApp {
 	a.Config.SyncDirection = direction
 	a.Config.GitHubAppID, a.Config.GitHubAppInstallationID, a.Config.GitHubAppKeyFile = 123456, 7890123, keyFile
 	a.Config.CABundleFile = authorities
-	return &anApp{a: a, tokenDir: tokenDir, asked: asked}
+	return &anApp{a: a, tokenDir: tokenDir, asked: asked, pulls: pulls}
 }
 
 // The settings of a GitHub App make the Runners of the agent ask a source for the token, which goes in a private file that the

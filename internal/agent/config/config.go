@@ -75,6 +75,10 @@ const (
 	EnvGitHubAppID             = "TREEBIND_GITHUB_APP_ID"
 	EnvGitHubAppInstallationID = "TREEBIND_GITHUB_APP_INSTALLATION_ID"
 	EnvGitHubAppKeyFile        = "TREEBIND_GITHUB_APP_KEY_FILE"
+	// EnvPullRequestBranch is the branch of the agent's own that its commits are sent to, and that a pull request of them is made
+	// from, which is set when spec.sync.pullRequest is (docs/adr/0082). The operator sets it to treebind/<namespace>/<name> when the
+	// spec names no branch. Empty means no pull requests.
+	EnvPullRequestBranch = "TREEBIND_PULL_REQUEST_BRANCH"
 	// EnvSyncInterval is how often the agent pulls, as a Go duration such as 30s. The default is
 	// the one of the CRD when it is not set. EnvSyncDirection is pull or bidirectional.
 	EnvSyncInterval  = "TREEBIND_SYNC_INTERVAL"
@@ -241,6 +245,9 @@ type Config struct {
 	// GitHub App, or zero and empty when the repository does not use one. The key is read when a token is made and never held.
 	GitHubAppID, GitHubAppInstallationID int64
 	GitHubAppKeyFile                     string
+	// PullRequestBranch is the branch that the commits are pushed to in place of RepoBranch, with a pull request of it into
+	// RepoBranch, and is empty for a Treebind that pushes to the branch that it follows.
+	PullRequestBranch string
 
 	// SyncInterval is how often the agent pulls, and SyncDirection says whether it also commits
 	// and pushes the application's edits: pull, or bidirectional.
@@ -329,14 +336,15 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		HTTPSProxy:     get(EnvHTTPSProxy),
 		TokenFile:      get(EnvTokenFile),
 		GitHubAppID:    appID, GitHubAppInstallationID: installation, GitHubAppKeyFile: get(EnvGitHubAppKeyFile),
-		SyncInterval:   interval,
-		SettleTime:     settleTime,
-		SyncDirection:  get(EnvSyncDirection),
-		ConflictPolicy: orDefault(get(EnvSyncConflictPolicy), DefaultConflictPolicy),
-		MaxDeletions:   maxDeletions,
-		PodName:        get(EnvPodName),
-		PathsInclude:   include,
-		PathsExclude:   exclude,
+		PullRequestBranch: get(EnvPullRequestBranch),
+		SyncInterval:      interval,
+		SettleTime:        settleTime,
+		SyncDirection:     get(EnvSyncDirection),
+		ConflictPolicy:    orDefault(get(EnvSyncConflictPolicy), DefaultConflictPolicy),
+		MaxDeletions:      maxDeletions,
+		PodName:           get(EnvPodName),
+		PathsInclude:      include,
+		PathsExclude:      exclude,
 		// Not trimmed: spaces at the ends of a name are something that Git would drop, and the commit package
 		// says so, and one at the ends of a template is the template's.
 		CommitAuthorName:         getenv(EnvCommitAuthorName),
@@ -486,6 +494,7 @@ func (c Config) validate() error {
 		problems = append(problems, fmt.Errorf("%s %w", EnvTemplateHash, err))
 	}
 	problems = append(problems, c.checkRepository()...)
+	problems = append(problems, c.checkPullRequests()...)
 	if c.CommitSigningKeyFile != "" && !cleanAbsolute(c.CommitSigningKeyFile) {
 		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvCommitSigningKeyFile))
 	}
@@ -730,6 +739,36 @@ func CheckSecretScan(mode string) error {
 
 // checkRepository returns the problems with the settings of the repository that are not
 // the branch's: the address, the files that an ssh:// repository needs, and the token that only an https:// one takes.
+// checkPullRequests refuses a branch of pull requests that the Treebind could not use: one for a Treebind that only pulls, one that
+// has no GitHub App to make them with, or one of a directory of the repository, which the API refuses too, a name that is no branch,
+// and one that is the followed branch, in another case, or in the directory of it or with it in its own (docs/adr/0082).
+func (c Config) checkPullRequests() []error {
+	if c.PullRequestBranch == "" {
+		return nil
+	}
+	var problems []error
+	if err := CheckBranch(c.PullRequestBranch); err != nil {
+		problems = append(problems, fmt.Errorf("%s %w", EnvPullRequestBranch, err))
+	}
+	if c.SyncDirection != "" && c.SyncDirection != DirectionBidirectional {
+		problems = append(problems, fmt.Errorf("%s is set, and pull requests need %s %s: a Treebind that only pulls makes no commits",
+			EnvPullRequestBranch, EnvSyncDirection, DirectionBidirectional))
+	}
+	if c.GitHubAppKeyFile == "" {
+		problems = append(problems, fmt.Errorf("%s is set, and pull requests need a GitHub App: it makes them with the token of the App",
+			EnvPullRequestBranch))
+	}
+	if c.RepoPath != "" {
+		problems = append(problems, fmt.Errorf("%s is set, and pull requests do not go with %s", EnvPullRequestBranch, EnvRepoPath))
+	}
+	if followed, own := strings.ToLower(c.RepoBranch), strings.ToLower(c.PullRequestBranch); followed != "" &&
+		(followed == own || strings.HasPrefix(own, followed+"/") || strings.HasPrefix(followed, own+"/")) {
+		problems = append(problems, fmt.Errorf("%s clashes with %s: it must not be the followed branch, the same in another case, "+
+			"or in the directory of it or have it in its own", EnvPullRequestBranch, EnvRepoBranch))
+	}
+	return problems
+}
+
 func (c Config) checkRepository() []error {
 	var problems []error
 	if c.RepoURL != "" {

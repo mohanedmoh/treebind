@@ -122,7 +122,9 @@ func (a *agent) scansFollow() bool {
 func (a *agent) commitsFollow() bool { return a.scansFollow() && a.NewCommitter != nil }
 
 // pullRequestsFollow says whether the pushes are followed by pull requests: there are pushes, and something to make them with.
-func (a *agent) pullRequestsFollow() bool { return a.pushesFollow() && a.PullRequests != nil }
+func (a *agent) pullRequestsFollow() bool {
+	return a.pushesFollow() && (a.PullRequests != nil || a.Config.PullRequestBranch != "")
+}
 
 // pushesFollow says whether the scans are followed by pushes: there are scans, and something to push with. The push
 // does not depend on the commit step: commits that an earlier run left are pushed by this one.
@@ -146,8 +148,11 @@ type scans struct {
 	// the agent has none. A push is tried when pushPending says that commits may wait: at the first scan, for
 	// commits that an earlier run left, after a commit, and again after a try that did not work, no sooner than
 	// pushAfter. pushFailures counts the tries in a row that failed in a way that a longer wait is for.
-	pusher       Pusher
-	pushPending  bool
+	pusher      Pusher
+	pushPending bool
+	// pulls is what makes the pull request of the own branch, and is nil for an agent that makes none, or one that cannot (the check
+	// says so).
+	pulls        PullRequests
 	pushAfter    time.Time
 	pushFailures int
 	loggedPush   []string
@@ -158,6 +163,9 @@ type scans struct {
 	pullRequestAfter    time.Time
 	pullRequestFailures int
 	loggedPullRequest   []string
+	// pullRequestIdle is true once a pull saw the volume and the followed branch agree, so that no commit waits in a pull request:
+	// there is none to look at until a push makes or finds one.
+	pullRequestIdle bool
 	// committer is what commits the settled changes. It is nil when it could not be made, which the Commit
 	// check says, and when the agent has none.
 	committer Committer
@@ -260,6 +268,8 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 			Path: done.options.Path, Author: a.commitIdentity(),
 			// What the scan commits is what a push may send (docs/adr/0053).
 			Filter: filter,
+			// The commits go to a branch of the agent's own, for a Treebind that makes pull requests (docs/adr/0082).
+			OwnBranch: a.Config.PullRequestBranch,
 		})
 		if err != nil {
 			// A wrong setting is a failed check, and the scans, the commits and the pulls go on: the commits stay on
@@ -270,6 +280,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 			})
 		} else {
 			s.pusher, s.pushPending = pusher, true
+			s.pulls = s.makePullRequests(done)
 		}
 	}
 	if a.NewWatcher != nil && !s.noEvents {
@@ -465,9 +476,10 @@ func (s *scans) pushStep(ctx context.Context, now time.Time, committed bool) {
 		return
 	}
 	s.pushPending, s.pushFailures, s.pushAfter = false, 0, time.Time{}
-	if result.OwnBranch && s.a.PullRequests != nil && (result.Outcome == push.Pushed || result.Outcome == push.NothingToPush) {
+	if result.OwnBranch && s.pulls != nil && (result.Outcome == push.Pushed || result.Outcome == push.NothingToPush) {
 		// The commits are on the own branch, and the pull request of it is made or looked for next.
 		s.pullRequestPending, s.pullRequestHead, s.pullRequestAfter, s.pullRequestFailures = true, result.To, time.Time{}, 0
+		s.pullRequestIdle = false
 	}
 	// The report holds the push before the probe says that the agent is ready.
 	if result.Outcome == push.Pushed {
@@ -478,7 +490,7 @@ func (s *scans) pushStep(ctx context.Context, now time.Time, committed bool) {
 // pullRequestStep makes the pull request of the own branch after a push to it, tries again after a wait when that did not work, and
 // otherwise asks the step to look at an open one, which it does only now and then. It reports nothing when nothing was done.
 func (s *scans) pullRequestStep(ctx context.Context, now time.Time) {
-	pulls := s.a.PullRequests
+	pulls := s.pulls
 	if pulls == nil {
 		return
 	}
@@ -504,12 +516,57 @@ func (s *scans) pullRequestStep(ctx context.Context, now time.Time) {
 		s.pullRequestPending, s.pullRequestFailures, s.pullRequestAfter = false, 0, time.Time{}
 		return
 	}
+	if s.pullRequestIdle {
+		return
+	}
 	got, looked, err := pulls.Look(ctx)
 	if ctx.Err() != nil || !looked {
 		return
 	}
 	checked, _ := pullRequestResult(got, err)
 	s.reportPullRequest(checked)
+}
+
+// makePullRequests is what the scans call the pull requests with: the one that the agent was given, or, for a Treebind that makes
+// them, the one that the settings make once the checkout says which branch it follows. A Treebind that makes none has none, and one
+// whose step cannot be made says so in the check, and its commits are pushed to the branch all the same.
+func (s *scans) makePullRequests(done checkedOut) PullRequests {
+	switch {
+	case s.a.PullRequests != nil:
+		return s.a.PullRequests
+	case s.a.Config.PullRequestBranch == "":
+		return nil
+	}
+	pulls, err := s.a.makePullRequests(done.made.Branch, done.options.Git.TokenSource)
+	if err != nil {
+		s.reportPullRequest(preflight.Result{
+			Check: CheckPullRequest, Outcome: preflight.Failed, Reason: push.ReasonPushFailed,
+			Message: shortened(fmt.Sprintf("the pull request cannot be set up: %v; the commits are pushed to the branch %s, and no pull "+
+				"request is made until the settings are put right", err, s.a.Config.PullRequestBranch)),
+		})
+		return nil
+	}
+	return pulls
+}
+
+// nothingWaits is called in the turn of a pull that saw the volume and the followed branch agree, so that no commit of the volume waits to
+// be merged: what the check says of a pull request is about a change that is not waiting any more, as of one that a person merged, or
+// closed and then took the change out of the volume or out of the branch. Synced and Ready follow the check, so it says that nothing
+// waits, instead of staying open or closed until a push or a restart. A check that is not yet tried, or that says the pull request was
+// merged, is left as it is.
+func (s *scans) nothingWaits() {
+	if s.pulls == nil {
+		return
+	}
+	said := s.p.pullRequest
+	waited := said != nil && (said.Outcome == preflight.Failed || said.Reason == pullrequest.ReasonPullRequestOpen)
+	s.pullRequestPending, s.pullRequestIdle = false, true
+	if waited {
+		s.reportPullRequest(preflight.Result{
+			Check: CheckPullRequest, Outcome: preflight.Passed,
+			Message: "no pull request waits: the volume and the followed branch agree",
+		})
+	}
 }
 
 // sameChange is the comparison of the pusher of whether two heads carry the same change, which is what makes a pull request that a

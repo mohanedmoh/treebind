@@ -9,8 +9,8 @@ decisions behind the reasons are in
 [ADR 0034](adr/0034-the-agent-resolves-a-conflict-by-the-policy-of-the-treebind-one-file-at-a-time-in-the-update-of-a-pull.md) and
 [ADR 0037](adr/0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md).
 
-Whatever the reason, the agent does not force a push and pushes nothing but the branch it follows, never rewrites the history of the
-repository, never writes over a file that has an edit that is not committed yet, and before it applies an update keeps the commit
+Whatever the reason, the agent does not force a push of the branch it follows and pushes nothing else, never rewrites the history of
+the repository, never writes over a file that has an edit that is not committed yet, and before it applies an update keeps the commit
 your directory was at under a ref of its own, so that files that the update removes can be got back
 ([the deletion guard](deletion-guard.md)). When it cannot go on it says why in its report, tries again, and goes on by itself once
 the cause is put right.
@@ -94,7 +94,7 @@ its section here is for the page that the last column names.
 | `NonFastForward` | `Push` | stays `True` for a `bidirectional` Treebind | [A push that the host refused](#a-push-that-the-host-refused): the next pull puts it right |
 | `PushFailed` | `Push` | stays `True` | [A push that the host refused](#a-push-that-the-host-refused): the host or the key |
 | `PushOutOfScope` | `Push` | `False` | [A push that the agent refused](#a-push-that-the-agent-refused-a-commit-outside-what-the-treebind-syncs) |
-| `PullRequestClosed` | `PullRequest` | `False` | [The agent's own branch](adr/0082-the-agent-may-replace-its-own-branch-for-a-pull-request.md): a person closed the pull request with no merge, and the agent opens no other for the same change; a change of a file opens one |
+| `PullRequestClosed` | `PullRequest` | `False` | [Pull requests](pull-requests.md#what-becomes-of-a-pull-request): a person closed the pull request with no merge, and the agent opens no other for the same change; a change of a file opens one |
 | `FetchFailed` | `Checkout`, `Pull` | stays `True` | [A push that the host refused](#a-push-that-the-host-refused): the host or the key |
 | `AuthenticationFailed` | `Checkout`, `Pull`, `Push` | `False` | [Credentials](credentials.md#when-the-host-does-not-let-the-agent-in): the token or the key |
 | `HostKeyMismatch`, `HostKeyUnknown` | `Checkout`, `Pull`, `Push` | `False` | [Host keys](host-keys.md): ssh did not accept the key of the Git host |
@@ -179,7 +179,8 @@ start. A host key that the known hosts do not have is a reason of its own, `Host
   ([pulling](pull.md#when-it-does-not-work)). It goes on at the first try that works, with no restart.
 - **It keeps committing.** What the application writes is committed as before, and the commits wait on the branch of the checkout, in
   the Git directory, and are pushed together when the host takes them. Nothing is put on a side branch for a push that is refused, and
-  nothing is pushed to another branch or forced: a command that would is refused by the Runner before Git starts.
+  nothing is pushed to another branch or forced: a command that would is refused by the Runner before Git starts. A Treebind that
+  asks for [pull requests](pull-requests.md) is the exception: it pushes to a branch of its own, which it may replace with a lease.
 - **It puts `NonFastForward` right.** In a `bidirectional` Treebind the next pull brings the commits that the push lacked and, when the
   checkout has commits of its own, resolves the conflict with `spec.sync.conflictPolicy` ([conflicts](conflicts.md)). The push is tried
   again at the next scan after a resolution that made a commit, without waiting for the interval. You do nothing unless the `Pull`
@@ -198,7 +199,7 @@ time=2026-11-20T09:15:03.512Z level=WARN msg=push check=Push outcome=Failed reas
 
 | What the check says | What you do |
 | :-- | :-- |
-| `PushRejected` and a rule: a protected branch, a required pull request, a restriction on who may push | Change the rule, or allow the deploy key that the Treebind uses to push to the branch. The agent tries again after the interval and needs no restart. It will not open a pull request or push to another branch |
+| `PushRejected` and a rule: a protected branch, a required pull request, a restriction on who may push | Change the rule, or allow the deploy key that the Treebind uses to push to the branch. The agent tries again after the interval and needs no restart. It will not open a pull request or push to another branch, unless the Treebind asks for [pull requests](pull-requests.md), which a protected branch takes |
 | `PushRejected` and a file, a secret or a size that the host will not take | The commit that holds it is one of those that wait. A host that reads every commit of a push looks at it again, so a later commit that removes the file does not help: the commit has to come off the branch. Take the file out of the volume or out of what is committed, and then take the commits off the branch, below. The agent leaves a file out of the commits [when it is larger than `spec.commit.largeFiles.maxMiB`](local-changes.md#it-leaves-out-a-file-that-is-larger-than-a-limit), 100 MiB by default: when your host refuses a smaller file, give the host's limit in `maxMiB`, which keeps the next such file out, and it does not rewrite a commit that was made before |
 | `PushFailed`, or a host that does not answer | Check the address, that the deploy key can write to the repository, and the known hosts. The agent recovers by itself once the host answers. A key that can only read is a thing to check whichever reason you see |
 

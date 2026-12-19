@@ -18,6 +18,7 @@ package controller
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,7 +51,9 @@ const (
 	checkChanges  = "Changes"
 	checkCommit   = "Commit"
 	checkPush     = "Push"
-	checkConflict = "Conflict"
+	// checkPullRequest is the check of the pull request of the branch that a Treebind that makes pull requests pushes to (docs/adr/0082).
+	checkPullRequest = "PullRequest"
+	checkConflict    = "Conflict"
 )
 
 // shortCommitLength is how much of a commit id a message shows, which is as much as the messages of the agent show.
@@ -120,6 +123,7 @@ var stepPhrases = map[string]string{
 	checkChanges:            "The last scan for local changes failed",
 	checkCommit:             "The last commit failed",
 	checkPush:               "The last push failed",
+	checkPullRequest:        "The pull request of the agent's own branch could not be made or kept",
 	checkConflict:           unresolvedConflictPhrase,
 }
 
@@ -457,6 +461,14 @@ func syncedConditionOf(
 			agreementSentence(agreedCommit) + ". " + readMoreSentence
 		return condition
 	}
+	if pullRequestIsOpen(report.Checks) {
+		// The commits of the volume wait in a pull request for a person, so the two do not agree until it is merged, and Synced says why
+		// and not that they agree or that nothing is known. The number and the address of the pull request are in the check.
+		condition.Status, condition.Reason = metav1.ConditionTrue, treebindv1alpha1.ReasonPullRequestOpen
+		condition.Message = "No step of the sync failed. The commits of the volume wait in a pull request that a person has to merge, " +
+			"and the volume and the repository do not agree until they do. " + agreementSentence(agreedCommit)
+		return condition
+	}
 	if report.LastSynced.Commit != "" {
 		condition.Status, condition.Reason = metav1.ConditionTrue, treebindv1alpha1.ReasonInSync
 		condition.Message = "No step of the sync failed. " + agreementSentence(agreedCommit)
@@ -489,6 +501,14 @@ func failedStep(checks []status.Check, direction treebindv1alpha1.SyncDirection)
 		}
 	}
 	return first, firstReason, firstReason != ""
+}
+
+// pullRequestIsOpen says whether the agent's check of the pull request passed with the reason that says the pull request waits.
+func pullRequestIsOpen(checks []status.Check) bool {
+	return slices.ContainsFunc(checks, func(check status.Check) bool {
+		return check.Name == checkPullRequest && check.Outcome == string(preflight.Passed) &&
+			check.Reason == treebindv1alpha1.ReasonPullRequestOpen
+	})
 }
 
 // knownReason is the reason of a failed step as the conditions name it: the agent's when this release defines it, and

@@ -19,7 +19,13 @@ package push
 import (
 	"context"
 	"testing"
+
+	"github.com/mohanedmoh/treebind/internal/agent/pullrequest"
 )
+
+// The agent finds the comparison of the pusher by the shape of its method, so a change of the method would turn it off with no error:
+// this does not compile when it changes.
+var _ pullrequest.SameChange = (*Pusher)(nil).SameChange
 
 // A pull request that a person closed is closed for a change and not for a commit, and the commits are made again with other names when
 // the followed branch moves and a resolution puts the changes of the volume on its new tip. SameChange says whether two heads carry the

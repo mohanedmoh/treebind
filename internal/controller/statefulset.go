@@ -258,6 +258,29 @@ func gitHubAppFiles(app *treebindv1alpha1.GitHubAppSpec) (corev1.Volume, corev1.
 	}, corev1.VolumeMount{Name: githubAppVolumeName, MountPath: githubAppMountPath, ReadOnly: true}
 }
 
+// pullRequestBranchOf is the branch of its own that the agent sends its commits to, and makes the pull request from, for a Treebind
+// that asks for pull requests, and empty for one that does not. It is the branch that the spec names, or treebind/<namespace>/<name>,
+// which two Treebinds of a cluster never share, and which is a name that Git takes because a namespace and a name are labels of DNS
+// (docs/adr/0082). The operator makes it so that the default is in one place.
+func pullRequestBranchOf(treebind *treebindv1alpha1.Treebind) string {
+	pullRequest := treebind.Spec.Sync.PullRequest
+	switch {
+	case pullRequest == nil:
+		return ""
+	case pullRequest.Branch != "":
+		return pullRequest.Branch
+	}
+	return "treebind/" + treebind.Namespace + "/" + treebind.Name
+}
+
+// pullRequestEnv is what the agent is told of pull requests: the branch of its own, and nothing for a Treebind that does not ask.
+func pullRequestEnv(treebind *treebindv1alpha1.Treebind) []corev1.EnvVar {
+	if branch := pullRequestBranchOf(treebind); branch != "" {
+		return []corev1.EnvVar{{Name: agentconfig.EnvPullRequestBranch, Value: branch}}
+	}
+	return nil
+}
+
 // gitHubAppEnv is what the agent is told of a GitHub App: the numbers, which are public, and the path of the key and never its
 // content (docs/adr/0018).
 func gitHubAppEnv(app *treebindv1alpha1.GitHubAppSpec) []corev1.EnvVar {
@@ -561,6 +584,7 @@ func podTemplateWithoutHash(treebind *treebindv1alpha1.Treebind, agent agentSett
 			env = append(env, gitHubAppEnv(app)...)
 		}
 	}
+	env = append(env, pullRequestEnv(treebind)...)
 	if ref := signingKeyRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitSigningKeyFile, Value: path.Join(signingMountPath, ref.Key)})
 	}

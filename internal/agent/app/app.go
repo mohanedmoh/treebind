@@ -56,6 +56,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/maintain"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
+	"github.com/mohanedmoh/treebind/internal/agent/pullrequest"
 	"github.com/mohanedmoh/treebind/internal/agent/push"
 	"github.com/mohanedmoh/treebind/internal/agent/reach"
 	"github.com/mohanedmoh/treebind/internal/agent/scan"
@@ -854,7 +855,9 @@ func (a *agent) tokenOfTheRepository() (git.Token, git.TokenSource, error) {
 	source, err := githubapp.New(githubapp.Options{
 		AppID: a.Config.GitHubAppID, InstallationID: a.Config.GitHubAppInstallationID, KeyFile: a.Config.GitHubAppKeyFile,
 		URL: a.Config.RepoURL, Write: a.Config.SyncDirection == config.DirectionBidirectional, File: file,
-		UserAgent: "treebind-agent", APIBase: gitHubAppAPIBase,
+		// A Treebind that makes pull requests asks for the right to make them as well (docs/adr/0082).
+		PullRequests: a.Config.PullRequestBranch != "",
+		UserAgent:    "treebind-agent", APIBase: gitHubAppAPIBase,
 		// Made at each token, so that a changed bundle of authorities is used with no restart (docs/adr/0071).
 		NewHTTP: a.gitHubAppClient,
 	})
@@ -862,6 +865,38 @@ func (a *agent) tokenOfTheRepository() (git.Token, git.TokenSource, error) {
 		return git.Token{}, nil, fmt.Errorf("the GitHub App cannot be set up: %w", err)
 	}
 	return git.Token{File: file, URL: a.Config.RepoURL, Helper: helper}, source, nil
+}
+
+// tokenGiver is a source of the token of a GitHub App that also gives the token that it holds, for calls that Git does not make, and
+// makes another when the host refused it: the Source of package githubapp.
+type tokenGiver interface {
+	Token(ctx context.Context) (string, error)
+	Renew(ctx context.Context) (bool, error)
+}
+
+// makePullRequests makes what makes and looks at the pull request of the branch of the agent's own, for a Treebind that makes pull
+// requests: the calls of GitHub with the token of the App, and the step that decides what each state of the pull request comes to. The
+// title and the body are fixed, with the namespace and the name of the Treebind, which are names and not text that a person wrote, so
+// that nothing of a person goes out in the name of the App (docs/adr/0082). base is the branch that the checkout follows.
+func (a *agent) makePullRequests(base string, source git.TokenSource) (PullRequests, error) {
+	giver, ok := source.(tokenGiver)
+	if !ok {
+		return nil, errors.New("pull requests are made with the token of a GitHub App, and the repository has none")
+	}
+	github, err := pullrequest.NewGitHub(pullrequest.GitHub{
+		URL: a.Config.RepoURL, UserAgent: "treebind-agent", Token: giver.Token, Renew: giver.Renew, NewHTTP: a.gitHubAppClient,
+		APIBase: gitHubAppAPIBase,
+	})
+	if err != nil {
+		return nil, err
+	}
+	treebind := a.Config.Namespace + "/" + a.Config.Name
+	return &pullrequest.Step{
+		Host: github, Branch: a.Config.PullRequestBranch, Base: base, Title: "Changes from the Treebind " + treebind,
+		Body: "This pull request was opened by the sync agent of the Treebind " + treebind + ". It carries the changes that were made to the " +
+			"synced directory, which the agent committed, and it is kept up to date as more are made. Merge it to bring them to the " +
+			"branch " + base + ", or close it to leave them out: the agent opens no other for the same change.",
+	}, nil
 }
 
 // gitHubAppClient is the client that calls the API of GitHub, with the proxy and the certificate authorities of the Treebind. It is

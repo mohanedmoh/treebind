@@ -2,7 +2,8 @@
 
 For a Treebind whose `spec.sync.direction` is `bidirectional`, the agent looks at your directory for what the
 application changed since the commit the checkout is at, waits until the changes are done, commits them, and pushes
-the commits to the branch that it follows. It never forces. A Treebind that only pulls (`direction: pull`) never
+the commits to the branch that it follows, or, when the Treebind asks for [pull requests](pull-requests.md), to a branch of its
+own. It never forces the branch that it follows. A Treebind that only pulls (`direction: pull`) never
 looks, never commits and never pushes. The decisions behind it are in
 [ADR 0029](adr/0029-the-agent-looks-for-local-changes-with-a-scan-and-events-only-make-it-scan-sooner.md) for
 finding the changes and in
@@ -369,6 +370,8 @@ The agent pushes right after a commit, in the same turn, and never beside a pull
 follows, to the branch of the same name, and only as a fast-forward: when the repository has commits that the checkout
 lacks, or when the host refuses the push, the agent reports it and does not work around it. It does not force, delete,
 push tags or write the Git config, and the Runner refuses a push that tries ([ADR 0033](adr/0033-the-agent-pushes-the-commits-as-a-fast-forward-and-is-ready-after-its-first-push.md)).
+A Treebind with `spec.sync.pullRequest` pushes to a branch of its own instead, and may replace that one branch with a lease when
+the commits are made again, which is the one time that the agent forces ([pull requests](pull-requests.md)).
 It tries when commits may wait: at the start, for commits that an earlier run left, after a commit, and again after a try
 that did not work.
 
@@ -419,5 +422,6 @@ The message of a scan that worked also says when the events cannot do all of the
 
 ## What it does not do yet
 
-It does not push to another branch or open a pull request. A scan interval that follows what the volume can do, and a way to set
+It pushes to no other branch than the one that it follows and the one of its own that [pull requests](pull-requests.md) use, and
+it opens a pull request only when the Treebind asks for one. A scan interval that follows what the volume can do, and a way to set
 it, come with the volume probe.

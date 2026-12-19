@@ -953,6 +953,77 @@ func TestFromEnvTakesAGitHubAppOnlyWholeAndOnlyForAnHTTPSRepositoryOfOwnerAndNam
 	}
 }
 
+// pullRequestBranch is the branch that the commits of a Treebind that makes pull requests are sent to.
+const (
+	pullRequestBranch = "treebind/apps/team"
+	// followedBranch is the branch that the agent follows in the tests of pull requests.
+	followedBranch = "main"
+)
+
+func TestFromEnvTakesTheBranchOfPullRequestsOnlyForABidirectionalGitHubAppOfTheWholeRepository(t *testing.T) {
+	asked := func(env map[string]string) {
+		env[EnvRepoURL] = "https://github.com/acme/dashboards.git"
+		env[EnvGitHubAppID], env[EnvGitHubAppInstallationID] = "123456", "7890123"
+		env[EnvGitHubAppKeyFile] = "/etc/treebind/github-app/private-key.pem"
+		env[EnvPullRequestBranch] = pullRequestBranch
+	}
+	env := complete()
+	asked(env)
+	config, err := fromMap(env)
+	if err != nil || config.PullRequestBranch != pullRequestBranch {
+		t.Fatalf("FromEnv = %+v, %v, want the branch of the pull requests taken", config, err)
+	}
+	// With a followed branch of its own, the branch is still taken.
+	env[EnvRepoBranch] = followedBranch
+	if config, err := fromMap(env); err != nil || config.PullRequestBranch != pullRequestBranch {
+		t.Errorf("FromEnv with a followed branch = %+v, %v, want the branch taken", config, err)
+	}
+	if plain, err := fromMap(complete()); err != nil || plain.PullRequestBranch != "" {
+		t.Errorf("FromEnv with no setting = %+v, %v, want no pull requests", plain, err)
+	}
+
+	for name, test := range map[string]struct {
+		change func(map[string]string)
+		names  string
+	}{
+		"a Treebind that only pulls": {func(e map[string]string) { e[EnvSyncDirection] = DirectionPull }, "pull requests need " + EnvSyncDirection},
+		"no GitHub App": {func(e map[string]string) {
+			delete(e, EnvGitHubAppID)
+			delete(e, EnvGitHubAppInstallationID)
+			delete(e, EnvGitHubAppKeyFile)
+			e[EnvTokenFile] = "/etc/treebind/token/token"
+		}, "pull requests need a GitHub App"},
+		"a directory of the repository":  {func(e map[string]string) { e[EnvRepoPath] = "docs" }, "do not go with " + EnvRepoPath},
+		"a branch that is no branch":     {func(e map[string]string) { e[EnvPullRequestBranch] = "x..y" }, EnvPullRequestBranch},
+		"a branch that starts with dash": {func(e map[string]string) { e[EnvPullRequestBranch] = "-x" }, EnvPullRequestBranch},
+		"a branch that ends with .lock":  {func(e map[string]string) { e[EnvPullRequestBranch] = "x.lock" }, EnvPullRequestBranch},
+		"the followed branch": {func(e map[string]string) {
+			e[EnvRepoBranch], e[EnvPullRequestBranch] = followedBranch, followedBranch
+		}, "clashes with " + EnvRepoBranch},
+		"the followed branch in another case": {func(e map[string]string) {
+			e[EnvRepoBranch], e[EnvPullRequestBranch] = followedBranch, strings.ToUpper(followedBranch)
+		}, "clashes with " + EnvRepoBranch},
+		"a branch in the directory of the followed one": {func(e map[string]string) {
+			e[EnvRepoBranch], e[EnvPullRequestBranch] = followedBranch, followedBranch+"/pr"
+		}, "clashes with " + EnvRepoBranch},
+		"a followed branch in the directory of it": {func(e map[string]string) {
+			e[EnvRepoBranch], e[EnvPullRequestBranch] = "feature/x", "feature"
+		}, "clashes with " + EnvRepoBranch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := complete()
+			asked(env)
+			test.change(env)
+
+			_, err := fromMap(env)
+
+			if err == nil || !strings.Contains(err.Error(), test.names) {
+				t.Errorf("FromEnv = %v, want a problem that says %q", err, test.names)
+			}
+		})
+	}
+}
+
 const caFile = "/etc/treebind/ca/ca.crt"
 
 func TestFromEnvTakesTheCertificateAuthoritiesOfAnHTTPSRepository(t *testing.T) {

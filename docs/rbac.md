@@ -60,8 +60,14 @@ namespace and mount its claims.**
   can still read, and write where the App may, any repository that the App is installed on, with the key of an App of the
   namespace. A sync pod that already runs when a host is taken off the list is not stopped by the operator. Where
   `agent.githubAppHosts` holds `*`, the JWT goes to any host that the writer names, and that reach is open: keep
-  an App for one purpose, give it the permission *Contents* and nothing else, and install it on the repositories that Treebinds of
-  the namespace need and on no others ([a GitHub App](credentials.md#a-github-app)).
+  an App for one purpose, give it the permissions that its Treebinds need and no more (*Contents*, and *Pull requests* only on an
+  App of its own for Treebinds that make them), and install it on the repositories that Treebinds of the namespace need and on no
+  others ([a GitHub App](credentials.md#a-github-app)).
+- **Pull requests can be opened.** With an App of the namespace that has *Pull requests: write*, `sync.pullRequest` opens pull
+  requests, with a fixed title and text, into any branch of the repositories that the App is installed on: reviewers are asked and
+  the workflows of pull requests run. Pushing to those branches was possible already. Whoever can run a command in the sync pod
+  has a token that can also comment on and review the pull requests of that repository, so do not let a review of the App count for
+  a protection rule.
 - **A deploy key can be used.** `auth.sshKeySecretRef` may name any SSH key that a Secret of the namespace holds. The key is
   not sent to the server, but the sync reads, and writes where the key may, a repository of their choice that the key opens.
 - **A signing key can sign their commits.** `commit.signing.sshKeySecretRef` may name any SSH key with no passphrase that a

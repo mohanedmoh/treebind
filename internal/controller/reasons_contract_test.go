@@ -38,7 +38,8 @@ import (
 
 // operatorReasons are the reasons that the operator gives to Synced and Conflict with the spelling that people match
 // on, and each one is spelled like its name. ConflictResolved is also the reason that the agent gives the Conflict
-// check when it resolved a conflict, which the test of the agent's reasons holds to the same spelling.
+// check when it resolved a conflict, and PullRequestOpen the one that it gives the PullRequest check while the pull request
+// waits, which the test of the agent's reasons holds to the same spelling.
 var operatorReasons = []struct{ name, spelling string }{
 	{"AwaitingAgentReport", treebindv1alpha1.ReasonAwaitingAgentReport},
 	{"AgentUnreachable", treebindv1alpha1.ReasonAgentUnreachable},
@@ -48,6 +49,7 @@ var operatorReasons = []struct{ name, spelling string }{
 	{"SyncFailed", treebindv1alpha1.ReasonSyncFailed},
 	{"NoConflict", treebindv1alpha1.ReasonNoConflict},
 	{"ConflictResolved", treebindv1alpha1.ReasonConflictResolved},
+	{"PullRequestOpen", treebindv1alpha1.ReasonPullRequestOpen},
 }
 
 // agentReasonsOfNoFailure are the reasons that the agent has and that Synced does not take as the reason of a step that

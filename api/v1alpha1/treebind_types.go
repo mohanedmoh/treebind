@@ -307,6 +307,33 @@ type SyncSpec struct {
 	// +optional
 	// +kubebuilder:default=followRemote
 	ConflictPolicy ConflictPolicy `json:"conflictPolicy,omitempty"`
+
+	// pullRequest makes the agent send the commits that it makes to a branch of its own and open a pull request of that branch
+	// into the branch that it follows, so that a person merges them, in place of pushing to the followed branch. It is for a
+	// repository that does not take the push of the agent, as one with a protected branch, and for one where a person wants to look
+	// at the changes of the application before they reach the branch. It needs sync.direction bidirectional and a GitHub App
+	// (repository.auth.githubApp) that has the permission to make pull requests, and it does not go with repository.path. The
+	// pull request has a fixed title and text, so nothing that a person wrote goes out in the name of the App. It does not make the
+	// branch safe: the App keeps the right to write to the repository, and only a protection rule that requires a review, which
+	// the App may not bypass, keeps the commits off the followed branch (docs/adr/0082).
+	// +optional
+	PullRequest *PullRequestSpec `json:"pullRequest,omitempty"`
+}
+
+// PullRequestSpec turns on pull requests, and says where the commits of the agent go.
+type PullRequestSpec struct {
+	// branch is the branch of the agent's own that the commits are sent to, and that the pull request is made from: the pull request
+	// is into repository.branch, which has to be set when this is. It is treebind/<namespace>/<name> when it is empty, which is a
+	// branch of this Treebind only. Name a new branch: one that is there already and that the followed branch contains is taken over.
+	// Removing sync.pullRequest, or naming another branch, leaves the open pull request and its branch behind, and the commits that
+	// wait are pushed to the followed branch when it takes them (docs/pull-requests.md). It is not the branch that is
+	// followed, in another case or in the directory of it: the agent never writes over what it did not push there, and it replaces
+	// this branch with a lease over the commit that it pushed last when a pull makes its commits again.
+	// +optional
+	// +kubebuilder:validation:MaxLength=200
+	// +kubebuilder:validation:XValidation:rule="!self.contains('..') && !self.contains('@{') && !self.startsWith('-') && !self.startsWith('/') && !self.endsWith('.lock') && !self.endsWith('/')",message="branch must not contain '..' or '@{', start with '-' or '/', or end with '.lock' or '/'"
+	// +kubebuilder:validation:XValidation:rule="!self.matches(r'[\\x00-\\x20\\x7f~^:?*\\[\\\\]') && !self.contains('//') && self != '@' && !self.matches(r'(^|/)\\.') && !self.endsWith('.')",message="branch must not contain whitespace, control characters, '~', '^', ':', '?', '*', '[' or a backslash, nor '//', a component that starts with '.', or a trailing '.'"
+	Branch string `json:"branch,omitempty"`
 }
 
 // CommitSpec controls the commits the agent creates from local edits. Every commit is by one author, who is also
@@ -656,6 +683,12 @@ type NetworkSpec struct {
 // TreebindSpec defines the desired state of Treebind.
 // +kubebuilder:validation:XValidation:rule="!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.httpsProxy) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')",message="agent.network.httpsProxy needs an https:// url: ssh does not go through a proxy"
 // +kubebuilder:validation:XValidation:rule="!has(self.agent) || !has(self.agent.network) || !has(self.agent.network.caBundleConfigMapRef) || (isURL(self.repository.url) && url(self.repository.url).getScheme() == 'https')",message="agent.network.caBundleConfigMapRef needs an https:// url: ssh checks the host key of known_hosts, not a certificate"
+// +kubebuilder:validation:XValidation:rule="!has(self.sync.pullRequest) || self.sync.direction == 'bidirectional'",message="sync.pullRequest needs sync.direction bidirectional: the pull request is of the commits that the agent makes, and a Treebind that only pulls makes none"
+// +kubebuilder:validation:XValidation:rule="!has(self.sync.pullRequest) || (has(self.repository.auth) && has(self.repository.auth.githubApp))",message="sync.pullRequest needs repository.auth.githubApp: the pull request is made with the token of the App, which has the permission to make pull requests"
+// +kubebuilder:validation:XValidation:rule="!has(self.sync.pullRequest) || !has(self.repository.path)",message="sync.pullRequest does not go with repository.path: the commits that the agent sends for a directory of the repository are made again, and are not the ones of the pull request"
+// +kubebuilder:validation:XValidation:rule="!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || !has(self.repository.branch) || (self.sync.pullRequest.branch.lowerAscii() != self.repository.branch.lowerAscii() && !self.sync.pullRequest.branch.lowerAscii().startsWith(self.repository.branch.lowerAscii() + '/') && !self.repository.branch.lowerAscii().startsWith(self.sync.pullRequest.branch.lowerAscii() + '/'))",message="sync.pullRequest.branch must not be the branch that the checkout follows, differ from it only in case, or be in the directory of it or have it in its own: a volume that folds case takes them for one ref, and Git has one for a name and not for a directory of the same name"
+// +kubebuilder:validation:XValidation:rule="!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || size(self.sync.pullRequest.branch) == 0 || (has(self.repository.branch) && size(self.repository.branch) > 0)",message="sync.pullRequest.branch needs repository.branch: the pull request is into the followed branch, which the branch of the agent's own must not be"
+// +kubebuilder:validation:XValidation:rule="!has(self.sync.pullRequest) || (has(self.sync.pullRequest.branch) && size(self.sync.pullRequest.branch) > 0) || !has(self.repository.branch) || (self.repository.branch.lowerAscii() != 'treebind' && !self.repository.branch.lowerAscii().startsWith('treebind/'))",message="sync.pullRequest with no branch sends the commits to treebind/<namespace>/<name>, so repository.branch must not be treebind or in it: set sync.pullRequest.branch"
 type TreebindSpec struct {
 	// repository is the Git repository to sync with.
 	// +required

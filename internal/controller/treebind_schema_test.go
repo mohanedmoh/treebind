@@ -904,6 +904,100 @@ var _ = Describe("Treebind schema", func() {
 			"should be greater than or equal to 1"),
 	)
 
+	// A pull request is of the commits that the agent makes, with the token of a GitHub App, for a repository of the whole
+	// branch, and from a branch of the agent's own that is not the one that it follows (docs/adr/0082).
+	DescribeTable("takes pull requests only for a bidirectional Treebind that is a GitHub App, of the whole repository, on a branch of its own",
+		func(name string, change func(tb *treebindv1alpha1.Treebind), refusal string) {
+			tb := newTreebind(name)
+			tb.Spec.Repository.URL = "https://github.com/example/dashboards.git"
+			tb.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}
+			tb.Spec.Sync.PullRequest = &treebindv1alpha1.PullRequestSpec{}
+			change(tb)
+
+			err := k8sClient.Create(ctx, tb)
+			if refusal == "" {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Delete(ctx, tb)).To(Succeed())
+				return
+			}
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected an Invalid error, got: %v", err)
+			Expect(err).To(MatchError(ContainSubstring(refusal)))
+		},
+		Entry("an empty setting", "schema-pr-empty", func(*treebindv1alpha1.Treebind) {}, ""),
+		Entry("a branch of its own", "schema-pr-branch", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = "sync/dashboards"
+		}, ""),
+		Entry("a branch that only starts like the followed one", "schema-pr-prefix", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = "ma"
+		}, ""),
+		// A followed branch that is not named is the repository's default, which the API server cannot know, so a branch of the agent's
+		// own needs the followed one to be named, to tell them apart.
+		Entry("a branch when the followed one is not named", "schema-pr-no-followed", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = ""
+			tb.Spec.Sync.PullRequest.Branch = branchMain
+		}, "sync.pullRequest.branch needs repository.branch"),
+		Entry("no branch of its own and no followed branch", "schema-pr-nothing-named", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = ""
+		}, ""),
+		Entry("the default branch of its own beside a followed branch that is its directory", "schema-pr-default-dir", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = dirTreebind
+		}, "repository.branch must not be treebind or in it"),
+		Entry("the default branch of its own beside a followed branch in its directory, in another case", "schema-pr-default-in", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = "Treebind/default"
+		}, "repository.branch must not be treebind or in it"),
+		Entry("a followed branch that only starts like the directory of the default one", "schema-pr-default-like", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = "treebind-docs"
+		}, ""),
+		Entry("a branch of its own beside a followed branch in the directory of the default one", "schema-pr-own-named", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = "treebind/docs"
+			tb.Spec.Sync.PullRequest.Branch = "sync/dashboards"
+		}, ""),
+		Entry("a Treebind that only pulls", "schema-pr-pull", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.Direction = treebindv1alpha1.SyncDirectionPull
+		}, "sync.pullRequest needs sync.direction bidirectional"),
+		Entry("no way to authenticate", "schema-pr-no-auth", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Auth = nil
+		}, "sync.pullRequest needs repository.auth.githubApp"),
+		Entry("a token in place of the App", "schema-pr-token", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef()}
+		}, "sync.pullRequest needs repository.auth.githubApp"),
+		Entry("an ssh key in place of the App", "schema-pr-ssh", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.URL = sshRepositoryURL
+			tb.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{SSHKeySecretRef: sshKeyRef(), KnownHostsConfigMapRef: knownHostsRef()}
+		}, "sync.pullRequest needs repository.auth.githubApp"),
+		Entry("a directory of the repository", "schema-pr-path", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Path = "docs"
+		}, "sync.pullRequest does not go with repository.path"),
+		Entry("a branch that is the followed one", "schema-pr-same", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = branchMain
+		}, "sync.pullRequest.branch must not be the branch that the checkout follows"),
+		Entry("a branch that is the followed one in another case", "schema-pr-case", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = "MAIN"
+		}, "sync.pullRequest.branch must not be the branch that the checkout follows"),
+		Entry("a branch in the directory of the followed one", "schema-pr-below", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = "main/pr"
+		}, "sync.pullRequest.branch must not be the branch that the checkout follows"),
+		Entry("a branch that the followed one is in the directory of", "schema-pr-above", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Repository.Branch = "feature/x"
+			tb.Spec.Sync.PullRequest.Branch = "feature"
+		}, "sync.pullRequest.branch must not be the branch that the checkout follows"),
+		Entry("a branch with two dots", "schema-pr-dots", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = "x..y"
+		}, "branch must not contain '..'"),
+		Entry("a branch that starts with a dash", "schema-pr-dash", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = "-x"
+		}, "branch must not contain '..' or '@{', start with '-'"),
+		Entry("a branch that ends with .lock", "schema-pr-lock", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = "x.lock"
+		}, "branch must not contain '..' or '@{', start with '-'"),
+		Entry("a branch with a space", "schema-pr-space", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = "has space"
+		}, "branch must not contain whitespace"),
+		Entry("a branch that is a component that starts with a dot", "schema-pr-hidden", func(tb *treebindv1alpha1.Treebind) {
+			tb.Spec.Sync.PullRequest.Branch = "a/.b"
+		}, "branch must not contain whitespace"),
+	)
+
 	DescribeTable("takes a CA bundle only for an https repository",
 		func(name, url string, network *treebindv1alpha1.NetworkSpec, refusal string) {
 			tb := newTreebind(name)
