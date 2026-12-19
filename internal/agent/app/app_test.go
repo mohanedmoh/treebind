@@ -188,6 +188,13 @@ func eventually(t *testing.T, what string, condition func() bool) {
 	}
 }
 
+// waitForLog waits until the agent has written a line that holds the text. The agent publishes a check and then logs it, so a test
+// that has seen the check in the report may not have the line yet.
+func (r *running) waitForLog(t *testing.T, text string) {
+	t.Helper()
+	eventually(t, "the agent to log "+text, func() bool { return r.logs.count(text) > 0 })
+}
+
 func TestServesTheReport(t *testing.T) {
 	// A clock that moves on at every look, so that the times in the report say
 	// which came first.

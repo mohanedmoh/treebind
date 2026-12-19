@@ -262,9 +262,21 @@ func TestVolumeMeasuresAfterThePOSIXCheck(t *testing.T) {
 func TestAMeasurementThatHangsDoesNotFailTheVolume(t *testing.T) {
 	dir := tempDir(t)
 	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
 	replaceProbe(t, &measureTimeout, 100*time.Millisecond)
-	replaceProbe(t, &symlinkIn, func(*os.Root, string, string) error { <-release; return syscall.EIO })
+	replaceProbe(t, &symlinkIn, func(*os.Root, string, string) error {
+		entered <- struct{}{}
+		<-release
+		return syscall.EIO
+	})
 	t.Cleanup(func() {
+		// The measurement that was given up on read symlinkIn before it got here. The state directory, which the loop below
+		// looks at, tells the test nothing that the race detector can see, so this is what orders that read before the
+		// operation is put back.
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+		}
 		close(release)
 		// The measurement that was given up on goes on, and removes its directory when it ends.
 		deadline := time.Now().Add(5 * time.Second)
