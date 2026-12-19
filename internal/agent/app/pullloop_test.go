@@ -300,9 +300,7 @@ func TestSaysAnIntervalThatIsNotSetIsAFailureOfThePull(t *testing.T) {
 	if got.Reason != pull.ReasonPullFailed || !strings.Contains(got.Message, "interval") {
 		t.Errorf("pull = %+v, want a failure that says what is wrong with the interval", got)
 	}
-	if !strings.Contains(r.logs.String(), "check=Pull outcome=Failed") {
-		t.Errorf("the failure was not logged:\n%s", r.logs.String())
-	}
+	r.waitForLog(t, "check=Pull outcome=Failed")
 }
 
 func TestAPullThatFailsIsReportedWithItsReasonAndTheNextWaitGrows(t *testing.T) {

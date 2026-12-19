@@ -290,6 +290,7 @@ func TestLogsTheCheckoutWhenItChanges(t *testing.T) {
 		got, _ := checkoutCheck(t, r)
 		return got.Outcome == outcomePassed
 	})
+	r.waitForLog(t, `msg=checkout check=Checkout outcome=Passed`)
 
 	if n := r.logs.count(`msg=checkout check=Checkout outcome=Failed reason=FetchFailed`); n != 1 {
 		t.Errorf("the failure was logged %d times, want once: it did not change\n%s", n, r.logs.String())
