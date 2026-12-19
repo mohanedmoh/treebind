@@ -278,6 +278,56 @@ func TestDesiredStatefulSetMountsTheKeyOfAGitHubAppAndGivesTheAgentItsSettings(t
 	}
 }
 
+// A Treebind that makes pull requests tells the agent the branch of its own, which is treebind/<namespace>/<name> unless the spec names
+// one, and the pod is the same in everything else: a Treebind that does not ask has no such variable and keeps its pod (docs/adr/0082).
+func TestDesiredStatefulSetTellsTheAgentTheBranchOfItsPullRequestsAndNothingElseChanges(t *testing.T) {
+	app := newTreebind(testTreebindName)
+	app.Spec.Repository.URL = httpsRepositoryURL
+	app.Spec.Repository.Auth = &treebindv1alpha1.AuthSpec{GitHubApp: gitHubApp()}
+	before := mustDesiredStatefulSet(t, app, testImage).Spec.Template
+	envOf := func(template corev1.PodTemplateSpec) map[string]string {
+		env := map[string]string{}
+		for _, v := range template.Spec.Containers[0].Env {
+			env[v.Name] = v.Value
+		}
+		return env
+	}
+	if _, set := envOf(before)[agentconfig.EnvPullRequestBranch]; set {
+		t.Fatal("a Treebind that does not ask for pull requests is told a branch for them")
+	}
+
+	for name, tt := range map[string]struct {
+		spec treebindv1alpha1.PullRequestSpec
+		want string
+	}{
+		"no branch is named": {treebindv1alpha1.PullRequestSpec{}, "treebind/" + app.Namespace + "/" + app.Name},
+		"a branch is named":  {treebindv1alpha1.PullRequestSpec{Branch: "sync/docs"}, "sync/docs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asking := app.DeepCopy()
+			asking.Spec.Sync.PullRequest = &tt.spec
+
+			after := mustDesiredStatefulSet(t, asking, testImage).Spec.Template
+
+			if got := envOf(after)[agentconfig.EnvPullRequestBranch]; got != tt.want {
+				t.Errorf("%s = %q, want %q", agentconfig.EnvPullRequestBranch, got, tt.want)
+			}
+			// Everything else of the pod is what it was: take out the variable, and the hash of the template, which is of the spec that has
+			// the setting and so is another, and the templates are the same.
+			dropped := func(template corev1.PodTemplateSpec) corev1.PodSpec {
+				spec := *template.Spec.DeepCopy()
+				spec.Containers[0].Env = slices.DeleteFunc(spec.Containers[0].Env, func(v corev1.EnvVar) bool {
+					return v.Name == agentconfig.EnvPullRequestBranch || v.Name == agentconfig.EnvTemplateHash
+				})
+				return spec
+			}
+			if without := dropped(after); !reflect.DeepEqual(dropped(before), without) {
+				t.Errorf("the pod changed in more than the branch of the pull requests:\n%+v\n%+v", dropped(before), without)
+			}
+		})
+	}
+}
+
 // wantPodLabels and wantObjectLabels spell out the labels the objects of the
 // Treebind with the given name must carry.
 func wantPodLabels(name string) map[string]string {

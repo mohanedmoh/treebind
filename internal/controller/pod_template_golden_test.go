@@ -142,6 +142,10 @@ func goldenTreebinds() map[string]struct {
 		AppID: 123456, InstallationID: 7890123, PrivateKeySecretRef: treebindv1alpha1.KeySelector{Name: "dashboards-app", Key: "private-key.pem"},
 	}}
 
+	// Pull requests add one variable to the pod of a Treebind that asks for them, and nothing to any other (docs/adr/0082).
+	asksForPullRequests := asApp.DeepCopy()
+	asksForPullRequests.Spec.Sync.PullRequest = &treebindv1alpha1.PullRequestSpec{}
+
 	anyUserID := settings
 	anyUserID.ArbitraryUserID = true
 	return map[string]struct {
@@ -155,6 +159,7 @@ func goldenTreebinds() map[string]struct {
 		"a Treebind that verifies the signatures of SSH":                 {signedBySSH, settings},
 		"a Treebind that verifies the signatures of SSH and OpenPGP":     {signedByEither, settings},
 		"a Treebind that authenticates as a GitHub App":                  {asApp, settings},
+		"a Treebind that makes pull requests":                            {asksForPullRequests, settings},
 	}
 }
 
