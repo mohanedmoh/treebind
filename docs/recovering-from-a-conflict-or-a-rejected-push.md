@@ -182,9 +182,11 @@ start. A host key that the known hosts do not have is a reason of its own, `Host
   nothing is pushed to another branch or forced: a command that would is refused by the Runner before Git starts. A Treebind that
   asks for [pull requests](pull-requests.md) is the exception: it pushes to a branch of its own, which it may replace with a lease.
 - **It puts `NonFastForward` right.** In a `bidirectional` Treebind the next pull brings the commits that the push lacked and, when the
-  checkout has commits of its own, resolves the conflict with `spec.sync.conflictPolicy` ([conflicts](conflicts.md)). The push is tried
-  again at the next scan after a resolution that made a commit, without waiting for the interval. You do nothing unless the `Pull`
-  check fails: then it is [a conflict that was not resolved](#a-conflict-that-was-not-resolved).
+  checkout has commits of its own, brings the two together with `spec.sync.conflictPolicy`. That is a conflict only when a file was
+  changed on both sides in different ways or one could not be carried ([conflicts](conflicts.md)): when the commits change different
+  files, the `Pull` check says that it brought them together with no conflict, and `Conflict` stays as it was. The push is tried
+  again at the next scan after a pull that made a commit to bring the two together, without waiting for the interval. You do nothing
+  unless the `Pull` check fails: then it is [a conflict that was not resolved](#a-conflict-that-was-not-resolved).
 
 ### What you do
 
