@@ -4,6 +4,8 @@
 - Date: 2026-11-27
 - Issue: #305
 - Supersedes: the part of [ADR 0003](0003-reserved-placement-and-agent-fields.md) that accepts `placement.mode: sidecar`
+- Superseded in part by: [0084](0084-the-agent-runs-in-the-pods-of-an-application-that-asks-for-it-with-a-label.md), which keeps `sidecar` in
+  `spec.placement.mode`, now that it works
 - Extended by: [0046](0046-the-sync-pod-runs-beside-the-application-on-a-claim-that-one-node-mounts.md), which adds
   `spec.placement.appSelector` as decided below
 - Extended by: [0049](0049-the-agent-gives-an-https-token-through-a-credential-helper-and-reports-authentication-failed.md), which adds `spec.repository.auth.tokenSecretRef` as
