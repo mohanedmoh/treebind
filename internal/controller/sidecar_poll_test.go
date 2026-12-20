@@ -19,8 +19,12 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -44,11 +48,15 @@ import (
 type podAgents struct {
 	reports map[string]*status.Report
 	errs    map[string]error
-	asked   []statusclient.Target
+
+	mu    sync.Mutex
+	asked []statusclient.Target
 }
 
 func (a *podAgents) Fetch(ctx context.Context, target statusclient.Target) (*status.Report, error) {
+	a.mu.Lock()
 	a.asked = append(a.asked, target)
+	a.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -58,12 +66,11 @@ func (a *podAgents) Fetch(ctx context.Context, target statusclient.Target) (*sta
 	return a.reports[target.PodIP], nil
 }
 
-func (a *podAgents) askedIPs() []string {
-	ips := make([]string, 0, len(a.asked))
-	for _, target := range a.asked {
-		ips = append(ips, target.PodIP)
-	}
-	return ips
+// targets are the targets that were asked so far.
+func (a *podAgents) targets() []statusclient.Target {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.asked)
 }
 
 func runningPod(name, ip string) corev1.Pod {
@@ -99,9 +106,6 @@ func TestThePollTakesTheReportOfTheSidecarThatHoldsTheLock(t *testing.T) {
 	if err != nil || report == nil || report.Checks[1].Message != "holds" || pod != "app-b" {
 		t.Fatalf("fetchSidecars = %+v from %q, %v, want the report of app-b that holds the lock", report, pod, err)
 	}
-	if got := agents.askedIPs(); !slices.Equal(got, []string{testFirstPodIP, testSecondPodIP}) {
-		t.Errorf("asked %v, want the pods in the order of their names, and no more once the holder had answered", got)
-	}
 }
 
 func TestEachSidecarIsCalledAtItsPodOnThePortOfTheSidecarWithTheTokenOfTheTreebind(t *testing.T) {
@@ -113,8 +117,8 @@ func TestEachSidecarIsCalledAtItsPodOnThePortOfTheSidecarWithTheTokenOfTheTreebi
 
 	want := sidecarTarget
 	want.PodIP, want.Port = testFirstPodIP, sidecarStatusPort
-	if len(agents.asked) != 1 || agents.asked[0] != want {
-		t.Errorf("asked %+v, want %+v", agents.asked, want)
+	if asked := agents.targets(); len(asked) != 1 || asked[0] != want {
+		t.Errorf("asked %+v, want %+v", asked, want)
 	}
 }
 
@@ -127,8 +131,8 @@ func TestWhenNoSidecarHoldsTheLockAndAllAnswerTheFirstReportByNameIsTheTreebinds
 	if err != nil || report.Checks[1].Message != "first" || pod != testAppPod {
 		t.Errorf("fetchSidecars = %+v from %q, %v, want the report of app-a", report, pod, err)
 	}
-	if len(agents.asked) != 2 {
-		t.Errorf("asked %d pods, want both: one of them may hold the lock", len(agents.asked))
+	if asked := agents.targets(); len(asked) != 2 {
+		t.Errorf("asked %d pods, want both: one of them may hold the lock", len(asked))
 	}
 }
 
@@ -185,6 +189,268 @@ func TestWithNoSidecarRunningThePollSaysThatNoPodRunsIt(t *testing.T) {
 	var failure *statusclient.Error
 	if !errors.As(err, &failure) || failure.Kind != statusclient.KindNotRunning {
 		t.Errorf("error = %v, want a failure of the kind %s, which AgentUnreachable does not count", err, statusclient.KindNotRunning)
+	}
+}
+
+// timedAgents plays the sidecars of many pods, each answering as the test says: at once, never, or after a time. It counts the calls
+// and the most that were running at the same time.
+type timedAgents struct {
+	answer func(ctx context.Context, ip string) (*status.Report, error)
+
+	mu                       sync.Mutex
+	asked, running, mostRuns int
+}
+
+func (a *timedAgents) Fetch(ctx context.Context, target statusclient.Target) (*status.Report, error) {
+	a.mu.Lock()
+	a.asked++
+	a.running++
+	a.mostRuns = max(a.mostRuns, a.running)
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.running--
+		a.mu.Unlock()
+	}()
+	return a.answer(ctx, target.PodIP)
+}
+
+// counts says how many calls were made and the most that ran at once, as far as the calls that are still running have got.
+func (a *timedAgents) counts() (asked, mostRuns int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.asked, a.mostRuns
+}
+
+// manyPods are n pods whose names sort in the order that they are made in, and whose addresses differ.
+func manyPods(n int) []corev1.Pod {
+	pods := make([]corev1.Pod, n)
+	for i := range pods {
+		pods[i] = runningPod(fmt.Sprintf("app-%03d", i), fmt.Sprintf("10.1.%d.%d", i/250, i%250+1))
+	}
+	return pods
+}
+
+func podIP(pods []corev1.Pod, i int) string { return pods[i].Status.PodIP }
+
+// never is a pod that does not answer: the call ends when whoever made it gives up.
+func never(ctx context.Context) (*status.Report, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A pod that has the label and a container named as the sidecar never answers. Whatever their number, the poll of the Treebind is
+// over within its budget, and says that pods did not answer, which AgentUnreachable counts, and not that the poll was cancelled.
+func TestPodsThatNeverAnswerKeepThePollNoLongerThanItsBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agents := &timedAgents{answer: func(ctx context.Context, _ string) (*status.Report, error) { return never(ctx) }}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+
+		start := time.Now()
+		report, _, err := fetchSidecars(ctx, agents, sidecarTarget, manyPods(200))
+		elapsed := time.Since(start)
+
+		var failure *statusclient.Error
+		if report != nil || !errors.As(err, &failure) || failure.Kind != statusclient.KindConnectionFailed {
+			t.Errorf("fetchSidecars = %+v, %v, want a failure of the kind %s", report, err, statusclient.KindConnectionFailed)
+		}
+		if elapsed > sidecarPollBudget {
+			t.Errorf("the poll took %v, want no more than %v", elapsed, sidecarPollBudget)
+		}
+		if asked, _ := agents.counts(); asked > sidecarPollWindow {
+			t.Errorf("%d pods were asked while none answered, want no more than the window of %d", asked, sidecarPollWindow)
+		}
+	})
+}
+
+// A pod that does not answer does not hold up the one that holds the lock, wherever in the order of the names it is.
+func TestTheHolderIsFoundAtOnceAmongPodsThatDoNotAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pods := manyPods(30)
+		silent := map[string]bool{podIP(pods, 0): true, podIP(pods, 1): true, podIP(pods, 2): true}
+		agents := &timedAgents{answer: func(ctx context.Context, ip string) (*status.Report, error) {
+			if silent[ip] {
+				return never(ctx)
+			}
+			return reportOf(ip == podIP(pods, 20), "answer"), nil
+		}}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+
+		start := time.Now()
+		report, pod, err := fetchSidecars(ctx, agents, sidecarTarget, pods)
+
+		if err != nil || report == nil || pod != pods[20].Name {
+			t.Fatalf("fetchSidecars = %+v from %q, %v, want the report of %s", report, pod, err, pods[20].Name)
+		}
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Errorf("the poll took %v, want no wait for the pods that do not answer once the holder has", elapsed)
+		}
+	})
+}
+
+// A pod beyond the window is asked as soon as a call ends, so that pods that do not answer cost the holder one round of Timeout and
+// not their number of them.
+func TestAHolderBeyondTheWindowIsAskedWhenTheCallsThatFilledItEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pods := manyPods(sidecarPollWindow + 4)
+		holder := len(pods) - 1
+		agents := &timedAgents{answer: func(ctx context.Context, ip string) (*status.Report, error) {
+			if ip == podIP(pods, holder) {
+				return reportOf(true, "holds"), nil
+			}
+			select {
+			case <-time.After(statusclient.Timeout):
+				return nil, &statusclient.Error{Kind: statusclient.KindConnectionFailed, Message: nothingAnswered}
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}}
+
+		start := time.Now()
+		report, pod, err := fetchSidecars(t.Context(), agents, sidecarTarget, pods)
+
+		if err != nil || report == nil || pod != pods[holder].Name {
+			t.Fatalf("fetchSidecars = %+v from %q, %v, want the report of %s", report, pod, err, pods[holder].Name)
+		}
+		if elapsed := time.Since(start); elapsed != statusclient.Timeout {
+			t.Errorf("the poll took %v, want one call that does not answer: %v", elapsed, statusclient.Timeout)
+		}
+	})
+}
+
+// Many pods that answer are all read, and the holder is found wherever it is: an application with many replicas is no reason
+// for a poll that misses it.
+func TestAHolderAmongManyPodsThatAnswerIsFoundWhereverItIs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pods := manyPods(300)
+		agents := &timedAgents{answer: func(ctx context.Context, ip string) (*status.Report, error) {
+			select {
+			case <-time.After(10 * time.Millisecond):
+				return reportOf(ip == podIP(pods, 270), "answer"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}}
+
+		report, pod, err := fetchSidecars(t.Context(), agents, sidecarTarget, pods)
+
+		if err != nil || report == nil || pod != pods[270].Name {
+			t.Errorf("fetchSidecars = %+v from %q, %v, want the report of %s", report, pod, err, pods[270].Name)
+		}
+		if _, mostRuns := agents.counts(); mostRuns > sidecarPollWindow || mostRuns < 2 {
+			t.Errorf("%d calls ran at the same time, want more than one and no more than the window of %d", mostRuns, sidecarPollWindow)
+		}
+	})
+}
+
+// With no holder, the report is the first by name and the failure the first by name, as when the pods were asked one by one, and
+// what comes first in the order of the names is not what answers first.
+func TestWithNoHolderTheReportAndTheFailureAreTheFirstByNameNotTheFirstToAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pods := manyPods(4)
+		slow := &statusclient.Error{Kind: statusclient.KindTokenRefused, Message: "refused"}
+		agents := &timedAgents{answer: func(ctx context.Context, ip string) (*status.Report, error) {
+			switch ip {
+			case podIP(pods, 0):
+				time.Sleep(3 * time.Second)
+				return nil, slow
+			case podIP(pods, 1):
+				return nil, &statusclient.Error{Kind: statusclient.KindConnectionFailed, Message: nothingAnswered}
+			}
+			return reportOf(false, "waits"), nil
+		}}
+
+		_, _, err := fetchSidecars(t.Context(), agents, sidecarTarget, pods)
+
+		if !errors.Is(err, slow) {
+			t.Errorf("error = %v, want the failure of the first pod by name, which answered last", err)
+		}
+	})
+}
+
+// With no holder, the report is the one of the first pod by name, which is what a Treebind that is asked pod by pod says, and not the
+// one that came first.
+func TestWithNoHolderTheReportOfTheFirstPodByNameIsTakenAndNotTheFirstToAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pods := manyPods(3)
+		agents := &timedAgents{answer: func(_ context.Context, ip string) (*status.Report, error) {
+			if ip == podIP(pods, 0) {
+				time.Sleep(3 * time.Second)
+				return reportOf(false, "first by name"), nil
+			}
+			return reportOf(false, "answered at once"), nil
+		}}
+
+		report, pod, err := fetchSidecars(t.Context(), agents, sidecarTarget, pods)
+
+		if err != nil || report == nil || pod != pods[0].Name || report.Checks[1].Message != "first by name" {
+			t.Errorf("fetchSidecars = %+v from %q, %v, want the report of %s, which answered last", report, pod, err, pods[0].Name)
+		}
+	})
+}
+
+// A pod answers with what a person who may create pods of the namespace chooses, and what parses it may have a fault. The call runs
+// in a goroutine that nothing recovers, so that a panic of it is the failure of that pod and not the end of the operator.
+func TestAPodThatMakesTheCallPanicIsAFailureOfThePodAndHidesNoHolder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pods := manyPods(3)
+		agents := &timedAgents{answer: func(_ context.Context, ip string) (*status.Report, error) {
+			if ip == podIP(pods, 0) {
+				panic("a report that cannot be read")
+			}
+			return reportOf(ip == podIP(pods, 2), "answer"), nil
+		}}
+
+		report, pod, err := fetchSidecars(t.Context(), agents, sidecarTarget, pods)
+		if err != nil || report == nil || pod != pods[2].Name {
+			t.Errorf("fetchSidecars = %+v from %q, %v, want the report of %s", report, pod, err, pods[2].Name)
+		}
+
+		none := &timedAgents{answer: func(_ context.Context, ip string) (*status.Report, error) {
+			if ip == podIP(pods, 0) {
+				panic("a report that cannot be read")
+			}
+			return reportOf(false, "waits"), nil
+		}}
+		_, _, err = fetchSidecars(t.Context(), none, sidecarTarget, pods)
+		if err == nil || !strings.Contains(err.Error(), "panicked") {
+			t.Errorf("error = %v, want the failure of the pod that panicked, as it may be the holder", err)
+		}
+	})
+}
+
+// Calls that end at the moment that the budget does, with the answer of a holder or with the end of the poll, say what the pods said or
+// that they did not answer, and never what ended the poll, which the status poller takes for no fact of the agent and writes nothing for.
+func TestCallsThatEndWhenTheBudgetEndsGiveTheHolderOrAFailureOfThePods(t *testing.T) {
+	for range 50 {
+		synctest.Test(t, func(t *testing.T) {
+			pods := manyPods(sidecarPollWindow + 2)
+			agents := &timedAgents{answer: func(ctx context.Context, ip string) (*status.Report, error) {
+				switch ip {
+				case podIP(pods, 3):
+					time.Sleep(sidecarPollBudget)
+					return reportOf(true, "holds"), nil
+				case podIP(pods, 4):
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return never(ctx)
+			}}
+
+			report, pod, err := fetchSidecars(t.Context(), agents, sidecarTarget, pods)
+
+			var failure *statusclient.Error
+			switch {
+			case err == nil:
+				if report == nil || pod != pods[3].Name {
+					t.Errorf("fetchSidecars = %+v from %q, want the holder when it answers", report, pod)
+				}
+			case !errors.As(err, &failure) || failure.Kind != statusclient.KindConnectionFailed:
+				t.Errorf("error = %v, want the holder or a failure of the kind %s", err, statusclient.KindConnectionFailed)
+			}
+		})
 	}
 }
 
@@ -257,7 +523,7 @@ var _ = Describe("The status poller of a Treebind that runs its agent in the pod
 	It("says that the pod does not run yet while no pod has the label, and polls nothing", func() {
 		poll()
 
-		Expect(agents.asked).To(BeEmpty())
+		Expect(agents.targets()).To(BeEmpty())
 		Expect(unreachable().Status).To(Equal(metav1.ConditionUnknown))
 		Expect(unreachable().Reason).To(Equal(treebindv1alpha1.ReasonAgentNotRunning))
 		Expect(unreachable().Message).To(ContainSubstring("sync container"))
@@ -280,9 +546,9 @@ var _ = Describe("The status poller of a Treebind that runs its agent in the pod
 		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
 		poll()
 
-		Expect(agents.asked).To(HaveLen(1))
-		Expect(agents.asked[0].PodIP).To(Equal(testPodIP))
-		Expect(agents.asked[0].Port).To(Equal(sidecarStatusPort))
+		Expect(agents.targets()).To(HaveLen(1))
+		Expect(agents.targets()[0].PodIP).To(Equal(testPodIP))
+		Expect(agents.targets()[0].Port).To(Equal(sidecarStatusPort))
 		Expect(unreachable().Status).To(Equal(metav1.ConditionFalse))
 	})
 })
