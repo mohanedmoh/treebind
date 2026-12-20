@@ -36,7 +36,7 @@ These may come within a version:
 
 - A new optional field that changes nothing for a Treebind without it, such as `spec.agent.seLinuxOptions`.
 - A looser rule, such as a higher limit.
-- A new enum value, such as `sidecar` returning to `spec.placement.mode` once it works.
+- A new enum value, such as another way to resolve a conflict in `spec.sync.conflictPolicy`.
 - A new condition type, such as `VolumeReady`, or a new metric.
 - A new reason, also one that takes cases from a more general one, as `HostKeyMismatch` did from `FetchFailed`. The
   release notes name both, and say if `Ready` now turns `False` for the case.

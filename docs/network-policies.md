@@ -13,6 +13,7 @@ Git host and the namespaces of your cluster put in. The chart installs none of t
 | The sync pod | The Git host | 22 for ssh, 443 for https and for ssh over 443 | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `ConnectionTimedOut` |
 | The sync pod | The proxy of `spec.agent.network.httpsProxy`, instead of the Git host | The proxy's port | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `ConnectionTimedOut`, in a message that says the proxy ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)) |
 | The operator | The sync pod | 8080, TCP | `AgentUnreachable` is `Unknown` with `PollFailing`, and `True` with `ConnectionFailed` after 3 minutes of failed polls |
+| The operator | The pods of the application, for a Treebind with `spec.placement.mode: sidecar` | 18080, TCP | As above ([the sidecar](sidecar.md#the-network)) |
 
 A blocked connection of the sync pod stops the sync, and the operator still reads the agent's report, which says what failed. A
 Treebind that has synced before stays `Ready` while `Synced` is `False` with `FetchFailed`, and one that has never passed its first pull is

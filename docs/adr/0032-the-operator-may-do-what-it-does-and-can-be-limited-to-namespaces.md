@@ -15,6 +15,8 @@
 - Superseded in part by: [0065](0065-status-volume-names-the-driver-of-the-volume-and-the-optional-role-that-reads-it-only-gets.md),
   which narrows the optional role on volumes and storage classes to `get`, now that the operator reads them for the driver in
   `status.volume`
+- Extended by: [0085](0085-the-operator-makes-the-certificate-of-its-webhook-in-memory-and-may-update-one-configuration.md), which adds the right to get and
+  update one `MutatingWebhookConfiguration`, when the webhook of the sidecar is installed
 
 ## Context
 

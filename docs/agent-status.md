@@ -295,6 +295,10 @@ checks of a GitOps controller act on, and a Git host that is down should not tur
 leaves in place until the next poll. `Conflict` is not an input: a conflict that cannot be resolved is a failed step, so
 `Synced` says its reason, and `Ready` follows that.
 
+A Treebind with `spec.placement.mode: sidecar` has no sync pod, and its `Ready` says what the pods of the application have: `NoAgentPod` when no pod that has the label is alive,
+`PodsWithoutSidecar` when one has no agent, which includes a pod that the webhook declined, `SyncPodNotReady` until an agent runs and one has synced, `NotSynced` for the reasons above, and
+`SyncPodReady`. `VolumeNotReady`, the reasons of a refusal and `ReconcileFailed` can take the place of these ([the sidecar](sidecar.md#what-you-see)).
+
 ### Upgrading the operator
 
 A sync pod is replaced when its pod template changes. The template is made from the spec of the Treebind, the agent image,
@@ -459,7 +463,7 @@ change for it
 
 ## The cluster has to allow the call
 
-The operator calls the sync pod on port 8080. In a namespace with a default-deny
+The operator calls the sync pod on port 8080, and an agent in the pods of an application on port 18080 ([the sidecar](sidecar.md#the-network)). In a namespace with a default-deny
 network policy, or in a service mesh that does not let the call through, that call
 fails, and the condition says `ConnectionFailed` after 3 minutes. The sync itself is
 not affected, and the logs and metrics of the sync pod keep working.
