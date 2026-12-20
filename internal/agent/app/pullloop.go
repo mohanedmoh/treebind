@@ -25,10 +25,12 @@ import (
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/breaker"
+	"github.com/mohanedmoh/treebind/internal/agent/checkout"
 	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
 	"github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/mohanedmoh/treebind/internal/agent/hook"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/maintain"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
@@ -127,6 +129,10 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 		options.Gate = gate
 	}
 	l := &pulls{a: a, p: p, options: options}
+	if a.Hooks.Has(hook.AfterPull) && (done.made.Outcome == checkout.Cloned || done.made.Outcome == checkout.Adopted) {
+		// The files of a checkout that was made now are files that the hooks have not been told of.
+		l.missed = &hook.Event{Point: hook.AfterPull, Dir: options.Layout.WorkTree, To: done.made.Commit}
+	}
 	if a.Config.SyncDirection == config.DirectionBidirectional {
 		p.conflict = notTried(CheckConflict, conflictNotResolved)
 	}
@@ -173,6 +179,12 @@ type pulls struct {
 	resolved func()
 	// agreedAt, when it is set, is called after a pull that saw the checkout and the branch agree.
 	agreedAt func()
+	// missed is what the hooks of AfterPull are owed: the first checkout, when it cloned or adopted the files, and what they were
+	// told when one of them failed, until they have run well. It is nil when none is owed, and is not kept across a restart. The
+	// hooks run again after the next pull that goes well, whatever it finds.
+	missed *hook.Event
+	// missedSaid is what the log said of the last failure of the hooks, so that a hook that fails at every pull is not said again.
+	missedSaid string
 	// maintainer packs the objects of the Git directory, and is made at the first pull that passed, and again after an hour
 	// when it could not be made. No maintenance is looked for before maintainAfter.
 	maintainer    Maintainer
@@ -221,6 +233,9 @@ func (l *pulls) once(ctx context.Context) bool {
 		tidied = tempNote(clearTempObjects(ctx, l.options.Layout.GitDir, l.a.fence))
 	}
 	failed := l.report(ctx, result, err, clearedNote(cleared), tidied, l.recovered(ctx, err))
+	if ctx.Err() == nil {
+		l.addNote(l.afterPull(ctx, result, err))
+	}
 	note := l.maintenanceNote
 	if err == nil || notRunForRoom(err) {
 		note = l.maintain(ctx)
@@ -229,6 +244,40 @@ func (l *pulls) once(ctx context.Context) bool {
 		l.addNote(note)
 	}
 	return failed
+}
+
+// afterPull runs the hooks of AfterPull after a pull that moved the checkout, and after the first pull that goes well when they are
+// owed a run, with the commits that were missed: the first checkout, or a run in which a hook failed. It returns the note for the
+// Pull check that says what failed, or an empty one when the hooks ran well or there are none. A pull that failed runs none, and
+// one that found nothing to move runs none that is not owed.
+func (l *pulls) afterPull(ctx context.Context, result pull.Result, err error) string {
+	if err != nil || !l.a.Hooks.Has(hook.AfterPull) {
+		return ""
+	}
+	event := hook.Event{Point: hook.AfterPull, Dir: l.options.Layout.WorkTree, From: result.From, To: result.To}
+	moved := result.Outcome == pull.Advanced || result.Outcome == pull.Resolved
+	switch {
+	case l.missed != nil && moved:
+		event.From = l.missed.From
+	case l.missed != nil:
+		event = *l.missed
+	case !moved:
+		return ""
+	}
+	l.a.working()
+	if failure := l.a.Hooks.Run(ctx, event); failure != nil {
+		if ctx.Err() != nil {
+			return ""
+		}
+		l.missed = &event
+		if said := failure.Error(); said != l.missedSaid {
+			l.missedSaid = said
+			l.a.Logger.Warn("a hook of the loop failed", "point", string(event.Point), "error", said)
+		}
+		return failure.Error() + "; the hooks run again after the next pull"
+	}
+	l.missed, l.missedSaid = nil, ""
+	return ""
 }
 
 // addNote puts a note at the end of the message of the Pull check, which the report already holds, and publishes it. The log has

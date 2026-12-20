@@ -51,6 +51,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/git"
 	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
 	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
+	"github.com/mohanedmoh/treebind/internal/agent/hook"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/lock"
 	"github.com/mohanedmoh/treebind/internal/agent/maintain"
@@ -157,6 +158,9 @@ type Options struct {
 	// that passed whether the objects are due to be packed, and packs them in the turn of that pull, behind the fence of the
 	// writer lock (docs/adr/0043). It defaults to none, so that nothing is packed: the agent starts with maintain.New.
 	NewMaintainer func(options maintain.Options) (Maintainer, error)
+	// Hooks are the hooks of the loop, at the points that package hook names: after a pull that moved the checkout, and before
+	// the commit of the files that settled (docs/adr/0086). It defaults to none, which is every agent that has no adapter.
+	Hooks *hook.Set
 	// ScanInterval is the longest wait between two scans, and ScanGap the shortest time between the end of a
 	// scan and the next that an event calls for. The defaults of package syncloop when they are zero.
 	ScanInterval, ScanGap time.Duration
