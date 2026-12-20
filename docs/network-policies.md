@@ -257,8 +257,10 @@ tried again after a minute at most.
 ### When the namespace of the operator is restricted too
 
 The chart's `networkPolicy.enabled` restricts ingress of the operator to the metrics port, for scrapers from namespaces that carry
-the label `metrics: enabled`. The operator serves nothing else that another pod calls, and no admission webhook, and the kubelet's
-probes come from the node. So that value, or a default-deny policy for ingress, needs nothing more for Treebind.
+the label `metrics: enabled`. The operator serves nothing else that another pod calls, unless you turn on the receiver of the webhook of the Git host
+(`receiver.enabled`) or the admission webhook of the sidecar (`webhook.enabled`): the chart opens the port of each with a policy of its own when
+`networkPolicy.enabled` is set, and a default-deny policy of yours needs a rule for each port that you use. The kubelet's probes come from the node.
+Without those two, that value, or a default-deny policy for ingress, needs nothing more for Treebind.
 
 A default-deny policy for egress in the operator's namespace needs three rules for it to work:
 

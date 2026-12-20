@@ -1,0 +1,32 @@
+# The network policy that opens the port of the receiver of the webhook of the Git host (config/components/webhook-receiver), for an
+# overlay where a policy denies the ingress of the pods of the operator. Add it next to that component:
+#
+#   components:
+#   - ../components/webhook-receiver
+#   - ../components/webhook-receiver-network-policy
+#
+# A network policy that selects pods and lists Ingress makes them deny every ingress that no policy allows, except the traffic of
+# their own node. The policy here opens the port 8082 and nothing else, so add it to an overlay that has config/network-policy (which
+# opens the port of the metrics) or policies of your own for the other ports; alone, it would cut off the scraping of the metrics and,
+# with the component sidecar-webhook, the calls of the API server.
+#
+# The port is open to every source: to open it to your ingress controller alone, add a from with its namespaceSelector in a patch of
+# your overlay. The namespace of the operator is read from its Deployment, as in the component of the receiver, and the same rules
+# for names and namespaces hold.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+- network_policy.yaml
+
+replacements:
+- source:
+    kind: Deployment
+    name: treebind-controller-manager
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: NetworkPolicy
+      name: treebind-allow-receiver-traffic
+    fieldPaths:
+    - metadata.namespace

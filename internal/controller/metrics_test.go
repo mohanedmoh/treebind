@@ -31,6 +31,7 @@ import (
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/mohanedmoh/treebind/internal/webhookreceiver"
 )
 
 // newTestMetrics returns metrics registered on a registry of their own, which the test reads.
@@ -117,12 +118,13 @@ func TestTheMetricsFollowTheConventionsOfPrometheus(t *testing.T) {
 	})
 	m.recordSync(treebind, nil, agreedAt)
 	m.recordVolume(treebind, &status.Volume{SizeBytes: 100, FreeBytes: 50, GitDirBytes: 5}, true)
+	m.RecordWebhookDelivery(webhookreceiver.ResultAccepted)
 	families, err := registry.Gather()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(families) != 8 {
-		t.Fatalf("%d families are gathered, want the 8 that the operator makes", len(families))
+	if len(families) != 9 {
+		t.Fatalf("%d families are gathered, want the 9 that the operator makes", len(families))
 	}
 
 	problems, err := promlint.NewWithMetricFamilies(families).Lint()
@@ -409,4 +411,34 @@ func TestNilMetricsRecordNothingAndDoNotFail(t *testing.T) {
 	m.recordOutcomeChange(treebind, syncEvent{})
 	m.recordSync(treebind, nil, agreedAt)
 	m.forget(types.NamespacedName{Namespace: treebind.Namespace, Name: treebind.Name})
+	m.RecordWebhookDelivery(webhookreceiver.ResultAccepted)
+}
+
+// The receiver of the webhook counts each request that it answers by the result, and the results are the ones that it has, so that a
+// rate of one of them has a series from the start and a label that is not one of them is not made.
+func TestWebhookDeliveriesAreCountedByResultAndEveryResultHasASeriesFromTheStart(t *testing.T) {
+	m, registry := newTestMetrics(t)
+	results := []string{
+		webhookreceiver.ResultAccepted, webhookreceiver.ResultIgnored, webhookreceiver.ResultRefused,
+		webhookreceiver.ResultLimited, webhookreceiver.ResultUnknown, webhookreceiver.ResultFailed,
+	}
+	before := gathered(t, registry, "treebind_webhook_deliveries_total")
+	for _, result := range results {
+		if value, found := before["result="+result]; !found || value != 0 {
+			t.Errorf("before a delivery, result=%s is %v (found %v), want a series of 0", result, value, found)
+		}
+	}
+
+	m.RecordWebhookDelivery(webhookreceiver.ResultAccepted)
+	m.RecordWebhookDelivery(webhookreceiver.ResultAccepted)
+	m.RecordWebhookDelivery(webhookreceiver.ResultLimited)
+	m.RecordWebhookDelivery("whatever a caller made up")
+
+	after := gathered(t, registry, "treebind_webhook_deliveries_total")
+	if after["result=accepted"] != 2 || after["result=limited"] != 1 || after["result=failed"] != 0 {
+		t.Errorf("series = %v, want accepted 2, limited 1, failed 0", after)
+	}
+	if len(after) != len(results) {
+		t.Errorf("%d series, want %d: a result that the receiver does not have makes no series", len(after), len(results))
+	}
 }

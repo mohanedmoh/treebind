@@ -111,6 +111,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: spec.serviceAccountName
+        {{- if include "treebind.receiverEnabled" . }}
+        - name: WEBHOOK_RECEIVER_BIND_ADDRESS
+          value: {{ printf ":%s" (include "treebind.receiverPort" .) | quote }}
+        {{- end }}
         {{- if include "treebind.webhookEnabled" . }}
         - name: WEBHOOK_CERTIFICATES
           value: "true"
@@ -137,6 +141,10 @@ spec:
         # The port of the webhook server. Nothing listens on it unless webhook.enabled is set.
         - containerPort: {{ include "treebind.webhookPort" . }}
           name: webhook
+          protocol: TCP
+        # The port of the receiver of the webhook of the Git host. Nothing listens on it unless receiver.enabled is set.
+        - containerPort: {{ include "treebind.receiverPort" . }}
+          name: receiver
           protocol: TCP
         readinessProbe:
           httpGet:

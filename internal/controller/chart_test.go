@@ -209,6 +209,7 @@ func chartDeployment(t *testing.T, values chartValues) deployment {
 		"{{ .Values.manager.healthProbe.port }}", fmt.Sprint(values.Manager.HealthProbe.Port),
 		"{{ .Values.manager.replicas }}", fmt.Sprint(values.Manager.Replicas),
 		`{{ include "treebind.webhookPort" . }}`, fmt.Sprint(webhookPort),
+		`{{ include "treebind.receiverPort" . }}`, fmt.Sprint(receiverDefaultPort),
 		"{{ .Values.manager.terminationGracePeriodSeconds }}", fmt.Sprint(grace),
 	)
 	return parse[deployment](t, "the Deployment template of the chart",

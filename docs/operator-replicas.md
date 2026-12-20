@@ -24,7 +24,9 @@ Service selects both pods, so a request through the Service reaches either one, 
 only the leader's reconcile counters move. The metrics of the Treebinds, and their
 events, come from the leader alone: the standby serves none of them, and a new leader
 makes them again at its first poll of each Treebind
-([metrics and events](metrics-and-events.md#metrics)).
+([metrics and events](metrics-and-events.md#metrics)). The one exception is the receiver of the webhook of the Git host, when it is
+turned on (`receiver.enabled`): both replicas serve it, since a Service sends a delivery to either one, and each counts
+`treebind_webhook_deliveries_total` for the deliveries that it answered.
 
 ## How failover works
 
@@ -195,6 +197,6 @@ kubectl -n treebind-system logs -l control-plane=controller-manager --prefix
 ```
 
 A standby logs its start-up and `Attempting to acquire leader lease`, and nothing about
-reconciling until it leads. When both replicas start at the same moment, the one that loses the race to create
+reconciling until it leads (with the receiver on it also logs a delivery that it could not give to an agent). When both replicas start at the same moment, the one that loses the race to create
 the lease logs `Error initially creating lease lock ... already exists`. That is
 expected, and it keeps waiting.

@@ -124,6 +124,11 @@ spec:
         - containerPort: 9443
           name: webhook
           protocol: TCP
+        # The port of the receiver of the webhook of the Git host. Nothing listens on it unless the component
+        # config/components/webhook-receiver is added.
+        - containerPort: 8082
+          name: receiver
+          protocol: TCP
         securityContext:
           readOnlyRootFilesystem: true
           allowPrivilegeEscalation: false

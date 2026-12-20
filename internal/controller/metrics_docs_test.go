@@ -32,6 +32,7 @@ import (
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	"github.com/mohanedmoh/treebind/internal/agent/app"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/mohanedmoh/treebind/internal/webhookreceiver"
 )
 
 // docs/metrics-and-events.md names the metrics, their labels, the events and the expressions to alert on, and the recovery
@@ -93,6 +94,7 @@ func exportedFamilies(t *testing.T) map[string]exportedFamily {
 	m.recordOutcomeChange(treebind, syncEvent{condition: treebindv1alpha1.ConditionSynced, status: yes, reason: reasonInSync})
 	m.recordSync(treebind, nil, agreedAt)
 	m.recordVolume(treebind, &status.Volume{SizeBytes: 10, FreeBytes: 5, GitDirBytes: 1}, true)
+	m.RecordWebhookDelivery(webhookreceiver.ResultAccepted)
 
 	gathered, err := registry.Gather()
 	if err != nil {

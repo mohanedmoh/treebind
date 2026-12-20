@@ -243,6 +243,10 @@ func TestRealHelmRefusesMistypedKeysAndValuesOfTheWrongType(t *testing.T) {
 		atHost = "/agent/githubAppHosts/0"
 		// belowMinimum is what Helm says of a number that is too small.
 		belowMinimum = "minimum: got"
+		// aboveMaximum is what Helm says of a number that is too large.
+		aboveMaximum = "maximum: got"
+		// atReceiverPort is the port of the receiver of the webhook.
+		atReceiverPort = "/receiver/port"
 	)
 	for _, test := range []struct {
 		values, at, says string
@@ -307,6 +311,12 @@ func TestRealHelmRefusesMistypedKeysAndValuesOfTheWrongType(t *testing.T) {
 		{`metrics: {port: ""}`, atMetricsPort, notDigits},
 		{`manager: {healthProbe: {port: ""}}`, atHealthPort, notDigits},
 		{"webhook: {port: -1}", "/webhook/port", belowMinimum},
+		{"receiver: {port: 0}", atReceiverPort, belowMinimum},
+		{`receiver: {port: "0"}`, atReceiverPort, notDigits},
+		{`receiver: {port: "08082"}`, atReceiverPort, notDigits},
+		{`receiver: {port: "65536"}`, atReceiverPort, notDigits},
+		{"receiver: {port: 65536}", atReceiverPort, aboveMaximum},
+		{"receiver: {allowFrom: {key: a}}", "/receiver/allowFrom", "got object, want"},
 
 		// Helm takes a key that is set to null away, and a template cannot do without these.
 		{"manager: null", "", "missing property 'manager'"},
@@ -450,6 +460,7 @@ crd: {enabled: null, keep: null}
 metrics: {enabled: null, secure: null}
 certManager: null
 webhook: null
+receiver: {enabled: null, port: null, allowFrom: null}
 prometheus: {enabled: null, labels: null, annotations: null}
 networkPolicy: {enabled: null}
 global: null`,
