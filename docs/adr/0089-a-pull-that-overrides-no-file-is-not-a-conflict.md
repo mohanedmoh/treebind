@@ -46,8 +46,10 @@ made or that none was, and the ref that keeps the commits of the checkout. A res
 A resolution that cannot be made is not changed: it fails the `Pull` check and the `Conflict` check with the reason of the update,
 whether or not a file was changed on both sides, because local work waits for it either way.
 
-**The commits of the checkout are kept in a namespace for each kind.** A conflict keeps them under `refs/treebind/local/<number>`,
+**The commits of the checkout are kept in a namespace for each kind.** When the checkout moves to the tip, which is always with
+`followRemote` and with `followLocal` when both sides hold the same files, a conflict keeps them under `refs/treebind/local/<number>`,
 as ADR 0034 has it, and a reconciliation under `refs/treebind/reconciled/<number>`, numbered, loose and never pushed in the same way.
+A merge of `followLocal` keeps them in the history of the branch and makes no ref, as before.
 Each namespace keeps its own last 20 (`Options.LocalRefs`), and the tidy after a resolution counts only the refs of its own kind.
 The `Conflict` check names the ref of the last conflict, and the reconciliations stopped replacing that check: in one shared
 namespace two writers of different files, which make a reconciliation at each push that loses a race (728 in 9.3 days in the

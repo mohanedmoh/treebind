@@ -343,7 +343,7 @@ agent keeps this in memory: after a restart `Conflict` says `NoConflict` until a
 | :-- | :-- | :-- |
 | `followRemote` | The repository | In the commits of your directory, under `refs/treebind/local/<number>` in the Git directory on the volume, and only there: they are never pushed, and the last 20 are kept |
 | `followLocal` | Your directory | The repository's version is in the history of the branch: the merge commit that the agent made has your directory's last commit as its first parent and the repository's tip as its second |
-| Either, when the pull brought the two sides together with no conflict: no file changed on both sides in different ways, and none that could not be carried, as when your directory and the branch hold the same files | Nobody: there is nothing to decide | No version lost, since every change of your directory is on the branch. Your commits are under `refs/treebind/reconciled/<number>`, which the `Pull` check names, and the last 20 of them are kept apart from those of conflicts |
+| Either, when the pull brought the two sides together with no conflict: no file changed on both sides in different ways, and none that could not be carried, as when your directory and the branch hold the same files | Nobody: there is nothing to decide | No version lost, since every change of your directory is on the branch. With `followRemote`, and with `followLocal` when both sides hold the same files, your commits are under `refs/treebind/reconciled/<number>`, which the `Pull` check names, and the last 20 of them are kept apart from those of conflicts. Otherwise, with `followLocal`, they are in the history of the branch, in the merge |
 
 ## Getting your version back
 

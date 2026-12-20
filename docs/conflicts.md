@@ -41,11 +41,11 @@ With `followRemote` the commits that your directory had are kept before anything
 has them. They are never pushed. The last 20 are kept. The `Conflict` check names the ref, and, with this policy, the message of the
 `Conflict` condition says that your commits are only on the volume, so that you do not have to read the log of the sync pod to learn it.
 
-When the two sides were only brought together, with no conflict, your commits are kept in the same way under
-`refs/treebind/reconciled/<number>` instead, which the `Pull` check names, and the last 20 of those are kept apart from the 20 of
-conflicts. Two writers of different files make one of them at each push that loses a race, and they never remove the ref that the
-`Conflict` check names. No version lost there: every change of your directory is on the branch as well, and the ref only keeps
-the commits as the agent made them.
+When the two sides were only brought together, with no conflict, your commits are kept in the same way, with `followRemote` and
+with `followLocal` when both sides hold the same files, under `refs/treebind/reconciled/<number>` instead, which the `Pull` check
+names, and the last 20 of those are kept apart from the 20 of conflicts. Two writers of different files make one of them at each
+push that loses a race, and they never remove the ref that the `Conflict` check names. No version lost there: every change of
+your directory is on the branch as well, and the ref only keeps the commits as the agent made them.
 
 ```
 git --git-dir=<mount>/.treebind/git show refs/treebind/local/00000001:dashboards/sales.json

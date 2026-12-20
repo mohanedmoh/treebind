@@ -10,7 +10,7 @@
   the Treebind names a key, and makes a key that cannot be used a resolution that could not be made
 - Superseded in part by: [0089](0089-a-pull-that-overrides-no-file-is-not-a-conflict.md), on 2026-12-21, which leaves the `Conflict` check as it was for a
   resolution that overrode no file and dropped none, has the `Pull` check say that it brought the two sides together with no conflict, and
-  keeps the commits of the checkout of such a resolution under `refs/treebind/reconciled/<number>`, with 20 of their own
+  keeps the commits of the checkout of such a resolution, when it moves to the tip, under `refs/treebind/reconciled/<number>`, with 20 of their own
 
 ## Context
 
