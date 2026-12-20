@@ -22,7 +22,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	authv1 "k8s.io/api/authentication/v1"
@@ -60,6 +62,13 @@ type tokenAPI struct {
 	// empty answers with no token.
 	empty bool
 	err   error
+
+	// entered counts the requests that reached the API server, before gate holds them, and gate, when it is set, holds each of
+	// them until it is closed or the context of the request ends.
+	entered atomic.Int32
+	gate    chan struct{}
+	// panics makes the request panic, once it is let through.
+	panics bool
 }
 
 type tokenAsked struct {
@@ -77,9 +86,20 @@ func (a *tokenAPI) asked() []tokenAsked {
 	return append([]tokenAsked(nil), a.requests...)
 }
 
-func (a *tokenAPI) create(_ context.Context, _ client.Client, subResource string, obj client.Object,
+func (a *tokenAPI) create(ctx context.Context, _ client.Client, subResource string, obj client.Object,
 	body client.Object, _ ...client.SubResourceCreateOption,
 ) error {
+	a.entered.Add(1)
+	if a.gate != nil {
+		select {
+		case <-a.gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if a.panics {
+		panic("the request fell over")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if subResource != "token" {
@@ -355,4 +375,167 @@ func TestTokensCarryTheNamespaceOfTheOperatorAndNotOfTheTreebind(t *testing.T) {
 	if got := api.asked()[0].account.namespace; got != operatorNamespace {
 		t.Errorf("namespace = %s, want %s", got, operatorNamespace)
 	}
+}
+
+// The agents of a Treebind that runs in the pods of its application are polled at once, all with the audience of the Treebind, and
+// the API server is asked for one token for them.
+func TestCallsForOneAudienceThatMissTheCacheTogetherAskTheAPIServerOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &tokenAPI{gate: make(chan struct{})}
+		tokens := newTestTokens(api, newFakeClock())
+		got := make([]string, 16)
+		var done sync.WaitGroup
+		for i := range got {
+			done.Go(func() {
+				token, err := tokens.Token(t.Context(), "dashboards")
+				if err != nil {
+					t.Errorf("Token = %v, want a token", err)
+				}
+				got[i] = token
+			})
+		}
+		synctest.Wait()
+
+		if n := api.entered.Load(); n != 1 {
+			t.Errorf("%d requests reached the API server while the calls waited, want one", n)
+		}
+		close(api.gate)
+		done.Wait()
+
+		for i, token := range got {
+			if token != got[0] || token == "" {
+				t.Errorf("call %d got %q, want the token that the one request made, %q", i, token, got[0])
+			}
+		}
+		if n := len(api.asked()); n != 1 {
+			t.Errorf("the API server was asked %d times, want once", n)
+		}
+	})
+}
+
+func TestCallsForTwoAudiencesAreNotMadeOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &tokenAPI{gate: make(chan struct{})}
+		tokens := newTestTokens(api, newFakeClock())
+		var done sync.WaitGroup
+		for _, audience := range []string{"dashboards", "reports"} {
+			done.Go(func() {
+				if _, err := tokens.Token(t.Context(), audience); err != nil {
+					t.Errorf("Token(%q) = %v, want a token", audience, err)
+				}
+			})
+		}
+		synctest.Wait()
+		close(api.gate)
+		done.Wait()
+
+		if n := len(api.asked()); n != 2 {
+			t.Errorf("the API server was asked %d times, want once for each audience", n)
+		}
+	})
+}
+
+// A failure of the API server is the failure of every call that waited for it, so that a server that does not answer is asked once and
+// not once for each pod.
+func TestCallsThatWaitedForARequestThatFailedAllGetItsFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &tokenAPI{gate: make(chan struct{}), err: errors.New("the API server is down")}
+		tokens := newTestTokens(api, newFakeClock())
+		errs := make([]error, 4)
+		var done sync.WaitGroup
+		for i := range errs {
+			done.Go(func() { _, errs[i] = tokens.Token(t.Context(), "dashboards") })
+		}
+		synctest.Wait()
+		close(api.gate)
+		done.Wait()
+
+		for i, err := range errs {
+			if err == nil || !strings.Contains(err.Error(), "the API server is down") {
+				t.Errorf("call %d = %v, want the failure of the request", i, err)
+			}
+		}
+		if n := len(api.asked()); n != 1 {
+			t.Errorf("the API server was asked %d times, want once", n)
+		}
+	})
+}
+
+// The call that asks is the one of a pod, and its context ends with the poll. The calls that waited for it have contexts of their
+// own, and one of them asks in its turn.
+func TestCallsThatWaitedForARequestThatWasCancelledAskForThemselves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &tokenAPI{gate: make(chan struct{})}
+		tokens := newTestTokens(api, newFakeClock())
+		leading, stop := context.WithCancel(t.Context())
+		var leaderErr, followerErr error
+		var follower string
+		var done sync.WaitGroup
+		done.Go(func() { _, leaderErr = tokens.Token(leading, "dashboards") })
+		synctest.Wait()
+		done.Go(func() { follower, followerErr = tokens.Token(t.Context(), "dashboards") })
+		synctest.Wait()
+
+		stop()
+		synctest.Wait()
+		if n := api.entered.Load(); n != 2 {
+			t.Errorf("%d requests reached the API server, want the one that was cancelled and the one of the call that waited", n)
+		}
+		close(api.gate)
+		done.Wait()
+
+		if !errors.Is(leaderErr, context.Canceled) {
+			t.Errorf("the call that was cancelled = %v, want %v", leaderErr, context.Canceled)
+		}
+		if followerErr != nil || follower == "" {
+			t.Errorf("the call that waited = %q, %v, want a token", follower, followerErr)
+		}
+	})
+}
+
+func TestACallThatWaitsForATokenGivesUpWhenItsContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &tokenAPI{gate: make(chan struct{})}
+		tokens := newTestTokens(api, newFakeClock())
+		var done sync.WaitGroup
+		done.Go(func() { _, _ = tokens.Token(t.Context(), "dashboards") })
+		synctest.Wait()
+
+		waiting, stop := context.WithCancel(t.Context())
+		var waitErr error
+		done.Go(func() { _, waitErr = tokens.Token(waiting, "dashboards") })
+		synctest.Wait()
+		stop()
+		synctest.Wait()
+
+		if !errors.Is(waitErr, context.Canceled) {
+			t.Errorf("the call that waited = %v, want it to end with its own context", waitErr)
+		}
+		close(api.gate)
+		done.Wait()
+	})
+}
+
+// A request that panics ends with no answer, and the calls that waited for it do not take that for a token.
+func TestCallsThatWaitedForARequestThatPanickedGetAFailureAndNoToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &tokenAPI{gate: make(chan struct{}), panics: true}
+		tokens := newTestTokens(api, newFakeClock())
+		var done sync.WaitGroup
+		done.Go(func() {
+			defer func() { _ = recover() }()
+			_, _ = tokens.Token(t.Context(), "dashboards")
+		})
+		synctest.Wait()
+		var token string
+		var err error
+		done.Go(func() { token, err = tokens.Token(t.Context(), "dashboards") })
+		synctest.Wait()
+		close(api.gate)
+		done.Wait()
+
+		if err == nil || token != "" {
+			t.Errorf("Token = %q, %v, want a failure and no token from a request that fell over", token, err)
+		}
+	})
 }

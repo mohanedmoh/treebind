@@ -169,7 +169,7 @@ with the sync pod.
 ## What you see
 
 `kubectl get treebind` shows `Ready`, `Synced` and `Conflict` as always. The report that they come from is the one of the agent that
-holds the lock: the operator asks each running agent, takes the report of the holder, and, when none holds it yet, the one of the first
+holds the lock: the operator asks the running agents, 16 at once and in the order of the names of the pods, takes the report of the holder, and, when none holds it yet, the one of the first
 pod by name. The other agents say that they wait, in the check `Lock` of their report.
 
 | `Ready` | Reason | Means | What to do |
@@ -190,7 +190,7 @@ operator than the ones that apply now: the agent of a pod is what the webhook ad
 compared, so another pod can have an older agent without it showing, and every agent keeps syncing with the spec that it was made with until its pod is made again.
 Restart the pods.
 
-`Synced` says `AgentUnreachable` after 3 minutes without a report (`PollFailing` while the polls fail before that), and only when the operator cannot call the holder, or
+`Synced` says `AgentUnreachable` after 3 minutes without a report (`PollFailing` while the polls fail before that), and only when the operator cannot call the holder, or does not reach it within the 15 seconds of a poll, or cannot call
 any pod when none holds the lock.
 
 The status names a pod only when it says that a pod lacks the agent. To see which pod holds the lock, read the logs of the agents: the one that holds it says so
@@ -285,6 +285,7 @@ there never gets an agent in its pods. With the chart and `rbac.namespaced`, it 
   and for a Job there may never be. A Job whose last write must reach the repository has to stay up for `spec.sync.settleTime` and the scan and the push that follow, or check the
   remote before it ends.
 - **Only one Treebind in a pod, and only pods that are made.** A pod that exists is not changed, and a second label is not looked at.
-- **The agent does not shield the status poll from the pods.** The operator calls the pods one after the other, and one that has the label and a container named `treebind-agent`
-  but never answers costs the poll 5 seconds each time, with no limit on their number ([threat model](threat-model.md#a-pod-that-asks-for-the-agent-and-the-webhook-7), W-7). Whoever
-  may create pods in the namespace can slow the status of that Treebind down.
+- **A pod that fakes the agent can delay the status, within limits.** The operator asks 16 pods at once, in the order of their names, and a poll is over within 15 seconds, so a pod
+  that has the label and a container named `treebind-agent` and never answers costs a call of up to 5 seconds and no more. With 48 or more such pods named before the one that holds the
+  lock, the poll ends before it has asked the holder, and `Synced` says `AgentUnreachable` after 3 minutes ([threat model](threat-model.md#a-pod-that-asks-for-the-agent-and-the-webhook-7), W-7).
+  Whoever may create pods in the namespace can do it, as they can make the status say what they like.

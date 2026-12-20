@@ -48,9 +48,9 @@ const (
 // audience that is asked for, and keeps each in memory until it is nearly over. It
 // asks the API server for a new one when the agent refuses the one it has
 // (Forget). It is safe for concurrent use. An audience is the Treebind whose agent
-// is polled, and a Treebind is polled by one caller at a time, so two calls that
-// both miss the cache for one audience do not happen in practice. If they do, each
-// asks the API server and the later token is the one kept.
+// is polled, and the agents of the pods of one Treebind are polled at once, so the
+// calls that miss the cache for one audience together are made one request: the
+// first asks the API server, and the others wait for its token, or for its failure.
 //
 // The permission it needs is a Role in the operator's own namespace: create on
 // serviceaccounts/token, with resourceNames set to the operator's service account.
@@ -69,7 +69,19 @@ type ServiceAccountTokens struct {
 	mu       sync.Mutex
 	kept     map[string]keptToken
 	prunedAt time.Time
+	// asking holds the request that is made for an audience, while it is made.
+	asking map[string]*request
 }
+
+// request is a request for a token that is on its way, and what it came to once done is closed.
+type request struct {
+	done  chan struct{}
+	token string
+	err   error
+}
+
+// errRequestNotDone is what a call that waited gets from a request that ended with no answer, as one that panicked does.
+var errRequestNotDone = errors.New("the request of a token ended with no answer")
 
 // keptToken is a token and the time it runs out.
 type keptToken struct {
@@ -84,10 +96,60 @@ func (s *ServiceAccountTokens) Token(ctx context.Context, audience string) (stri
 		// A token with no audience is good for the API server itself.
 		return "", errors.New("a token is asked for with no audience")
 	}
-	if token, ok := s.keptToken(audience); ok {
-		return token, nil
+	for {
+		token, asking, leading := s.join(audience)
+		switch {
+		case asking == nil:
+			return token, nil
+		case leading:
+			return s.lead(ctx, audience, asking)
+		}
+		select {
+		case <-asking.done:
+		case <-ctx.Done():
+			return "", fmt.Errorf("wait for a token with the audience %q: %w", audience, ctx.Err())
+		}
+		// The request was made with the context of another call, which may have ended it: the call asks in its turn, and ends with
+		// its own context if that has ended too. Any other failure is the failure of the API server, for all the calls that waited.
+		if !errors.Is(asking.err, context.Canceled) && !errors.Is(asking.err, context.DeadlineExceeded) {
+			return asking.token, asking.err
+		}
 	}
+}
 
+// join says what a call for the audience does: it has the token from memory, which is the one that comes back with no request; or
+// it waits for the request that is on its way; or it makes the request, which it says it is leading.
+func (s *ServiceAccountTokens) join(audience string) (token string, asking *request, leading bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if kept, ok := s.kept[audience]; ok && kept.expires.Sub(s.clock()) > TokenRenewBefore {
+		return kept.token, nil, false
+	}
+	if asking, ok := s.asking[audience]; ok {
+		return "", asking, false
+	}
+	if s.asking == nil {
+		s.asking = make(map[string]*request)
+	}
+	asking = &request{done: make(chan struct{}), err: errRequestNotDone}
+	s.asking[audience] = asking
+	return "", asking, true
+}
+
+// lead makes the request for the audience, and tells the calls that wait for it what it came to.
+func (s *ServiceAccountTokens) lead(ctx context.Context, audience string, asking *request) (string, error) {
+	defer func() {
+		s.mu.Lock()
+		delete(s.asking, audience)
+		s.mu.Unlock()
+		close(asking.done)
+	}()
+	asking.token, asking.err = s.request(ctx, audience)
+	return asking.token, asking.err
+}
+
+// request asks the API server for a token, and keeps it.
+func (s *ServiceAccountTokens) request(ctx context.Context, audience string) (string, error) {
 	lifetime := int64(TokenLifetime / time.Second)
 	request := &authv1.TokenRequest{Spec: authv1.TokenRequestSpec{
 		Audiences:         []string{audience},
@@ -124,16 +186,6 @@ func (s *ServiceAccountTokens) clock() time.Time {
 		return s.now()
 	}
 	return time.Now()
-}
-
-func (s *ServiceAccountTokens) keptToken(audience string) (string, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	kept, ok := s.kept[audience]
-	if !ok || kept.expires.Sub(s.clock()) <= TokenRenewBefore {
-		return "", false
-	}
-	return kept.token, true
 }
 
 // keep remembers a token, and forgets the ones that ran out, so that the tokens of
