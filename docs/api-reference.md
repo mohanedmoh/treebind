@@ -84,7 +84,7 @@ annotations are added to the sync pod. An annotation that the operator sets keep
 
 Type `integer`, optional, format `int64`, at least 0.
 
-fsGroup is the group ID that owns the mounted volume, so the sync container can write to a claim that the application's user created. Every container of the sync pod has it as a supplementary group. On a volume to which Kubernetes applies fsGroup, the kubelet gives every file of the claim the group, with group read and write, when the root of the claim does not have it yet: the sync pod sets fsGroupChangePolicy OnRootMismatch. Give it the fsGroup of the application, so that the two pods do not walk the claim in turn. The agent takes its state directory back after such a walk.
+fsGroup is the group ID that owns the mounted volume, so the sync container can write to a claim that the application's user created. Every container of the sync pod has it as a supplementary group. On a volume to which Kubernetes applies fsGroup, the kubelet gives every file of the claim the group, with group read and write, when the root of the claim does not have it yet: the sync pod sets fsGroupChangePolicy OnRootMismatch. Give it the fsGroup of the application, so that the two pods do not walk the claim in turn. The agent takes its state directory back after such a walk. With the placement mode sidecar the group of the volumes is the application's pod's, so a pod whose fsGroup is another gets no sidecar.
 
 ### `spec.agent.imagePullSecrets`
 

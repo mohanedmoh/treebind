@@ -254,7 +254,8 @@ func pointersTo(containers []corev1.Container) []*corev1.Container {
 // sidecarIgnoredFields returns the paths of the fields that the spec sets and a sidecar does not use. They say where a pod
 // runs, how it is made ready to run, its security context at the level of the pod, and which pods it is placed beside, and
 // the pod of a sidecar is the application's. The user, the group and the resources are the sidecar's own, and the network
-// settings are the agent's.
+// settings are the agent's. The group of the volumes is not among them: it is the pod's too, and the webhook gives a pod that
+// differs from spec.agent.fsGroup no sidecar (injectSidecar), so it is checked and not ignored.
 func sidecarIgnoredFields(spec *treebindv1alpha1.TreebindSpec) []string {
 	var fields []string
 	if selector := spec.Placement.AppSelector; selector != nil && (len(selector.MatchLabels) > 0 || len(selector.MatchExpressions) > 0) {
@@ -274,7 +275,6 @@ func sidecarIgnoredFields(spec *treebindv1alpha1.TreebindSpec) []string {
 		{"imagePullSecrets", len(agent.ImagePullSecrets) > 0},
 		{"labels", len(agent.Labels) > 0},
 		{"annotations", len(agent.Annotations) > 0},
-		{"fsGroup", agent.FSGroup != nil},
 		{"seLinuxOptions", agent.SELinuxOptions != nil && *agent.SELinuxOptions != (corev1.SELinuxOptions{})},
 		{"seLinuxChangePolicy", agent.SELinuxChangePolicy != nil && *agent.SELinuxChangePolicy != ""},
 	} {

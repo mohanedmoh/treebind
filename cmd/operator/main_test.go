@@ -108,3 +108,27 @@ func TestTheFlagForNamespacesIsParsedAndReachesTheCacheOfTheManager(t *testing.T
 		t.Error("the list of namespaces is read after the operator has connected to the API server")
 	}
 }
+
+// The webhook server needs a certificate to start, and a manager that has a webhook registered and none fails to start.
+// So the webhook of the sidecar is registered only when the operator is given a directory with its certificate, and not
+// when the server is switched off with -1.
+func TestTheWebhookOfTheSidecarIsRegisteredOnlyWithACertificateAndAPort(t *testing.T) {
+	const certDir = "/certs"
+	for _, tc := range []struct {
+		name     string
+		port     int
+		certPath string
+		want     bool
+	}{
+		{"a certificate and the default port", 9443, certDir, true},
+		{"a certificate and another port", 8443, certDir, true},
+		{"no certificate", 9443, "", false},
+		{"the server is off", -1, certDir, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := servesTheSidecarWebhook(tc.port, tc.certPath); got != tc.want {
+				t.Errorf("servesTheSidecarWebhook(%d, %q) = %v, want %v", tc.port, tc.certPath, got, tc.want)
+			}
+		})
+	}
+}
