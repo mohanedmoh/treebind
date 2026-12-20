@@ -1,0 +1,20 @@
+# The operator makes the certificate of its webhook itself, and serves the webhook on port 9443, which the Deployment
+# of config/manager declares as the port webhook.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: treebind-controller-manager
+spec:
+  template:
+    spec:
+      containers:
+      - name: manager
+        env:
+        - name: WEBHOOK_CERTIFICATES
+          value: "true"
+        # The Service that the API server calls, which the certificate is made for, and the configuration that the
+        # operator puts the authority of the certificate into.
+        - name: WEBHOOK_SERVICE
+          value: treebind-webhook-service
+        - name: WEBHOOK_CONFIGURATION
+          value: treebind-sidecar

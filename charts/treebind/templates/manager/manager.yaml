@@ -85,6 +85,9 @@ spec:
         - --metrics-bind-address=0
         {{- end }}
         - --health-probe-bind-address=:{{ .Values.manager.healthProbe.port }}
+        {{- if include "treebind.webhookEnabled" . }}
+        - --webhook-port={{ include "treebind.webhookPort" . }}
+        {{- end }}
         {{- range .Values.manager.args }}
         - {{ tpl . $ }}
         {{- end }}
@@ -108,6 +111,14 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: spec.serviceAccountName
+        {{- if include "treebind.webhookEnabled" . }}
+        - name: WEBHOOK_CERTIFICATES
+          value: "true"
+        - name: WEBHOOK_SERVICE
+          value: {{ include "treebind.resourceName" (dict "suffix" "webhook-service" "context" $) | quote }}
+        - name: WEBHOOK_CONFIGURATION
+          value: {{ include "treebind.resourceName" (dict "suffix" "sidecar" "context" $) | quote }}
+        {{- end }}
         image: {{ include "treebind.image" (dict "repository" (.Values.manager.image.repository | default "controller") "tag" .Values.manager.image.tag "context" $) | quote }}
         {{- with .Values.manager.image.pullPolicy }}
         imagePullPolicy: {{ . }}
@@ -122,6 +133,10 @@ spec:
         ports:
         - containerPort: {{ .Values.manager.healthProbe.port }}
           name: health
+          protocol: TCP
+        # The port of the webhook server. Nothing listens on it unless webhook.enabled is set.
+        - containerPort: {{ include "treebind.webhookPort" . }}
+          name: webhook
           protocol: TCP
         readinessProbe:
           httpGet:

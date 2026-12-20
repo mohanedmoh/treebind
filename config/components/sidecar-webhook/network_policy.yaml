@@ -1,0 +1,24 @@
+# Allow the API server to call the webhook of the sidecar. It is a part of the component and not of config/network-policy,
+# so that a base that has the policies of the metrics does not open the port of a webhook that it does not serve. The API
+# server is no pod of the cluster that a selector could name, so the port is open to every source. What a caller can do
+# there is decided by the TLS of the webhook server and by what the handler does with a request. It matters only where
+# another policy denies the ingress of the pods of the operator, as the one of config/network-policy does for the metrics.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: treebind
+    app.kubernetes.io/managed-by: kustomize
+  name: treebind-allow-webhook-traffic
+  namespace: system
+spec:
+  podSelector:
+    matchLabels:
+      control-plane: controller-manager
+      app.kubernetes.io/name: treebind
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: 9443
+          protocol: TCP

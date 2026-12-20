@@ -380,6 +380,13 @@ jobs:
           agent="ghcr.io/example/treebind-agent@sha256:$(printf 'b%.0s' {1..64})"
           make build-installer IMG="$operator" AGENT_IMG="$agent"
 
+      # What a user builds with kustomize for the optional webhook of the sidecar: the names that the operator is told and the
+      # namespace that the manifests take from its Deployment. The step above has made the kustomize that the tests run.
+      - name: Hold the overlay of the webhook to its names
+        env:
+          KUSTOMIZE_BIN: ${{ github.workspace }}/bin/kustomize
+        run: go test ./internal/controller/ -run 'TestRealKustomize' -count=1 -v
+
   # Every commit needs a Signed-off-by line. Dependabot does not add one, so
   # its pull requests skip the job; a job skipped by its own condition counts
   # as passing, which keeps the required check satisfied.

@@ -1,0 +1,62 @@
+{{- if include "treebind.webhookEnabled" . }}
+# There is no caBundle on purpose: every replica of the operator adds its own authority to it, and puts it back when
+# something takes it out. The label key and the path follow the group of the API and the webhook of the operator.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "treebind.name" . }}
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: {{ include "treebind.resourceName" (dict "suffix" "sidecar" "context" $) }}
+webhooks:
+- name: pods.treebind.example.org
+  admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: {{ include "treebind.resourceName" (dict "suffix" "webhook-service" "context" $) }}
+      namespace: {{ .Release.Namespace }}
+      path: /mutate-pods
+      port: 443
+  failurePolicy: Ignore
+  matchPolicy: Equivalent
+  objectSelector:
+    matchExpressions:
+    - key: treebind.example.org/treebind
+      operator: Exists
+  namespaceSelector:
+    matchExpressions:
+    - key: kubernetes.io/metadata.name
+{{- if .Values.rbac.namespaced }}
+{{- /* The webhook is called for the namespaces that the operator serves, except its own, which it never is called for. */}}
+{{- $served := without (splitList "," (include "treebind.watchNamespaces" .)) .Release.Namespace }}
+{{- if not $served }}
+{{- fail "webhook.enabled needs an operator that serves a namespace other than its own: the webhook is never called for the namespace of the operator. List them in rbac.namespaces, or leave rbac.namespaced false." }}
+{{- end }}
+      operator: In
+      values:
+{{- range $served }}
+      - {{ . }}
+{{- end }}
+{{- else }}
+      operator: NotIn
+      values:
+      - {{ .Release.Namespace }}
+      - kube-system
+{{- end }}
+  reinvocationPolicy: Never
+  rules:
+  - apiGroups:
+    - ""
+    apiVersions:
+    - v1
+    operations:
+    - CREATE
+    resources:
+    - pods
+    scope: Namespaced
+  sideEffects: None
+  timeoutSeconds: 5
+{{- end }}

@@ -131,7 +131,7 @@ func grantDifference(got, want map[string][]string) string {
 
 func TestTheManagerRoleGrantsWhatTheOperatorUsesAndNothingElse(t *testing.T) {
 	for _, path := range []string{
-		filepath.Join("..", "..", dirConfig, dirRBAC, "role.yaml"),
+		filepath.Join("..", "..", dirConfig, dirRBAC, roleFile),
 		filepath.Join("..", "..", "charts", dirTreebind, "templates", dirRBAC, "manager-role.yaml"),
 	} {
 		t.Run(path, func(t *testing.T) {
@@ -156,7 +156,7 @@ func TestTheLeaderElectionRoleGrantsWhatALeaseLockUsesAndNothingElse(t *testing.
 }
 
 func TestTheOptionalVolumeRoleReadsVolumesAndStorageClassesAndNothingElse(t *testing.T) {
-	path := filepath.Join("..", "..", dirConfig, "components", "volume-read", "role.yaml")
+	path := filepath.Join("..", "..", dirConfig, "components", "volume-read", roleFile)
 	if diff := grantDifference(grantsOf(rulesFrom(t, path)), volumeReadGrants); diff != "" {
 		t.Errorf("%s: %s", path, diff)
 	}
@@ -228,9 +228,12 @@ func TestNoRoleOfTheOperatorReachesSecrets(t *testing.T) {
 		dir   []string
 		known []string
 	}{
-		{[]string{dirConfig, dirRBAC}, []string{"role.yaml", "leader_election_role.yaml", "token_role.yaml"}},
-		{[]string{dirConfig, "components", "volume-read"}, []string{"role.yaml"}},
-		{[]string{"charts", dirTreebind, "templates", dirRBAC}, []string{"manager-role.yaml", "leader-election-role.yaml", "token-role.yaml"}},
+		{[]string{dirConfig, dirRBAC}, []string{roleFile, "leader_election_role.yaml", "token_role.yaml"}},
+		{[]string{dirConfig, "components", "volume-read"}, []string{roleFile}},
+		{[]string{dirConfig, "components", "sidecar-webhook"}, []string{roleFile}},
+		{[]string{"charts", dirTreebind, "templates", dirRBAC}, []string{
+			"manager-role.yaml", "leader-election-role.yaml", "token-role.yaml", "webhook-role.yaml",
+		}},
 	} {
 		files := roleFiles(t, walk.dir...)
 		// The walk passes when it finds nothing, so it has to find the roles that are known.

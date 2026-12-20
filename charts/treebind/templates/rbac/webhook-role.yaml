@@ -1,0 +1,21 @@
+{{- if include "treebind.webhookEnabled" . }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "treebind.name" . }}
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: {{ include "treebind.resourceName" (dict "suffix" "webhook-role" "context" $) }}
+rules:
+- apiGroups:
+  - admissionregistration.k8s.io
+  resources:
+  - mutatingwebhookconfigurations
+  resourceNames:
+  - {{ include "treebind.resourceName" (dict "suffix" "sidecar" "context" $) }}
+  verbs:
+  - get
+  - update
+{{- end }}

@@ -817,6 +817,10 @@ var _ = Describe("Manager", Ordered, func() {
 	// The definition of done runs last: it gives the operator the agent image, which replaces its pods.
 	Context("Definition of done", definitionOfDone)
 
+	// The sidecar comes after it, because it replaces the operator with one that serves the webhook, and the agent image of the
+	// specs that need it is set again by its own BeforeAll (test/e2e/sidecar_test.go).
+	Context("Sidecar", sidecarWebhook)
+
 	// The specs that cause a failure come after it, because they need the agent image too, and carry the label failure, so that
 	// make test-e2e leaves them out and make test-e2e-failures runs only them (test/e2e/setup_test.go).
 	Context("Failure injection", Label(failureLabel), failureInjection)

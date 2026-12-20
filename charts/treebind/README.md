@@ -52,6 +52,7 @@ From a checkout, which has no published images, build them into your cluster and
 | `crd.keep` | `true` | Keep the CRD when the release is uninstalled. |
 | `metrics.secure`, `metrics.port` | `true`, `8443` | The metrics endpoint. |
 | `prometheus.enabled` | `false` | Install a ServiceMonitor. |
+| `webhook.enabled`, `webhook.port` | `false`, `9443` | The webhook that adds the agent to the pods that carry the label `treebind.example.org/treebind`, for a Treebind with `spec.placement.mode: sidecar`. The operator makes the certificate of the webhook itself, in memory, and may get and update the one `MutatingWebhookConfiguration` that the chart makes; it still reaches no Secret. A pod that the webhook does not reach starts without the agent. |
 | `networkPolicy.enabled` | `false` | Restrict ingress to the operator. The policies for the sync pods and for the operator's reach to them are examples in [network-policies.md](https://github.com/mohanedmoh/treebind/blob/main/docs/network-policies.md), not chart values. |
 
 The other values, with their comments, are in `values.yaml`.

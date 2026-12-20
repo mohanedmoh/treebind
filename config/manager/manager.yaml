@@ -119,6 +119,11 @@ spec:
         - containerPort: 8081
           name: health
           protocol: TCP
+        # The port of the webhook server. Nothing listens on it unless the component
+        # config/components/sidecar-webhook is added.
+        - containerPort: 9443
+          name: webhook
+          protocol: TCP
         securityContext:
           readOnlyRootFilesystem: true
           allowPrivilegeEscalation: false

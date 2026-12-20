@@ -1,0 +1,51 @@
+# There is no caBundle on purpose: every replica of the operator adds its own authority to it. A field that is not in
+# the manifest is left as it is by kubectl apply, and the operator puts its authorities back at each round when
+# something takes them out.
+#
+# A pod that is not given the agent starts all the same (failurePolicy: Ignore): the application never waits for the
+# sidecar (docs/adr/0041). The label key and the path follow the group of the API and the webhook of the operator
+# (internal/controller/sidecar.go and sidecar_webhook.go), and a test holds them to it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  labels:
+    app.kubernetes.io/name: treebind
+    app.kubernetes.io/managed-by: kustomize
+  name: treebind-sidecar
+webhooks:
+- name: pods.treebind.example.org
+  admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: treebind-webhook-service
+      namespace: system
+      path: /mutate-pods
+      port: 443
+  failurePolicy: Ignore
+  matchPolicy: Equivalent
+  # Only the pods that ask for the agent, and never the namespace of the operator or kube-system.
+  objectSelector:
+    matchExpressions:
+    - key: treebind.example.org/treebind
+      operator: Exists
+  namespaceSelector:
+    matchExpressions:
+    - key: kubernetes.io/metadata.name
+      operator: NotIn
+      values:
+      - treebind-system
+      - kube-system
+  reinvocationPolicy: Never
+  rules:
+  - apiGroups:
+    - ""
+    apiVersions:
+    - v1
+    operations:
+    - CREATE
+    resources:
+    - pods
+    scope: Namespaced
+  sideEffects: None
+  timeoutSeconds: 5

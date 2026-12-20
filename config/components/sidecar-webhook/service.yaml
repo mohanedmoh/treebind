@@ -1,0 +1,19 @@
+# What the API server calls. It selects every replica of the operator: they all serve the webhook, and a replica is
+# ready for it only once its authority is in the configuration.
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/name: treebind
+    app.kubernetes.io/managed-by: kustomize
+  name: treebind-webhook-service
+  namespace: system
+spec:
+  ports:
+  - name: webhook
+    port: 443
+    protocol: TCP
+    targetPort: webhook
+  selector:
+    control-plane: controller-manager
+    app.kubernetes.io/name: treebind
