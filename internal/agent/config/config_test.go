@@ -173,6 +173,17 @@ func TestFromEnvRefusesARepositoryThatCannotBeSyncedWith(t *testing.T) {
 		{"a CA bundle for an ssh repository", map[string]string{
 			EnvRepoURL: sshURL, EnvSSHKeyFile: keyFile, EnvKnownHostsFile: hostFile, EnvCABundleFile: caFile,
 		}, EnvCABundleFile + " is set, and only an https:// repository"},
+		{"a webhook with no secret", map[string]string{EnvWebhookProvider: webhookProvider}, EnvWebhookSecretFile + " is not set, and the settings of a webhook are set together"},
+		{"a webhook with no provider", map[string]string{EnvWebhookSecretFile: webhookSecretFile}, EnvWebhookProvider + " is not set, and the settings of a webhook are set together"},
+		{"a webhook of a provider that is not known", map[string]string{
+			EnvWebhookProvider: "Bitbucket", EnvWebhookSecretFile: webhookSecretFile,
+		}, EnvWebhookProvider + " must be one of GitHub, GitLab, Gitea"},
+		{"a webhook provider in lower case", map[string]string{
+			EnvWebhookProvider: "github", EnvWebhookSecretFile: webhookSecretFile,
+		}, EnvWebhookProvider + " must be one of GitHub, GitLab, Gitea"},
+		{"a relative webhook secret", map[string]string{
+			EnvWebhookProvider: webhookProvider, EnvWebhookSecretFile: "secret",
+		}, EnvWebhookSecretFile + " must be an absolute path"},
 		{"a proxy for an ssh repository", map[string]string{
 			EnvRepoURL: sshURL, EnvSSHKeyFile: keyFile, EnvKnownHostsFile: hostFile, EnvHTTPSProxy: proxyAddress,
 		}, EnvHTTPSProxy + " is set, and only an https:// repository"},
@@ -1038,6 +1049,39 @@ func TestFromEnvTakesTheCertificateAuthoritiesOfAnHTTPSRepository(t *testing.T) 
 	}
 	if config.CABundleFile != caFile {
 		t.Errorf("CABundleFile = %q, want %q", config.CABundleFile, caFile)
+	}
+}
+
+const (
+	webhookSecretFile = "/etc/treebind/webhook/secret"
+	webhookProvider   = "GitHub"
+)
+
+func TestFromEnvTakesTheWebhookOfAProvider(t *testing.T) {
+	for _, provider := range []string{"GitHub", "GitLab", "Gitea"} {
+		env := complete()
+		env[EnvWebhookProvider] = provider
+		env[EnvWebhookSecretFile] = webhookSecretFile
+
+		config, err := fromMap(env)
+
+		if err != nil {
+			t.Fatalf("%s: %v", provider, err)
+		}
+		if config.WebhookProvider != provider || config.WebhookSecretFile != webhookSecretFile {
+			t.Errorf("%s: webhook = %q, %q, want the provider and the secret file", provider, config.WebhookProvider, config.WebhookSecretFile)
+		}
+	}
+}
+
+func TestFromEnvHasNoWebhookWhenNoneIsSet(t *testing.T) {
+	config, err := fromMap(complete())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.WebhookProvider != "" || config.WebhookSecretFile != "" {
+		t.Errorf("webhook = %q, %q, want none", config.WebhookProvider, config.WebhookSecretFile)
 	}
 }
 

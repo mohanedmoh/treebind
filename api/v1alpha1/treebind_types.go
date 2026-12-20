@@ -209,6 +209,42 @@ type RepositorySpec struct {
 	// commits that are pulled are not checked (docs/adr/0076 and 0077).
 	// +optional
 	Verification *VerificationSpec `json:"verification,omitempty"`
+
+	// webhook makes the agent take the webhook of the Git host: a push to the repository is a pull that comes at once, and not at
+	// the next interval. The operator receives the deliveries and forwards them, and the agent checks the signature with the
+	// secret and asks for the pull (docs/adr/0087). A webhook only says that something changed: nothing of what it carries is
+	// applied, and the polls at the interval go on as they were, so that a delivery that is lost costs nothing but the wait.
+	// +optional
+	Webhook *WebhookSpec `json:"webhook,omitempty"`
+}
+
+// WebhookProvider is the Git host that signs the deliveries of a webhook.
+// +kubebuilder:validation:Enum=GitHub;GitLab;Gitea
+type WebhookProvider string
+
+const (
+	// WebhookProviderGitHub signs the body of a delivery with HMAC-SHA256 (X-Hub-Signature-256).
+	WebhookProviderGitHub WebhookProvider = "GitHub"
+	// WebhookProviderGitLab sends the secret as it is (X-Gitlab-Token), which is no signature of the body: use https.
+	WebhookProviderGitLab WebhookProvider = "GitLab"
+	// WebhookProviderGitea signs the body of a delivery with HMAC-SHA256 (X-Gitea-Signature). Forgejo does the same.
+	WebhookProviderGitea WebhookProvider = "Gitea"
+)
+
+// WebhookSpec names the Git host that sends the webhook and the secret that its deliveries are checked with.
+type WebhookSpec struct {
+	// provider is the Git host, which decides the headers that the agent reads the signature and the event from. It is not
+	// guessed from the address of the repository, which a host that runs on its own name does not give away.
+	// +required
+	Provider WebhookProvider `json:"provider"`
+
+	// secretRef points to the Secret key that holds the secret that the Git host signs its deliveries with, as it is written in
+	// the settings of the webhook there. A line break at the end of the value is not part of the secret. The operator mounts the
+	// Secret in the container of the agent, which reads it at each delivery, so that a secret that is changed is used at once;
+	// the operator never reads it. The Secret does not have to be there for the Treebind to sync: until it is, the agent cannot
+	// check a delivery and answers that it cannot, and the polls go on.
+	// +required
+	SecretRef KeySelector `json:"secretRef"`
 }
 
 // VerificationSpec names the signers whose commits the agent applies (docs/adr/0076 and 0077).

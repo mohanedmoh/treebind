@@ -137,6 +137,15 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 		p.conflict = notTried(CheckConflict, conflictNotResolved)
 	}
 
+	var nudge chan struct{}
+	if a.Config.WebhookProvider != "" {
+		// A push of the Git host is a pull that comes early. The channel is there before the report says that the first pull is
+		// waited for, so that a delivery that comes after is taken: it holds one nudge, which the loop sees when it runs.
+		nudge = make(chan struct{}, 1)
+		a.nudge.Store(&nudge)
+		defer a.nudge.Store(nil)
+	}
+
 	phase, due := firstPullDue(options.Layout, phase)
 	p.pulling = notTried(CheckPull, due)
 	a.publish(p)
@@ -151,6 +160,9 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 			l.resolved = s.pushSoon
 			l.agreedAt = s.nothingWaits
 		}
+	}
+	if nudge != nil {
+		loop.Nudge, loop.NudgeFloor = nudge, a.NudgeFloor
 	}
 	err := syncloop.Run(ctx, loop)
 	if err != nil {

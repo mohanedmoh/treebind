@@ -545,7 +545,7 @@ Validation rules:
 - auth.githubApp needs an address of the form https://host/owner/name: the token of the App is for that one repository, and is never sent over another transport (`!has(self.auth) || !has(self.auth.githubApp) || (self.url.matches(r'^https://[^/@?#]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?/?$') && !self.url.matches(r'^https://[^/]+/\.{1,2}/') && !self.url.matches(r'/(\.{1,2}|\.{0,2}\.git)/?$'))`)
 - an ssh:// repository needs auth.sshKeySecretRef and auth.knownHostsConfigMapRef; host keys are always verified (`!isURL(self.url) || url(self.url).getScheme() != 'ssh' || (has(self.auth) && has(self.auth.sshKeySecretRef) && has(self.auth.knownHostsConfigMapRef))`)
 
-Fields: [`auth`](#specrepositoryauth), [`branch`](#specrepositorybranch), [`path`](#specrepositorypath), [`url`](#specrepositoryurl), [`verification`](#specrepositoryverification).
+Fields: [`auth`](#specrepositoryauth), [`branch`](#specrepositorybranch), [`path`](#specrepositorypath), [`url`](#specrepositoryurl), [`verification`](#specrepositoryverification), [`webhook`](#specrepositorywebhook).
 
 ### `spec.repository.auth`
 
@@ -741,6 +741,40 @@ Type `string`, required, from 1 to 253 characters.
 key is the key inside the Secret or ConfigMap that holds the value.
 
 ### `spec.repository.verification.openPGPKeysConfigMapRef.name`
+
+Type `string`, required, from 1 to 253 characters.
+
+name is the name of the Secret or ConfigMap.
+
+### `spec.repository.webhook`
+
+Type `object`, optional.
+
+webhook makes the agent take the webhook of the Git host: a push to the repository is a pull that comes at once, and not at the next interval. The operator receives the deliveries and forwards them, and the agent checks the signature with the secret and asks for the pull (docs/adr/0087). A webhook only says that something changed: nothing of what it carries is applied, and the polls at the interval go on as they were, so that a delivery that is lost costs nothing but the wait.
+
+Fields: [`provider`](#specrepositorywebhookprovider), [`secretRef`](#specrepositorywebhooksecretref).
+
+### `spec.repository.webhook.provider`
+
+Type `string`, required, one of `"GitHub"`, `"GitLab"`, `"Gitea"`.
+
+provider is the Git host, which decides the headers that the agent reads the signature and the event from. It is not guessed from the address of the repository, which a host that runs on its own name does not give away.
+
+### `spec.repository.webhook.secretRef`
+
+Type `object`, required.
+
+secretRef points to the Secret key that holds the secret that the Git host signs its deliveries with, as it is written in the settings of the webhook there. A line break at the end of the value is not part of the secret. The operator mounts the Secret in the container of the agent, which reads it at each delivery, so that a secret that is changed is used at once; the operator never reads it. The Secret does not have to be there for the Treebind to sync: until it is, the agent cannot check a delivery and answers that it cannot, and the polls go on.
+
+Fields: [`key`](#specrepositorywebhooksecretrefkey), [`name`](#specrepositorywebhooksecretrefname).
+
+### `spec.repository.webhook.secretRef.key`
+
+Type `string`, required, from 1 to 253 characters.
+
+key is the key inside the Secret or ConfigMap that holds the value.
+
+### `spec.repository.webhook.secretRef.name`
 
 Type `string`, required, from 1 to 253 characters.
 

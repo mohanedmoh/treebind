@@ -161,6 +161,9 @@ type Options struct {
 	// Hooks are the hooks of the loop, at the points that package hook names: after a pull that moved the checkout, and before
 	// the commit of the files that settled (docs/adr/0086). It defaults to none, which is every agent that has no adapter.
 	Hooks *hook.Set
+	// NudgeFloor is the shortest time from the end of a pull to the next that a delivery of the webhook calls for, and
+	// syncloop.DefaultNudgeFloor when it is zero (docs/adr/0087).
+	NudgeFloor time.Duration
 	// ScanInterval is the longest wait between two scans, and ScanGap the shortest time between the end of a
 	// scan and the next that an event calls for. The defaults of package syncloop when they are zero.
 	ScanInterval, ScanGap time.Duration
@@ -215,6 +218,9 @@ type agent struct {
 	holder string
 	// held is the writer lock once it is taken, which the fence of a pull checks.
 	held atomic.Pointer[lock.Lock]
+	// nudge is where a delivery of the webhook that is right asks the pull loop for a pull, and is nil while there is no loop: before the
+	// checkout is made, and while the agent waits for the writer lock.
+	nudge atomic.Pointer[chan struct{}]
 	// lost is where the keeper of the lock, or a pull that found it gone, says it was lost, and
 	// background waits for the keeper to end.
 	lost       chan error
@@ -285,6 +291,9 @@ func Run(ctx context.Context, options Options) error {
 
 	handler := status.NewHandler(a.report, a.Verifier)
 	handler.Rejected = a.logRefused
+	if a.Config.WebhookProvider != "" {
+		handler.Webhook = a.takeDelivery
+	}
 	server := status.Server(listener.Addr().String(), status.Routes(handler, a.synced.Load, a.alive))
 
 	served := make(chan error, 1)

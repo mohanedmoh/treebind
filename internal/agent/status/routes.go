@@ -27,7 +27,7 @@ const (
 )
 
 // Routes returns the handler of everything the agent serves: the report at Path
-// for a caller with a token, and the two probe paths for the kubelet, which cannot
+// and the deliveries of a webhook at WebhookPath for a caller with a token, and the two probe paths for the kubelet, which cannot
 // present one. The probes follow the two functions: alive for HealthPath and ready
 // for ReadyPath, and neither depends on the other. A probe says "ok" or "ready", or
 // "not alive" or "not ready", and nothing else, so it tells a stranger nothing the
@@ -39,7 +39,8 @@ func Routes(report http.Handler, ready, alive func() bool) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
-		case Path:
+		case Path, WebhookPath:
+			// The handler says that the second is not found when the agent takes no webhook.
 			report.ServeHTTP(w, r)
 		case HealthPath:
 			probe(w, r, alive(), "ok", "not alive")

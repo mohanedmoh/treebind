@@ -27,12 +27,14 @@ package status
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
+	"github.com/mohanedmoh/treebind/internal/agent/webhook"
 )
 
 const (
@@ -40,8 +42,15 @@ const (
 	// removed or changes its meaning.
 	Version = 1
 
-	// Path is the only path the endpoint serves.
+	// Path is the path of the report.
 	Path = "/status"
+
+	// WebhookPath is where the operator posts a delivery of the webhook of the Git host to the agent of the Treebind that takes one
+	// (docs/adr/0087). It is for the same caller as Path, with the same token, and is not there when the agent takes no webhook.
+	WebhookPath = "/v1/webhook"
+
+	// MaxDeliveryBytes is the most that a delivery may be. A larger one is refused, whatever it is.
+	MaxDeliveryBytes = 1 << 20
 
 	// MaxInFlight bounds the tokens being verified and the reports being written
 	// at once, so that a burst cannot grow the agent's memory without limit. A
@@ -229,10 +238,21 @@ type Handler struct {
 	// goroutines at once.
 	Rejected func(reason error)
 
+	// Webhook, when it is set, takes the deliveries of the webhook that the operator posts at WebhookPath, and says what each is or why
+	// it was not taken. It is called from several goroutines at once, and sets nothing of the report. With none, the path is not found.
+	Webhook func(Delivery) (webhook.Kind, error)
+
 	source   func() Report
 	verifier Verifier
 	now      func() time.Time
 	inFlight chan struct{}
+}
+
+// Delivery is a delivery of the webhook of the Git host as the operator forwards it: the headers that the host sent that the check of
+// its signature and the event need, and the body, exactly as they came.
+type Delivery struct {
+	Header http.Header
+	Body   []byte
 }
 
 // errNoBearerToken is the reason for refusing a request that carries no single,
@@ -265,7 +285,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// The path is compared as it was sent. Nothing is cleaned, decoded or
 	// redirected, so "//status" and "/%73tatus" are other paths.
-	if r.URL.EscapedPath() != Path {
+	path := r.URL.EscapedPath()
+	if path != Path && (path != WebhookPath || h.Webhook == nil) {
 		http.NotFound(w, r)
 		return
 	}
@@ -287,6 +308,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if reason := h.verifier.Verify(token); reason != nil {
 		h.refuse(w, reason)
+		return
+	}
+	if path == WebhookPath {
+		h.serveDelivery(w, r)
 		return
 	}
 	if !readOnlyMethod(w, r) {
@@ -312,6 +337,48 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(body)
+	}
+}
+
+// serveDelivery gives the delivery of a caller that is accepted to the webhook function, and answers what it says: 202 for a push,
+// which is a pull asked for, 200 for the ping of a host that is told the webhook is there, 204 for an event that starts nothing, 401
+// for a signature that is not right, 503 for an agent that does not sync, and 500 for what is wrong with the secret. What a failure
+// says never has a path of the pod in it.
+func (h *Handler) serveDelivery(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxDeliveryBytes))
+	if err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			http.Error(w, "the delivery is too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "the delivery could not be read", http.StatusBadRequest)
+		return
+	}
+	// The token of the operator is the operator's: the function is given what the Git host sent and the operator forwarded.
+	header := r.Header.Clone()
+	header.Del("Authorization")
+	kind, err := h.Webhook(Delivery{Header: header, Body: body})
+	switch {
+	case err == nil && kind == webhook.Push:
+		http.Error(w, "a pull is asked for", http.StatusAccepted)
+	case err == nil:
+		http.Error(w, "the webhook is there", http.StatusOK)
+	case errors.Is(err, webhook.ErrSignature):
+		http.Error(w, "the signature is not right", http.StatusUnauthorized)
+	case errors.Is(err, webhook.ErrIgnored):
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, webhook.ErrStandby):
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "the agent is not syncing", http.StatusServiceUnavailable)
+	case errors.Is(err, webhook.ErrNotTaken):
+		http.NotFound(w, r)
+	default:
+		http.Error(w, "the secret of the webhook cannot be used", http.StatusInternalServerError)
 	}
 }
 
