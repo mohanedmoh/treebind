@@ -426,6 +426,30 @@ func TestAPersonWhoPushesToTheOwnBranchBeforeAPlainPushIsAPushRejected(t *testin
 	}
 }
 
+// The race for the ref that the host finds on its own branch is the same: a person pushed there after the look, and the next pull does
+// not put that right, so the push of an own branch keeps the reason PushRejected and its own words.
+func TestAnOwnBranchPushThatLosesTheRefLockRaceOnTheHostIsAPushRejectedAndNotANonFastForward(t *testing.T) {
+	w := newWorld(t, base, func(o *Options) {
+		o.OwnBranch = ownName
+		o.Git.Git = losesTheRefLockRace(t, ownRef)
+	})
+	main := w.remoteTip()
+	w.commit(fileB, "b\n")
+
+	_, err := w.push()
+
+	failure := w.wantFailure(err, ReasonPushRejected)
+	for _, want := range []string{ownName, "moved", "a person pushed there"} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("message = %q, want it to hold %q", failure.Message, want)
+		}
+	}
+	if w.hostRef(ownRef) != "" || w.record() != "" {
+		t.Errorf("the own branch of the repository is at %q and the checkout records %q, want neither: nothing was pushed", w.hostRef(ownRef), w.record())
+	}
+	w.wantMainUntouched(main)
+}
+
 func TestNewRefusesAnOwnBranchThatClashesWithTheFollowedOne(t *testing.T) {
 	w := newWorld(t, base)
 	for name, names := range map[string][2]string{

@@ -27,7 +27,8 @@ limitations under the License.
 //     refuse it, and a host that is asked for a push that cannot work is a load for nothing (R-19).
 //   - `git push --porcelain` writes one line for the branch, which Git words itself: a flag, and in brackets
 //     what happened. Only that is read. `[rejected] (fetch first)` and `(non-fast-forward)` are the repository
-//     having moved, and any other rejection is the host's decision, whose words are kept as they are.
+//     having moved, and so is `[remote rejected] (cannot lock ref '...': is at <sha> but expected <sha>)`, which is the
+//     same race found by the host one step later. Any other rejection is the host's decision, whose words are kept as they are.
 //   - A push to a URL does not move refs/remotes/origin/<branch>, as one to a named remote does, so the agent
 //     moves it after a push that worked, and the count of what is waiting stays true.
 //
@@ -550,11 +551,17 @@ func parsePorcelain(stdout, ref string) refStatus {
 }
 
 // rejection says why a ref was rejected. Only what Git words itself decides the reason: the repository having
-// moved is one, and every other rejection is the decision of the host, whose words are kept.
+// moved is one, and every other rejection is the decision of the host, whose words are kept. The ref update of a host that finds the
+// branch at another commit than the push expected is the repository having moved too, which the host words as the reason of a
+// `[remote rejected]` line, and no hook or rule of the host is in it.
 func rejection(status refStatus, stderr, branch string) (reason, message string) {
 	if strings.HasPrefix(status.summary, "[rejected]") && (status.reason == "fetch first" || status.reason == "non-fast-forward") {
 		return ReasonNonFastForward, fmt.Sprintf("the branch %s of the repository has commits that the checkout does not have, so the push is "+
 			"not a fast-forward. The agent does not force it", branch)
+	}
+	if lostRefLockRace(status) {
+		return ReasonNonFastForward, fmt.Sprintf("the branch %s of the repository moved while the push was made, so it has commits that the "+
+			"checkout does not have, and the push is not a fast-forward. The agent does not force it", branch)
 	}
 	if strings.HasPrefix(status.summary, "[rejected]") && status.reason == "stale info" {
 		return ReasonPushRejected, fmt.Sprintf("the branch %s of the repository moved after the agent looked at it, so the agent did not "+
@@ -570,6 +577,14 @@ func rejection(status refStatus, stderr, branch string) (reason, message string)
 		message += ". It said: " + said
 	}
 	return ReasonPushRejected, message
+}
+
+// lostRefLockRace says whether the host refused the update of the ref because the branch was at another commit than the one that the
+// push expected: `[remote rejected] (cannot lock ref 'refs/heads/<branch>': is at <sha> but expected <sha>)`. A lock that cannot be made
+// for another cause, such as a lock file that exists, says other words and is not the branch moving.
+func lostRefLockRace(status refStatus) bool {
+	return strings.HasPrefix(status.summary, "[remote rejected]") && strings.HasPrefix(status.reason, "cannot lock ref '") &&
+		strings.Contains(status.reason, " is at ") && strings.Contains(status.reason, " but expected ")
 }
 
 // hostText is what the host said, which Git writes to standard error behind "remote:": the lines in order, in

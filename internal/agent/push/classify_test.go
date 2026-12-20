@@ -99,6 +99,40 @@ func TestTheClassifierReadsOnlyWhatGitWritesAndKeepsWhatTheHostSaid(t *testing.T
 			reason: ReasonPushRejected, wantInText: []string{"hook declined", "branch restriction"},
 		},
 		{
+			// The line of the soak of #457, with shortened shas: the host found the branch at another commit than the push expected, so
+			// another writer got to it between the look and the push. It is the race of `fetch first`, one step later.
+			name:       "SAMPLE GitHub: the branch moved while the push was made, which the ref update of the host found",
+			stdout:     porcelain("!", refMain, "[remote rejected] (cannot lock ref 'refs/heads/main': is at 4f2a9c1e0b7d but expected 9d03e5a7c1b2)"),
+			stderr:     "remote: error: cannot lock ref 'refs/heads/main': is at 4f2a9c1e0b7d but expected 9d03e5a7c1b2\nerror: failed to push some refs to 'x'\n",
+			reason:     ReasonNonFastForward,
+			wantInText: []string{branchMain, "moved while the push was made", "commits that the checkout does not have", "does not force it"},
+		},
+		{
+			name:       "SAMPLE: a lock of a ref that cannot be made is not the branch moving",
+			stdout:     porcelain("!", refMain, "[remote rejected] (cannot lock ref 'refs/heads/main': Unable to create '/srv/git/acme/dashboards.git/refs/heads/main.lock': File exists.)"),
+			reason:     ReasonPushRejected,
+			wantInText: []string{"cannot lock ref 'refs/heads/main'", "File exists"},
+		},
+		{
+			name:       "SAMPLE: a ref that cannot be locked because it exists already is not the branch moving",
+			stdout:     porcelain("!", refMain, "[remote rejected] (cannot lock ref 'refs/heads/main': reference already exists)"),
+			reason:     ReasonPushRejected,
+			wantInText: []string{"reference already exists"},
+		},
+		{
+			name:       "SAMPLE: the host says the words of the race in a rejection that is its own decision",
+			stdout:     porcelain("!", refMain, "[remote rejected] (protected branch hook declined)"),
+			stderr:     "remote: error: cannot lock ref 'refs/heads/main': is at 4f2a9c1e0b7d but expected 9d03e5a7c1b2\n",
+			reason:     ReasonPushRejected,
+			wantInText: []string{"protected branch hook declined", "is at 4f2a9c1e0b7d but expected 9d03e5a7c1b2"},
+		},
+		{
+			name:       "SAMPLE: a failure of the host that is its own",
+			stdout:     porcelain("!", refMain, "[remote rejected] (Internal Server Error)"),
+			reason:     ReasonPushRejected,
+			wantInText: []string{"Internal Server Error"},
+		},
+		{
 			name:   "SAMPLE: a rejection of Git that is not of the branch moving",
 			stdout: porcelain("!", refMain, "[rejected] (already exists)"),
 			reason: ReasonPushRejected, wantInText: []string{"already exists"},
