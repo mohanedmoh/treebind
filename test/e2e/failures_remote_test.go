@@ -173,14 +173,15 @@ func remoteAwayAndBack(t syncTarget) {
 		"were on both sides after %s and Synced was True after %s\n", outage.Round(time.Second), firstAcceptedAfter(back),
 		arrived.Sub(back).Round(time.Second), synced.Sub(back).Round(time.Second))
 
-	By("checking that the agent was not started again, and that it resolved the two commits")
+	By("checking that the agent was not started again, and that it brought the two commits together with no conflict")
 	after := t.syncPod(Default)
 	Expect(after.uid).To(Equal(before.uid), "the pod of the sync was replaced")
 	Expect(after.restarts).To(Equal(before.restarts), "the agent was started again")
 	// The volume had a commit that the remote lacked and the remote one that the volume lacked, so the first pull that passed
-	// resolved the two by the policy of the Treebind, followRemote, which makes the commit of the file of the application again on
-	// the tip of the remote (docs/adr/0034). The Conflict check keeps the last resolution while the agent runs.
-	Expect(t.sync(Default).conflictReason).To(Equal("ConflictResolved"), "the two sides were brought together without a resolution")
+	// brought the two together by the policy of the Treebind, followRemote, which makes the commit of the file of the application
+	// again on the tip of the remote (docs/adr/0034). The two commits add different files, so no file was changed on both sides,
+	// and that is no conflict: Conflict stays NoConflict (docs/adr/0089).
+	Expect(t.sync(Default).conflictReason).To(Equal("NoConflict"), "two commits of different files were taken for a conflict")
 }
 
 // remoteSelectorBefore is the selector that the Service of the remote had before takeRemoteAway changed it, and is empty while

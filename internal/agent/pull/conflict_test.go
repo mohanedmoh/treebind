@@ -837,3 +837,29 @@ func TestFollowLocalStillMakesTheMergeWhenNothingOfTheRepositoryCanBeCarried(t *
 		t.Errorf("parents = %v and dropped = %v, want the checkout and the tip, and %s dropped", w.parents(t, w.head()), got.Resolution.Dropped, nested)
 	}
 }
+
+// Two sides that each had commits are a conflict only when the policy had something to decide: a file that both changed to
+// different things, whose winner's version was taken, or a file that could not be put on the winner's version. Two sides that
+// changed other files are only brought together (docs/adr/0089).
+func TestAResolutionIsAConflictOnlyWhenItOverrodeAFileOrLeftOneOut(t *testing.T) {
+	for name, tt := range map[string]struct {
+		resolution Resolution
+		want       bool
+	}{
+		"other files on each side, with a commit": {
+			Resolution{Policy: FollowRemote, LocalCommits: 1, RemoteCommits: 1, Carried: 1, Commit: "c", Local: firstLocal}, false,
+		},
+		"the same files on both sides, with no commit": {Resolution{Policy: FollowLocal, LocalCommits: 2, RemoteCommits: 1, Local: firstLocal}, false},
+		"a file that both changed":                     {Resolution{Policy: FollowRemote, LocalCommits: 1, RemoteCommits: 1, Overridden: 1, Local: firstLocal}, true},
+		"a file that both changed, by followLocal":     {Resolution{Policy: FollowLocal, LocalCommits: 1, RemoteCommits: 1, Overridden: 2, Commit: "c"}, true},
+		"a file left out, and none that both changed": {
+			Resolution{Policy: FollowRemote, LocalCommits: 1, RemoteCommits: 1, Carried: 1, Dropped: []string{nested}, Commit: "c", Local: firstLocal}, true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := tt.resolution.Conflicted(); got != tt.want {
+				t.Errorf("Conflicted() of %+v = %v, want %v", tt.resolution, got, tt.want)
+			}
+		})
+	}
+}

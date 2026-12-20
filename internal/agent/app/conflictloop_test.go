@@ -83,6 +83,16 @@ func noCommitResolution() pull.Result {
 	return result
 }
 
+// reconciliation is what a pull says that brought together a checkout and a branch that each had a commit that the other lacked,
+// with no file that both changed and none left out, which is no conflict (docs/adr/0089): by followRemote the files that only the
+// application changed were put on the tip in a commit, and the commits of the checkout are kept in a ref.
+func reconciliation(policy pull.Policy) pull.Result {
+	result := resolution(policy)
+	result.Resolution.LocalCommits, result.Resolution.RemoteCommits = 1, 1
+	result.Resolution.Overridden, result.Resolution.Dropped = 0, nil
+	return result
+}
+
 // scriptedPuller answers the pull with the number n as the test says.
 type scriptedPuller struct {
 	calls  atomic.Int32
@@ -260,30 +270,35 @@ func TestAResolutionIsInThePullCheckAndInTheConflictCheckAndStaysThereAfterThePu
 }
 
 func TestAResolutionMakesTheNextScanPushWhatItMadeAndANoneIsNotPushedAtEveryScan(t *testing.T) {
-	w := newPushWorld()
-	w.pusher.answer = func(int) (push.Result, error) { return nothingToPush(), nil }
-	puller := &scriptedPuller{answer: func(n int) (pull.Result, error) {
-		if n == 2 {
-			return resolution(pull.FollowRemote), nil
-		}
-		return pull.Result{Outcome: pull.UpToDate, Branch: testBranch, From: tipBefore, To: tipBefore}, nil
-	}}
-	start(t, w.with(func(o *Options) { o.NewPuller = func(pull.Options) (Puller, error) { return puller, nil } }))
-	w.scanner.awaitBegun(t)
-	for puller.calls.Load() < 2 {
-		w.next(t, scanAnswer{})
-	}
-	before := w.pusher.calls.Load()
-	if before != 1 {
-		t.Fatalf("the pusher was called %d times before the resolution, want once, at the first scan", before)
-	}
+	// A pull that brought the two sides together with no conflict made a commit that waits for a push all the same.
+	for name, made := range map[string]pull.Result{"a conflict": resolution(pull.FollowRemote), "no conflict": reconciliation(pull.FollowRemote)} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorld()
+			w.pusher.answer = func(int) (push.Result, error) { return nothingToPush(), nil }
+			puller := &scriptedPuller{answer: func(n int) (pull.Result, error) {
+				if n == 2 {
+					return made, nil
+				}
+				return pull.Result{Outcome: pull.UpToDate, Branch: testBranch, From: tipBefore, To: tipBefore}, nil
+			}}
+			start(t, w.with(func(o *Options) { o.NewPuller = func(pull.Options) (Puller, error) { return puller, nil } }))
+			w.scanner.awaitBegun(t)
+			for puller.calls.Load() < 2 {
+				w.next(t, scanAnswer{})
+			}
+			before := w.pusher.calls.Load()
+			if before != 1 {
+				t.Fatalf("the pusher was called %d times before the resolution, want once, at the first scan", before)
+			}
 
-	// The scan that follows the resolution pushes, with nothing found by the scan and nothing committed.
-	w.next(t, scanAnswer{})
-	w.next(t, scanAnswer{})
+			// The scan that follows the resolution pushes, with nothing found by the scan and nothing committed.
+			w.next(t, scanAnswer{})
+			w.next(t, scanAnswer{})
 
-	if n := w.pusher.calls.Load(); n != 2 {
-		t.Errorf("the pusher was called %d times after the resolution, want 2: once for the commit that it made, and no more", n)
+			if n := w.pusher.calls.Load(); n != 2 {
+				t.Errorf("the pusher was called %d times after the resolution, want 2: once for the commit that it made, and no more", n)
+			}
+		})
 	}
 }
 
@@ -610,5 +625,149 @@ func TestWhereScansAreSlowARefusedPushIsTriedAgainWhenItsWaitIsOver(t *testing.T
 
 	if want := first + syncloop.Next(5*time.Second, syncloop.DefaultMaxWait, 1, 0.5); second != want {
 		t.Errorf("the second scan began at %v, want %v: when the wait of the refused push is over, and not after %v", second, want, 10*scanEvery)
+	}
+}
+
+// A pull that brought the checkout and the branch together with no file that both changed and none left out is no conflict: the
+// Conflict check is left as it was, not tried or the last resolution, and the log has no line for it (docs/adr/0089).
+func TestAPullThatOverridesNoFileIsNoConflictAndLeavesTheConflictCheckAsItWas(t *testing.T) {
+	for _, policy := range []pull.Policy{pull.FollowRemote, pull.FollowLocal} {
+		t.Run(string(policy), func(t *testing.T) {
+			r, f := bidirectional(t, config.DirectionBidirectional)
+			want := func(when, outcome, reason, message string) {
+				t.Helper()
+				got, ok := conflictCheck(t, r)
+				if !ok || got.Outcome != outcome || got.Reason != reason || got.Message != message {
+					t.Errorf("%s: conflict = %+v, want %s, %q and %q", when, got, outcome, reason, message)
+				}
+			}
+
+			f.answer(t, answer{result: reconciliation(policy)})
+			want("after a pull that brought the two together, with no conflict before", outcomeSkipped, "NotChecked", notResolved)
+			if got, _ := pullCheck(t, r); got.Outcome != outcomePassed {
+				t.Errorf("pull = %+v, want it passed", got)
+			}
+
+			f.answer(t, answer{result: resolution(policy)})
+			resolved, _ := conflictCheck(t, r)
+			if resolved.Outcome != outcomePassed || resolved.Reason != pull.ReasonConflictResolved {
+				t.Fatalf("conflict = %+v after a resolution, want it passed, with ConflictResolved", resolved)
+			}
+
+			f.answer(t, answer{result: reconciliation(policy)})
+			want("after a pull that brought the two together, with a resolution before", outcomePassed, pull.ReasonConflictResolved, resolved.Message)
+
+			if n := r.logs.count("msg=conflict"); n != 1 {
+				t.Errorf("the log has %d lines of a conflict, want 1, for the resolution:\n%s", n, r.logs.String())
+			}
+		})
+	}
+}
+
+// A pull that could not resolve a conflict fails the Conflict check, and a pull that then brings the two sides together with no
+// file that both changed puts back what the check said before the failure, as a pull that finds no conflict does.
+func TestAPullThatOverridesNoFilePutsBackWhatTheConflictCheckSaidBeforeAFailure(t *testing.T) {
+	r, f := bidirectional(t, config.DirectionBidirectional)
+	const blocked = "the conflict between the checkout and the branch main of the repository was not resolved: 2 file(s) have a local edit"
+	want := func(when, outcome, reason, message string) {
+		t.Helper()
+		got, ok := conflictCheck(t, r)
+		if !ok || got.Outcome != outcome || got.Reason != reason || got.Message != message {
+			t.Errorf("%s: conflict = %+v, want %s, %q and %q", when, got, outcome, reason, message)
+		}
+	}
+
+	f.answer(t, failedResolution(pull.ReasonBlocked, blocked))
+	want("after a conflict that was blocked", outcomeFailed, pull.ReasonBlocked, blocked)
+	f.answer(t, answer{result: reconciliation(pull.FollowRemote)})
+	want("after a pull that brought the two together, with none resolved before", outcomeSkipped, "NotChecked", notResolved)
+
+	f.answer(t, answer{result: resolution(pull.FollowRemote)})
+	resolved, _ := conflictCheck(t, r)
+	f.answer(t, failedResolution(pull.ReasonBlocked, blocked))
+	want("after a conflict that was blocked, with one resolved before", outcomeFailed, pull.ReasonBlocked, blocked)
+	f.answer(t, answer{result: reconciliation(pull.FollowRemote)})
+	want("after a pull that brought the two together, with one resolved before", outcomePassed, pull.ReasonConflictResolved, resolved.Message)
+
+	if n := r.logs.count("msg=conflict"); n != 1 {
+		t.Errorf("the log has %d lines of a conflict, want 1, for the resolution:\n%s", n, r.logs.String())
+	}
+}
+
+// What makes a resolution a conflict is a file that both sides changed, whose winner's version was taken, or a file that could
+// not be put on the winner's version; the commits and the files that only one side changed are not.
+func TestAResolutionIsInTheConflictCheckWhenItOverrodeAFileOrLeftOneOut(t *testing.T) {
+	for name, tt := range map[string]struct {
+		change   func(*pull.Resolution)
+		resolved bool
+	}{
+		"a file that both changed":                    {func(res *pull.Resolution) { res.Overridden, res.Dropped = 1, nil }, true},
+		"a file left out, and none that both changed": {func(res *pull.Resolution) { res.Overridden = 0 }, true},
+		"neither": {func(res *pull.Resolution) { res.Overridden, res.Dropped = 0, nil }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, f := bidirectional(t, config.DirectionBidirectional)
+			result := resolution(pull.FollowRemote)
+			tt.change(result.Resolution)
+
+			f.answer(t, answer{result: result})
+
+			got, _ := conflictCheck(t, r)
+			if resolved := got.Reason == pull.ReasonConflictResolved; resolved != tt.resolved {
+				t.Errorf("conflict = %+v, want ConflictResolved %v", got, tt.resolved)
+			}
+		})
+	}
+}
+
+// The Pull check of a pull that brought the two sides together does not say that it resolved a conflict or point at the Conflict
+// check, which it leaves as it was: it says what was done, the commit and where the commits of the checkout are kept.
+func TestThePullCheckOfAPullThatOverridesNoFileSaysWhatItDidAndNoConflict(t *testing.T) {
+	carried := reconciliation(pull.FollowRemote)
+	sameFiles := reconciliation(pull.FollowRemote)
+	sameFiles.Resolution.Commit, sameFiles.Resolution.Carried, sameFiles.To = "", 0, tipAfter
+	merged := reconciliation(pull.FollowLocal)
+	sameTree := reconciliation(pull.FollowLocal)
+	sameTree.Resolution.Commit, sameTree.Resolution.Carried, sameTree.Resolution.Local, sameTree.To = "", 0, resolvedLocalRef, tipAfter
+	const noFileOnBothSides = "no file was changed on both sides in different ways"
+	for name, tt := range map[string]struct {
+		result        pull.Result
+		want, wantNot []string
+	}{
+		"followRemote, with a commit": {carried, []string{
+			"by followRemote", "the checkout had 1 commit and the branch main of the repository had 1 commit that the checkout did not",
+			noFileOnBothSides, shortOf(tipBefore) + " to " + shortOf(resolvedCommit),
+			"5 file(s) that only the application changed were put on the tip of the branch in a commit", resolvedLocalRef, resolvedWarning,
+		}, []string{"no commit was made"}},
+		"followRemote, with no commit": {sameFiles, []string{
+			"by followRemote", noFileOnBothSides, shortOf(tipBefore) + " to " + shortOf(tipAfter),
+			"the branch had every change of the checkout, so no commit was made", resolvedLocalRef,
+		}, []string{"put on the tip of the branch in a commit"}},
+		"followLocal, with a merge": {merged, []string{
+			"by followLocal", noFileOnBothSides, shortOf(tipBefore) + " to " + shortOf(resolvedCommit),
+			"a merge commit, with the 5 file(s) that only the repository changed",
+		}, []string{"the commits of the checkout are kept", "no commit was made"}},
+		"followLocal, with the same files on both sides": {sameTree, []string{
+			"by followLocal", noFileOnBothSides, shortOf(tipBefore) + " to " + shortOf(tipAfter),
+			"both hold the same files, so no commit was made", resolvedLocalRef,
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, failed := pullResult(tt.result, nil)
+
+			if got.Outcome != preflight.Passed || failed {
+				t.Errorf("pull = %+v and failed = %v, want it passed", got, failed)
+			}
+			for _, wrong := range append([]string{"resolved a conflict", "Conflict check"}, tt.wantNot...) {
+				if strings.Contains(got.Message, wrong) {
+					t.Errorf("the Pull message = %q, want it not to say %q", got.Message, wrong)
+				}
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(got.Message, want) {
+					t.Errorf("the Pull message = %q, want it to say %q", got.Message, want)
+				}
+			}
+		})
 	}
 }

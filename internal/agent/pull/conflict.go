@@ -44,9 +44,11 @@ const (
 	FollowLocal Policy = config.ConflictFollowLocal
 )
 
-// ReasonConflictResolved is the reason of the check that says that a conflict was resolved. A resolution that could not be
-// made is not one: it is a failed pull, with the reason of the update, a message that says the conflict was not
-// resolved, and Conflict set in its *Error (docs/adr/0034). It is API in the sense of docs/adr/0004.
+// ReasonConflictResolved is the reason of the check that says that a conflict was resolved: a resolution that took the winner's
+// version of a file that both sides changed, or left a file out, which Resolution.Conflicted says. One that did neither only
+// brought the two sides together and is not a conflict (docs/adr/0089). A resolution that could not be made is not one either:
+// it is a failed pull, with the reason of the update, a message that says the conflict was not resolved, and Conflict set in
+// its *Error (docs/adr/0034). It is API in the sense of docs/adr/0004.
 const ReasonConflictResolved = "ConflictResolved"
 
 const (
@@ -62,8 +64,9 @@ const (
 	indexBatch = 200
 )
 
-// Resolution says how a conflict was resolved. The counts are of files, and a file is a path: a rename is a delete and
-// an add, and a file that only one side changed is not a conflict.
+// Resolution says how a checkout and a repository that each had commits that the other lacked were brought together by the
+// policy, which resolved a conflict when Conflicted says so. The counts are of files, and a file is a path: a rename is a
+// delete and an add, and a file that only one side changed is not a conflict.
 type Resolution struct {
 	// Policy is the policy that was applied.
 	Policy Policy
@@ -83,6 +86,14 @@ type Resolution struct {
 	// Local is the ref that keeps the commits of the checkout. It is set when the checkout was moved to the repository's tip:
 	// always with followRemote, and with followLocal when both sides hold the same files.
 	Local string
+}
+
+// Conflicted says whether the resolution was of a conflict: whether the winner's version of a file that both sides changed was
+// taken, or a file could not be put on the winner's version. Two sides that each had commits, with no file that both changed
+// in different ways and none that could not be carried, lose nothing to the policy and are only brought together, as a push
+// that loses a race to another writer leaves them (docs/adr/0089).
+func (r Resolution) Conflicted() bool {
+	return r.Overridden > 0 || len(r.Dropped) > 0
 }
 
 // resolve resolves the conflict of a checkout at head and a repository at tip, which each have commits that the other
