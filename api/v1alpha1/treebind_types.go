@@ -531,8 +531,13 @@ type PathsSpec struct {
 // PlacementSpec says where the sync pod runs.
 type PlacementSpec struct {
 	// mode is standalone to run the sync pod on its own, or sidecar to run the
-	// sync container inside the application's pods. sidecar is not implemented
-	// yet: the sync pod runs on its own, and the SpecSupported condition says so.
+	// sync container inside the application's pods, which have the label
+	// treebind.example.org/treebind with the name of the Treebind as its value. The
+	// operator then makes no sync pod: a pod of the application that has the label is
+	// the one that gets the container, and the Ready condition says when none does.
+	// A claim that asks for ReadWriteOncePod can be used this way. The fields of
+	// spec.agent that say where a pod runs and how it is set up, and appSelector,
+	// have no effect in this mode, and the SpecSupported condition names them.
 	// +optional
 	// +kubebuilder:default=standalone
 	Mode PlacementMode `json:"mode,omitempty"`
@@ -874,10 +879,19 @@ const (
 	// pod is running and ready.
 	ConditionReady = "Ready"
 
-	// ReasonSyncPodReady means the sync StatefulSet reports its pod ready.
+	// ReasonSyncPodReady means the sync StatefulSet reports its pod ready, or, for a Treebind that runs its
+	// agent in the pods of the application, that the sync container runs in one of them and has synced.
 	ReasonSyncPodReady = "SyncPodReady"
-	// ReasonSyncPodNotReady means the sync StatefulSet has no ready pod.
+	// ReasonSyncPodNotReady means the sync StatefulSet has no ready pod, or, for a Treebind that runs its
+	// agent in the pods of the application, that the pods that have the sync container do not run it yet.
 	ReasonSyncPodNotReady = "SyncPodNotReady"
+	// ReasonNoAgentPod means spec.placement.mode is sidecar and no pod of the namespace that has the label of the
+	// Treebind is running, so there is no agent to sync. The message names the label.
+	ReasonNoAgentPod = "NoAgentPod"
+	// ReasonPodsWithoutSidecar means spec.placement.mode is sidecar and a pod that has the label of the Treebind has no
+	// sync container, which a pod gets only when it is made: it was made while nothing added it. The message names
+	// the pods. Restart them.
+	ReasonPodsWithoutSidecar = "PodsWithoutSidecar"
 	// ReasonSyncPodOOMKilled means the sync pod is not ready because its container
 	// was killed for using more memory than its limit. The message names the limit.
 	ReasonSyncPodOOMKilled = "SyncPodOOMKilled"

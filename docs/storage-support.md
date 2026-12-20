@@ -346,8 +346,9 @@ long the sync stops on each kind of storage.
 
 Only one pod of the cluster can use a `ReadWriteOncePod` claim, so the sync pod and the application cannot both use it,
 wherever they run, and Treebind cannot sync such a claim while the application uses it. The operator makes no sync pod for
-it, and `VolumeReady` is `False` with `ReadWriteOncePodClaim`, until a sync pod can run in the pod of the application
-(`spec.placement.mode: sidecar`, which is not implemented yet). Use a `ReadWriteOnce` claim.
+it, and `VolumeReady` is `False` with `ReadWriteOncePodClaim`. Use a `ReadWriteOnce` claim, or run the sync container in
+the pod of the application, which is the one pod that uses the claim: `spec.placement.mode: sidecar`, which does not
+refuse a claim of `ReadWriteOncePod`.
 
 A sync pod that was made before, as by a release that did not refuse such a claim, is kept. For it: with `appSelector`, and
 a selector that names the pod that uses the claim, the sync pod is not scheduled before that pod, so it does not take the

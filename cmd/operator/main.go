@@ -388,6 +388,7 @@ func main() {
 			Client: mgr.GetClient(), Namespace: operatorNamespace, ServiceAccount: operatorAccount,
 		}),
 		StatusKeys: statusKeys,
+		APIReader:  mgr.GetAPIReader(),
 		Recorder:   mgr.GetEventRecorder(controller.EventReporter),
 		Metrics:    treebindMetrics,
 		// The settings of the reconcile of the spec, from which the poller computes the

@@ -53,6 +53,13 @@ func blockClaimWith(modes ...corev1.PersistentVolumeAccessMode) claimVerdict {
 	return claim
 }
 
+// sidecarClaimWith is a claim that the Treebind in sidecar mode asks for, with the access modes.
+func sidecarClaimWith(modes ...corev1.PersistentVolumeAccessMode) claimVerdict {
+	claim := claimWith(modes...)
+	claim.sidecar = true
+	return claim
+}
+
 func TestClaimRefusal(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -68,7 +75,15 @@ func TestClaimRefusal(t *testing.T) {
 		{"ReadOnlyMany alone", claimWith(corev1.ReadOnlyMany), treebindv1alpha1.ReasonReadOnlyClaim,
 			[]string{volumeClaim, string(corev1.ReadOnlyMany), "ReadWriteOnce or ReadWriteMany"}},
 		{"ReadWriteOncePod alone", claimWith(corev1.ReadWriteOncePod), treebindv1alpha1.ReasonReadWriteOncePodClaim,
-			[]string{volumeClaim, string(corev1.ReadWriteOncePod), "only one pod", "spec.placement.mode", "not implemented yet"}},
+			[]string{volumeClaim, string(corev1.ReadWriteOncePod), "only one pod", "spec.placement.mode sidecar"}},
+		{"ReadWriteOncePod alone, for a sidecar, which is the one pod that uses it", sidecarClaimWith(corev1.ReadWriteOncePod), "", nil},
+		{"ReadOnlyMany alone, for a sidecar, is still read-only", sidecarClaimWith(corev1.ReadOnlyMany),
+			treebindv1alpha1.ReasonReadOnlyClaim, []string{volumeClaim, string(corev1.ReadOnlyMany)}},
+		{"volumeMode Block, for a sidecar, is still not a directory", func() claimVerdict {
+			claim := blockClaimWith(corev1.ReadWriteOncePod)
+			claim.sidecar = true
+			return claim
+		}(), treebindv1alpha1.ReasonBlockVolume, []string{asksForBlock}},
 		{"a claim that is not there", claimVerdict{name: volumeClaim, read: true}, treebindv1alpha1.ReasonClaimNotFound,
 			[]string{volumeClaim, "not there", "30 seconds"}},
 		{"a claim of volumeMode Block", blockClaimWith(corev1.ReadWriteOnce), treebindv1alpha1.ReasonBlockVolume,

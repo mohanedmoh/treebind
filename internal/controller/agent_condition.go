@@ -75,6 +75,8 @@ func agentUnreachableCondition(
 	}
 
 	switch {
+	case failure.Kind == statusclient.KindNotRunning && sidecarMode(treebind):
+		return set(metav1.ConditionUnknown, treebindv1alpha1.ReasonAgentNotRunning, sidecarNotRunningMessage(treebind))
 	case failure.Kind == statusclient.KindNotRunning:
 		return set(metav1.ConditionUnknown, treebindv1alpha1.ReasonAgentNotRunning,
 			"The name of the sync pod does not resolve, so the pod is probably not running yet; Ready says more")
