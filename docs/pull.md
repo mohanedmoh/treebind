@@ -21,9 +21,11 @@ kubectl describe treebind <name>
   all. A file that the application replaced by a link, in the place of its directory, is a removal of the files below it. A file that a
   `.gitignore` hides is the application's too. Every other local edit stays as it is.
 - **It applies a fast-forward, and resolves a conflict by the policy.** When the repository and your directory each have
-  commits that the other lacks, a `bidirectional` Treebind resolves it with `spec.sync.conflictPolicy` (see
+  commits that the other lacks, a `bidirectional` Treebind brings them together with `spec.sync.conflictPolicy` (see
   [conflicts](conflicts.md)): `followRemote`, the default, makes the repository win, and `followLocal` makes your directory
-  win. A `pull` Treebind has no commits of its own, and says `Diverged` and writes nothing.
+  win. That is a conflict only when a file was changed on both sides in different ways or one could not be carried; otherwise
+  the `Pull` check says that the two were brought together with no conflict. A `pull` Treebind has no commits of its own, and
+  says `Diverged` and writes nothing.
 - **It applies the deletions of the branch, up to a cap.** A file that the branch removed is removed from your
   directory. An update that would remove more than 100 files from it, or every file of the branch, is not
   applied, and the check says `TooManyDeletions`. See [the deletion guard](deletion-guard.md).
@@ -207,7 +209,8 @@ made the commit, not who pressed the button. Add it only when the rules of the b
 | `Passed`, at the tip | Your directory has what the branch has | Nothing |
 | `Passed`, advanced | The agent brought in new commits. The message names the recovery ref that keeps the commit your directory was at | Nothing |
 | `Passed`, ahead | Your directory has commits that the repository does not have yet | Nothing: a `bidirectional` Treebind pushes them ([local changes](local-changes.md)) |
-| `Passed`, resolved | Your directory and the repository had each gained commits, and the policy decided. The message says which, and the check `Conflict` says how | Nothing, or read [conflicts](conflicts.md) to get back a file that lost |
+| `Passed`, resolved | Your directory and the repository had each gained commits, and a file was changed on both sides in different ways or could not be carried, so the policy decided. The message says which, and the check `Conflict` says how | Nothing, or read [conflicts](conflicts.md) to get back a file that lost |
+| `Passed`, brought together | Your directory and the repository had each gained commits, with no file changed on both sides in different ways and none that could not be carried: the agent brought them together with the policy, and that is no conflict ([ADR 0089](adr/0089-a-pull-that-overrides-no-file-is-not-a-conflict.md)). The message says how many commits each side had, the commit that was made, or that none was, and the ref under `refs/treebind/reconciled/` that keeps your commits. The check `Conflict` is left as it was | Nothing |
 | `Skipped` `NotChecked` | The volume, the lock or the checkout has not passed, or the first pull is not due yet | Read the check that failed |
 
 ## When it does not work

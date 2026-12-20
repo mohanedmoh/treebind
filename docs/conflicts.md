@@ -60,7 +60,7 @@ changed, putting a file back and joining the two edits of a file.
 
 ## What the report says
 
-The `Pull` check says `resolved a conflict` and points at the `Conflict` check, which comes after `Push` and is `Skipped` until
+For a conflict, the `Pull` check says `resolved a conflict` and points at the `Conflict` check, which comes after `Push` and is `Skipped` until
 a conflict has been resolved, and says that none has been since the agent started, which is all it knows. After a resolution
 it is `Passed` with the reason `ConflictResolved`, and its message has the policy, how many commits each side had, how many
 files had the winner's version, how many were kept from the other side, the commit that was made, or that none was, and, for

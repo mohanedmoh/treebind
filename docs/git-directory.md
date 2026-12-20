@@ -247,8 +247,8 @@ written. It keeps **4 MiB** and room for **256 files** free, beside what the ste
 | Before | Beside the 4 MiB and 256 files |
 | :-- | :-- |
 | A fetch, at the first checkout, at a start or at a pull | Nothing: how much a fetch brings is not known before it |
-| The files of the first checkout, of an update or of a resolved conflict | The most that the files hold at any point as Git writes them, in the order of their paths, after it has removed the ones that go: a rename, or a file that is replaced by one of its size, needs nothing |
-| A resolved conflict | The reserve, and then, before its commit, what moves at its update: a file that your directory wins is not written |
+| The files of the first checkout, of an update or of a resolved conflict, or of two sides brought together with no conflict | The most that the files hold at any point as Git writes them, in the order of their paths, after it has removed the ones that go: a rename, or a file that is replaced by one of its size, needs nothing |
+| A resolved conflict, or two sides brought together with no conflict | The reserve, and then, before its commit, what moves at its update: a file that your directory wins is not written |
 | A commit | One file for each content that Git does not have yet. A rename, a copy or a change of mode needs nothing, and the bytes are not asked for: Git compresses what it keeps |
 
 The agent counts on the side of too little, so that it never refuses a step that would fit: what it lets through and does not
