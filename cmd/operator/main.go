@@ -133,6 +133,14 @@ func parseMaxUnavailable(value string) (int, error) {
 	return n, nil
 }
 
+// servesTheSidecarWebhook says whether the operator registers the webhook that adds the sidecar to the pods of an
+// application. The webhook server does not start without a certificate, and a manager that has a webhook and no server
+// that starts does not start either, so the operator registers it only when it is given the directory of a certificate,
+// and its port is not -1.
+func servesTheSidecarWebhook(port int, certPath string) bool {
+	return port >= 0 && certPath != ""
+}
+
 // envOrDefault returns the value of the environment variable, or fallback when
 // it is unset or empty.
 func envOrDefault(name, fallback string) string {
@@ -356,7 +364,7 @@ func main() {
 		setupLog.Error(err, "Failed to register the metrics of the Treebinds")
 		os.Exit(1)
 	}
-	if err := (&controller.TreebindReconciler{
+	treebindReconciler := &controller.TreebindReconciler{
 		Client:     mgr.GetClient(),
 		Scheme:     mgr.GetScheme(),
 		AgentImage: agentImage,
@@ -370,9 +378,13 @@ func main() {
 		Metrics:              treebindMetrics,
 		APIReader:            mgr.GetAPIReader(),
 		Recorder:             mgr.GetEventRecorder(controller.EventReporter),
-	}).SetupWithManager(mgr); err != nil {
+	}
+	if err := treebindReconciler.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "treebind")
 		os.Exit(1)
+	}
+	if servesTheSidecarWebhook(webhookPort, webhookCertPath) {
+		(&controller.SidecarInjector{Reader: mgr.GetClient(), Reconciler: treebindReconciler}).SetupWithManager(mgr)
 	}
 
 	// The poller asks for tokens of the service account that the agents accept.

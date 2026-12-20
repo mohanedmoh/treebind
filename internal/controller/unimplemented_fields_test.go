@@ -101,9 +101,16 @@ func TestUnimplementedFields(t *testing.T) {
 			name: "a field from each block is listed in sorted order",
 			spec: treebindv1alpha1.TreebindSpec{
 				Placement: treebindv1alpha1.PlacementSpec{Mode: treebindv1alpha1.PlacementModeSidecar},
-				Agent:     &treebindv1alpha1.AgentSpec{FSGroup: &zero, Resources: claims},
+				Agent:     &treebindv1alpha1.AgentSpec{PriorityClassName: others.PriorityClassName, Resources: claims},
 			},
-			want: []string{"spec.agent.fsGroup", fieldClaims},
+			want: []string{"spec.agent.priorityClassName", fieldClaims},
+		},
+		{
+			name: "a sidecar is given the group of the pod, which the webhook compares with fsGroup, so it is not ignored",
+			spec: treebindv1alpha1.TreebindSpec{
+				Placement: treebindv1alpha1.PlacementSpec{Mode: treebindv1alpha1.PlacementModeSidecar},
+				Agent:     &treebindv1alpha1.AgentSpec{FSGroup: &zero},
+			},
 		},
 		{
 			name: "every field that the operator applies is not listed",
@@ -123,8 +130,10 @@ func TestUnimplementedFields(t *testing.T) {
 
 // A sidecar uses the fields of spec.agent that say what the container is, and has no use for those that say what the pod is.
 // Each field of AgentSpec either changes the sidecar, when it is the only one set, or is reported for a sidecar, so that a
-// field added to AgentSpec and not applied to the sidecar is not taken for supported.
+// field added to AgentSpec and not applied to the sidecar is not taken for supported. The one exception is the group of the
+// volumes, which the webhook compares with the pod's and which a pod that differs does not get a sidecar for.
 func TestEveryAgentFieldIsAppliedToTheSidecarOrReported(t *testing.T) {
+	checkedByTheWebhook := []string{"spec.agent.fsGroup"}
 	full := newAgentSpec()
 	without, err := agentTemplateHash(sidecarTreebind(), testAgent)
 	if err != nil {
@@ -146,6 +155,12 @@ func TestEveryAgentFieldIsAppliedToTheSidecarOrReported(t *testing.T) {
 		}
 		applied := hash != without
 		reported := slices.Contains(unimplementedFields(&treebind.Spec), path)
+		if slices.Contains(checkedByTheWebhook, path) {
+			if applied || reported {
+				t.Errorf("%s: applied to the sidecar = %v and reported = %v, want neither, since the webhook checks it", path, applied, reported)
+			}
+			continue
+		}
 		if applied == reported {
 			t.Errorf("%s: applied to the sidecar = %v and reported = %v, want exactly one", path, applied, reported)
 		}

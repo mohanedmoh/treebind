@@ -629,7 +629,9 @@ type AgentSpec struct {
 	// the group, with group read and write, when the root of the claim does not
 	// have it yet: the sync pod sets fsGroupChangePolicy OnRootMismatch. Give it
 	// the fsGroup of the application, so that the two pods do not walk the claim
-	// in turn. The agent takes its state directory back after such a walk.
+	// in turn. The agent takes its state directory back after such a walk. With
+	// the placement mode sidecar the group of the volumes is the application's
+	// pod's, so a pod whose fsGroup is another gets no sidecar.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	FSGroup *int64 `json:"fsGroup,omitempty"`
