@@ -316,7 +316,7 @@ func TestAPushThatLosesTheRefLockRaceOnTheHostIsANonFastForwardAndIsNotForced(t 
 	_, err := w.push()
 
 	failure := w.wantFailure(err, ReasonNonFastForward)
-	for _, want := range []string{"moved while the push was made", "commits that the checkout does not have", "does not force it"} {
+	for _, want := range []string{movedWhilePushing, "commits that the checkout does not have", "does not force it"} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("message = %q, want it to hold %q", failure.Message, want)
 		}

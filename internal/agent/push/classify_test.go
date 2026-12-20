@@ -26,6 +26,12 @@ const (
 	hostWords = "Changes must be made through a pull request."
 	refMain   = "refs/heads/main"
 	toLine    = "To ssh://git@example.invalid/acme/dashboards.git\n"
+
+	// movedWhilePushing is what the message says of a branch that the host found at another commit than the push expected.
+	movedWhilePushing = "moved while the push was made"
+
+	// refNotUpdated is the reason that Git writes for a ref that the host could not update, whatever the cause.
+	refNotUpdated = "failed to update ref"
 )
 
 // porcelain is what `git push --porcelain` writes to standard output for one ref.
@@ -105,7 +111,59 @@ func TestTheClassifierReadsOnlyWhatGitWritesAndKeepsWhatTheHostSaid(t *testing.T
 			stdout:     porcelain("!", refMain, "[remote rejected] (cannot lock ref 'refs/heads/main': is at 4f2a9c1e0b7d but expected 9d03e5a7c1b2)"),
 			stderr:     "remote: error: cannot lock ref 'refs/heads/main': is at 4f2a9c1e0b7d but expected 9d03e5a7c1b2\nerror: failed to push some refs to 'x'\n",
 			reason:     ReasonNonFastForward,
-			wantInText: []string{branchMain, "moved while the push was made", "commits that the checkout does not have", "does not force it"},
+			wantInText: []string{branchMain, movedWhilePushing, "commits that the checkout does not have", "does not force it"},
+		},
+		{
+			// What Git 2.34.1 receive-pack writes when the ref moved under it: the reason of the line is its own, and the words of the race
+			// are on standard error, with and without the prefix that the host puts there. The shas are made up.
+			name:   "git: the plain host words the race as failed to update ref and says it on standard error",
+			stdout: porcelain("!", refMain, "[remote rejected] (failed to update ref)"),
+			stderr: "remote: error: cannot lock ref 'refs/heads/main': is at 43b2b4b71073 but expected 34bb68891733        \n" +
+				"To ssh://git@example.invalid/acme/dashboards.git\nerror: failed to push some refs to 'ssh://git@example.invalid/acme/dashboards.git'\n",
+			reason:     ReasonNonFastForward,
+			wantInText: []string{branchMain, movedWhilePushing},
+		},
+		{
+			name:       "git: failed to update ref, with the words of the race on a line of standard error with no prefix",
+			stdout:     porcelain("!", refMain, "[remote rejected] (failed to update ref)"),
+			stderr:     "error: cannot lock ref 'refs/heads/main': is at 43b2b4b71073 but expected 34bb68891733\n",
+			reason:     ReasonNonFastForward,
+			wantInText: []string{movedWhilePushing},
+		},
+		{
+			name:       "git: failed to update ref, and standard error says another thing",
+			stdout:     porcelain("!", refMain, "[remote rejected] (failed to update ref)"),
+			stderr:     "remote: error: unable to write the ref refs/heads/main: No space left on device\nerror: failed to push some refs to 'x'\n",
+			reason:     ReasonPushRejected,
+			wantInText: []string{refNotUpdated, "No space left on device"},
+		},
+		{
+			name:       "git: failed to update ref, and standard error has nothing from the host",
+			stdout:     porcelain("!", refMain, "[remote rejected] (failed to update ref)"),
+			stderr:     "error: failed to push some refs to 'x'\n",
+			reason:     ReasonPushRejected,
+			wantInText: []string{refNotUpdated},
+		},
+		{
+			name:       "git: failed to update ref, and a lock that cannot be made for another cause",
+			stdout:     porcelain("!", refMain, "[remote rejected] (failed to update ref)"),
+			stderr:     "remote: error: cannot lock ref 'refs/heads/main': Unable to create '/srv/git/acme/dashboards.git/refs/heads/main.lock': File exists.\n",
+			reason:     ReasonPushRejected,
+			wantInText: []string{refNotUpdated, "File exists"},
+		},
+		{
+			name:       "git: failed to update ref, and standard error has the pieces of the race on different lines",
+			stdout:     porcelain("!", refMain, "[remote rejected] (failed to update ref)"),
+			stderr:     "remote: error: cannot lock ref 'refs/heads/main'\nremote: the branch is at 43b2b4b71073 but expected 34bb68891733\n",
+			reason:     ReasonPushRejected,
+			wantInText: []string{refNotUpdated},
+		},
+		{
+			name:       "SAMPLE: the host says the words of the race on standard error in a rejection that has another reason",
+			stdout:     porcelain("!", refMain, "[remote rejected] (pre-receive hook declined)"),
+			stderr:     "remote: error: cannot lock ref 'refs/heads/main': is at 43b2b4b71073 but expected 34bb68891733\n",
+			reason:     ReasonPushRejected,
+			wantInText: []string{"is at 43b2b4b71073 but expected 34bb68891733"},
 		},
 		{
 			name:       "SAMPLE: a lock of a ref that cannot be made is not the branch moving",
