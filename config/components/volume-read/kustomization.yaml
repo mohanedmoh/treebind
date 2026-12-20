@@ -4,9 +4,10 @@
 #   components:
 #   - ../components/volume-read
 #
-# The names carry the prefix of config/default themselves: kustomize adds the resources of a
-# component after it has applied the name prefix of the overlay, so a name without one would
-# stay without. The subject of the binding follows the operator's service account.
+# The names carry the prefix of config/default themselves, which an overlay of it does not apply
+# again, and the overlay must not set a namePrefix of its own: it would be put on the names of the
+# component and not on the subject of the binding. The subject of the binding follows the
+# operator's service account.
 #
 # The operator works without it. With it, the operator gets the PersistentVolume of a bound
 # claim, or the StorageClass of a claim that is not bound, by its name, and copies the name of

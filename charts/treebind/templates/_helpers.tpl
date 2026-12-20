@@ -139,3 +139,18 @@ A repository with a digest gets no tag.
 {{- printf "%s:%s" .repository (.tag | default (printf "v%s" .context.Chart.AppVersion)) }}
 {{- end }}
 {{- end }}
+
+{{/*
+Says whether the operator serves the webhook that puts the agent into the pods of an application: the text "true" when
+webhook.enabled is set, and nothing otherwise. webhook may be null in the values, which the schema allows.
+*/}}
+{{- define "treebind.webhookEnabled" -}}
+{{- if (.Values.webhook | default dict).enabled }}true{{- end }}
+{{- end }}
+
+{{/*
+The port that the webhook server listens on.
+*/}}
+{{- define "treebind.webhookPort" -}}
+{{- (.Values.webhook | default dict).port | default 9443 | int }}
+{{- end }}

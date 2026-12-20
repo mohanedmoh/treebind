@@ -208,11 +208,15 @@ func chartDeployment(t *testing.T, values chartValues) deployment {
 	numbers := strings.NewReplacer(
 		"{{ .Values.manager.healthProbe.port }}", fmt.Sprint(values.Manager.HealthProbe.Port),
 		"{{ .Values.manager.replicas }}", fmt.Sprint(values.Manager.Replicas),
+		`{{ include "treebind.webhookPort" . }}`, fmt.Sprint(webhookPort),
 		"{{ .Values.manager.terminationGracePeriodSeconds }}", fmt.Sprint(grace),
 	)
 	return parse[deployment](t, "the Deployment template of the chart",
 		flattenTemplate(t, numbers, "charts", "treebind", "templates", "manager", "manager.yaml"))
 }
+
+// webhookPort is the port that the webhook server listens on by default, which the chart and config/manager both declare.
+const webhookPort = 9443
 
 func container(t *testing.T, source string, containers []corev1.Container) corev1.Container {
 	t.Helper()

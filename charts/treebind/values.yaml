@@ -277,7 +277,22 @@ metrics:
 certManager:
   enabled: false
 
-## Webhook server configuration. The operator has no webhook today, so nothing reads these.
+## The webhook that puts the agent into the pods of an application that carry the label
+## treebind.example.org/treebind, for a Treebind with spec.placement.mode: sidecar. Without it a
+## Treebind in that mode finds no pod with the agent in it and says so in Ready.
+##
+## Every replica of the operator makes the certificate of the webhook itself, in memory, and puts its
+## authority into the caBundle of the MutatingWebhookConfiguration: nothing is stored, no role reaches a
+## Secret, and cert-manager is not needed. The operator may get and update that one configuration by its
+## name, whatever rbac.namespaced says, because a configuration is cluster-scoped. A pod that the webhook
+## does not reach starts all the same, without the agent (failurePolicy: Ignore).
+##
+## The webhook is never called for the namespace of the operator or for kube-system, so a Treebind in the
+## namespace of the operator cannot use the mode sidecar. With rbac.namespaced it is called for the
+## namespaces of rbac.namespaces, which have to include one other than the release namespace. The API
+## server calls the operator on the port below, and where the control plane is outside the nodes (a
+## private cluster of GKE), a firewall rule has to allow it: a call that does not arrive waits 5 seconds
+## before the pod starts without the agent.
 ##
 webhook:
   enabled: false

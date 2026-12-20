@@ -1,0 +1,23 @@
+{{- if and .Values.networkPolicy.enabled (include "treebind.webhookEnabled" .) }}
+# The API server calls the webhook, and it is no pod of the cluster that a selector could name: the port is open to every
+# source. What a caller can do there is decided by the TLS of the webhook server and by what the handler does with a request.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "treebind.name" . }}
+  name: {{ include "treebind.resourceName" (dict "suffix" "allow-webhook-traffic" "context" $) }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      control-plane: controller-manager
+      app.kubernetes.io/name: {{ include "treebind.name" . }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: {{ include "treebind.webhookPort" . }}
+          protocol: TCP
+{{- end }}

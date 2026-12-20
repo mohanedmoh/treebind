@@ -57,10 +57,15 @@ func installAgentImage() {
 	agentImage, err = utils.BuildAgentImage()
 	Expect(err).NotTo(HaveOccurred(), "Failed to build the sync agent image")
 	_, _ = fmt.Fprintf(GinkgoWriter, "sync agent image: %s\n", agentImage)
+	useAgentImage(agentImage)
+}
 
+// useAgentImage sets the image as AGENT_IMAGE on the deployment of the operator, and waits for the operator to roll out with it
+// and for all of its pods to be ready.
+func useAgentImage(image string) {
 	By("giving the operator the agent image")
-	_, err = utils.Run(exec.Command("kubectl", "-n", namespace, "set", "env",
-		"deployment/treebind-controller-manager", "AGENT_IMAGE="+agentImage))
+	_, err := utils.Run(exec.Command("kubectl", "-n", namespace, "set", "env",
+		"deployment/treebind-controller-manager", "AGENT_IMAGE="+image))
 	Expect(err).NotTo(HaveOccurred(), "Failed to set the agent image on the operator")
 	_, err = utils.Run(exec.Command("kubectl", "-n", namespace, "rollout", "status",
 		"deployment/treebind-controller-manager", "--timeout=180s"))

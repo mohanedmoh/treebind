@@ -1,0 +1,10 @@
+# config/default with the optional webhook that adds the agent to the pods of an application. The end-to-end suite
+# applies it over what make deploy applied, as a user adds the component to an overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../../../../config/default
+
+components:
+- ../../../../config/components/sidecar-webhook

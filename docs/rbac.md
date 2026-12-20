@@ -238,9 +238,53 @@ helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <versio
   --namespace treebind-system --reuse-values --set rbac.volumeRead.enabled=true
 ```
 
-For kustomize, uncomment the two lines under `[VOLUME READ]` in `config/default/kustomization.yaml`, which add
-`config/components/volume-read`. It is a ClusterRole in both, whatever `rbac.namespaced` says, because volumes and
-storage classes have no namespace.
+For kustomize, add `config/components/volume-read` in an overlay of `config/default`, with `components:` in its
+`kustomization.yaml` (`test/e2e/testdata/volume-read` is one). It is a ClusterRole in both, whatever `rbac.namespaced`
+says, because volumes and storage classes have no namespace.
+
+## The webhook of the sidecar (optional)
+
+With `spec.placement.mode: sidecar` the agent runs in the pods of the application, which a mutating webhook of the
+operator puts it into. It is off by default, and with it the operator may **get and update one
+`MutatingWebhookConfiguration`, by its name**, and nothing else of its kind: not list, watch, create or delete, and not
+another configuration. The operator makes the certificate of its webhook itself, in memory, and puts its authority into
+the `caBundle` of that configuration, so that the API server trusts it. Every replica does, and the bundle holds the
+authorities of them all. The certificate is not kept in a Secret, and the role still reaches no Secret.
+
+- **The right is cluster-wide.** A configuration has no namespace, so it is a ClusterRole and its binding whatever
+  `rbac.namespaced` says.
+- **It is more than the `caBundle`, and it is not small.** A role cannot allow the change of one field. Whoever holds the
+  token of the operator can change that one configuration to send the API server's calls to a server of their choice,
+  for any kind of object and any namespace: every Secret that is then created or changed, and every pod, would be
+  shown to that server, which could also change them (give a pod in `kube-system` another service account, say) or, with
+  `failurePolicy: Fail`, stop the cluster from creating anything. No role of the operator names a Secret, but this
+  right is a way to reach one, indirectly and from then on. The operator can already create pods where it serves
+  Treebinds, which is less than that. Keep the token of the operator to the operator, and leave the webhook off where
+  that is not enough for you.
+- **The configuration never keeps a pod from starting.** `failurePolicy` is `Ignore` and the configuration is called only
+  for pods that carry the label `treebind.example.org/treebind`, outside the namespace of the operator and `kube-system`:
+  with the operator down, a pod starts without the agent and the Treebind says `PodsWithoutSidecar`. For the same reason a
+  Treebind in the namespace of the operator cannot use the mode sidecar.
+
+```sh
+# the chart
+helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+  --namespace treebind-system --reuse-values --set webhook.enabled=true
+```
+
+With `rbac.namespaced` the configuration is called for the namespaces of `rbac.namespaces`, so that two operators that
+serve other namespaces do not see the pods of each other, and the chart refuses `webhook.enabled` when there is none but
+the namespace of the operator.
+
+For kustomize, add `config/components/sidecar-webhook` in an overlay of `config/default`, with `components:` in its
+`kustomization.yaml` (`test/e2e/testdata/sidecar-webhook` is one). Do not set a `namePrefix` or a `namespace` in that
+overlay: they would rename the Service and the configuration without changing the names that the operator is told, and
+no replica would become ready. Change them in `config/default`.
+
+The API server calls the operator on port 9443, from the control plane. Where the control plane is outside the nodes and
+a firewall stands between (a private GKE cluster, for one), the port has to be open, or every pod with the label waits 5
+seconds for the call and then starts without the agent. A tool that keeps a cluster the same as a repository (Argo CD, for
+one) sees the `caBundle` that the operator writes as a difference: tell it to ignore `/webhooks/*/clientConfig/caBundle`.
 
 ## Checking what it can do
 
@@ -252,6 +296,8 @@ kubectl auth can-i get secrets --as=$OPERATOR -n apps         # no, always
 kubectl auth can-i create events.events.k8s.io --as=$OPERATOR -n apps   # yes, if apps is served
 kubectl auth can-i get persistentvolumes --as=$OPERATOR       # yes, with the optional role to read volumes
 kubectl auth can-i list persistentvolumes --as=$OPERATOR      # no, always
+kubectl auth can-i update mutatingwebhookconfigurations/treebind-sidecar --as=$OPERATOR   # yes, with the webhook of the sidecar
+kubectl auth can-i update mutatingwebhookconfigurations/other --as=$OPERATOR              # no, always
 ```
 
 The log of the operator says which namespaces it serves, in one line at its start: `Serving only the Treebinds of

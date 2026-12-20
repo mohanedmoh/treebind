@@ -18,10 +18,13 @@ resources:
 - ../crd
 - ../rbac
 - ../manager
-# [VOLUME READ] To let the operator get PersistentVolumes and StorageClasses, for the driver
-# in status.volume of a Treebind (docs/rbac.md), uncomment the following two lines.
-#components:
-#- ../components/volume-read
+# Optional components are not listed here. Each is added in an overlay of this directory, with components: in the
+# kustomization.yaml of the overlay, as test/e2e/testdata/volume-read and test/e2e/testdata/sidecar-webhook do: listed
+# here, the name prefix of this file would be put on their names a second time.
+# [VOLUME READ] ../components/volume-read lets the operator get PersistentVolumes and StorageClasses, for the driver
+# in status.volume of a Treebind (docs/rbac.md).
+# [SIDECAR WEBHOOK] ../components/sidecar-webhook puts the agent into the pods of an application with
+# spec.placement.mode: sidecar, and the network policy that lets the API server call its webhook (docs/rbac.md).
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in
 # crd/kustomization.yaml
 #- ../webhook
@@ -33,7 +36,6 @@ resources:
 - metrics_service.yaml
 # [NETWORK POLICY] Control ingress to metrics and webhook ports.
 # Allow metrics traffic from pods in namespaces labeled 'metrics: enabled'.
-# Allow webhook traffic from all sources.
 #- ../network-policy
 
 # Uncomment the patches line if you enable Metrics
