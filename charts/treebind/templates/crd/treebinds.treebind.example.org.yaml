@@ -940,6 +940,49 @@ spec:
                     - message: verification needs allowedSignersConfigMapRef, openPGPKeysConfigMapRef
                         or both
                       rule: has(self.allowedSignersConfigMapRef) || has(self.openPGPKeysConfigMapRef)
+                  webhook:
+                    description: |-
+                      webhook makes the agent take the webhook of the Git host: a push to the repository is a pull that comes at once, and not at
+                      the next interval. The operator receives the deliveries and forwards them, and the agent checks the signature with the
+                      secret and asks for the pull (docs/adr/0087). A webhook only says that something changed: nothing of what it carries is
+                      applied, and the polls at the interval go on as they were, so that a delivery that is lost costs nothing but the wait.
+                    properties:
+                      provider:
+                        description: |-
+                          provider is the Git host, which decides the headers that the agent reads the signature and the event from. It is not
+                          guessed from the address of the repository, which a host that runs on its own name does not give away.
+                        enum:
+                        - GitHub
+                        - GitLab
+                        - Gitea
+                        type: string
+                      secretRef:
+                        description: |-
+                          secretRef points to the Secret key that holds the secret that the Git host signs its deliveries with, as it is written in
+                          the settings of the webhook there. A line break at the end of the value is not part of the secret. The operator mounts the
+                          Secret in the container of the agent, which reads it at each delivery, so that a secret that is changed is used at once;
+                          the operator never reads it. The Secret does not have to be there for the Treebind to sync: until it is, the agent cannot
+                          check a delivery and answers that it cannot, and the polls go on.
+                        properties:
+                          key:
+                            description: key is the key inside the Secret or ConfigMap
+                              that holds the value.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          name:
+                            description: name is the name of the Secret or ConfigMap.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                    required:
+                    - provider
+                    - secretRef
+                    type: object
                 required:
                 - url
                 type: object

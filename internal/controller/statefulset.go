@@ -57,6 +57,7 @@ const (
 	// The certificate authorities of the Git host, when the Treebind names them (docs/adr/0071).
 	caBundleMountPath = "/etc/treebind/ca"
 	signingMountPath  = "/etc/treebind/signing"
+	webhookMountPath  = "/etc/treebind/webhook"
 	// The allowed signers that the commits of an update are verified against, when the Treebind names them (docs/adr/0076).
 	verifyMountPath = "/etc/treebind/verify"
 	// The OpenPGP public keys that a commit signed with OpenPGP is verified against (docs/adr/0077), in a directory of their
@@ -75,6 +76,7 @@ const (
 	knownHostsVolumeName = "known-hosts"
 	caBundleVolumeName   = "ca-bundle"
 	signingVolumeName    = "signing-key"
+	webhookVolumeName    = "webhook-secret"
 	verifyVolumeName     = "verify-signers"
 	verifyKeysVolumeName = "verify-keys"
 	// tmpVolumeName is the volume of the temporary files of a pod that signs its commits or verifies the ones that it pulls
@@ -498,6 +500,23 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 		mounts = append(mounts, corev1.VolumeMount{Name: tmpVolumeName, MountPath: agentconfig.SigningTempDir})
 	}
 
+	if webhook := treebind.Spec.Repository.Webhook; webhook != nil {
+		// A directory and no subPath, so that the kubelet updates the file when the Secret changes, which the agent reads at each
+		// delivery, and with the mode of the other secrets of the agent (docs/adr/0087). The operator never reads the Secret.
+		// The volume is optional, as the sidecar's is: of all the Secrets of the agent this is the only one that it can sync without, and
+		// a Secret that is mistyped, or is made after the Treebind, must not keep the pod from starting and the polls from running.
+		// The agent answers a delivery that it cannot check, and says why in its log, until the file is there.
+		mode, optional := sshKeyFileMode, true
+		ref := webhook.SecretRef
+		volumes = append(volumes, corev1.Volume{Name: webhookVolumeName, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName:  ref.Name,
+			Items:       []corev1.KeyToPath{{Key: ref.Key, Path: ref.Key}},
+			DefaultMode: &mode,
+			Optional:    &optional,
+		}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: webhookVolumeName, MountPath: webhookMountPath, ReadOnly: true})
+	}
+
 	if ref := caBundleRef(treebind); ref != nil {
 		// Never with a subPath, so that the kubelet updates the file when the ConfigMap changes.
 		volumes = append(volumes, corev1.Volume{
@@ -597,6 +616,11 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitSigningKeyFile, Value: path.Join(signingMountPath, ref.Key)})
 	}
 	env = append(env, verifyEnv...)
+	if webhook := treebind.Spec.Repository.Webhook; webhook != nil {
+		env = append(env,
+			corev1.EnvVar{Name: agentconfig.EnvWebhookProvider, Value: string(webhook.Provider)},
+			corev1.EnvVar{Name: agentconfig.EnvWebhookSecretFile, Value: path.Join(webhookMountPath, webhook.SecretRef.Key)})
+	}
 	if ref := caBundleRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCABundleFile, Value: path.Join(caBundleMountPath, ref.Key)})
 	}

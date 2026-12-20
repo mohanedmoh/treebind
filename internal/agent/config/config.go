@@ -28,6 +28,7 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/reach"
+	"github.com/mohanedmoh/treebind/internal/agent/webhook"
 )
 
 // The names of the environment variables.
@@ -62,6 +64,11 @@ const (
 	// EnvCABundleFile is the file, in the pod, of the certificate authorities that the agent trusts for an https://
 	// repository in place of those of its image (docs/adr/0071). Empty means those of the image.
 	EnvCABundleFile = "TREEBIND_CA_BUNDLE_FILE"
+	// EnvWebhookProvider and EnvWebhookSecretFile say that the agent takes the webhook of the Git host (docs/adr/0087): which Git host
+	// signs the deliveries, and the file, in the pod, of the secret that it signs with, which is never the content (NFR-3). They are set
+	// together, or neither is.
+	EnvWebhookProvider   = "TREEBIND_WEBHOOK_PROVIDER"
+	EnvWebhookSecretFile = "TREEBIND_WEBHOOK_SECRET_FILE"
 	// EnvHTTPSProxy is the proxy that Git and the probe of the Git host go through for an https:// repository, as
 	// http://host:port (docs/adr/0072). Empty means none.
 	EnvHTTPSProxy = "TREEBIND_HTTPS_PROXY"
@@ -238,6 +245,9 @@ type Config struct {
 	CABundleFile string
 	// HTTPSProxy is the proxy of an https:// repository, or empty when there is none.
 	HTTPSProxy string
+	// WebhookProvider is the Git host that signs the deliveries of the webhook, and WebhookSecretFile the file of its secret. Both are
+	// empty when the Treebind takes no webhook.
+	WebhookProvider, WebhookSecretFile string
 	// TokenFile is the file of the token for an https:// repository, or empty when there is none. The agent never reads
 	// it: Git asks the agent's binary, started as its credential helper, which reads it at every question.
 	TokenFile string
@@ -329,13 +339,14 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		RepoURL:    get(EnvRepoURL),
 		RepoBranch: get(EnvRepoBranch),
 		// Not trimmed, as the sub path is not: the CRD accepts a path with spaces around it, and the operator passes it as it is.
-		RepoPath:       getenv(EnvRepoPath),
-		SSHKeyFile:     get(EnvSSHKeyFile),
-		KnownHostsFile: get(EnvKnownHostsFile),
-		CABundleFile:   get(EnvCABundleFile),
-		HTTPSProxy:     get(EnvHTTPSProxy),
-		TokenFile:      get(EnvTokenFile),
-		GitHubAppID:    appID, GitHubAppInstallationID: installation, GitHubAppKeyFile: get(EnvGitHubAppKeyFile),
+		RepoPath:        getenv(EnvRepoPath),
+		SSHKeyFile:      get(EnvSSHKeyFile),
+		KnownHostsFile:  get(EnvKnownHostsFile),
+		CABundleFile:    get(EnvCABundleFile),
+		HTTPSProxy:      get(EnvHTTPSProxy),
+		TokenFile:       get(EnvTokenFile),
+		WebhookProvider: get(EnvWebhookProvider), WebhookSecretFile: get(EnvWebhookSecretFile),
+		GitHubAppID: appID, GitHubAppInstallationID: installation, GitHubAppKeyFile: get(EnvGitHubAppKeyFile),
 		PullRequestBranch: get(EnvPullRequestBranch),
 		SyncInterval:      interval,
 		SettleTime:        settleTime,
@@ -387,7 +398,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	if installationErr != nil {
 		err = errors.Join(fmt.Errorf("%s %w", EnvGitHubAppInstallationID, installationErr), err)
 	}
-	err = errors.Join(err, config.checkGitHubApp(get(EnvGitHubAppID) != "", get(EnvGitHubAppInstallationID) != ""))
+	err = errors.Join(err, config.checkGitHubApp(get(EnvGitHubAppID) != "", get(EnvGitHubAppInstallationID) != ""), config.checkWebhook())
 	return config, errors.Join(err, includeErr, excludeErr, notScannedErr)
 }
 
@@ -402,6 +413,30 @@ func checkAppNumber(raw string) (int64, error) {
 		return 0, errors.New("must be a whole number above zero")
 	}
 	return int64(value), nil
+}
+
+// checkWebhook says what is wrong with the settings of the webhook, when there are any: the two are set together, the provider is one
+// that is known, written as the CRD writes it, and the secret is a file with an absolute path. The CRD says the same of the spec.
+func (c Config) checkWebhook() error {
+	if c.WebhookProvider == "" && c.WebhookSecretFile == "" {
+		return nil
+	}
+	var problems []error
+	for _, setting := range []struct {
+		env string
+		set bool
+	}{{EnvWebhookProvider, c.WebhookProvider != ""}, {EnvWebhookSecretFile, c.WebhookSecretFile != ""}} {
+		if !setting.set {
+			problems = append(problems, fmt.Errorf("%s is not set, and the settings of a webhook are set together", setting.env))
+		}
+	}
+	if c.WebhookProvider != "" && !slices.Contains(webhook.Providers(), webhook.Provider(c.WebhookProvider)) {
+		problems = append(problems, fmt.Errorf("%s must be one of GitHub, GitLab, Gitea", EnvWebhookProvider))
+	}
+	if c.WebhookSecretFile != "" && !cleanAbsolute(c.WebhookSecretFile) {
+		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvWebhookSecretFile))
+	}
+	return errors.Join(problems...)
 }
 
 // checkGitHubApp says what is wrong with the settings of a GitHub App, when there are any: the three are set together, the key is
