@@ -39,13 +39,15 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"sync"
 	"time"
 )
 
 // The ways a lock ends, and the one reason Acquire refuses to wait.
 var (
-	// ErrLost means another agent holds the lock now, or that this one could not
+	// ErrLost means another agent holds the lock now, that the slot this one made is
+	// not in the listing that follows it, so that it may, or that this one could not
 	// renew it for a whole TTL and has to assume so. It is final: the Lock never
 	// passes a Check again, and the agent has to stop writing and acquire anew.
 	ErrLost = errors.New("lock: lost to another holder")
@@ -115,6 +117,17 @@ type Config struct {
 	Beat func(wait time.Duration)
 	// write writes the record into a slot, and is writeRecord when nil. A test replaces it.
 	write func(file *os.File, data []byte) error
+	// list lists the slots of the lock directory, and is listSlots when nil. A test replaces it
+	// with a listing that misses what changes while it runs, which a real one rarely does (#443).
+	list func(dir string) ([]uint64, error)
+}
+
+// slots lists the slots in the lock directory.
+func (c Config) slots() ([]uint64, error) {
+	if c.list != nil {
+		return c.list(c.Dir)
+	}
+	return listSlots(c.Dir)
 }
 
 // checked fills in the defaults and refuses a configuration that cannot work.
@@ -178,7 +191,7 @@ func Acquire(ctx context.Context, cfg Config) (*Lock, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		slots, err := listSlots(cfg.Dir)
+		slots, err := cfg.slots()
 		if err != nil {
 			return nil, err
 		}
@@ -324,7 +337,7 @@ func (l *Lock) makeNext(released bool) error {
 		// The next agent may follow a release at once, so a slot above the release
 		// is no loss. A release therefore looks for a loss before it makes its
 		// slot, and not after.
-		slots, err := listSlots(l.cfg.Dir)
+		slots, err := l.cfg.slots()
 		if err != nil {
 			return err
 		}
@@ -362,11 +375,18 @@ func (l *Lock) makeNext(released bool) error {
 
 	// The slot was free, but it may have been used and removed while this agent
 	// was frozen. Then a higher slot exists, and its maker holds the lock.
-	slots, err := listSlots(l.cfg.Dir)
+	slots, err := l.cfg.slots()
 	if err != nil {
 		return err
 	}
 	if highest(slots) > next {
+		return ErrLost
+	}
+	// The slot just made is there until a successor removes it, and a successor is above it. A
+	// listing without it means that a successor removed it, or that the listing missed what
+	// changed while it ran and may have missed the slots above as well (#443). Either way this
+	// agent stops.
+	if !slices.Contains(slots, next) {
 		return ErrLost
 	}
 	// The first slot of the tenure stays, so that the holder before this one

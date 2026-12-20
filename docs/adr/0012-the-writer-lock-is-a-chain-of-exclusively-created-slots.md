@@ -61,8 +61,8 @@ it needs nothing from an earlier record. Epochs rise but are not consecutive.
 
 `Acquire` blocks until the lock is held; an agent that waits in it is a standby
 replica (#114). `Check` makes the next slot and then lists the directory. It
-returns `ErrLost` when the slot exists or a higher one is there, and from then
-on always. Any other error means that the volume refused and the agent must not
+returns `ErrLost` when the slot exists, when a higher one is there, or when the
+slot it has just made is not in the listing, and from then on always. Any other error means that the volume refused and the agent must not
 write now. When no check has succeeded for a TTL of the holder's own clock, the
 holder gives the lock up as lost, because a contender may have judged it gone.
 `Keep` checks every interval and returns when the lock is lost, so that the
@@ -102,6 +102,22 @@ chooses, such as the pod's name and a random part for each start), `time` and
   makes afterwards, the files that other clients created before. A contender
   that sees a stale listing is only delayed, because its create fails.
 - A slot and its directory entry are synced before the agent relies on them.
+- A listing has every entry that was there from its start to its end. It may miss
+  one that is made or removed while it runs (POSIX promises no more). One of a
+  directory in which a writer made a slot and removed the one before it was seen
+  to come back with no slot at all (#442, #443). What the lock decides from a
+  listing therefore rests on entries that last through it:
+  - the holder's slot that it has just made lasts until a successor removes it,
+    so a holder whose listing after the create does not have it counts as lost.
+    Either a successor removed it, or the listing broke the rule above, and the
+    holder stops writing, which costs it a tenure at worst;
+  - the first slot of a tenure is never removed by its holder, so a holder that
+    is frozen finds the one of its successor in whatever listing it makes when it
+    wakes, unless the successor itself is replaced during that listing;
+  - a contender that is told there is no slot makes slot 1 for a lock that
+    nobody held. The holder's first slot decides when it is there, and when the
+    listing misses that too, the rule on the slot it has just made does: that
+    listing lacks slot 1, and the contender does not take the lock.
 
 It does not rely on flock, fcntl locks, rename, hard links, or on two machines
 agreeing about the time.
@@ -119,6 +135,13 @@ agreeing about the time.
   or removes slots can take the lock from every agent, or let two hold it. The
   same holds for an operator who removes slots while agents run.
 - Storage that loses a create it acknowledged can lower the epoch.
+- A holder that was frozen through two takeovers, and that lists while a third
+  takes place, can miss the slots of the second and the third holder, because
+  neither lasts through the listing. It passes that check and may commit, apply
+  or push once before its next check finds the lock lost. A second listing would
+  narrow this and costs a directory read at every check, which is every TTL / 3
+  and before each commit, apply and push. It is not done: the window is the
+  length of one listing, within a takeover that needs a TTL of silence.
 
 ## Consequences
 
