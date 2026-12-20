@@ -18,10 +18,12 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +31,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
+	"sigs.k8s.io/controller-runtime/pkg/webhook"
+
+	"github.com/mohanedmoh/treebind/internal/webhookcert"
 )
 
 // The manager only builds its leader elector when it starts, so timings that break
@@ -110,25 +115,135 @@ func TestTheFlagForNamespacesIsParsedAndReachesTheCacheOfTheManager(t *testing.T
 }
 
 // The webhook server needs a certificate to start, and a manager that has a webhook registered and none fails to start.
-// So the webhook of the sidecar is registered only when the operator is given a directory with its certificate, and not
-// when the server is switched off with -1.
+// So the webhook of the sidecar is registered only when the operator is given a directory with its certificate or makes
+// one itself, and not when the server is switched off with -1.
 func TestTheWebhookOfTheSidecarIsRegisteredOnlyWithACertificateAndAPort(t *testing.T) {
 	const certDir = "/certs"
 	for _, tc := range []struct {
-		name     string
-		port     int
-		certPath string
-		want     bool
+		name         string
+		port         int
+		certPath     string
+		certificates bool
+		want         bool
 	}{
-		{"a certificate and the default port", 9443, certDir, true},
-		{"a certificate and another port", 8443, certDir, true},
-		{"no certificate", 9443, "", false},
-		{"the server is off", -1, certDir, false},
+		{"a certificate and the default port", 9443, certDir, false, true},
+		{"a certificate and another port", 8443, certDir, false, true},
+		{"a certificate that the operator makes", 9443, "", true, true},
+		{"no certificate", 9443, "", false, false},
+		{"the server is off", -1, certDir, false, false},
+		{"the server is off and the operator would make a certificate", -1, "", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := servesTheSidecarWebhook(tc.port, tc.certPath); got != tc.want {
-				t.Errorf("servesTheSidecarWebhook(%d, %q) = %v, want %v", tc.port, tc.certPath, got, tc.want)
+			if got := servesTheSidecarWebhook(tc.port, tc.certPath, tc.certificates); got != tc.want {
+				t.Errorf("servesTheSidecarWebhook(%d, %q, %v) = %v, want %v", tc.port, tc.certPath, tc.certificates, got, tc.want)
 			}
 		})
+	}
+}
+
+// The certificate that the operator makes is for the names that the API server calls the Service by, and the operator
+// needs to know the Service and the configuration it works with, since it may touch that one and no other.
+func TestTheSettingsOfTheCertificatesThatTheOperatorMakes(t *testing.T) {
+	const (
+		service       = "treebind-webhook"
+		configuration = "treebind-sidecar"
+		namespace     = "treebind-system"
+	)
+	for _, tc := range []struct {
+		name          string
+		on            bool
+		port          int
+		certPath      string
+		service       string
+		configuration string
+		namespace     string
+		wantErr       string
+		wantNames     []string
+	}{
+		{name: "off", on: false, port: 9443},
+		// The server is off, so nothing is made and nothing that it would need is asked for.
+		{name: "on and the server is off", on: true, port: -1},
+		{name: "on and the server is off, with a directory of certificates", on: true, port: -1, certPath: "/certs"},
+		{
+			name: "on", on: true, port: 9443, service: service, configuration: configuration, namespace: namespace,
+			wantNames: []string{"treebind-webhook.treebind-system.svc", "treebind-webhook.treebind-system.svc.cluster.local"},
+		},
+		{
+			name: "on with a directory of certificates", on: true, port: 9443, certPath: "/certs", service: service,
+			configuration: configuration, namespace: namespace, wantErr: "--webhook-cert-path",
+		},
+		{
+			name: "on without the Service", on: true, port: 9443, configuration: configuration, namespace: namespace,
+			wantErr: "--webhook-service",
+		},
+		{
+			name: "on without the configuration", on: true, port: 9443, service: service, namespace: namespace,
+			wantErr: "--webhook-configuration",
+		},
+		{
+			name: "on without the namespace", on: true, port: 9443, service: service, configuration: configuration,
+			wantErr: "POD_NAMESPACE",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseWebhookCertificates(tc.on, tc.port, tc.certPath, tc.service, tc.configuration, tc.namespace)
+
+			switch {
+			case tc.wantErr != "":
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("error = %v, want one that names %q", err, tc.wantErr)
+				}
+			case err != nil:
+				t.Errorf("error = %v", err)
+			case (!tc.on || tc.port < 0) && got != nil:
+				t.Errorf("settings = %+v, want none when the option or the server is off", got)
+			case (!tc.on || tc.port < 0):
+			case !slices.Equal(got.DNSNames(), tc.wantNames):
+				t.Errorf("names = %v, want %v", got.DNSNames(), tc.wantNames)
+			}
+		})
+	}
+}
+
+// The server of the webhook asks the issuer for its certificate, and keeps the options it was given (http2 is off).
+func TestTheWebhookServerServesWhatTheIssuerMakesAndKeepsItsOtherOptions(t *testing.T) {
+	var marked bool
+	tlsOpts := make([]func(*tls.Config), 1, 4) // room to grow: an append in place would be seen by whoever holds the slice
+	tlsOpts[0] = func(*tls.Config) { marked = true }
+	given := webhook.Options{TLSOpts: tlsOpts}
+	issuer := &webhookcert.Issuer{}
+
+	got := withIssuedCertificate(given, issuer)
+
+	config := &tls.Config{}
+	for _, apply := range got.TLSOpts {
+		apply(config)
+	}
+	if !marked {
+		t.Errorf("an option that the server had is gone")
+	}
+	if config.GetCertificate == nil {
+		t.Fatalf("the server does not ask the issuer for a certificate")
+	}
+	if _, err := config.GetCertificate(&tls.ClientHelloInfo{}); err == nil {
+		t.Errorf("a certificate was served before the issuer has one")
+	}
+	if extra := tlsOpts[:2][1]; extra != nil {
+		t.Errorf("the options that were given were written into")
+	}
+}
+
+// A setting that is misspelt must not turn the webhook off without a word, since the pods then start with no sidecar.
+func TestTheSettingOfTheCertificatesInTheEnvironmentTakesTrueOrFalseAndNothingElse(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "true": true, "false": false, "1": true, "True": true} {
+		got, err := parseWebhookCertificatesEnv(value)
+		if err != nil || got != want {
+			t.Errorf("parseWebhookCertificatesEnv(%q) = %v, %v, want %v", value, got, err, want)
+		}
+	}
+	for _, value := range []string{"yes", "on", "enabled"} {
+		if _, err := parseWebhookCertificatesEnv(value); err == nil || !strings.Contains(err.Error(), value) {
+			t.Errorf("parseWebhookCertificatesEnv(%q) error = %v, want one that names the value", value, err)
+		}
 	}
 }
