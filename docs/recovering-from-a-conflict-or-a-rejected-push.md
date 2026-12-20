@@ -343,7 +343,7 @@ agent keeps this in memory: after a restart `Conflict` says `NoConflict` until a
 | :-- | :-- | :-- |
 | `followRemote` | The repository | In the commits of your directory, under `refs/treebind/local/<number>` in the Git directory on the volume, and only there: they are never pushed, and the last 20 are kept |
 | `followLocal` | Your directory | The repository's version is in the history of the branch: the merge commit that the agent made has your directory's last commit as its first parent and the repository's tip as its second |
-| Either, when your directory and the branch hold the same files | Nobody: there is nothing to decide | Your commits are under `refs/treebind/local/<number>`, as for `followRemote` |
+| Either, when the pull brought the two sides together with no conflict: no file changed on both sides in different ways, and none that could not be carried, as when your directory and the branch hold the same files | Nobody: there is nothing to decide | No version lost, since every change of your directory is on the branch. Your commits are under `refs/treebind/reconciled/<number>`, which the `Pull` check names, and the last 20 of them are kept apart from those of conflicts |
 
 ## Getting your version back
 
@@ -604,7 +604,8 @@ where it began.
 - **A count of every refused push.** The metrics count the changes of `Synced`, so a push that the host refuses at every interval
   is one `PushRejected` until a push goes through ([metrics and events](metrics-and-events.md#metrics)).
 - **A side branch for the commits of a push that was refused.** Those commits wait on the branch of the checkout. The commits that a
-  policy leaves out are kept, under `refs/treebind/local/<number>`, which is [above](#where-each-policy-leaves-your-version).
+  policy leaves out are kept, under `refs/treebind/local/<number>`, or `refs/treebind/reconciled/<number>` after a pull with no
+  conflict, which is [above](#where-each-policy-leaves-your-version).
 - **A way to pause the agent, or to make it try now.** There is no setting for either. Deleting its pod makes it try at once, as
   [above](#my-change-has-not-reached-the-repository) says.
 - **Commands for a Treebind with `spec.repository.path`.** They were tried on a Treebind that syncs the whole repository.

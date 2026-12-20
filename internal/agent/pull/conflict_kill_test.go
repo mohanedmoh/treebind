@@ -442,10 +442,11 @@ func TestARepositoryThatMovesAgainWhileTheCheckoutIsResolvedIsResolvedAgainAtThe
 			}
 			c.wantRemote(t, remote)
 			if policy == FollowRemote {
-				// The commit that the first resolution made is kept too, as the local commits are.
-				if refs := c.refsUnder(t, localDir); len(refs) != 2 || refs[0].commit != c.local || refs[1].commit != head {
-					t.Errorf("local refs = %v, want the commit of the checkout and the commit of the first resolution", refs)
-				}
+				// The commit that the first resolution made is kept too, as the local commits are. The first was a conflict, of
+				// a.json, and the second only brings the repository's b.json onto it, which is none, so each ref is in the
+				// namespace of its kind (docs/adr/0089).
+				c.wantLocalRefs(t, ref{firstLocal, c.local})
+				c.wantReconciledRefs(t, ref{firstReconciled, head})
 			}
 		})
 	}

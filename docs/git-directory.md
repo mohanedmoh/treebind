@@ -295,7 +295,7 @@ the files. Every commit, fetch and resolved conflict adds objects to it, first e
 a block of the volume and an inode. The agent packs them: after a pull, when there are about 6,700 loose objects or 50 packs,
 the limits that Git has for its own garbage collection, it runs `git repack`, which puts them in a pack and removes the files.
 It removes no object that is not in the pack it has just written, and no ref, so the commits that the agent keeps for you under
-`refs/treebind/recovery` and `refs/treebind/local`, and under a ref you made by hand, stay. It does not run `git gc`, and you
+`refs/treebind/recovery`, `refs/treebind/local` and `refs/treebind/reconciled`, and under a ref you made by hand, stay. It does not run `git gc`, and you
 should not either (see [the deletion guard](deletion-guard.md#things-to-know)).
 
 How much room the Git directory needs, measured with the defaults (`sync.interval` 30 seconds, `sync.settleTime` 5 seconds,

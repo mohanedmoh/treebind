@@ -30,8 +30,8 @@ The agent compares what each side changed since the commit they share, a file at
 | `followLocal` | Your directory | A commit with two parents, your directory's last commit and the repository's tip, in which a file that both changed has your version | The merge, as a fast-forward. The history of the repository is in it, and nothing is forced or rewritten |
 
 When your directory and the branch hold the same files, there is nothing to decide: with either policy the checkout moves to the
-branch's tip with no commit, and your commits are kept under `refs/treebind/local/<number>`, as with `followRemote`. Nothing is
-pushed. A host that gives back what it is sent as another commit with the same files would otherwise make a merge at every pull
+branch's tip with no commit, and your commits are kept under `refs/treebind/reconciled/<number>`, as for every pull that brings
+the two sides together with no conflict ([below](#getting-back-a-version-that-lost)). Nothing is pushed. A host that gives back what it is sent as another commit with the same files would otherwise make a merge at every pull
 ([echo loops](echo-loops.md)).
 
 ## Getting back a version that lost
@@ -40,9 +40,12 @@ With `followRemote` the commits that your directory had are kept before anything
 `refs/treebind/local/<number>` in the Git directory on the claim, so they are on the volume and nowhere else: the Git host never
 has them. They are never pushed. The last 20 are kept. The `Conflict` check names the ref, and, with this policy, the message of the
 `Conflict` condition says that your commits are only on the volume, so that you do not have to read the log of the sync pod to learn it.
-When the two sides were only brought together, with no conflict, the ref is made all the same and the `Pull` check names it, but
-no version lost: every change of your directory is on the branch as well. Those refs count in the 20 too, so the ref that the
-`Conflict` check names is removed after 20 more pulls that made one, of either kind.
+
+When the two sides were only brought together, with no conflict, your commits are kept in the same way under
+`refs/treebind/reconciled/<number>` instead, which the `Pull` check names, and the last 20 of those are kept apart from the 20 of
+conflicts. Two writers of different files make one of them at each push that loses a race, and they never remove the ref that the
+`Conflict` check names. No version lost there: every change of your directory is on the branch as well, and the ref only keeps
+the commits as the agent made them.
 
 ```
 git --git-dir=<mount>/.treebind/git show refs/treebind/local/00000001:dashboards/sales.json
@@ -66,7 +69,8 @@ change whether the agent is ready.
 
 A pull that brought the two sides together with no conflict says `brought the checkout and the repository together by <policy>,
 with no conflict` in the `Pull` check, with how many commits each side had, the commit that was made, or that none was, and the
-ref that keeps the commits of your directory when there is one. It leaves the `Conflict` check as it was.
+ref under `refs/treebind/reconciled/` that keeps the commits of your directory when there is one. It leaves the `Conflict` check as
+it was.
 
 A resolution that cannot be made, for a file with a local edit, an untracked file in the way, too many deletions or the limit
 of commits of the hour, is a failed `Pull` whose message begins with `the conflict between the checkout and the branch ... was

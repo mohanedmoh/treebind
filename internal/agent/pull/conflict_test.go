@@ -280,8 +280,11 @@ func TestEachPolicyPutsTheFilesThatOnlyTheOtherSideChangedOnTheSideThatWins(t *t
 					if fmt.Sprint(w.parents(t, head)) != fmt.Sprint([]string{tip}) {
 						t.Errorf("the parents of the new commit are %v, want only the tip %s", w.parents(t, head), tip)
 					}
-					wantResolution(t, got, Resolution{Policy: policy, LocalCommits: 1, RemoteCommits: 1, Carried: 1, Commit: head, Local: firstLocal})
-					w.wantLocalRefs(t, ref{firstLocal, local})
+					// Only other files on each side: no conflict, so the commits of the checkout are kept apart from the refs of
+					// conflicts (docs/adr/0089).
+					wantResolution(t, got, Resolution{Policy: policy, LocalCommits: 1, RemoteCommits: 1, Carried: 1, Commit: head, Local: firstReconciled})
+					w.wantLocalRefs(t)
+					w.wantReconciledRefs(t, ref{firstReconciled, local})
 				case FollowLocal:
 					if fmt.Sprint(w.parents(t, head)) != fmt.Sprint([]string{local, tip}) {
 						t.Errorf("the parents of the new commit are %v, want the checkout and the tip", w.parents(t, head))
@@ -459,8 +462,9 @@ func TestAModeChangeAndAnEditOfTheSameFileAreOneConflictAndTheWinnerTakesBoth(t 
 
 func TestACheckoutAndARepositoryThatMadeTheSameChangeAreResolvedWithNothingToOverrideAndNoCommit(t *testing.T) {
 	// Both sides hold the same tree, so there is nothing for a policy to decide: the checkout moves to the tip of the
-	// repository, with either policy, and the commit of the checkout is kept in the ref for the local commits. Nothing is
-	// made that the repository would have to take, which is what ends a loop with a host that rewrites what it is sent.
+	// repository, with either policy, and the commit of the checkout is kept in a ref of the resolutions that were no conflict
+	// (docs/adr/0089). Nothing is made that the repository would have to take, which is what ends a loop with a host that
+	// rewrites what it is sent.
 	for _, policy := range []Policy{FollowRemote, FollowLocal} {
 		t.Run(string(policy), func(t *testing.T) {
 			w := newWorld(t, subPath, resolving(policy))
@@ -473,7 +477,7 @@ func TestACheckoutAndARepositoryThatMadeTheSameChangeAreResolvedWithNothingToOve
 			if err != nil || got.Outcome != Resolved || got.To != tip {
 				t.Fatalf("result = %+v, %v, want Resolved, at the tip %s", got, err, tip)
 			}
-			wantResolution(t, got, Resolution{Policy: policy, LocalCommits: 1, RemoteCommits: 1, Local: firstLocal})
+			wantResolution(t, got, Resolution{Policy: policy, LocalCommits: 1, RemoteCommits: 1, Local: firstReconciled})
 			if w.head() != tip {
 				t.Errorf("HEAD = %s, want the tip %s: the trees are the same, so no commit is made", w.head(), tip)
 			}
@@ -481,7 +485,8 @@ func TestACheckoutAndARepositoryThatMadeTheSameChangeAreResolvedWithNothingToOve
 			if dirty := w.dirty(t); dirty != "" {
 				t.Errorf("the checkout has changes after the resolution: %s", dirty)
 			}
-			w.wantLocalRefs(t, ref{firstLocal, local})
+			w.wantLocalRefs(t)
+			w.wantReconciledRefs(t, ref{firstReconciled, local})
 			w.wantRemote(t, remote)
 			if next, err := w.pull(t); err != nil || next.Outcome != UpToDate {
 				t.Errorf("the next pull = %+v, %v, want UpToDate: the checkout has nothing the repository lacks", next, err)

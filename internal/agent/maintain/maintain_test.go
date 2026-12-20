@@ -42,9 +42,13 @@ const (
 )
 
 // The refs that keep commits for a person, and that nothing else reaches: the recovery refs of the deletion guard (docs/adr/0026),
-// the commits of the checkout that a resolution left (docs/adr/0034), and a ref that a person made by hand, as the page on
-// recovering tells them to (docs/recovering-from-a-conflict-or-a-rejected-push.md).
-var parkedRefs = []string{"refs/treebind/recovery/00000001", "refs/treebind/local/00000001", "refs/treebind/recovery/by-hand-20261127"}
+// the commits of the checkout that a resolution left (docs/adr/0034), of a conflict or of a resolution that was none
+// (docs/adr/0089), and a ref that a person made by hand, as the page on recovering tells them to
+// (docs/recovering-from-a-conflict-or-a-rejected-push.md).
+var parkedRefs = []string{
+	"refs/treebind/recovery/00000001", "refs/treebind/local/00000001", "refs/treebind/reconciled/00000001",
+	"refs/treebind/recovery/by-hand-20261127",
+}
 
 // repository is a checkout of the agent with history, commits that only the parked refs keep, objects that nothing reaches, some
 // packed and some loose, and loose objects for the maintenance to pack.

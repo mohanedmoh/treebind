@@ -43,8 +43,10 @@ import (
 
 const (
 	resolvedLocalRef = "refs/treebind/local/00000003"
-	resolvedCommit   = "3333333333333333333333333333333333333333"
-	resolvedWarning  = "the old local ref refs/treebind/local/00000001 cannot be removed: busy"
+	// reconciledRef is where a resolution that was no conflict keeps the commits of the checkout (docs/adr/0089).
+	reconciledRef   = "refs/treebind/reconciled/00000003"
+	resolvedCommit  = "3333333333333333333333333333333333333333"
+	resolvedWarning = "the old local ref refs/treebind/local/00000001 cannot be removed: busy"
 	// notResolved is what the Conflict check says until a resolution: it says nothing of whether a conflict exists, which
 	// the check cannot know while every resolution fails.
 	notResolved = "no conflict has been resolved since the agent started"
@@ -90,6 +92,9 @@ func reconciliation(policy pull.Policy) pull.Result {
 	result := resolution(policy)
 	result.Resolution.LocalCommits, result.Resolution.RemoteCommits = 1, 1
 	result.Resolution.Overridden, result.Resolution.Dropped = 0, nil
+	if policy == pull.FollowRemote {
+		result.Resolution.Local = reconciledRef
+	}
 	return result
 }
 
@@ -728,7 +733,7 @@ func TestThePullCheckOfAPullThatOverridesNoFileSaysWhatItDidAndNoConflict(t *tes
 	sameFiles.Resolution.Commit, sameFiles.Resolution.Carried, sameFiles.To = "", 0, tipAfter
 	merged := reconciliation(pull.FollowLocal)
 	sameTree := reconciliation(pull.FollowLocal)
-	sameTree.Resolution.Commit, sameTree.Resolution.Carried, sameTree.Resolution.Local, sameTree.To = "", 0, resolvedLocalRef, tipAfter
+	sameTree.Resolution.Commit, sameTree.Resolution.Carried, sameTree.Resolution.Local, sameTree.To = "", 0, reconciledRef, tipAfter
 	const noFileOnBothSides = "no file was changed on both sides in different ways"
 	for name, tt := range map[string]struct {
 		result        pull.Result
@@ -737,11 +742,11 @@ func TestThePullCheckOfAPullThatOverridesNoFileSaysWhatItDidAndNoConflict(t *tes
 		"followRemote, with a commit": {carried, []string{
 			"by followRemote", "the checkout had 1 commit and the branch main of the repository had 1 commit that the checkout did not",
 			noFileOnBothSides, shortOf(tipBefore) + " to " + shortOf(resolvedCommit),
-			"5 file(s) that only the application changed were put on the tip of the branch in a commit", resolvedLocalRef, resolvedWarning,
+			"5 file(s) that only the application changed were put on the tip of the branch in a commit", reconciledRef, resolvedWarning,
 		}, []string{"no commit was made"}},
 		"followRemote, with no commit": {sameFiles, []string{
 			"by followRemote", noFileOnBothSides, shortOf(tipBefore) + " to " + shortOf(tipAfter),
-			"the branch had every change of the checkout, so no commit was made", resolvedLocalRef,
+			"the branch had every change of the checkout, so no commit was made", reconciledRef,
 		}, []string{"put on the tip of the branch in a commit"}},
 		"followLocal, with a merge": {merged, []string{
 			"by followLocal", noFileOnBothSides, shortOf(tipBefore) + " to " + shortOf(resolvedCommit),
@@ -749,7 +754,7 @@ func TestThePullCheckOfAPullThatOverridesNoFileSaysWhatItDidAndNoConflict(t *tes
 		}, []string{"the commits of the checkout are kept", "no commit was made"}},
 		"followLocal, with the same files on both sides": {sameTree, []string{
 			"by followLocal", noFileOnBothSides, shortOf(tipBefore) + " to " + shortOf(tipAfter),
-			"both hold the same files, so no commit was made", resolvedLocalRef,
+			"both hold the same files, so no commit was made", reconciledRef,
 		}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

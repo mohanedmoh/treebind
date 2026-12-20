@@ -472,14 +472,15 @@ func TestAWriterLockThatAFullVolumeDoesNotLetBeCheckedSaysNoRoom(t *testing.T) {
 				return nil
 			}
 		})
-		w.f.InCheckout(w.l, "update-ref", "refs/treebind/local/00000001", w.head())
+		// Other files on each side, which is no conflict: its refs are under refs/treebind/reconciled (docs/adr/0089).
+		w.f.InCheckout(w.l, "update-ref", firstReconciled, w.head())
 		w.local(t, map[string]string{fileA: mine})
 		w.f.Publish(branchMain, map[string]string{fileB: bChanged})
 
 		_, err := w.pull(t)
 
 		_ = errorOf(t, err, ReasonInsufficientSpace)
-		if refs := w.f.InCheckout(w.l, "for-each-ref", "--format=%(refname)", "refs/treebind/local"); strings.Count(refs, "refs/") != 2 {
+		if refs := w.f.InCheckout(w.l, "for-each-ref", "--format=%(refname)", reconciledDir); strings.Count(refs, "refs/") != 2 {
 			t.Errorf("refs = %q, want the old one left as it was", refs)
 		}
 	})

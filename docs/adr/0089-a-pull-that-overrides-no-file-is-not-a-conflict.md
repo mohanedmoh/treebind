@@ -34,9 +34,9 @@ changed to different things was taken (`Resolution.Overridden > 0`), or a file o
 winner's version (`Resolution.Dropped` is not empty). `Resolution.Conflicted` in `internal/agent/pull` says it. Only such a
 resolution makes the `Conflict` check `Passed` with `ConflictResolved`, and only it has a line `msg=conflict` in the log.
 
-A resolution that overrode nothing and dropped nothing is a **reconciliation**. The pull runs exactly as before: it makes the same
-commit, keeps the commits of the checkout under the same `refs/treebind/local/<number>`, runs the hooks of `AfterPull`, makes the
-agent ready and asks for a push at the next scan when it made a commit. The `Conflict` check is left as it was, so the `Conflict`
+A resolution that overrode nothing and dropped nothing is a **reconciliation**. The pull runs as before: it makes the same commit,
+keeps the commits of the checkout when it moves to the tip, runs the hooks of `AfterPull`, makes the agent ready and asks for a push
+at the next scan when it made a commit. Only the ref that keeps the commits of the checkout is in another place, below. The `Conflict` check is left as it was, so the `Conflict`
 condition is too: `NoConflict`, or the last resolution of a conflict. A reconciliation that follows a failed check puts back what
 the check said before the failure, as every pull that passes without a conflict does. The `Pull` check says what was done without
 saying that a conflict was resolved: `brought the checkout and the repository together by <policy>, with no conflict`, how many
@@ -45,6 +45,25 @@ made or that none was, and the ref that keeps the commits of the checkout. A res
 
 A resolution that cannot be made is not changed: it fails the `Pull` check and the `Conflict` check with the reason of the update,
 whether or not a file was changed on both sides, because local work waits for it either way.
+
+**The commits of the checkout are kept in a namespace for each kind.** A conflict keeps them under `refs/treebind/local/<number>`,
+as ADR 0034 has it, and a reconciliation under `refs/treebind/reconciled/<number>`, numbered, loose and never pushed in the same way.
+Each namespace keeps its own last 20 (`Options.LocalRefs`), and the tidy after a resolution counts only the refs of its own kind.
+The `Conflict` check names the ref of the last conflict, and the reconciliations stopped replacing that check: in one shared
+namespace two writers of different files, which make a reconciliation at each push that loses a race (728 in 9.3 days in the
+soak, one every 18 minutes), would remove the ref that the check names after 20 of them, about 6 hours, while the check and the
+message of the condition still sent a reader to it. Before this record each of those pulls put its own ref in the check, so the
+ref that it named was always the newest. Which namespace is known before the ref is written: the files that both sides changed
+are counted when the two sides are compared, and the ones that cannot be carried are found when the tree of the resolution is
+made, both before the ref.
+
+Two other ways were looked at. A reconciliation could keep no ref at all, since every change of the checkout is in the commit that
+it makes; the journal, the repair after a kill and the hooks of `AfterPull` do not read the ref, and the objects stay, because the
+agent never prunes. But the commits of the checkout as the agent made them, with their messages, authors and signatures, would be
+kept by no ref, ADR 0034 promises that they are kept with `followRemote`, and the two sides that hold the same
+files, which a host that rewrites what it is sent makes at every push, would lose the ref that the pages on echo loops and
+recovering name. A namespace shared with a tidy that spares the ref of the last conflict would need to know which ref that is
+across restarts of the agent, which the name of the ref says for nothing and a file in the state directory would have to.
 
 The operator is not changed, and no reason is new.
 
@@ -69,10 +88,12 @@ The operator is not changed, and no reason is new.
   they count only the changes to a conflict that was resolved, as they were meant to.
 - A reconciliation is in the `Pull` check and its log line, and nowhere else. A person who wants to know how often the push lost a
   race reads the log (`brought the checkout and the repository together`), or the `NonFastForward` of the `Push` check.
-- `refs/treebind/local/<number>` are still made for a reconciliation with `followRemote`, and with `followLocal` when both sides hold
-  the same files, and the last 20 are kept, as before. So the ref that the `Conflict` check names for the last conflict is removed
-  after 20 more pulls that made one, reconciliations included, while the check goes on naming it; before, each of those pulls put
-  its own ref in the check. Each reconciliation names its ref in its `Pull` check.
+- The ref that the `Conflict` check names stays until 20 more conflicts have been resolved, as before, however many reconciliations
+  come between. The Git directory holds at most 20 refs of each kind besides the 20 recovery refs; its check does not look at the
+  refs (ADR 0019), and the repack keeps what every ref reaches (ADR 0043), so `refs/treebind/reconciled` needs neither.
+- The commits of two sides that hold the same files, which a host that rewrites what it is sent makes, are under
+  `refs/treebind/reconciled/<number>` now, and not under `refs/treebind/local/<number>` as before. A person who looked there for the
+  commits of a reconciliation looks in the new namespace; the `Pull` check names the ref.
 - The commit that a reconciliation makes keeps the message of ADR 0034, with `for the 0 file(s) that both changed`, which is true.
 - A Treebind that was `ConflictResolved` only from reconciliations becomes `NoConflict` when its agent is replaced by one of this
   release, as after any restart.

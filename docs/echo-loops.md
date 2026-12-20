@@ -43,8 +43,8 @@ the file leaves that commit uncounted, so the limit can be one over for each kil
 
 **A host gives back what it is sent as another commit.** A host that squashes or rebases what is pushed makes your directory and
 the branch each have a commit that the other lacks, with the same files. The agent moves to the branch's tip and makes no commit,
-with either policy, so nothing is pushed and nothing comes back. The commits of your directory are kept under
-`refs/treebind/local/<number>`, as [conflicts](conflicts.md) says. If the host also changes the files at every push, the limit
+with either policy, so nothing is pushed and nothing comes back. That is no conflict, and the commits of your directory are kept
+under `refs/treebind/reconciled/<number>`, as [conflicts](conflicts.md) says. If the host also changes the files at every push, the limit
 above is what ends it.
 
 ## A commit that a CI should not run for
