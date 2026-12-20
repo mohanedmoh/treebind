@@ -18,9 +18,11 @@ package main
 
 import (
 	"crypto/tls"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -43,6 +45,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
 	"github.com/mohanedmoh/treebind/internal/controller"
 	"github.com/mohanedmoh/treebind/internal/statusclient"
+	"github.com/mohanedmoh/treebind/internal/webhookcert"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -135,10 +138,72 @@ func parseMaxUnavailable(value string) (int, error) {
 
 // servesTheSidecarWebhook says whether the operator registers the webhook that adds the sidecar to the pods of an
 // application. The webhook server does not start without a certificate, and a manager that has a webhook and no server
-// that starts does not start either, so the operator registers it only when it is given the directory of a certificate,
-// and its port is not -1.
-func servesTheSidecarWebhook(port int, certPath string) bool {
-	return port >= 0 && certPath != ""
+// that starts does not start either, so the operator registers it only when it is given the directory of a
+// certificate or makes one itself, and its port is not -1.
+func servesTheSidecarWebhook(port int, certPath string, certificates bool) bool {
+	return port >= 0 && (certPath != "" || certificates)
+}
+
+// webhookCertificates is what the operator needs to make its own certificate for the webhook: the Service that the
+// API server calls, and the configuration that it puts the authority into. The manifests make both, and the operator is
+// allowed to get and update that one configuration and nothing else.
+type webhookCertificates struct {
+	Service, Configuration, Namespace string
+}
+
+// webhookCertificatesEnv is the variable that sets the default of --webhook-certificates.
+const webhookCertificatesEnv = "WEBHOOK_CERTIFICATES"
+
+// parseWebhookCertificatesEnv reads the setting of webhookCertificatesEnv: off when it is empty, and a boolean
+// otherwise. A word that is not one is an error, since the webhook would be off without a sign of it and the pods
+// would start with no sidecar.
+func parseWebhookCertificatesEnv(value string) (bool, error) {
+	if value == "" {
+		return false, nil
+	}
+	on, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s and --webhook-certificates take true or false, not %q", webhookCertificatesEnv, value)
+	}
+	return on, nil
+}
+
+// parseWebhookCertificates checks the options of the certificate that the operator makes. It returns nil when the
+// option is off, and when the webhook server is (port -1), which needs no certificate. A directory of certificates
+// as well would leave two certificates for the one server, so it is refused.
+func parseWebhookCertificates(
+	on bool, port int, certPath, service, configuration, namespace string,
+) (*webhookCertificates, error) {
+	if !on || port < 0 {
+		return nil, nil
+	}
+	switch {
+	case certPath != "":
+		return nil, errors.New("--webhook-certificates and --webhook-cert-path both say where the certificate of the " +
+			"webhook is from, give one of them")
+	case service == "":
+		return nil, errors.New("--webhook-certificates needs --webhook-service, the Service that the API server calls")
+	case configuration == "":
+		return nil, errors.New("--webhook-certificates needs --webhook-configuration, the MutatingWebhookConfiguration")
+	case namespace == "":
+		return nil, errors.New("--webhook-certificates needs the namespace of the operator, which is POD_NAMESPACE")
+	}
+	return &webhookCertificates{Service: service, Configuration: configuration, Namespace: namespace}, nil
+}
+
+// DNSNames are the names that the API server may call the Service by.
+func (c *webhookCertificates) DNSNames() []string {
+	base := c.Service + "." + c.Namespace + ".svc"
+	return []string{base, base + ".cluster.local"}
+}
+
+// withIssuedCertificate makes the webhook server serve what the issuer makes, in place of a certificate that it would
+// read from a directory. It leaves the options that it is given as they are.
+func withIssuedCertificate(options webhook.Options, issuer *webhookcert.Issuer) webhook.Options {
+	options.TLSOpts = append(slices.Clone(options.TLSOpts), func(c *tls.Config) {
+		c.GetCertificate = issuer.GetCertificate
+	})
+	return options
 }
 
 // envOrDefault returns the value of the environment variable, or fallback when
@@ -156,6 +221,8 @@ func main() {
 	var metricsCertPath, metricsCertName, metricsCertKey string
 	var webhookCertPath, webhookCertName, webhookCertKey string
 	var webhookPort int
+	var webhookCertificatesOn bool
+	var webhookService, webhookConfiguration string
 	var enableLeaderElection bool
 	var probeAddr string
 	var secureMetrics bool
@@ -178,6 +245,14 @@ func main() {
 	flag.StringVar(&webhookCertPath, "webhook-cert-path", "", "The directory that contains the webhook certificate.")
 	flag.StringVar(&webhookCertName, "webhook-cert-name", "tls.crt", "The name of the webhook certificate file.")
 	flag.StringVar(&webhookCertKey, "webhook-cert-key", "tls.key", "The name of the webhook key file.")
+	webhookCertificatesDefault, webhookCertificatesErr := parseWebhookCertificatesEnv(os.Getenv(webhookCertificatesEnv))
+	flag.BoolVar(&webhookCertificatesOn, "webhook-certificates", webhookCertificatesDefault,
+		"If set, the operator makes the certificate of its webhook itself, in memory, and puts its authority into "+
+			"--webhook-configuration. Defaults to true when the WEBHOOK_CERTIFICATES environment variable is true.")
+	flag.StringVar(&webhookService, "webhook-service", os.Getenv("WEBHOOK_SERVICE"),
+		"The Service that the API server calls the webhook by, which the certificate is made for.")
+	flag.StringVar(&webhookConfiguration, "webhook-configuration", os.Getenv("WEBHOOK_CONFIGURATION"),
+		"The MutatingWebhookConfiguration that the operator puts the authority of its certificate into.")
 	flag.IntVar(&webhookPort, "webhook-port", 9443, "Port the webhook server listens on. "+
 		"Defaults to 9443. Set -1 to disable the webhook server.")
 	flag.StringVar(&metricsCertPath, "metrics-cert-path", "",
@@ -274,6 +349,24 @@ func main() {
 		webhookServerOptions.CertDir = webhookCertPath
 		webhookServerOptions.CertName = webhookCertName
 		webhookServerOptions.KeyName = webhookCertKey
+	}
+
+	if webhookCertificatesErr != nil {
+		setupLog.Error(webhookCertificatesErr, "Invalid "+webhookCertificatesEnv)
+		os.Exit(1)
+	}
+	certificates, err := parseWebhookCertificates(webhookCertificatesOn, webhookPort, webhookCertPath, webhookService,
+		webhookConfiguration, os.Getenv("POD_NAMESPACE"))
+	if err != nil {
+		setupLog.Error(err, "Invalid options of the webhook certificate")
+		os.Exit(1)
+	}
+	// The issuer is given the clients of the manager when they exist, which is after the server is made, and the server
+	// asks it for the certificate at each handshake.
+	var issuer *webhookcert.Issuer
+	if certificates != nil {
+		issuer = &webhookcert.Issuer{Configuration: certificates.Configuration, DNSNames: certificates.DNSNames()}
+		webhookServerOptions = withIssuedCertificate(webhookServerOptions, issuer)
 	}
 
 	webhookServer := webhook.NewServer(webhookServerOptions)
@@ -383,8 +476,23 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "treebind")
 		os.Exit(1)
 	}
-	if servesTheSidecarWebhook(webhookPort, webhookCertPath) {
+	if servesTheSidecarWebhook(webhookPort, webhookCertPath, certificates != nil) {
 		(&controller.SidecarInjector{Reader: mgr.GetClient(), Reconciler: treebindReconciler}).SetupWithManager(mgr)
+	}
+	if certificates != nil {
+		// The configuration is read straight from the API server: the operator may get and update that one
+		// configuration, and a cache would list and watch all of them. Every replica serves, so the issuer does not
+		// wait for the leader.
+		issuer.Reader, issuer.Client = mgr.GetAPIReader(), mgr.GetClient()
+		if err := mgr.Add(issuer); err != nil {
+			setupLog.Error(err, "Failed to add the webhook certificate to the manager")
+			os.Exit(1)
+		}
+		// A replica is not sent the calls of the API server before the configuration trusts its authority.
+		if err := mgr.AddReadyzCheck("webhook-certificate", issuer.Ready); err != nil {
+			setupLog.Error(err, "Failed to set up the readiness check of the webhook certificate")
+			os.Exit(1)
+		}
 	}
 
 	// The poller asks for tokens of the service account that the agents accept.
