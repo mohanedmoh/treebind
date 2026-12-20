@@ -31,6 +31,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
 	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/mohanedmoh/treebind/internal/agent/hook"
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/paths"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
@@ -714,7 +715,9 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	cleared, err := clearLockFiles(ctx, s.layout.GitDir, s.a.fence)
 	var result commit.Result
 	if err == nil {
-		result, err = s.committer.Commit(ctx, settled)
+		if err = s.beforeCommit(ctx, settled); err == nil {
+			result, err = s.committer.Commit(ctx, settled)
+		}
 	} else if diskspace.Exhausted(err) {
 		// A full volume that refused the check of the writer lock, or the removal, is a want of room as in the commit itself.
 		err = &commit.Error{Reason: commit.ReasonInsufficientSpace, Message: err.Error(), Err: err}
@@ -742,6 +745,21 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	// commit had no place for have settled, and are for the next, which is soon while commits are made.
 	s.again = len(result.Unsettled) > 0 || result.Rest > 0 && err == nil && result.Outcome == commit.Committed
 	return err == nil && result.Outcome == commit.Committed
+}
+
+// beforeCommit runs the hooks of BeforeCommit with the files that are about to be committed. A hook that fails stops the commit,
+// which is a failed Commit check, with the reason that a failure that is not the commit's has (CommitFailed), and the files are
+// handed over again at the next scan.
+func (s *scans) beforeCommit(ctx context.Context, settled []scan.Change) error {
+	if !s.a.Hooks.Has(hook.BeforeCommit) {
+		return nil
+	}
+	changed := make([]string, len(settled))
+	for i, change := range settled {
+		changed[i] = change.Path
+	}
+	s.a.working()
+	return s.a.Hooks.Run(ctx, hook.Event{Point: hook.BeforeCommit, Dir: s.layout.WorkTree, Paths: changed})
 }
 
 // lastCommit is what the Commit check says, while it names files that waited or were left out.
