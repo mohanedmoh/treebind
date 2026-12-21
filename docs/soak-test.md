@@ -333,22 +333,42 @@ grew from 5908 to 6764 KiB: 856 KiB, which is 50 KiB for each commit. `.treebind
 which is 52 KiB for each commit. The synced directory grew by 60 KiB, because the number of files is held between its limits.
 These are sizes on disk, from `du -sk`, which counts blocks of 4 KiB. A commit makes about 12 loose objects on average, 198 in these
 17 commits: the blobs of the files that it changed, a tree for each directory above them, and the commit. Each takes a block. In both
-runs the number of loose objects only went up with the commits: nothing repacked them. A fast run, with an application
-change every 2 seconds and 237 commits, grew `.treebind` by 20520 KiB: 87 KiB for each commit.
+runs the number of loose objects only went up with the commits: nothing repacked them, because the agent packs its Git directory
+only at about 6700 loose objects or 50 packs ([ADR 0043](adr/0043-the-agent-packs-the-objects-of-its-git-directory-with-a-repack-under-the-writer-lock.md)),
+and 17 commits make 198. A fast run, with an application change every 2 seconds and 237 commits, grew `.treebind` by 20520 KiB:
+87 KiB for each commit, which is at most 5130 loose objects, also under the 6700.
 
 At about 1200 commits a day (50 an hour):
 
 | What | Arithmetic | A day | 14 days |
 | :-- | :-- | --: | --: |
-| The repository, as loose objects | 1200 x 50 KiB | about 59 MB | about 820 MB |
-| `.treebind` on the claim | 1200 x 52 KiB | about 61 MB | about 860 MB |
+| The repository, as loose objects | 1200 x 50 KiB | about 59 MiB | about 820 MiB |
+| `.treebind` on the claim, as loose objects, without the maintenance | 1200 x 52 KiB | about 61 MiB | about 850 MiB |
+| `.treebind` on the claim, measured with the maintenance, over 9.3 days | 7361 KiB x 14 | 7.2 MiB | about 100 MiB |
 
-A Git host keeps its objects packed, and a packed object takes no more than the loose one, which `du` rounds up to a block. So 820 MB
+A Git host keeps its objects packed, and a packed object takes no more than the loose one, which `du` rounds up to a block. So 820 MiB
 is a ceiling for the repository after 14 days at the defaults, and it is under 1 GB. One packed size was measured: after `git gc`,
 a copy of the branch with 49 commits and 415 files, which are 3.6 MB of text and binary files, was 1200 KiB. Most of that is the files
-that are there at the end, and what each commit adds to a packed repository was not measured. Nothing packs `.treebind`, so 860 MB is the
-figure to plan the claim for. The default claim asks for 2 Gi, and the `local-path` of kind does not hold a claim to its size. The files
-that each writer keeps are 200 to 2000, from 1 to 16 KiB and about 8.5 KiB on average, which is 2 to 17 MB for each writer.
+that are there at the end, and what each commit adds to a packed repository was not measured.
+
+The second row is what `.treebind` takes without the maintenance, and it is not the figure to plan the claim for: the agent has
+packed its Git directory since #289 ([ADR 0043](adr/0043-the-agent-packs-the-objects-of-its-git-directory-with-a-repack-under-the-writer-lock.md)).
+After a pull it runs `git repack` when there are about 6700 loose objects, which puts them in a pack, and when there are 50 packs, which
+puts every pack in one ([the Git directory](git-directory.md#room-on-the-claim) says how). The third row is the measured figure, and
+the one to plan for. It is from the soak of v0.0.1-alpha.8, 9.3 days with the defaults against a private repository on github.com, at
+about 1240 commits a day: 11538 commits on the branch, 7180 of them the agent's, with 4000 files of 1 to 16 KiB, one new file in twenty
+binary. `.treebind` on the claim was 69556 KiB (67.9 MiB) at the end and 83876 KiB (81.9 MiB) at most, and it grew 7361 KiB (7.2 MiB)
+a day from the first sample to the last. The size is not a straight line: it goes up with the loose objects and falls when the
+maintenance packs them, which it did 13 times, one every 17 hours. The maximum was read two minutes before the last of these, and the
+last sample about six hours after it. At the end the Git directory held 15 packs (46.6 MiB) and 2787 loose objects (11.2 MiB).
+
+The repack of every pack has not run yet: it comes at 50 packs, about the 30th day at this rate. A `git gc` on a copy of the Git
+directory at the end, which is not what the agent runs but puts the objects in one pack too, gave 1 pack and 50304 KiB (49.1 MiB) from
+69508 KiB (67.9 MiB). That is about what that repack will take back: about a quarter. At the rate of 9.3 days, 14 days is about 100 MiB.
+The 14 days were not run to the end: the soak was stopped at 9.3 days, so that is the rate carried on, and what `.treebind` does after
+the repack of every pack was not seen. The default claim asks for 2 Gi, which holds it, and the `local-path` of kind does not hold a
+claim to its size. The files that each writer keeps are 200 to 2000, from 1 to 16 KiB and about 8.5 KiB on average, which is 2 to 17 MB
+for each writer.
 
 ## How big the host has to be
 
@@ -418,8 +438,9 @@ What the numbers say:
   needs shows it as restarts of the operator with `leader election lost` in its log, and as a node that metrics-server cannot read.
   That happened here, with other work on the host: its load average was between 20 and 190 for most of an hour.
 - **Disk.** The node image is 941 MB. Inside the node the images and the containers took 1.4 GB, and etcd 126 MB. The claim is about
-  0.9 GB more after 14 days ([above](#what-the-repository-and-treebind-grow-by)), and the Git remote of the cluster, with
-  `SOAK_REMOTE=local`, about 0.8 GB. That is 3.4 GB in all, or 4.2 GB with the local remote, so **10 GiB** of free disk is enough.
+  0.15 GB more after 14 days: about 100 MiB of `.treebind` ([above](#what-the-repository-and-treebind-grow-by)) and 48 MiB of the
+  files that it syncs, at 4000 files. The Git remote of the cluster, with `SOAK_REMOTE=local`, is about 0.8 GB. That is 2.6 GB in
+  all, or 3.4 GB with the local remote, so **10 GiB** of free disk is enough.
 - **Time to start.** `up.sh` took 425 seconds in the fast run, 315 in the default run and 232 when the fast run was repeated, most of
   it the build of the images and the pulls. With `SOAK_MODE=release` there is no build.
 
