@@ -60,7 +60,7 @@ kubectl events --for treebind/<name>
 
 - **`Synced` `True` with `InSync`.** No step of the sync has failed, or one has failed for less than four intervals with a reason
   that the sync puts right by itself, and the agent has seen the volume and the repository agree. If
-  something you expected has not reached the repository, the sync did not fail: see
+  something you expected has not reached the repository, the sync did not fail, or not for long: see
   [my change has not reached the repository](#my-change-has-not-reached-the-repository).
 - **`Synced` `False`.** A step failed, and the reason is the one of that step. The message says which step, what the reason means,
   and at which commit the volume and the repository last agreed. It does not say which file or what the Git host said: the

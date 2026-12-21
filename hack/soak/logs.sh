@@ -11,7 +11,9 @@
 #   treebind.yaml   the Treebind objects of every namespace
 #   pods.json       the pods of every namespace
 #   events.txt      the events of every namespace, as kubectl get events -A -o wide prints them
-# No Secret is read: the deploy key is in one, and this directory is copied and handed on.
+# No Secret is read: the deploy key is in one, and this directory is copied and handed on. The address of the repository is in the
+# directory, though: treebind.yaml, pods.json (the environment of the remote writer's pod) and the logs of the agent and of the
+# remote writer name it, so read them before they are handed on.
 # It prints, for each node and each file, its path and its size, and one line for all of it. A node that cannot be copied is reported
 # and the others are still copied. It exits 0 only when everything was kept, and 1, with the line that says why, when docker, kind
 # or the node is not there, or when something was not kept. A run keeps the logs as they are at that time: run it again for later

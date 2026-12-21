@@ -178,8 +178,8 @@ hack/soak/logs.sh
 
 It lists the nodes of the cluster with `kind get nodes`, copies `/var/log/pods` out of each with `docker cp` into
 `soak-data/pod-logs-<time>/<node>/`, and prints the path and the size of each node's copy. The `<time>` is UTC, as
-`20261220T150405Z`. The directory of a pod there has the rotated files (`0.log.<time>`) beside the newest, `0.log`, for each
-container. Beside the nodes it writes three small files with what `kubectl` says of the cluster: `treebind.yaml` (the Treebind
+`20261220T150405Z`. The directory of a pod there has the rotated files (`0.log.<time>`, and `0.log.<time>.gz` for the older ones,
+which the kubelet compresses) beside the newest, `0.log`, for each container. Beside the nodes it writes three small files with what `kubectl` says of the cluster: `treebind.yaml` (the Treebind
 objects), `pods.json` (the pods of every namespace) and `events.txt` (the events). It reads no Secret. A node that cannot be
 copied is reported, the others are still copied, and the script exits 1 at the end and names what it did not keep. It also exits
 1, with a line that says why, when `docker` or the cluster is not there.
@@ -188,8 +188,9 @@ copied is reported, the others are still copied, and the script exits 1 at the e
 stops the writers, and `down.sh` prints a line, when `soak-data` has no `pod-logs-<time>`, that the logs go with the cluster.
 
 It needs Docker, as kind does here. With kind on another runtime, copy `/var/log/pods` out of the node by hand, with the `cp` of
-that runtime, into a directory of `soak-data`. `treebind.yaml` has the address of the repository, and the logs of the agent can
-name it as well: read them before you attach any of them to an issue.
+that runtime, into a directory of `soak-data`. `treebind.yaml` has the address of the repository, `pods.json` has it in the
+environment of the remote writer's pod, and the logs of the agent and of the remote writer name it as well, in the copies of
+`/var/log/pods` and in `remote-writer-<time>.log`: read them before you attach any of them to an issue.
 
 ## Read the report
 
@@ -280,8 +281,8 @@ the remote writer.
 ### When the run is over
 
 Remove the deploy key from the repository, delete the branch, delete the key file on the host, and run `hack/soak/down.sh`, which
-deletes the cluster and with it the Secret and the logs of the pods. If you have not run `compare.sh` or `hack/soak/logs.sh`,
-run one of them first ([the logs of the pods](#the-logs-of-the-pods)).
+deletes the cluster and with it the Secret and the logs of the pods. If you have not run `compare.sh` without `--now` or
+`hack/soak/logs.sh`, run one of them first ([the logs of the pods](#the-logs-of-the-pods)).
 
 ## Settings
 

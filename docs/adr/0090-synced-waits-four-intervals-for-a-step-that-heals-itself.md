@@ -88,6 +88,10 @@ checks of the report and the log of the sync pod, which say every failure as it 
   `lastTransitionTime` is when it said the failure, and `treebind_in_sync_last_seen_timestamp_seconds` goes on moving until
   then, so an alert on either comes that much later. The `Pull` and `Push` checks and the log say the failure at once, for
   whoever looks there.
+- A step that keeps switching between two reasons that are held, `NonFastForward` and `PushFailed` for example, with each run
+  shorter than four intervals, never turns `Synced` `False`, because `since` starts again with each reason, and the alert on
+  `treebind_in_sync_last_seen_timestamp_seconds` that [Metrics and events](../metrics-and-events.md) recommends never fires on it,
+  where it would have before this change. `GitHostReachable` and the log still show it.
 - With `Blocked` in a Treebind that syncs in both directions, `Conflict` is `True` while `Synced` can still be `True` for up to four
   intervals. The two say different things: `Conflict` that a resolution could not be made, `Synced` whether the sync has stopped
   for longer than it puts itself right in.
