@@ -58,7 +58,9 @@ func resolving(policy Policy) func(*Options) {
 }
 
 // local commits what the application did in the checkout: the files are written, the names in remove are
-// deleted, and one commit holds both. It returns the commit.
+// deleted, and one commit holds both. It returns the commit. The commit starts no maintenance, as the commit
+// step of the agent starts none (docs/adr/0013): from Git 2.54 the maintenance that a plain commit starts packs
+// the refs once 16 are loose, and the check of the Git directory refuses the packed-refs that it writes.
 func (w *world) local(t *testing.T, set map[string]string, remove ...string) string {
 	t.Helper()
 	names := make([]string, 0, len(set)+len(remove))
@@ -72,7 +74,8 @@ func (w *world) local(t *testing.T, set map[string]string, remove ...string) str
 		names = append(names, name)
 	}
 	w.f.InCheckout(w.l, append([]string{"add", "-A", "--"}, names...)...)
-	w.f.InCheckout(w.l, "-c", "user.name=App", "-c", "user.email=app@example.com", "commit", "-q", "-m", "local")
+	w.f.InCheckout(w.l, "-c", "user.name=App", "-c", "user.email=app@example.com", "-c", "maintenance.auto=false",
+		"commit", "-q", "-m", "local")
 	return w.head()
 }
 
