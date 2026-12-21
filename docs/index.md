@@ -10,7 +10,7 @@ hide:
 <h1>Keep a Git repository and a Kubernetes volume in sync, in both directions.</h1>
 <p class="tb-hero__lede">Describe what to sync in one small file. Treebind pulls changes from Git into your app's folder, saves what your app writes as commits, and pushes them back to Git.</p>
 <p class="tb-hero__actions"><a class="md-button md-button--primary" href="quickstart/">Try it in ten minutes</a> <a class="md-button" href="when-to-use/">Is it right for me?</a></p>
-<p class="tb-hero__status">Treebind is early software, and things will change. Read the <a href="https://github.com/mohanedmoh/treebind#status-and-limitations">known limits</a> before you use it with data you cannot lose.</p>
+<p class="tb-hero__status">Treebind is in beta, and the API will change once more. Keep your own backups, and read the <a href="https://github.com/mohanedmoh/treebind#status-and-limitations">known limits</a> before you use it with anything that matters.</p>
 </div>
 <div class="tb-hero__figure">
 <svg class="tb-flow" viewBox="0 0 600 300" role="img" aria-labelledby="tb-flow-title tb-flow-desc">
