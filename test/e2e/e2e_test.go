@@ -821,6 +821,10 @@ var _ = Describe("Manager", Ordered, func() {
 	// specs that need it is set again by its own BeforeAll (test/e2e/sidecar_test.go).
 	Context("Sidecar", sidecarWebhook)
 
+	// The receiver of the webhook of the Git host comes after the sidecar for the same reason: it replaces the operator with one that
+	// serves it, and its own BeforeAll gives the operator the agent image again (test/e2e/webhook_receiver_test.go).
+	Context("Webhook receiver", webhookReceiver)
+
 	// The specs that cause a failure come after it, because they need the agent image too, and carry the label failure, so that
 	// make test-e2e leaves them out and make test-e2e-failures runs only them (test/e2e/setup_test.go).
 	Context("Failure injection", Label(failureLabel), failureInjection)

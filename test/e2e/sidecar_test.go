@@ -45,6 +45,7 @@ const (
 	webhookConfiguration = "treebind-sidecar"
 	webhookRole          = "clusterrole/treebind-webhook-role"
 	webhookRoleBinding   = "clusterrolebinding/treebind-webhook-rolebinding"
+	webhookPolicy        = "networkpolicy/treebind-allow-webhook-traffic"
 	operatorAccount      = "system:serviceaccount:" + namespace + ":treebind-controller-manager"
 
 	scNamespace = "treebind-sc-e2e"
@@ -221,6 +222,9 @@ func sidecarWebhook() {
 		useAgentImage(agentImage)
 		_, _ = utils.Run(exec.Command("kubectl", "delete", "mutatingwebhookconfiguration/"+webhookConfiguration,
 			webhookRole, webhookRoleBinding, "--ignore-not-found"))
+		// A policy that selects the pods of the operator cuts off every port that it does not name, in a cluster that enforces
+		// them. Applying config/default does not remove it, so it would cut off the receiver of the specs that come next.
+		_, _ = utils.Run(exec.Command("kubectl", "delete", webhookPolicy, "-n", namespace, "--ignore-not-found"))
 	})
 
 	AfterEach(func() {

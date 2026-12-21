@@ -259,7 +259,7 @@ tried again after a minute at most.
 
 The chart's `networkPolicy.enabled` restricts ingress of the operator to the metrics port, for scrapers from namespaces that carry
 the label `metrics: enabled`. The operator serves nothing else that another pod calls, unless you turn on the receiver of the webhook of the Git host
-(`receiver.enabled`) or the admission webhook of the sidecar (`webhook.enabled`): the chart opens the port of each with a policy of its own when
+(`receiver.enabled`, [the webhook](webhook.md#the-network)) or the admission webhook of the sidecar (`webhook.enabled`): the chart opens the port of each with a policy of its own when
 `networkPolicy.enabled` is set, and a default-deny policy of yours needs a rule for each port that you use. The kubelet's probes come from the node.
 Without those two, that value, or a default-deny policy for ingress, needs nothing more for Treebind.
 

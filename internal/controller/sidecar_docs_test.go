@@ -147,11 +147,23 @@ func TestThePolicyOfThePageOfTheSidecarLetsTheOperatorReachTheAgent(t *testing.T
 
 // The threat model cites a test for each row of the sidecar, and a test that is renamed leaves a row that holds nothing.
 func TestTheTestsThatTheThreatsOfTheSidecarCiteExist(t *testing.T) {
+	checkTheTestsThatTheThreatModelCites(t, "### A pod that asks for the agent, and the webhook (7)", "### A caller of the receiver (8)", 8)
+}
+
+// The same for the rows of the receiver of the webhook of the Git host.
+func TestTheTestsThatTheThreatsOfTheReceiverCiteExist(t *testing.T) {
+	checkTheTestsThatTheThreatModelCites(t, "### A caller of the receiver (8)", "### The supply chain (6)", 12)
+}
+
+// checkTheTestsThatTheThreatModelCites reads the section of the threat model from its heading to the next, and holds each test that a row
+// names to be defined in the file that the row names after it, at least atLeast of them.
+func checkTheTestsThatTheThreatModelCites(t *testing.T, from, to string, atLeast int) {
+	t.Helper()
 	model := readRepoFile(t, "docs", "threat-model.md")
-	start := strings.Index(model, "### A pod that asks for the agent, and the webhook (7)")
-	end := strings.Index(model, "### The supply chain (6)")
+	start := strings.Index(model, from)
+	end := strings.Index(model, to)
 	if start < 0 || end < start {
-		t.Fatal("the threat model has no section for the sidecar")
+		t.Fatalf("the threat model has no section from %q to %q", from, to)
 	}
 	// A row names its tests and then the file that holds them, `TestA`, `TestB` (`path_test.go`), and each test has to be defined in the
 	// file that follows it.
@@ -178,8 +190,8 @@ func TestTheTestsThatTheThreatsOfTheSidecarCiteExist(t *testing.T) {
 	if len(pending) > 0 {
 		t.Errorf("the threat model cites %v with no file after them", pending)
 	}
-	if cited < 8 {
-		t.Fatalf("the section cites %d tests, want one for most rows", cited)
+	if cited < atLeast {
+		t.Fatalf("the section cites %d tests, want at least %d", cited, atLeast)
 	}
 }
 

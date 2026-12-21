@@ -1,0 +1,11 @@
+# config/default with the optional receiver of the webhook of the Git host. The end-to-end suite applies it over what make deploy
+# applied, as a user adds the component to an overlay. The component that opens the port to the ingress (webhook-receiver-network-policy)
+# is not here: config/default has no policy that selects the pods of the operator, so nothing denies the port, and the specs post from a pod of the cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../../../../config/default
+
+components:
+- ../../../../config/components/webhook-receiver

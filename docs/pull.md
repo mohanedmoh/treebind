@@ -41,6 +41,9 @@ kubectl describe treebind <name>
   own lock files, and the agent removes the ones that a Git that was killed left before each pull and says so in
   the check. See [the Git directory](git-directory.md).
 - **It asks cheaply.** Most pulls are one question to the repository, "what is the tip?", and fetch nothing.
+- **It can pull at once when the Git host says so.** With `spec.repository.webhook` and the receiver of the operator, a signed push
+  makes the next pull come within seconds and not at the end of the interval, and the poll goes on as the fallback
+  ([the webhook](webhook.md)).
 - **It spreads its questions.** Each wait is the interval give or take a fifth, and the first pull of a Treebind
   comes after a point in the interval that comes from its name, so that many Treebinds on one Git host do not
   ask it together. After a failure of the repository the wait grows, up to ten minutes, and goes back to the
