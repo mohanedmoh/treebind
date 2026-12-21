@@ -179,10 +179,10 @@ hack/soak/logs.sh
 It lists the nodes of the cluster with `kind get nodes`, copies `/var/log/pods` out of each with `docker cp` into
 `soak-data/pod-logs-<time>/<node>/`, and prints the path and the size of each node's copy. The `<time>` is UTC, as
 `20261220T150405Z`. The directory of a pod there has the rotated files (`0.log.<time>`, and `0.log.<time>.gz` for the older ones,
-which the kubelet compresses) beside the newest, `0.log`, for each container. Beside the nodes it writes three small files with what `kubectl` says of the cluster: `treebind.yaml` (the Treebind
-objects), `pods.json` (the pods of every namespace) and `events.txt` (the events). It reads no Secret. A node that cannot be
-copied is reported, the others are still copied, and the script exits 1 at the end and names what it did not keep. It also exits
-1, with a line that says why, when `docker` or the cluster is not there.
+which the kubelet compresses) beside the newest, `0.log`, for each container. Beside the nodes it writes three small files with what
+`kubectl` says of the cluster: `treebind.yaml` (the Treebind objects), `pods.json` (the pods of every namespace) and `events.txt`
+(the events). It reads no Secret. A node that cannot be copied is reported, the others are still copied, and the script exits 1 at
+the end and names what it did not keep. It also exits 1, with a line that says why, when `docker` or the cluster is not there.
 
 `logs.sh` keeps the logs as they are when it runs, so a second run makes a second directory. `compare.sh` runs it before it
 stops the writers, and `down.sh` prints a line, when `soak-data` has no `pod-logs-<time>`, that the logs go with the cluster.
