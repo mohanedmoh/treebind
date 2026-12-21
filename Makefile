@@ -57,6 +57,21 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 api-docs: ## Write docs/api-reference.md from the CRD as it is in config/crd/bases; make manifests does this after it generates the CRD.
 	$(API_DOCS)
 
+# The documentation site is built by Zensical from mkdocs.yml and the pages of docs/. Install it with
+# pip install --require-hashes -r hack/docs/requirements.txt (docs/development.md says more).
+ZENSICAL ?= zensical
+
+.PHONY: docs-site
+docs-site: ## Build the documentation site into site/, and fail on a broken link or a page that the menu lacks.
+	hack/check-docs-nav.sh
+	hack/docs-adr-index.sh
+	"$(ZENSICAL)" build --strict --clean
+
+.PHONY: docs-serve
+docs-serve: ## Show the documentation site on http://localhost:8000 and rebuild it when a page changes.
+	hack/docs-adr-index.sh
+	"$(ZENSICAL)" serve
+
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) paths="./..."

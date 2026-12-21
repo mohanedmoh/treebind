@@ -1,0 +1,127 @@
+# The configuration of the documentation site. The pages are the files of docs/, read where they are. Zensical reads this file
+# in the format of MkDocs, and so does MkDocs with the Material theme; see docs/development.md to build the site.
+site_name: Treebind
+site_description: Keep a Git repository and a Kubernetes volume in sync, in both directions.
+# The address of the site is one setting. The workflow that publishes the site sets it; leave it empty here.
+site_url: ""
+repo_url: https://github.com/mohanedmoh/treebind
+repo_name: mohanedmoh/treebind
+edit_uri: edit/main/docs/
+copyright: >-
+  These pages follow the main branch, so they can describe things that are not released yet. The pages of a released
+  version are in its tag on <a href="https://github.com/mohanedmoh/treebind/releases">GitHub</a>.
+docs_dir: docs
+site_dir: site
+# The recording script of the demo is a tool of the repository, not a page.
+exclude_docs: |
+  demo.tape
+use_directory_urls: true
+
+theme:
+  name: material
+  # The classic variant takes its bar and footer from the primary colour; the default one ignores it.
+  variant: classic
+  logo: images/treebind-mark.svg
+  favicon: images/favicon.svg
+  # The fonts are in docs/assets/fonts and are loaded by assets/treebind.css, so a visitor makes no call to a font service.
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to the dark theme
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to the light theme
+  features:
+    - navigation.tabs
+    - navigation.tracking
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+extra_css:
+  - assets/treebind.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/mohanedmoh/treebind
+      name: Treebind on GitHub
+
+markdown_extensions:
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: false
+  - pymdownx.superfences
+
+# Every page of docs/ is here once, except the decision records: hack/docs-adr-index.sh makes the page that lists them.
+# hack/check-docs-nav.sh fails when a page is missing from this list.
+nav:
+  - Home: index.md
+  - Get started:
+      - Quickstart: quickstart.md
+      - Is it right for me?: when-to-use.md
+      - Give Treebind access to Git: credentials.md
+      - Reach Git from your cluster: restricted-networks.md
+      - Examples:
+          - Dashboards edited in the application: examples/dashboards-edited-in-the-application.md
+          - A static site served by nginx: examples/a-static-site-served-by-nginx.md
+          - One directory of a monorepo: examples/one-directory-of-a-monorepo.md
+      - Delete a Treebind: deleting-a-treebind.md
+  - Reference:
+      - API reference: api-reference.md
+      - API versions and deprecation: api-versioning.md
+      - Supported Kubernetes versions: kubernetes-support.md
+      - Supported storage: storage-support.md
+      - Metrics and events: metrics-and-events.md
+  - How it works:
+      - What happens at start: checkout.md
+      - Pulling changes from Git: pull.md
+      - Pull at once with a webhook: webhook.md
+      - Turning your app's edits into commits: local-changes.md
+      - When both sides change a file: conflicts.md
+      - Stopping endless commit loops: echo-loops.md
+      - Protection against mass deletes: deletion-guard.md
+      - Sync one folder of a repository: repository-path.md
+      - Open pull requests instead of pushing: pull-requests.md
+      - Where the Git data is kept: git-directory.md
+      - Run the sync inside your app's pods: sidecar.md
+  - Operate:
+      - Read the sync status: agent-status.md
+      - Fix a sync that stopped: recovering-from-a-conflict-or-a-rejected-push.md
+      - When a node is drained or lost: node-loss-and-drain.md
+      - Run more than one operator: operator-replicas.md
+      - CPU and memory it uses: footprint.md
+  - Security:
+      - Threat model: threat-model.md
+      - What the operator may do: rbac.md
+      - Pod Security and file ownership: pod-security.md
+      - Network policies and service meshes: network-policies.md
+      - Check the Git host's keys: host-keys.md
+  - Project:
+      - Set up for development: development.md
+      - How we release: releasing.md
+      - Storage conformance tests: conformance.md
+      - Try it on a cloud:
+          - Overview: cloud-smoke-test.md
+          - Amazon EKS: cloud-smoke-test-eks.md
+          - Azure AKS: cloud-smoke-test-aks.md
+          - Google GKE: cloud-smoke-test-gke.md
+      - The 14-day soak test: soak-test.md
+      - Clean-room rules: clean-room.md
+  - Decisions: adr/index.md

@@ -22,7 +22,7 @@ this repository, an issue, a discussion or a pull request:
   your employer's written permission to contribute.
 - Code from another project under Apache-2.0 or a compatible licence, with the
   source and licence stated in the pull request and an attribution added to
-  [NOTICE](../NOTICE).
+  [NOTICE](https://github.com/mohanedmoh/treebind/blob/main/NOTICE).
 - Ideas, public documentation and published specifications, described in your
   own words.
 

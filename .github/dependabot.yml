@@ -31,3 +31,16 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  # The tools that build the documentation site, pinned with hashes in hack/docs/requirements.txt. Dependabot moves the
+  # versions and the hashes together.
+  - package-ecosystem: pip
+    directory: /hack/docs
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+    commit-message:
+      prefix: build
+    groups:
+      docs-tools:
+        patterns: ["*"]

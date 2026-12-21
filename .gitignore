@@ -34,3 +34,5 @@ go.work
 
 # Local project documents (plan and setup guide); not part of the repository
 /init-doc/
+/site/
+/docs/adr/index.md

@@ -1,7 +1,7 @@
 # Releasing
 
 Releases are cut from `main` by pushing an annotated tag. The
-[release workflow](../.github/workflows/release.yml) does the rest. Only the
+[release workflow](https://github.com/mohanedmoh/treebind/blob/main/.github/workflows/release.yml) does the rest. Only the
 repository owner can create or move release tags, and, like every workflow, the
 release waits for the owner's approval before it starts.
 
@@ -23,7 +23,7 @@ patch and say so in the notes of the bad release.
    `make test-upgrade` on the commit that you are about to tag: it upgrades
    the newest published release to that commit and checks that a Treebind keeps
    syncing and nothing is lost (see [the upgrade test](development.md#the-upgrade)).
-2. Open the draft release notes (see [release.yml](../.github/release.yml) for
+2. Open the draft release notes (see [release.yml](https://github.com/mohanedmoh/treebind/blob/main/.github/release.yml) for
    how pull requests are sorted). Each breaking change says what to do instead.
 3. Set the version that [the quickstart](quickstart.md) installs, the `--version`
    of its `helm install`, to the version you are about to tag, without the `v`,
