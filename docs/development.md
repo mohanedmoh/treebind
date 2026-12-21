@@ -1,7 +1,7 @@
 # Local development
 
 A contributor needs a laptop, a container runtime and no cloud account.
-[CONTRIBUTING.md](../CONTRIBUTING.md) links here.
+[CONTRIBUTING.md](https://github.com/mohanedmoh/treebind/blob/main/CONTRIBUTING.md) links here.
 
 ## Prerequisites
 
@@ -458,6 +458,27 @@ ls -d "${TMPDIR:-/tmp}"/Test{Agent,Operator}* "${TMPDIR:-/tmp}"/k8s_test_framewo
 
 The 14-day soak, which runs one Treebind for two weeks on a kind cluster and records what happens, has [a page of its own](soak-test.md).
 
+## The documentation site
+
+The pages of `docs/` are also a site, built by [Zensical](https://zensical.org) from `mkdocs.yml`. The pages are read where they are, so
+there is no second copy to keep in step. The tools need Python 3.10 or later:
+
+```sh
+python3 -m venv .venv-docs && . .venv-docs/bin/activate
+pip install --require-hashes -r hack/docs/requirements.txt
+make docs-serve
+```
+
+Three things to know when you write a page:
+
+- A page is in the menu only if `mkdocs.yml` lists it, under `nav`. `make docs-site` fails and names the page that is missing.
+- A link to a file outside `docs/` (the README, the chart, a workflow) is the address of the file on GitHub, because the site does not
+  have it. Links between pages are relative, as they are now.
+- The list of decision records is made by `hack/docs-adr-index.sh` on each build and is not committed, so a new record needs no
+  line anywhere.
+
+The look is in `docs/assets/treebind.css` and the front page is `docs/index.md`. The fonts are in `docs/assets/fonts`, with their licences.
+
 ## Make targets
 
 | Target | What it does | Status |
@@ -467,6 +488,8 @@ The 14-day soak, which runs one Treebind for two weeks on a kind cluster and rec
 | `make dev-ssh` | Starts an ssh Git remote in the dev cluster with a deploy key and known hosts, and prints a Treebind for it | Available |
 | `make generate manifests` | Regenerates deepcopy code, CRDs, the chart's copy of the CRD, RBAC and [the API reference](api-reference.md) from the Go types | Available |
 | `make api-docs` | Writes [the API reference](api-reference.md) from the CRD as it is in `config/crd/bases` ([below](#the-api-reference)) | Available |
+| `make docs-site` | Builds the documentation site into `site/` and fails on a broken link or a page that the menu lacks ([below](#the-documentation-site)) | Available |
+| `make docs-serve` | Shows the site on http://localhost:8000 and rebuilds it when a page changes | Available |
 | `make test-e2e` | End-to-end suite on a kind cluster, created if missing, without the specs that cause a failure or need several nodes | Available |
 | `make test-e2e-failures` | Only the end-to-end specs that cause a failure (label `failure`), on a kind cluster, created if missing | Available |
 | `make test-e2e-nodes` | Only the end-to-end specs that need several nodes (label `nodes`), on a kind cluster of three nodes, created if missing ([above](#the-end-to-end-specs-on-three-nodes)) | Available |

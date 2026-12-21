@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 248" width="160" height="248" role="img" aria-label="Treebind mark, for dark backgrounds">
+  <title>Treebind mark, for dark backgrounds</title>
+  
+  <g>
+  <path d="M80 17 V97" stroke="#3fb950" stroke-width="6" fill="none"/>
+  <path d="M80 47 L117 72 V83 L109 97 H80" stroke="#58a6ff" stroke-width="6" fill="none" stroke-linejoin="round"/>
+  
+  <circle cx="80" cy="17" r="11" fill="#3fb950"/>
+  <circle cx="80" cy="47" r="11" fill="#3fb950"/>
+  <circle cx="80" cy="97" r="11" fill="#3fb950"/>
+  <circle cx="117" cy="72" r="11" fill="#58a6ff"/>
+  <path d="M80 118 L94 136 H83 V150 H94 L80 168 L66 150 H77 V136 H66 Z" fill="#7f8eaa" stroke="#7f8eaa" stroke-width="1" stroke-linejoin="round"/>
+  <path d="M20 192 V232 A60 10 0 0 0 140 232 V192 A60 10 0 0 1 20 192 Z" fill="#1c305c" stroke="#58a6ff" stroke-width="3.5" stroke-linejoin="round"/>
+  <ellipse cx="80" cy="192" rx="60" ry="10" fill="#2c4a86" stroke="#58a6ff" stroke-width="3.5"/>
+</g>
+</svg>

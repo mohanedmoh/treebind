@@ -172,7 +172,7 @@ the behaviour that [RBAC](rbac.md#what-the-right-to-create-a-treebind-gives) des
 
 Decided after it, and covered in the rows above: #88 (the signatures of the pulled commits are checked when the Treebind asks
 for it, R-8), #268 (plain `http://` is refused, T-7), #293 (no review from another account is
-required to merge, [governance](../GOVERNANCE.md#while-there-is-one-maintainer)), and #297 and #300 (Treebinds in the built-in
+required to merge, [governance](https://github.com/mohanedmoh/treebind/blob/main/GOVERNANCE.md#while-there-is-one-maintainer)), and #297 and #300 (Treebinds in the built-in
 roles and the use of deploy keys, [RBAC](rbac.md)).
 
 ## What the review did not cover

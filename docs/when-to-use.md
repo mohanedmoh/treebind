@@ -2,7 +2,7 @@
 
 Treebind keeps a directory on a [Kubernetes](https://kubernetes.io/) volume claim and a branch of a
 [Git](https://git-scm.com/) repository in step. It is beta: keep your own backups of what is on a claim, and read
-[Status and limitations](../README.md#status-and-limitations) first.
+[Status and limitations](https://github.com/mohanedmoh/treebind/blob/main/README.md#status-and-limitations) first.
 
 ## Where Treebind fits
 

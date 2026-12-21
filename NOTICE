@@ -16,6 +16,11 @@ internal/agent/secretscan/rules_gitleaks.go generates from it) are those of gitl
 (https://github.com/gitleaks/gitleaks), Copyright (c) 2019 Zachary Rice, MIT License. The licence
 is in third_party/gitleaks/LICENSE. The matcher that applies them is Treebind's own code.
 
+The documentation site (docs/assets/fonts) uses two fonts under the SIL Open Font License 1.1, with their licences beside them:
+Atkinson Hyperlegible Next, Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors
+(https://github.com/googlefonts/atkinson-hyperlegible-next), and JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors
+(https://github.com/JetBrains/JetBrainsMono).
+
 Add an entry here for any code taken from another Apache-2.0-compatible
 project, as described in CONTRIBUTING.md. Dependencies pulled in through
 go.mod keep their own licences and are not listed individually.

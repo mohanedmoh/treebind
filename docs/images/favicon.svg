@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Treebind">
+  <title>Treebind</title>
+  
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1020"/><stop offset="1" stop-color="#131d37"/></linearGradient></defs>
+  <rect width="64" height="64" rx="14" fill="url(#g)"/>
+  <path d="M23 13 V35" stroke="#3fb950" stroke-width="5" fill="none"/>
+  <path d="M23 13 L42 24 L23 35" stroke="#58a6ff" stroke-width="5" fill="none" stroke-linejoin="round"/>
+  <circle cx="23" cy="13" r="7" fill="#3fb950"/>
+  <circle cx="23" cy="35" r="7" fill="#3fb950"/>
+  <circle cx="42" cy="24" r="7" fill="#58a6ff"/>
+  <path d="M9 47 V54 A23 5 0 0 0 55 54 V47 A23 5 0 0 1 9 47 Z" fill="#1c305c" stroke="#58a6ff" stroke-width="3" stroke-linejoin="round"/>
+  <ellipse cx="32" cy="47" rx="23" ry="5" fill="#2c4a86" stroke="#58a6ff" stroke-width="3"/>
+</svg>
