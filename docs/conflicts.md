@@ -30,9 +30,9 @@ The agent compares what each side changed since the commit they share, a file at
 | `followLocal` | Your directory | A commit with two parents, your directory's last commit and the repository's tip, in which a file that both changed has your version | The merge, as a fast-forward. The history of the repository is in it, and nothing is forced or rewritten |
 
 When your directory and the branch hold the same files, there is nothing to decide: with either policy the checkout moves to the
-branch's tip with no commit, and your commits are kept under `refs/treebind/reconciled/<number>`, as for every pull that brings
-the two sides together with no conflict ([below](#getting-back-a-version-that-lost)). Nothing is pushed. A host that gives back what it is sent as another commit with the same files would otherwise make a merge at every pull
-([echo loops](echo-loops.md)).
+branch's tip with no commit, and your commits are kept under `refs/treebind/reconciled/<number>`
+([below](#getting-back-a-version-that-lost)). Nothing is pushed. A host that gives back what it is sent as another commit with
+the same files would otherwise make a merge at every pull ([echo loops](echo-loops.md)).
 
 ## Getting back a version that lost
 

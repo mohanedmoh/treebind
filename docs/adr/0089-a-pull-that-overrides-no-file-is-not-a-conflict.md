@@ -41,7 +41,8 @@ condition is too: `NoConflict`, or the last resolution of a conflict. A reconcil
 the check said before the failure, as every pull that passes without a conflict does. The `Pull` check says what was done without
 saying that a conflict was resolved: `brought the checkout and the repository together by <policy>, with no conflict`, how many
 commits each side had, that no file was changed on both sides in different ways, where the checkout moved, the commit that was
-made or that none was, and the ref that keeps the commits of the checkout. A resolution of a conflict keeps its message.
+made or that none was, and the ref that keeps the commits of the checkout when there is one. A resolution of a conflict keeps
+its message.
 
 A resolution that cannot be made is not changed: it fails the `Pull` check and the `Conflict` check with the reason of the update,
 whether or not a file was changed on both sides, because local work waits for it either way.
