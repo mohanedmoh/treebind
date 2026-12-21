@@ -1,0 +1,24 @@
+# Allow the ingress or the gateway of the cluster to call the receiver of the webhook of the Git host. It is a component of its own
+# and not a part of config/network-policy or of the receiver, so that a base that has no policies is not isolated by it (see the
+# kustomization of this component). The port is open to every source; what a caller can do there is decided by the receiver, which
+# takes only a delivery whose signature the agent of the Treebind checks. To open it to one namespace, add a from with its
+# namespaceSelector in a patch of your overlay.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: treebind
+    app.kubernetes.io/managed-by: kustomize
+  name: treebind-allow-receiver-traffic
+  namespace: system
+spec:
+  podSelector:
+    matchLabels:
+      control-plane: controller-manager
+      app.kubernetes.io/name: treebind
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: 8082
+          protocol: TCP

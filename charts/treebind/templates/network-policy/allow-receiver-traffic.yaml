@@ -1,0 +1,28 @@
+{{- if and .Values.networkPolicy.enabled (include "treebind.receiverEnabled" .) }}
+# The Git host reaches the receiver through an ingress or a gateway, which are pods of the cluster: the port is open to the
+# sources of receiver.allowFrom, and to every source when there are none. What a caller can do there is decided by the
+# receiver, which takes only a delivery whose signature the agent of the Treebind checks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "treebind.name" . }}
+  name: {{ include "treebind.resourceName" (dict "suffix" "allow-receiver-traffic" "context" $) }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      control-plane: controller-manager
+      app.kubernetes.io/name: {{ include "treebind.name" . }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: {{ include "treebind.receiverPort" . }}
+          protocol: TCP
+      {{- with (.Values.receiver | default dict).allowFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

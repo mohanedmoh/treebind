@@ -1,0 +1,23 @@
+{{- if include "treebind.receiverEnabled" . }}
+# What an ingress or a gateway sends the delivery of the webhook of the Git host to: plain HTTP, since the TLS ends there.
+# It selects every replica of the operator, which all serve the receiver.
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "treebind.name" . }}
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: {{ include "treebind.resourceName" (dict "suffix" "receiver-service" "context" $) }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: receiver
+  selector:
+    app.kubernetes.io/name: {{ include "treebind.name" . }}
+    control-plane: controller-manager
+{{- end }}

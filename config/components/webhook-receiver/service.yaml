@@ -1,0 +1,19 @@
+# What an ingress or a gateway sends the delivery of the webhook of the Git host to: plain HTTP, since the TLS ends there. It
+# selects every replica of the operator, which all serve the receiver.
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/name: treebind
+    app.kubernetes.io/managed-by: kustomize
+  name: treebind-receiver-service
+  namespace: system
+spec:
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: receiver
+  selector:
+    control-plane: controller-manager
+    app.kubernetes.io/name: treebind

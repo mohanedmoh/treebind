@@ -299,6 +299,28 @@ webhook:
   # Webhook server port
   port: 9443
 
+## The receiver of the webhook of the Git host, for a Treebind with spec.repository.webhook. The Git host
+## calls an ingress or a gateway that you run, over TLS, and that sends the delivery to the Service that this
+## makes, on plain HTTP: POST /v1/webhooks/<namespace>/<name>. The chart makes no Ingress. The operator
+## never reads the secret of the webhook: it limits what it takes (every Treebind, and all together), sends
+## the delivery to the agent of the Treebind, and the agent checks the signature and pulls at once.
+## Without it the agent pulls on its interval, as before. Every replica of the operator serves the receiver,
+## and the limits are those of each replica, so that with two replicas a caller can have up to twice the numbers.
+##
+## With networkPolicy.enabled the chart also makes the policy that opens the port to every source, or to
+## the peers of allowFrom (the entries of the field from of a NetworkPolicy), such as the namespace of your
+## ingress controller.
+##
+receiver:
+  enabled: false
+  # The port that the receiver listens on, which the Service sends to.
+  port: 8082
+  # The sources that may call the port when networkPolicy.enabled is set. Every source when empty.
+  # allowFrom:
+  # - namespaceSelector:
+  #     matchLabels:
+  #       kubernetes.io/metadata.name: ingress-nginx
+
 ## Prometheus ServiceMonitor for metrics scraping.
 ## Requires prometheus-operator to be installed in the cluster.
 ##

@@ -154,3 +154,18 @@ The port that the webhook server listens on.
 {{- define "treebind.webhookPort" -}}
 {{- (.Values.webhook | default dict).port | default 9443 | int }}
 {{- end }}
+
+{{/*
+Says whether the operator serves the receiver of the webhook of the Git host: the text "true" when receiver.enabled is set,
+and nothing otherwise. receiver may be null in the values, which the schema allows.
+*/}}
+{{- define "treebind.receiverEnabled" -}}
+{{- if (.Values.receiver | default dict).enabled }}true{{- end }}
+{{- end }}
+
+{{/*
+The port that the receiver listens on.
+*/}}
+{{- define "treebind.receiverPort" -}}
+{{- (.Values.receiver | default dict).port | default 8082 | int }}
+{{- end }}

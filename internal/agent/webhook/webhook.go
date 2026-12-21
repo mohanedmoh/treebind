@@ -83,30 +83,68 @@ func Verify(provider Provider, secret []byte, header http.Header, body []byte) (
 	if len(secret) == 0 {
 		return "", ErrNoSecret
 	}
+	signature, event := only(header, SignatureHeader(provider)), only(header, EventHeader(provider))
 	var rightSignature bool
-	var event string
 	switch provider {
 	case GitHub:
-		rightSignature = signedBy(secret, body, only(header, "X-Hub-Signature-256"), "sha256=")
-		event = only(header, "X-GitHub-Event")
+		rightSignature = signedBy(secret, body, signature, "sha256=")
 	case Gitea:
-		rightSignature = signedBy(secret, body, only(header, "X-Gitea-Signature"), "")
-		event = only(header, "X-Gitea-Event")
+		rightSignature = signedBy(secret, body, signature, "")
 	case GitLab:
-		token := only(header, "X-Gitlab-Token")
-		rightSignature = token != "" && sameSecret([]byte(token), secret)
-		event = only(header, "X-Gitlab-Event")
+		rightSignature = signature != "" && sameSecret([]byte(signature), secret)
 	}
 	if !rightSignature {
 		return "", ErrSignature
 	}
 	switch {
-	case event == "push" && provider != GitLab, event == "Push Hook" && provider == GitLab:
-		return Push, nil
-	case event == "ping" && provider == GitHub:
+	case !Takes(provider, event):
+		return "", ErrIgnored
+	case event == "ping":
 		return Ping, nil
 	}
-	return "", ErrIgnored
+	return Push, nil
+}
+
+// SignatureHeader is the header that the provider puts the signature of the body, or for GitLab the token, in. It is nothing for a
+// provider that is not known.
+func SignatureHeader(provider Provider) string {
+	switch provider {
+	case GitHub:
+		return "X-Hub-Signature-256"
+	case Gitea:
+		return "X-Gitea-Signature"
+	case GitLab:
+		return "X-Gitlab-Token"
+	}
+	return ""
+}
+
+// EventHeader is the header that the provider says the event of the delivery in. It is nothing for a provider that is not known.
+func EventHeader(provider Provider) string {
+	switch provider {
+	case GitHub:
+		return "X-GitHub-Event"
+	case Gitea:
+		return "X-Gitea-Event"
+	case GitLab:
+		return "X-Gitlab-Event"
+	}
+	return ""
+}
+
+// Takes says whether a delivery of the event, as the provider names it in EventHeader, is one that the agent takes: a push, which asks
+// for a pull, and the ping that GitHub sends when a webhook is made, which is told that it is there. Every other event is one that starts
+// nothing. It does not say that the delivery is signed.
+func Takes(provider Provider, event string) bool {
+	switch provider {
+	case GitHub:
+		return event == "push" || event == "ping"
+	case Gitea:
+		return event == "push"
+	case GitLab:
+		return event == "Push Hook"
+	}
+	return false
 }
 
 func knownProvider(provider Provider) bool { return slices.Contains(Providers(), provider) }

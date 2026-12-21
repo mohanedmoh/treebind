@@ -1,0 +1,14 @@
+# The operator listens for the delivery of the webhook on port 8082, which the Deployment of config/manager declares as the
+# port receiver. A variable and no argument: a patch cannot add to the list of arguments, it replaces it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: treebind-controller-manager
+spec:
+  template:
+    spec:
+      containers:
+      - name: manager
+        env:
+        - name: WEBHOOK_RECEIVER_BIND_ADDRESS
+          value: ":8082"

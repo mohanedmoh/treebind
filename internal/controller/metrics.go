@@ -18,6 +18,7 @@ package controller
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/mohanedmoh/treebind/internal/webhookreceiver"
 )
 
 // The metrics of the Treebinds that the operator serves (docs/metrics-and-events.md, docs/adr/0038). They are made where
@@ -44,12 +46,16 @@ const (
 	metricVolumeSize     = "treebind_volume_size_bytes"
 	metricVolumeFree     = "treebind_volume_free_bytes"
 	metricGitDirBytes    = "treebind_git_directory_bytes"
+	// metricWebhookDeliveries is made by the receiver of the webhook, in every replica that serves it, and not by a reconciler
+	// (docs/adr/0088). It has no namespace or name of a Treebind in a label: a path is the caller's to choose.
+	metricWebhookDeliveries = "treebind_webhook_deliveries_total"
 
 	labelNamespace = "namespace"
 	labelName      = "name"
 	labelCondition = "condition"
 	labelStatus    = "status"
 	labelReason    = "reason"
+	labelResult    = "result"
 )
 
 // Metrics holds the metric families of the Treebinds, and what it needs to remember to keep one series for each
@@ -63,6 +69,8 @@ type Metrics struct {
 	volumeSize     *prometheus.GaugeVec
 	volumeFree     *prometheus.GaugeVec
 	gitDirBytes    *prometheus.GaugeVec
+
+	webhookDeliveries *prometheus.CounterVec
 
 	mu sync.Mutex
 	// conditions are the status and the reason of the series that each condition of each Treebind has, so that it
@@ -130,11 +138,21 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 			Help: "The size of the objects of the Git directory of the sync agent of a Treebind, in bytes: the history, which only " +
 				"grows. It has no series until the agent has read it.",
 		}, treebind),
+		webhookDeliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: metricWebhookDeliveries,
+			Help: "The deliveries of the webhook of a Git host that the receiver of the operator answered, by the result: accepted by " +
+				"the agent, ignored for an event that starts nothing, refused, limited, unknown for a path that names no Treebind that " +
+				"takes a webhook, and failed.",
+		}, []string{labelResult}),
 		conditions: map[conditionKey]statusReason{},
 		inSync:     map[types.NamespacedName]seenInSync{},
 	}
+	// Each result has a series from the start, so that the rate of one that has not happened yet is 0 and not nothing.
+	for _, result := range webhookResults {
+		m.webhookDeliveries.WithLabelValues(result)
+	}
 	collectors := []prometheus.Collector{m.condition, m.outcomeChanges, m.interval, m.lastSynced, m.inSyncSeen,
-		m.volumeSize, m.volumeFree, m.gitDirBytes}
+		m.volumeSize, m.volumeFree, m.gitDirBytes, m.webhookDeliveries}
 	errs := make([]error, 0, len(collectors))
 	for _, collector := range collectors {
 		errs = append(errs, registerer.Register(collector))
@@ -143,6 +161,21 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// webhookResults are the results that the receiver of the webhook counts.
+var webhookResults = []string{
+	webhookreceiver.ResultAccepted, webhookreceiver.ResultIgnored, webhookreceiver.ResultRefused,
+	webhookreceiver.ResultLimited, webhookreceiver.ResultUnknown, webhookreceiver.ResultFailed,
+}
+
+// RecordWebhookDelivery counts a request that the receiver of the webhook answered, by its result. A result that the receiver does
+// not have is not counted, so that no series is made of what a caller chose.
+func (m *Metrics) RecordWebhookDelivery(result string) {
+	if m == nil || !slices.Contains(webhookResults, result) {
+		return
+	}
+	m.webhookDeliveries.WithLabelValues(result).Inc()
 }
 
 // recordConditions makes the series of each of the condition types say what the status of the Treebind says. A

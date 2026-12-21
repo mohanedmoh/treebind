@@ -21,9 +21,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -46,6 +48,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/controller"
 	"github.com/mohanedmoh/treebind/internal/statusclient"
 	"github.com/mohanedmoh/treebind/internal/webhookcert"
+	"github.com/mohanedmoh/treebind/internal/webhookreceiver"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -206,6 +209,27 @@ func withIssuedCertificate(options webhook.Options, issuer *webhookcert.Issuer) 
 	return options
 }
 
+// webhookReceiverEnv is the variable that sets the default of --webhook-receiver-bind-address.
+const webhookReceiverEnv = "WEBHOOK_RECEIVER_BIND_ADDRESS"
+
+// parseWebhookReceiverAddress reads the address that the receiver of the webhook of a Git host listens on
+// (docs/adr/0088): nothing, or 0, for none, which is what it is by default, and otherwise the host, which may be
+// empty, and a port, as :8082. A value that is not one stops the operator, since the receiver would be off with no
+// sign of it and the Git host would find nobody there.
+func parseWebhookReceiverAddress(value string) (string, error) {
+	if value == "" || value == "0" {
+		return "", nil
+	}
+	host, port, err := net.SplitHostPort(value)
+	number, convErr := strconv.Atoi(port)
+	valid := err == nil && convErr == nil && number >= 1 && number <= 65535 && strconv.Itoa(number) == port
+	if !valid || strings.ContainsAny(host, " \t\r\n/") {
+		return "", fmt.Errorf("%s and --webhook-receiver-bind-address take an address with a port, "+
+			"such as :8082, or 0 for none, not %q", webhookReceiverEnv, value)
+	}
+	return value, nil
+}
+
 // envOrDefault returns the value of the environment variable, or fallback when
 // it is unset or empty.
 func envOrDefault(name, fallback string) string {
@@ -233,6 +257,7 @@ func main() {
 	var githubAppHosts string
 	var statusIssuer, statusSubject string
 	var watchNamespaces string
+	var webhookReceiverAddress string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -285,6 +310,10 @@ func main() {
 		"The namespaces whose Treebinds the operator serves, separated by commas. Empty means every namespace, "+
 			"which needs a ClusterRole. With a list the operator never reads outside it, which is what a Role in "+
 			"each of those namespaces allows (docs/rbac.md).")
+	flag.StringVar(&webhookReceiverAddress, "webhook-receiver-bind-address", os.Getenv(webhookReceiverEnv),
+		"The address that the receiver of the webhook of a Git host listens on, as :8082, in plain HTTP: TLS ends at "+
+			"the ingress or the gateway of the cluster (docs/adr/0088). Empty or 0 means none. Defaults to the "+
+			webhookReceiverEnv+" environment variable.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -318,6 +347,12 @@ func main() {
 	}
 	if len(namespaces) > 0 {
 		setupLog.Info("Serving only the Treebinds of these namespaces", "namespaces", namespaces)
+	}
+
+	receiverAddress, err := parseWebhookReceiverAddress(webhookReceiverAddress)
+	if err != nil {
+		setupLog.Error(err, "Invalid --webhook-receiver-bind-address")
+		os.Exit(1)
 	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
@@ -501,12 +536,14 @@ func main() {
 		setupLog.Error(err, "Failed to find the service account to ask for tokens of")
 		os.Exit(1)
 	}
+	// One source of tokens serves the poller and the receiver, so that a token for an agent is asked for once.
+	agents := statusclient.New(&statusclient.ServiceAccountTokens{
+		Client: mgr.GetClient(), Namespace: operatorNamespace, ServiceAccount: operatorAccount,
+	})
 	if err := (&controller.StatusPollerReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Agents: statusclient.New(&statusclient.ServiceAccountTokens{
-			Client: mgr.GetClient(), Namespace: operatorNamespace, ServiceAccount: operatorAccount,
-		}),
+		Client:     mgr.GetClient(),
+		Scheme:     mgr.GetScheme(),
+		Agents:     agents,
 		StatusKeys: statusKeys,
 		APIReader:  mgr.GetAPIReader(),
 		Recorder:   mgr.GetEventRecorder(controller.EventReporter),
@@ -520,6 +557,21 @@ func main() {
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "treebind-status")
 		os.Exit(1)
+	}
+	if receiverAddress != "" {
+		// Every replica serves it, since a Service sends a delivery to any of them: the receiver writes nothing, reads
+		// the Treebinds from the cache, lists pods past it as the poller does, and asks for the tokens that the poller
+		// asks for (docs/adr/0088).
+		receiver := &webhookreceiver.Receiver{
+			Reader:    mgr.GetClient(),
+			Forwarder: &controller.WebhookForwarder{Agents: agents, APIReader: mgr.GetAPIReader()},
+			Record:    treebindMetrics.RecordWebhookDelivery,
+		}
+		if err := mgr.Add(&webhookreceiver.Server{Address: receiverAddress, Handler: receiver}); err != nil {
+			setupLog.Error(err, "Failed to add the receiver of the webhook to the manager")
+			os.Exit(1)
+		}
+		setupLog.Info("Serving the webhook of the Git host", "address", receiverAddress)
 	}
 	// +kubebuilder:scaffold:builder
 

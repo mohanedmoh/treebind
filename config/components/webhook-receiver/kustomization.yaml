@@ -1,0 +1,47 @@
+# An optional receiver for the webhook of the Git host, for a Treebind with spec.repository.webhook. Add it to an overlay of
+# config/default, as the chart does with receiver.enabled:
+#
+#   components:
+#   - ../components/webhook-receiver
+#
+# It makes the operator listen on port 8082 (WEBHOOK_RECEIVER_BIND_ADDRESS) and adds the Service that an ingress or a
+# gateway sends the delivery to, on plain HTTP, since the TLS ends there: nothing here makes one, since which one you run is
+# yours to choose (ADR 0088). The operator never reads the secret of the webhook, and no role is added: it limits what it
+# takes and sends the delivery to the agent of the Treebind, which checks the signature and pulls at once.
+#
+# It makes no network policy. Where a policy denies the ingress of the pods of the operator, add the component
+# webhook-receiver-network-policy as well, which opens the port: a policy that selects the pods makes them deny every other
+# ingress, so that component is for an overlay that has config/network-policy or policies of its own, and it is a component of
+# its own so that adding the receiver does not cut off the metrics of an overlay that has none.
+#
+# The names carry the prefix of config/default themselves, and the namespace of the operator is read from its Deployment:
+# kustomize adds the resources of a component before the transformers of the kustomization that lists it, so the overlay
+# must not set a namePrefix or a namespace of its own, which would rename the Service. Change them in config/default, and do
+# not list the component there either: its own prefix would then be put on the names a second time.
+#
+# The operator works without it, and pulls on the interval of each Treebind.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+- service.yaml
+
+patches:
+- path: manager_patch.yaml
+  target:
+    kind: Deployment
+    name: treebind-controller-manager
+
+# The resources of a component do not follow the namespace of the overlay, so what names that namespace is taken from the
+# Deployment of the operator.
+replacements:
+- source:
+    kind: Deployment
+    name: treebind-controller-manager
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: Service
+      name: treebind-receiver-service
+    fieldPaths:
+    - metadata.namespace

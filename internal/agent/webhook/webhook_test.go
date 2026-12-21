@@ -30,6 +30,10 @@ const (
 	docSecret    = "It's a Secret to Everybody"
 	docBody      = "Hello, World!"
 	docSignature = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+
+	// gitlabPushEvent is the one event that GitLab takes.
+	gitlabPushEvent = "Push Hook"
+	issuesEvent     = "issues"
 )
 
 func signed(secret, body string) string {
@@ -131,5 +135,66 @@ func TestTheBodyIsPartOfTheSignature(t *testing.T) {
 func TestTheProvidersAreThree(t *testing.T) {
 	if got := Providers(); len(got) != 3 || got[0] != GitHub || got[1] != GitLab || got[2] != Gitea {
 		t.Errorf("Providers = %v, want GitHub, GitLab and Gitea", got)
+	}
+}
+
+// The receiver of the operator reads the same names as the agent does, from this table, so that the two cannot differ.
+func TestTheHeadersAndTheEventsOfAProviderAreTheOnesThatVerifyReads(t *testing.T) {
+	for _, tc := range []struct {
+		provider       Provider
+		signature      string
+		event          string
+		takes, doesNot []string
+	}{
+		{GitHub, "X-Hub-Signature-256", "X-GitHub-Event", []string{string(Push), string(Ping)}, []string{issuesEvent, gitlabPushEvent, ""}},
+		{Gitea, "X-Gitea-Signature", "X-Gitea-Event", []string{string(Push)}, []string{string(Ping), issuesEvent, gitlabPushEvent, ""}},
+		{GitLab, "X-Gitlab-Token", "X-Gitlab-Event", []string{gitlabPushEvent}, []string{string(Push), string(Ping), "Tag Push Hook", ""}},
+	} {
+		if got := SignatureHeader(tc.provider); got != tc.signature {
+			t.Errorf("%s: SignatureHeader = %q, want %q", tc.provider, got, tc.signature)
+		}
+		if got := EventHeader(tc.provider); got != tc.event {
+			t.Errorf("%s: EventHeader = %q, want %q", tc.provider, got, tc.event)
+		}
+		for _, event := range tc.takes {
+			if !Takes(tc.provider, event) {
+				t.Errorf("%s: Takes(%q) = false, want true", tc.provider, event)
+			}
+		}
+		for _, event := range tc.doesNot {
+			if Takes(tc.provider, event) {
+				t.Errorf("%s: Takes(%q) = true, want false", tc.provider, event)
+			}
+		}
+	}
+	if SignatureHeader("Bitbucket") != "" || EventHeader("Bitbucket") != "" || Takes("Bitbucket", "push") {
+		t.Error("a provider that is not known has a header or takes an event")
+	}
+}
+
+// What Takes says is what Verify answers with a delivery that is signed: a push or a ping when it takes the event, and ErrIgnored when
+// it does not.
+func TestTakesAndVerifyAgreeOnWhichEventsAreTaken(t *testing.T) {
+	const secret = "s3cret"
+	for _, provider := range Providers() {
+		for _, event := range []string{"push", "ping", "Push Hook", "Tag Push Hook", "issues"} {
+			h := http.Header{}
+			h.Set(EventHeader(provider), event)
+			if provider == GitLab {
+				h.Set(SignatureHeader(provider), secret)
+			} else {
+				prefix := ""
+				if provider == GitHub {
+					prefix = "sha256="
+				}
+				h.Set(SignatureHeader(provider), prefix+signed(secret, "{}"))
+			}
+
+			_, err := Verify(provider, []byte(secret), h, []byte("{}"))
+
+			if taken := !errors.Is(err, ErrIgnored); taken != Takes(provider, event) || (err != nil && taken) {
+				t.Errorf("%s %q: Verify error = %v, Takes = %v", provider, event, err, Takes(provider, event))
+			}
+		}
 	}
 }

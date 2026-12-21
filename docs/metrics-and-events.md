@@ -132,6 +132,7 @@ kill $FORWARD
 | `treebind_volume_size_bytes` | gauge | `namespace`, `name` | The size of the file system of the claim, in bytes, as the sync agent measured it at its last pull. It has no series for a file system that says no size, or while the agent is not known |
 | `treebind_volume_free_bytes` | gauge | `namespace`, `name` | What is free of it for a user who is not root, in bytes. [`VolumeRoomLow`](agent-status.md#volumeroomlow) is `True` when it is less than 10% of the size |
 | `treebind_git_directory_bytes` | gauge | `namespace`, `name` | The size of the objects of the Git directory of the sync agent, in bytes: the history, which only grows. It has no series until the agent has read it, and none for a file system that says no size, as for the other two |
+| `treebind_webhook_deliveries_total` | counter | `result` | The deliveries of the webhook of a Git host that the receiver of the operator answered (`spec.repository.webhook`, [ADR 0088](adr/0088-the-operator-receives-the-webhook-of-the-git-host-and-limits-what-it-forwards.md)), by `result`: `accepted` (the agent took a push or a ping), `ignored` (an event that starts nothing), `refused` (a method that is not POST, no signature, a body that is too large or cannot be read, or a signature that the agent said is not right), `limited` (a Treebind or the receiver had its share), `unknown` (a path that names no Treebind that takes a webhook), `failed` (no agent took it). Every replica that serves the receiver counts its own, and the series have no Treebind in a label, which a caller chooses the path of |
 
 `namespace` and `name` are those of the Treebind. The times are in seconds since the epoch. A few things to know:
 
@@ -144,7 +145,7 @@ kill $FORWARD
 - **The counter counts changes, not tries.** A push that is refused at every interval is one change to `PushRejected`. A
   change that lasts less than a scrape is counted, where the gauge of the condition can miss it. The counts begin at zero when a
   replica begins to lead.
-- **Only the leader has them.** The operator runs as two replicas, and only the one that holds the lease reconciles
+- **Only the leader has them**, except `treebind_webhook_deliveries_total`, which every replica that serves the receiver has. The operator runs as two replicas, and only the one that holds the lease reconciles
   ([operator replicas](operator-replicas.md)). The other serves the endpoint with no series of a Treebind. After a failover the
   new leader makes every series again at its first poll of each Treebind, within a poll interval.
 - **A Treebind that is deleted takes its series with it**, the counters too, as soon as the operator sees the deletion.
