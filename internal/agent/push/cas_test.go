@@ -33,8 +33,8 @@ func TestAPushDoesNotWriteOverACommitThatAnotherWriterPushedAfterTheAgentLooked(
 		// push pushes, with the other writer's push made at the moment of the case by other, which returns its commit.
 		push func(w *world, mine string, other func() string) (theirs string, err error)
 		// reason is what the agent says. The host that finds the branch moved when it writes the ref says so in the words of plain Git,
-		// `failed to update ref` and the lock that was at another commit than the push expected, and it is the repository having moved
-		// as the first case is.
+		// `incorrect old value provided` from Git 2.51 and `failed to update ref` before, with the lock that was at another commit than
+		// the push expected, and it is the repository having moved as the first case is.
 		reason string
 	}{{
 		// After the guard asked the repository where its branch is (docs/adr/0053) and before Git asks it again: the commit that the

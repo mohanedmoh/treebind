@@ -28,8 +28,9 @@ limitations under the License.
 //   - `git push --porcelain` writes one line for the branch, which Git words itself: a flag, and in brackets
 //     what happened. Only that is read. `[rejected] (fetch first)` and `(non-fast-forward)` are the repository
 //     having moved, and so is `[remote rejected] (cannot lock ref '...': is at <sha> but expected <sha>)`, which is the
-//     same race found by the host one step later. A plain Git host writes `(failed to update ref)` for it and the same words on
-//     standard error. Any other rejection is the host's decision, whose words are kept as they are.
+//     same race found by the host one step later. A plain Git host writes `(incorrect old value provided)` for it from Git 2.51,
+//     and `(failed to update ref)` before, with the same words on standard error. Any other rejection is the host's decision,
+//     whose words are kept as they are.
 //   - A push to a URL does not move refs/remotes/origin/<branch>, as one to a named remote does, so the agent
 //     moves it after a push that worked, and the count of what is waiting stays true.
 //
@@ -554,7 +555,7 @@ func parsePorcelain(stdout, ref string) refStatus {
 // rejection says why a ref was rejected. Only what Git words itself decides the reason: the repository having
 // moved is one, and every other rejection is the decision of the host, whose words are kept. The ref update of a host that finds the
 // branch at another commit than the push expected is the repository having moved too, which the host words as the reason of a
-// `[remote rejected]` line or, for plain Git, on standard error, and no hook or rule of the host is in it.
+// `[remote rejected]` line or, for plain Git before 2.51, on standard error, and no hook or rule of the host is in it.
 func rejection(status refStatus, stderr, branch string) (reason, message string) {
 	if strings.HasPrefix(status.summary, "[rejected]") && (status.reason == "fetch first" || status.reason == "non-fast-forward") {
 		return ReasonNonFastForward, fmt.Sprintf("the branch %s of the repository has commits that the checkout does not have, so the push is "+
@@ -581,11 +582,14 @@ func rejection(status refStatus, stderr, branch string) (reason, message string)
 }
 
 // lostRefLockRace says whether the host refused the update of the ref because the branch was at another commit than the one that the
-// push expected, which a host words in one of two ways. Some put the text in the reason of the line of the branch:
-// `[remote rejected] (cannot lock ref 'refs/heads/<branch>': is at <sha> but expected <sha>)`. Git itself writes the reason
-// `failed to update ref` there and the same text on a line of standard error, with or without a prefix, which is what a host that is
-// plain Git says. A lock that cannot be made for another cause, such as a lock file that exists, says other words and is not the
-// branch moving, and neither is a rejection with any other reason, whatever else the host wrote.
+// push expected, which a host words in one of three ways. Some put the text in the reason of the line of the branch:
+// `[remote rejected] (cannot lock ref 'refs/heads/<branch>': is at <sha> but expected <sha>)`. Git 2.51 and later write the reason
+// `incorrect old value provided`, which Git gives to that and to nothing else, so the reason is enough; the text is on standard
+// error too, where a host whose refs are in a reftable can say it in its own language. Git before 2.51 writes the reason
+// `failed to update ref` there, which it gives to any ref that it could not update, and the same text on a line of standard error,
+// with or without a prefix, which is what is read. A lock that cannot be made for another cause, such as a lock file that exists or a
+// branch that exists where the push expected none, says other words and is not the branch moving, and neither is a rejection with any
+// other reason, whatever else the host wrote.
 func lostRefLockRace(status refStatus, stderr string) bool {
 	if !strings.HasPrefix(status.summary, "[remote rejected]") {
 		return false
@@ -593,6 +597,8 @@ func lostRefLockRace(status refStatus, stderr string) bool {
 	switch {
 	case strings.HasPrefix(status.reason, "cannot lock ref '"):
 		return saysRefMoved(status.reason)
+	case status.reason == "incorrect old value provided":
+		return true
 	case status.reason == "failed to update ref":
 		for line := range strings.SplitSeq(stderr, "\n") {
 			if saysRefMoved(line) {

@@ -30,8 +30,15 @@ const (
 	// movedWhilePushing is what the message says of a branch that the host found at another commit than the push expected.
 	movedWhilePushing = "moved while the push was made"
 
-	// refNotUpdated is the reason that Git writes for a ref that the host could not update, whatever the cause.
+	// refNotUpdated is the reason that Git before 2.51 writes for a ref that the host could not update, whatever the cause.
 	refNotUpdated = "failed to update ref"
+	// oldValueWrong is the reason that Git 2.51 and later writes for a ref that is not at the commit that the update expected.
+	oldValueWrong = "incorrect old value provided"
+	// refExists is the reason that Git 2.51 and later writes for a branch that is there where the push expected none, and for one
+	// whose lock file is there.
+	refExists = "reference already exists"
+	// lockFileThere is what Git says of a lock file that is there.
+	lockFileThere = "File exists"
 )
 
 // porcelain is what `git push --porcelain` writes to standard output for one ref.
@@ -149,7 +156,7 @@ func TestTheClassifierReadsOnlyWhatGitWritesAndKeepsWhatTheHostSaid(t *testing.T
 			stdout:     porcelain("!", refMain, "[remote rejected] (failed to update ref)"),
 			stderr:     "remote: error: cannot lock ref 'refs/heads/main': Unable to create '/srv/git/acme/dashboards.git/refs/heads/main.lock': File exists.\n",
 			reason:     ReasonPushRejected,
-			wantInText: []string{refNotUpdated, "File exists"},
+			wantInText: []string{refNotUpdated, lockFileThere},
 		},
 		{
 			name:       "git: failed to update ref, and standard error has the pieces of the race on different lines",
@@ -157,6 +164,49 @@ func TestTheClassifierReadsOnlyWhatGitWritesAndKeepsWhatTheHostSaid(t *testing.T
 			stderr:     "remote: error: cannot lock ref 'refs/heads/main'\nremote: the branch is at 43b2b4b71073 but expected 34bb68891733\n",
 			reason:     ReasonPushRejected,
 			wantInText: []string{refNotUpdated},
+		},
+		{
+			// What receive-pack of Git 2.51 and later writes when the ref moved under it, as Git 2.56.1 did in the tests of this package:
+			// the reason is the one that Git gives only to a ref that is not at the commit that the update expected, and the words of the
+			// race are on standard error. The shas are made up.
+			name:   "git: a newer plain host words the race as incorrect old value provided and says it on standard error",
+			stdout: porcelain("!", refMain, "[remote rejected] ("+oldValueWrong+")"),
+			stderr: "remote: error: cannot lock ref 'refs/heads/main': is at 43b2b4b71073 but expected 34bb68891733        \n" +
+				"To ssh://git@example.invalid/acme/dashboards.git\nerror: failed to push some refs to 'ssh://git@example.invalid/acme/dashboards.git'\n",
+			reason:     ReasonNonFastForward,
+			wantInText: []string{branchMain, movedWhilePushing},
+		},
+		{
+			// Git gives that reason to nothing but the race, and the words of standard error can be in the language of the host, so the
+			// reason is enough.
+			name:       "git: incorrect old value provided, and standard error has nothing from the host",
+			stdout:     porcelain("!", refMain, "[remote rejected] ("+oldValueWrong+")"),
+			stderr:     "error: failed to push some refs to 'x'\n",
+			reason:     ReasonNonFastForward,
+			wantInText: []string{movedWhilePushing},
+		},
+		{
+			name:       "git: a newer plain host that finds a branch where the push expected none is not the branch moving",
+			stdout:     porcelain("!", refMain, "[remote rejected] (reference already exists)"),
+			stderr:     "remote: error: cannot lock ref 'refs/heads/main': reference already exists\n",
+			reason:     ReasonPushRejected,
+			wantInText: []string{refExists},
+		},
+		{
+			// What Git 2.56.1 wrote for a push to a branch whose lock file was there, where Git 2.34.1 writes failed to update ref.
+			name:   "git: a newer plain host that finds the lock file of the branch there is not the branch moving",
+			stdout: porcelain("!", refMain, "[remote rejected] (reference already exists)"),
+			stderr: "remote: error: cannot lock ref 'refs/heads/main': Unable to create '/srv/git/acme/dashboards.git/./refs/heads/main.lock': " +
+				"File exists.        \nremote: \nremote: Another git process seems to be running in this repository, or the lock file may be stale        \n",
+			reason:     ReasonPushRejected,
+			wantInText: []string{refExists, lockFileThere},
+		},
+		{
+			name:       "SAMPLE: the words of the reason of the race in a longer reason of the host",
+			stdout:     porcelain("!", refMain, "[remote rejected] (declined by policy: "+oldValueWrong+")"),
+			stderr:     "remote: error: cannot lock ref 'refs/heads/main': is at 43b2b4b71073 but expected 34bb68891733\n",
+			reason:     ReasonPushRejected,
+			wantInText: []string{"declined by policy"},
 		},
 		{
 			name:       "SAMPLE: the host says the words of the race on standard error in a rejection that has another reason",
@@ -169,13 +219,13 @@ func TestTheClassifierReadsOnlyWhatGitWritesAndKeepsWhatTheHostSaid(t *testing.T
 			name:       "SAMPLE: a lock of a ref that cannot be made is not the branch moving",
 			stdout:     porcelain("!", refMain, "[remote rejected] (cannot lock ref 'refs/heads/main': Unable to create '/srv/git/acme/dashboards.git/refs/heads/main.lock': File exists.)"),
 			reason:     ReasonPushRejected,
-			wantInText: []string{"cannot lock ref 'refs/heads/main'", "File exists"},
+			wantInText: []string{"cannot lock ref 'refs/heads/main'", lockFileThere},
 		},
 		{
 			name:       "SAMPLE: a ref that cannot be locked because it exists already is not the branch moving",
 			stdout:     porcelain("!", refMain, "[remote rejected] (cannot lock ref 'refs/heads/main': reference already exists)"),
 			reason:     ReasonPushRejected,
-			wantInText: []string{"reference already exists"},
+			wantInText: []string{refExists},
 		},
 		{
 			name:       "SAMPLE: the host says the words of the race in a rejection that is its own decision",
