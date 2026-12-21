@@ -10,7 +10,7 @@ appVersion: "0.0.0-dev"
 
 kubeVersion: ">=1.35.0-0"
 
-home: https://github.com/mohanedmoh/treebind
+home: https://mohanedmoh.github.io/treebind/
 sources:
   - https://github.com/mohanedmoh/treebind
 keywords:
@@ -39,6 +39,6 @@ annotations:
       description: A Git repository kept in sync with the files of an application on a PersistentVolumeClaim.
   artifacthub.io/links: |
     - name: Documentation
-      url: https://github.com/mohanedmoh/treebind/tree/main/docs
+      url: https://mohanedmoh.github.io/treebind/
     - name: Source
       url: https://github.com/mohanedmoh/treebind
