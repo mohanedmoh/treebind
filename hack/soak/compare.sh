@@ -8,6 +8,11 @@
 # It exits 0 only when the claim and the repository have the same files with the same contents, and no file of the writers fails
 # its own checksum, on either side. It saves what it prints to $SOAK_DIR/compare-<time>.txt.
 #
+# Before it stops the writers it runs hack/soak/logs.sh, which keeps the logs of the pods in $SOAK_DIR/pod-logs-<time>, because
+# the scale of the remote writer deletes its pod and its log. A failure of that is a warning, and the comparison goes on. It
+# also keeps what it follows of the log of the remote writer, until the pod ends, in $SOAK_DIR/remote-writer-<time>.log, and
+# takes the last line of the writer from it. With --now it does neither: nothing is stopped.
+#
 # It stops the application writer by creating the file /state/pause in its container, because the measurer that reads the claim
 # is in the same pod, and a Deployment of no replicas would take it away. It stops the remote writer by scaling its Deployment
 # to 0. The writers stay stopped. To start them again:
@@ -45,7 +50,9 @@ if [ "$SOAK_REMOTE" = github ]; then
   [ -f "${SOAK_DEPLOY_KEY:-}" ] && [ -f "${SOAK_KNOWN_HOSTS:-}" ] || soak_fail "SOAK_DEPLOY_KEY and SOAK_KNOWN_HOSTS have to name the files that up.sh was given"
 fi
 
-report="$SOAK_DIR/compare-$(date -u +%Y%m%dT%H%M%SZ).txt"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+report="$SOAK_DIR/compare-$stamp.txt"
+writer_log="$SOAK_DIR/remote-writer-$stamp.log"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 lib_text="$(cat "$here/writer-lib.sh")"
@@ -74,15 +81,23 @@ seconds() {
 
 claim_files() { soak_in_measurer sh -c "find /claim/$SOAK_SUBPATH -type f | wc -l" 2>/dev/null | tr -d '[:space:]'; }
 
+# keep_logs copies the logs of the pods out of the node, while the pod of the remote writer is there, and says so when it cannot.
+# lib.sh exports SOAK_REPO_URL, and refuses to be sourced again by a script that finds it set with SOAK_REMOTE=local, so logs.sh,
+# which does not use it, is started without it.
+keep_logs() {
+  echo "Keeping the logs of the pods."
+  env -u SOAK_REPO_URL "$here/logs.sh" || echo "WARNING: hack/soak/logs.sh did not keep all of the logs of the pods, and the pod of the remote writer is deleted next, with its log. The comparison goes on."
+}
+
 stop_writers() {
   echo "Stopping the writers."
   k -n "$SOAK_NAMESPACE" exec "deploy/$SOAK_APP" -c app -- touch /state/pause || echo "WARNING: could not pause the application writer"
-  # The pod and its log are gone after the scale, so the log is followed into a file until the pod ends: the writer says a last
-  # line when it is told to stop.
+  # The pod and its log are gone after the scale, so the log is followed into a file of $SOAK_DIR until the pod ends: the writer
+  # says a last line when it is told to stop. The follow starts at the start of the log that kubectl has, and not at its end.
   local wpod follow=""
   wpod="$(k -n "$SOAK_NAMESPACE" get pod -l "app.kubernetes.io/name=$SOAK_WRITER" -o name 2>/dev/null | head -n 1)"
   if [ -n "$wpod" ]; then
-    k -n "$SOAK_NAMESPACE" logs -f --tail=300 "$wpod" >"$scratch/writer.log" 2>/dev/null &
+    k -n "$SOAK_NAMESPACE" logs -f "$wpod" >"$writer_log" 2>/dev/null &
     follow=$!
   fi
   k -n "$SOAK_NAMESPACE" scale "deployment/$SOAK_WRITER" --replicas=0 || echo "WARNING: could not scale the remote writer to 0"
@@ -196,7 +211,7 @@ commit_counts() {
   fi
   echo "Application writer, its last line: $(k -n "$SOAK_NAMESPACE" logs "deploy/$SOAK_APP" -c app --tail=300 2>/dev/null | grep '^heartbeat' | tail -n 1)"
   if [ "$now_only" -eq 0 ]; then
-    echo "Remote writer, its last line:      $(grep 'heartbeat' "$scratch/writer.log" 2>/dev/null | tail -n 1)"
+    echo "Remote writer, its last line:      $(grep 'heartbeat' "$writer_log" 2>/dev/null | tail -n 1)"
   else
     echo "Remote writer, its last line:      $(k -n "$SOAK_NAMESPACE" logs "deploy/$SOAK_WRITER" --tail=300 2>/dev/null | grep 'heartbeat' | tail -n 1)"
   fi
@@ -211,6 +226,7 @@ main() {
   if [ "$now_only" -eq 1 ]; then
     echo "WARNING: --now: the writers are running. A file that one of them changed in the last minutes can be on one side only, or have two versions, and that is no failure of the sync. Run without --now to stop the writers and wait."
   else
+    keep_logs
     stop_writers
     wait_until_settled
   fi

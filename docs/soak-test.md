@@ -60,6 +60,9 @@ write. An application that starts first makes the kubelet make the directory as 
 writes a line to `soak-data/events.log` when something changed between two samples. It keeps no state, so it is safe to kill and
 start again, and the gap shows in the log. Everything the scripts write is in `soak-data` of the directory they are run from, or
 in `SOAK_DIR`. The scripts keep what they need to know of the run in `soak-data/soak.env`, so the later commands need no settings.
+Besides `samples.jsonl`, `events.log` and `soak.env`, `up.sh` writes `setup.txt` and the `kubeconfig` of the cluster,
+`compare.sh` writes `compare-<time>.txt` and `remote-writer-<time>.log`, and `logs.sh` writes the directory `pod-logs-<time>`
+([the logs of the pods](#the-logs-of-the-pods)).
 
 ### Two modes for the operator
 
@@ -126,15 +129,23 @@ is short of CPU does the same without stopping: in the ten minutes after, the lo
 40 and 88, and the operator pods restarted four and five more times. Restarts like these say something about the host, and not
 about Treebind, so read the lines under a restart before you count it against the operator.
 
+Run `hack/soak/logs.sh` now and then on a run of weeks: the cluster does not keep the logs for you
+([the logs of the pods](#the-logs-of-the-pods)).
+
 ## Stop it and compare
 
 ```sh
 hack/soak/compare.sh
 ```
 
-It stops the writers, waits until the Treebind has settled, and compares the two sides. The application writer is stopped by a
-file in its container, `/state/pause`, and not by scaling its Deployment to 0, because the measurer that reads the claim is in
-the same pod. The remote writer is scaled to 0.
+It keeps the logs of the pods, stops the writers, waits until the Treebind has settled, and compares the two sides. The
+application writer is stopped by a file in its container, `/state/pause`, and not by scaling its Deployment to 0, because the
+measurer that reads the claim is in the same pod. The remote writer is scaled to 0.
+
+It runs `logs.sh` first, because the scale deletes the pod of the remote writer and its log with it. If `logs.sh` fails, for
+example because there is no `docker`, the script prints a `WARNING:` and goes on with the comparison. It also follows the log of
+the remote writer into `soak-data/remote-writer-<time>.log` until that pod ends, and takes the last line of the writer from the
+file. `compare.sh --now` does neither: it stops nothing.
 
 **Settled** means that the head of the branch in the repository, the head of the checkout on the claim (the loose file
 `.treebind/git/refs/heads/<branch>`), `status.lastSyncedCommit`, the condition `Synced` and the number of files of the claim did
@@ -154,6 +165,31 @@ shallow clone on the host. Then it prints:
 
 It exits 0 only when all five lists are empty, and saves what it printed in `soak-data/compare-<time>.txt`. The writers stay
 stopped, and the script prints the two commands that start them again.
+
+### The logs of the pods
+
+`kubectl logs` shows the newest file of the log of a container. The kubelet rotates that log when it is 10 MiB and keeps only a
+few of the rotated files, so after days `kubectl logs` shows hours: after 9 days it showed 4 hours of the log of the sync agent. And
+the log of a pod is deleted with the pod, and every log with the cluster. `hack/soak/logs.sh` keeps them:
+
+```sh
+hack/soak/logs.sh
+```
+
+It lists the nodes of the cluster with `kind get nodes`, copies `/var/log/pods` out of each with `docker cp` into
+`soak-data/pod-logs-<time>/<node>/`, and prints the path and the size of each node's copy. The `<time>` is UTC, as
+`20261220T150405Z`. The directory of a pod there has the rotated files (`0.log.<time>`) beside the newest, `0.log`, for each
+container. Beside the nodes it writes three small files with what `kubectl` says of the cluster: `treebind.yaml` (the Treebind
+objects), `pods.json` (the pods of every namespace) and `events.txt` (the events). It reads no Secret. A node that cannot be
+copied is reported, the others are still copied, and the script exits 1 at the end and names what it did not keep. It also exits
+1, with a line that says why, when `docker` or the cluster is not there.
+
+`logs.sh` keeps the logs as they are when it runs, so a second run makes a second directory. `compare.sh` runs it before it
+stops the writers, and `down.sh` prints a line, when `soak-data` has no `pod-logs-<time>`, that the logs go with the cluster.
+
+It needs Docker, as kind does here. With kind on another runtime, copy `/var/log/pods` out of the node by hand, with the `cp` of
+that runtime, into a directory of `soak-data`. `treebind.yaml` has the address of the repository, and the logs of the agent can
+name it as well: read them before you attach any of them to an issue.
 
 ## Read the report
 
@@ -244,7 +280,8 @@ the remote writer.
 ### When the run is over
 
 Remove the deploy key from the repository, delete the branch, delete the key file on the host, and run `hack/soak/down.sh`, which
-deletes the cluster and with it the Secret.
+deletes the cluster and with it the Secret and the logs of the pods. If you have not run `compare.sh` or `hack/soak/logs.sh`,
+run one of them first ([the logs of the pods](#the-logs-of-the-pods)).
 
 ## Settings
 
@@ -254,7 +291,7 @@ which repository the run has from it, for what the environment does not set.
 | Variable | Default | What it sets |
 | :-- | :-- | :-- |
 | `SOAK_CLUSTER` | `treebind-soak` | The kind cluster. `down.sh` deletes only a cluster named `treebind-soak` or `treebind-soak-<something>` |
-| `SOAK_DIR` | `./soak-data` | Where the record, the reports, the kubeconfig of the cluster and the settings are |
+| `SOAK_DIR` | `./soak-data` | Where the record, the reports, the logs of the pods, the kubeconfig of the cluster and the settings are |
 | `SOAK_NAMESPACE` | `treebind-soak-app` | The namespace of the Treebind, the claim, the application and the remote writer |
 | `SOAK_SUBPATH` | `soak` | The directory of the claim that the Treebind syncs, and the application mounts |
 | `SOAK_MODE` | `dev` | `dev` builds the images from the checkout, `release` installs the published chart |
