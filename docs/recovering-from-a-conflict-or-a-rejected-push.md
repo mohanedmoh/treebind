@@ -58,7 +58,8 @@ kubectl events --for treebind/<name>
 [Metrics and events](metrics-and-events.md#events) says which change makes which event. What each condition says
 ([the status page](agent-status.md#what-synced-and-conflict-say) has the whole of it):
 
-- **`Synced` `True` with `InSync`.** No step of the sync has failed, and the agent has seen the volume and the repository agree. If
+- **`Synced` `True` with `InSync`.** No step of the sync has failed, or one has failed for less than four intervals with a reason
+  that the sync puts right by itself, and the agent has seen the volume and the repository agree. If
   something you expected has not reached the repository, the sync did not fail: see
   [my change has not reached the repository](#my-change-has-not-reached-the-repository).
 - **`Synced` `False`.** A step failed, and the reason is the one of that step. The message says which step, what the reason means,
