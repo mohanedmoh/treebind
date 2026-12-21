@@ -458,5 +458,5 @@ deleting the CRD deletes every Treebind of the cluster.
 - **It signs in with an ssh key.** An `https://` repository takes a token instead, in `spec.repository.auth.tokenSecretRef`
   ([credentials](credentials.md)). A host that needs a particular user name with its token, such as a GitLab deploy token or
   Bitbucket Cloud, is not supported yet.
-- **The agent polls.** It asks the repository at every interval; webhooks from Git hosts are planned
-  ([#61](https://github.com/mohanedmoh/treebind/issues/61)).
+- **The agent polls.** It asks the repository at every interval. A Git host can say that something was pushed, so that it pulls
+  within seconds: that needs the receiver of the operator, which is off by default and not in a release yet ([the webhook](webhook.md)).
