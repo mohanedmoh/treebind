@@ -1,7 +1,7 @@
 # API versioning and deprecation
 
-Treebind is alpha: its API is `v1alpha1`, under the placeholder group `treebind.example.org`, and may still break.
-Compatibility is promised from `v1beta1` on.
+Treebind's releases are beta, and its API is not: it is `v1alpha1`, under the placeholder group `treebind.example.org`, and
+may still break. Compatibility is promised from `v1beta1` on.
 
 ## What is covered
 
@@ -23,12 +23,12 @@ secret, and its notes say so.
 | Stage | What may change | How you are told |
 | :-- | :-- | :-- |
 | `v1alpha1`, today | Anything, except that a patch release has fixes only ([versions](releasing.md#versions-and-tags)) | No notice ahead. The release notes say what breaks and what to do |
-| One breaking release before beta ([ADR 0041](adr/0041-what-the-breaking-release-before-beta-changes-in-the-api.md)) | The API group, and the removals and stricter rules planned with it | The release notes. You create your Treebinds again; the claims keep their data |
+| One breaking release, before `v1beta1` ([ADR 0041](adr/0041-what-the-breaking-release-before-beta-changes-in-the-api.md)) | The API group, and the removals and stricter rules planned with it | The release notes. You create your Treebinds again; the claims keep their data |
 | `v1beta1`, then `v1` | Compatible changes only | [Deprecation](#deprecation-and-removal) |
 
-The first beta serves `v1beta1` beside `v1alpha1`, with the same schema and conversion `None`, so you create nothing
-again. Change `apiVersion` in your manifests before `v1alpha1` goes. A later version with another schema needs a
-conversion plan in an ADR first.
+The first release that serves `v1beta1` serves it beside `v1alpha1`, with the same schema and conversion `None`, so you
+create nothing again. Change `apiVersion` in your manifests before `v1alpha1` goes. A later version with another schema
+needs a conversion plan in an ADR first.
 
 ## Compatible changes
 
@@ -63,10 +63,10 @@ The release notes announce it and say what to use instead. A deprecated field's 
 the page that lists a reason, metric or label says it, and a deprecated version is marked in the CRD, so `kubectl` warns
 whoever uses it.
 
-A deprecated version stays served for at least **2 minor releases and 6 months** (a beta, and `v1alpha1`, which the
-first beta deprecates), or **4 minor releases and 12 months** (`v1`). Both must pass, counted from the release that
-deprecates it. Patches and further pre-releases of one minor version do not count. A version is removed only after the
-stored objects are rewritten in a newer one.
+A deprecated version stays served for at least **2 minor releases and 6 months** (`v1beta1`, and `v1alpha1`, which the
+first release that serves `v1beta1` deprecates), or **4 minor releases and 12 months** (`v1`). Both must pass, counted
+from the release that deprecates it. Patches and further pre-releases of one minor version do not count. A version is
+removed only after the stored objects are rewritten in a newer one.
 
 ## Upgrades
 

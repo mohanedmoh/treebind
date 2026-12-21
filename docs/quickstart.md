@@ -7,7 +7,7 @@ in `kubectl describe`. It takes about ten minutes, most of it spent pulling imag
 on a fresh kind cluster, as it is written, for every change to the code and to this page
 ([the development guide](development.md#the-quickstart) says how).
 
-Treebind is alpha software. Read [what this page does not show](#what-this-page-does-not-show) before you use it with
+Treebind is beta software. Read [what this page does not show](#what-this-page-does-not-show) before you use it with
 anything that matters.
 
 ## Before you start
@@ -33,7 +33,7 @@ kind create cluster --name treebind
 
 <!-- tested: install -->
 ```sh
-helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version 0.0.1-alpha.8 \
+helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version 0.1.0-beta.1 \
   --namespace treebind-system --create-namespace --wait
 ```
 
@@ -437,9 +437,10 @@ deleting the CRD deletes every Treebind of the cluster.
 
 ## What this page does not show
 
-- **Treebind is alpha.** Its releases are pre-releases, and its API is `v1alpha1`. The API group, `treebind.example.org`, is a
+- **Treebind is beta.** Its releases are pre-releases, and its API is `v1alpha1`. The API group, `treebind.example.org`, is a
   placeholder that will change before a stable release ([#15](https://github.com/mohanedmoh/treebind/issues/15)), and with it
-  the `apiVersion` of every Treebind, which you will then have to create again. Do not use it with data that you cannot lose.
+  the `apiVersion` of every Treebind, which you will then have to create again; the claims keep their data. Keep your own
+  backups of what is on a claim.
 - **Its tests run on kind.** This page and most end-to-end tests run on kind clusters of one node, with kind's `local-path`
   storage; the end-to-end tests of where the sync pod runs, of a drain and of an application that moves run on a kind cluster of
   three nodes, with volumes that every node mounts. The conformance suite also runs against NFS on a kind cluster of three nodes.
@@ -459,4 +460,4 @@ deleting the CRD deletes every Treebind of the cluster.
   ([credentials](credentials.md)). A host that needs a particular user name with its token, such as a GitLab deploy token or
   Bitbucket Cloud, is not supported yet.
 - **The agent polls.** It asks the repository at every interval. A Git host can say that something was pushed, so that it pulls
-  within seconds: that needs the receiver of the operator, which is off by default and not in a release yet ([the webhook](webhook.md)).
+  within seconds: that needs the receiver of the operator, which is off by default and new in `v0.1.0-beta.1` ([the webhook](webhook.md)).

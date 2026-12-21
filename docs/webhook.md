@@ -42,14 +42,13 @@ Git host --HTTPS--> ingress or gateway --HTTP--> receiver (in the operator) --> 
 With the chart:
 
 ```sh
-helm upgrade --install treebind <the chart> --namespace treebind-system --create-namespace --set receiver.enabled=true
+helm upgrade --install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version 0.1.0-beta.1 \
+  --namespace treebind-system --create-namespace --set receiver.enabled=true
 ```
 
-> **Not in a release yet.** The receiver and `spec.repository.webhook` are in `main`, and the newest release, `v0.0.1-alpha.8`, has
-> neither, so `<the chart>` is the chart of a checkout until the next release. Its version is `0.0.0-dev`, whose images no release
-> publishes: build the operator and the agent image into your cluster and pass them to the chart, as
-> [local development](development.md#the-helm-chart) shows, with `--set receiver.enabled=true` added. On a release that is already
-> installed, keep the values that it was installed with (`--reuse-values`, or the file of your values), or `helm upgrade` puts the defaults back.
+> **New in `v0.1.0-beta.1`.** The receiver and `spec.repository.webhook` are not in `v0.0.1-alpha.8` or any release before it. On a
+> release that is already installed, keep the values that it was installed with (`--reuse-values`, or the file of your values), or
+> `helm upgrade` puts the defaults back.
 
 `receiver.port` is the port that the operator serves it on, 8082 by default, and the chart makes a ClusterIP Service for it,
 `treebind-receiver-service` with the release `treebind`, on port 80. The chart makes no Ingress and no route: which one your cluster
