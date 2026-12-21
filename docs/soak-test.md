@@ -60,6 +60,9 @@ write. An application that starts first makes the kubelet make the directory as 
 writes a line to `soak-data/events.log` when something changed between two samples. It keeps no state, so it is safe to kill and
 start again, and the gap shows in the log. Everything the scripts write is in `soak-data` of the directory they are run from, or
 in `SOAK_DIR`. The scripts keep what they need to know of the run in `soak-data/soak.env`, so the later commands need no settings.
+Besides `samples.jsonl`, `events.log` and `soak.env`, `up.sh` writes `setup.txt` and the `kubeconfig` of the cluster,
+`compare.sh` writes `compare-<time>.txt` and `remote-writer-<time>.log`, and `logs.sh` writes the directory `pod-logs-<time>`
+([the logs of the pods](#the-logs-of-the-pods)).
 
 ### Two modes for the operator
 
@@ -126,15 +129,23 @@ is short of CPU does the same without stopping: in the ten minutes after, the lo
 40 and 88, and the operator pods restarted four and five more times. Restarts like these say something about the host, and not
 about Treebind, so read the lines under a restart before you count it against the operator.
 
+Run `hack/soak/logs.sh` now and then on a run of weeks: the cluster does not keep the logs for you
+([the logs of the pods](#the-logs-of-the-pods)).
+
 ## Stop it and compare
 
 ```sh
 hack/soak/compare.sh
 ```
 
-It stops the writers, waits until the Treebind has settled, and compares the two sides. The application writer is stopped by a
-file in its container, `/state/pause`, and not by scaling its Deployment to 0, because the measurer that reads the claim is in
-the same pod. The remote writer is scaled to 0.
+It keeps the logs of the pods, stops the writers, waits until the Treebind has settled, and compares the two sides. The
+application writer is stopped by a file in its container, `/state/pause`, and not by scaling its Deployment to 0, because the
+measurer that reads the claim is in the same pod. The remote writer is scaled to 0.
+
+It runs `logs.sh` first, because the scale deletes the pod of the remote writer and its log with it. If `logs.sh` fails, for
+example because there is no `docker`, the script prints a `WARNING:` and goes on with the comparison. It also follows the log of
+the remote writer into `soak-data/remote-writer-<time>.log` until that pod ends, and takes the last line of the writer from the
+file. `compare.sh --now` does neither: it stops nothing.
 
 **Settled** means that the head of the branch in the repository, the head of the checkout on the claim (the loose file
 `.treebind/git/refs/heads/<branch>`), `status.lastSyncedCommit`, the condition `Synced` and the number of files of the claim did
@@ -154,6 +165,32 @@ shallow clone on the host. Then it prints:
 
 It exits 0 only when all five lists are empty, and saves what it printed in `soak-data/compare-<time>.txt`. The writers stay
 stopped, and the script prints the two commands that start them again.
+
+### The logs of the pods
+
+`kubectl logs` shows the newest file of the log of a container. The kubelet rotates that log when it is 10 MiB and keeps only a
+few of the rotated files, so after days `kubectl logs` shows hours: after 9 days it showed 4 hours of the log of the sync agent. And
+the log of a pod is deleted with the pod, and every log with the cluster. `hack/soak/logs.sh` keeps them:
+
+```sh
+hack/soak/logs.sh
+```
+
+It lists the nodes of the cluster with `kind get nodes`, copies `/var/log/pods` out of each with `docker cp` into
+`soak-data/pod-logs-<time>/<node>/`, and prints the path and the size of each node's copy. The `<time>` is UTC, as
+`20261220T150405Z`. The directory of a pod there has the rotated files (`0.log.<time>`, and `0.log.<time>.gz` for the older ones,
+which the kubelet compresses) beside the newest, `0.log`, for each container. Beside the nodes it writes three small files with what
+`kubectl` says of the cluster: `treebind.yaml` (the Treebind objects), `pods.json` (the pods of every namespace) and `events.txt`
+(the events). It reads no Secret. A node that cannot be copied is reported, the others are still copied, and the script exits 1 at
+the end and names what it did not keep. It also exits 1, with a line that says why, when `docker` or the cluster is not there.
+
+`logs.sh` keeps the logs as they are when it runs, so a second run makes a second directory. `compare.sh` runs it before it
+stops the writers, and `down.sh` prints a line, when `soak-data` has no `pod-logs-<time>`, that the logs go with the cluster.
+
+It needs Docker, as kind does here. With kind on another runtime, copy `/var/log/pods` out of the node by hand, with the `cp` of
+that runtime, into a directory of `soak-data`. `treebind.yaml` has the address of the repository, `pods.json` has it in the
+environment of the remote writer's pod, and the logs of the agent and of the remote writer name it as well, in the copies of
+`/var/log/pods` and in `remote-writer-<time>.log`: read them before you attach any of them to an issue.
 
 ## Read the report
 
@@ -244,7 +281,8 @@ the remote writer.
 ### When the run is over
 
 Remove the deploy key from the repository, delete the branch, delete the key file on the host, and run `hack/soak/down.sh`, which
-deletes the cluster and with it the Secret.
+deletes the cluster and with it the Secret and the logs of the pods. If you have not run `compare.sh` without `--now` or
+`hack/soak/logs.sh`, run one of them first ([the logs of the pods](#the-logs-of-the-pods)).
 
 ## Settings
 
@@ -254,7 +292,7 @@ which repository the run has from it, for what the environment does not set.
 | Variable | Default | What it sets |
 | :-- | :-- | :-- |
 | `SOAK_CLUSTER` | `treebind-soak` | The kind cluster. `down.sh` deletes only a cluster named `treebind-soak` or `treebind-soak-<something>` |
-| `SOAK_DIR` | `./soak-data` | Where the record, the reports, the kubeconfig of the cluster and the settings are |
+| `SOAK_DIR` | `./soak-data` | Where the record, the reports, the logs of the pods, the kubeconfig of the cluster and the settings are |
 | `SOAK_NAMESPACE` | `treebind-soak-app` | The namespace of the Treebind, the claim, the application and the remote writer |
 | `SOAK_SUBPATH` | `soak` | The directory of the claim that the Treebind syncs, and the application mounts |
 | `SOAK_MODE` | `dev` | `dev` builds the images from the checkout, `release` installs the published chart |
@@ -333,22 +371,42 @@ grew from 5908 to 6764 KiB: 856 KiB, which is 50 KiB for each commit. `.treebind
 which is 52 KiB for each commit. The synced directory grew by 60 KiB, because the number of files is held between its limits.
 These are sizes on disk, from `du -sk`, which counts blocks of 4 KiB. A commit makes about 12 loose objects on average, 198 in these
 17 commits: the blobs of the files that it changed, a tree for each directory above them, and the commit. Each takes a block. In both
-runs the number of loose objects only went up with the commits: nothing repacked them. A fast run, with an application
-change every 2 seconds and 237 commits, grew `.treebind` by 20520 KiB: 87 KiB for each commit.
+runs the number of loose objects only went up with the commits: nothing repacked them, because the agent packs its Git directory
+only at about 6700 loose objects or 50 packs ([ADR 0043](adr/0043-the-agent-packs-the-objects-of-its-git-directory-with-a-repack-under-the-writer-lock.md)),
+and 17 commits make 198. A fast run, with an application change every 2 seconds and 237 commits, grew `.treebind` by 20520 KiB:
+87 KiB for each commit, which is at most 5130 loose objects, also under the 6700.
 
 At about 1200 commits a day (50 an hour):
 
 | What | Arithmetic | A day | 14 days |
 | :-- | :-- | --: | --: |
-| The repository, as loose objects | 1200 x 50 KiB | about 59 MB | about 820 MB |
-| `.treebind` on the claim | 1200 x 52 KiB | about 61 MB | about 860 MB |
+| The repository, as loose objects | 1200 x 50 KiB | about 59 MiB | about 820 MiB |
+| `.treebind` on the claim, as loose objects, without the maintenance | 1200 x 52 KiB | about 61 MiB | about 850 MiB |
+| `.treebind` on the claim, measured with the maintenance, over 9.3 days | 7361 KiB x 14 | 7.2 MiB | about 100 MiB |
 
-A Git host keeps its objects packed, and a packed object takes no more than the loose one, which `du` rounds up to a block. So 820 MB
+A Git host keeps its objects packed, and a packed object takes no more than the loose one, which `du` rounds up to a block. So 820 MiB
 is a ceiling for the repository after 14 days at the defaults, and it is under 1 GB. One packed size was measured: after `git gc`,
 a copy of the branch with 49 commits and 415 files, which are 3.6 MB of text and binary files, was 1200 KiB. Most of that is the files
-that are there at the end, and what each commit adds to a packed repository was not measured. Nothing packs `.treebind`, so 860 MB is the
-figure to plan the claim for. The default claim asks for 2 Gi, and the `local-path` of kind does not hold a claim to its size. The files
-that each writer keeps are 200 to 2000, from 1 to 16 KiB and about 8.5 KiB on average, which is 2 to 17 MB for each writer.
+that are there at the end, and what each commit adds to a packed repository was not measured.
+
+The second row is what `.treebind` takes without the maintenance, and it is not the figure to plan the claim for: the agent has
+packed its Git directory since #289 ([ADR 0043](adr/0043-the-agent-packs-the-objects-of-its-git-directory-with-a-repack-under-the-writer-lock.md)).
+After a pull it runs `git repack` when there are about 6700 loose objects, which puts them in a pack, and when there are 50 packs, which
+puts every pack in one ([the Git directory](git-directory.md#room-on-the-claim) says how). The third row is the measured figure, and
+the one to plan for. It is from the soak of v0.0.1-alpha.8, 9.3 days with the defaults against a private repository on github.com, at
+about 1240 commits a day: 11538 commits on the branch, 7180 of them the agent's, with 4000 files of 1 to 16 KiB, one new file in twenty
+binary. `.treebind` on the claim was 69556 KiB (67.9 MiB) at the end and 83876 KiB (81.9 MiB) at most, and it grew 7361 KiB (7.2 MiB)
+a day from the first sample to the last. The size is not a straight line: it goes up with the loose objects and falls when the
+maintenance packs them, which it did 13 times, one every 17 hours. The maximum was read two minutes before the last of these, and the
+last sample about six hours after it. At the end the Git directory held 15 packs (46.6 MiB) and 2787 loose objects (11.2 MiB).
+
+The repack of every pack has not run yet: it comes at 50 packs, about the 30th day at this rate. A `git gc` on a copy of the Git
+directory at the end, which is not what the agent runs but puts the objects in one pack too, gave 1 pack and 50304 KiB (49.1 MiB) from
+69508 KiB (67.9 MiB). That is about what that repack will take back: about a quarter. At the rate of 9.3 days, 14 days is about 100 MiB.
+The 14 days were not run to the end: the soak was stopped at 9.3 days, so that is the rate carried on, and what `.treebind` does after
+the repack of every pack was not seen. The default claim asks for 2 Gi, which holds it, and the `local-path` of kind does not hold a
+claim to its size. The files that each writer keeps are 200 to 2000, from 1 to 16 KiB and about 8.5 KiB on average, which is 2 to 17 MB
+for each writer.
 
 ## How big the host has to be
 
@@ -418,8 +476,9 @@ What the numbers say:
   needs shows it as restarts of the operator with `leader election lost` in its log, and as a node that metrics-server cannot read.
   That happened here, with other work on the host: its load average was between 20 and 190 for most of an hour.
 - **Disk.** The node image is 941 MB. Inside the node the images and the containers took 1.4 GB, and etcd 126 MB. The claim is about
-  0.9 GB more after 14 days ([above](#what-the-repository-and-treebind-grow-by)), and the Git remote of the cluster, with
-  `SOAK_REMOTE=local`, about 0.8 GB. That is 3.4 GB in all, or 4.2 GB with the local remote, so **10 GiB** of free disk is enough.
+  0.15 GB more after 14 days: about 100 MiB of `.treebind` ([above](#what-the-repository-and-treebind-grow-by)) and 48 MiB of the
+  files that it syncs, at 4000 files. The Git remote of the cluster, with `SOAK_REMOTE=local`, is about 0.8 GB. That is 2.6 GB in
+  all, or 3.4 GB with the local remote, so **10 GiB** of free disk is enough.
 - **Time to start.** `up.sh` took 425 seconds in the fast run, 315 in the default run and 232 when the fast run was repeated, most of
   it the build of the images and the pulls. With `SOAK_MODE=release` there is no build.
 

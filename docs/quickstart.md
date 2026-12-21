@@ -318,8 +318,8 @@ Status:
   Last Synced Commit:      d3de362c7f767512370c8f7925836405289a79d2
 ```
 
-`Synced` `True` with `InSync` says that no step of the sync failed and that the volume and the repository agree at
-`Last Synced Commit`, the commit that the agent pushed. `Conflict` `False` says that nothing waits for a person. `kubectl get
+`Synced` `True` with `InSync` says that no step of the sync failed, or none for four intervals with a reason that the sync
+puts right by itself, and that the volume and the repository agree at `Last Synced Commit`, the commit that the agent pushed. `Conflict` `False` says that nothing waits for a person. `kubectl get
 treebind -n demo` shows `Ready`, `Synced` and `Conflict` in its columns, and changes of `Synced`, `Conflict`, `FilesLeftOut`,
 `GitHostReachable` and `VolumeRoomLow` are also events of the Treebind, which `kubectl -n demo events --for treebind/quickstart` lists ([metrics and events](metrics-and-events.md)).
 [Reading the sync agent's status](agent-status.md#what-synced-and-conflict-say) says what every reason means, and

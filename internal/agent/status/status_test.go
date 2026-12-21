@@ -173,6 +173,46 @@ func TestReportFormatWithWhatTheAgentKnowsOfTheGitHost(t *testing.T) {
 	}
 }
 
+// A check that failed says since when it has failed with its reason, by the agent's clock (docs/adr/0090). It is a field of the
+// check and not a new version of the report: absent for a check that did not fail, as TestReportFormat shows, and from an agent of
+// an earlier release.
+func TestReportFormatSaysSinceWhenAFailedCheckHasFailed(t *testing.T) {
+	const want = `{"version":1,"treebind":{"namespace":"apps","name":"dashboards"},` +
+		`"startedAt":"2026-11-12T09:00:00Z","time":"2026-11-12T09:30:00Z","checks":[` +
+		`{"name":"Pull","outcome":"Passed","message":"up to date"},` +
+		`{"name":"Push","outcome":"Failed","reason":"NonFastForward","message":"the branch moved","since":"2026-11-12T09:29:15.5Z"}]}`
+	failing := time.Date(2026, 11, 12, 9, 29, 15, 500_000_000, time.UTC)
+	handler := NewHandler(func() Report {
+		return Report{Treebind: sampleReport().Treebind, StartedAt: started, Checks: []Check{
+			{Name: "Pull", Outcome: string(preflight.Passed), Message: "up to date"},
+			{Name: "Push", Outcome: string(preflight.Failed), Reason: "NonFastForward", Message: "the branch moved", Since: failing},
+		}}
+	}, onlyGoodToken)
+	handler.now = func() time.Time { return reported }
+
+	w := request(handler, http.MethodGet, Path, "Bearer "+goodToken)
+
+	if got := w.Body.String(); got != want {
+		t.Errorf("the report changed:\n got %s\nwant %s", got, want)
+	}
+	// The operator reads it back with the same type, to the nanosecond.
+	var report Report
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil || len(report.Checks) != 2 {
+		t.Fatalf("the body is not a report with two checks: %v: %s", err, w.Body.String())
+	}
+	if got := report.Checks[1].Since; !got.Equal(failing) {
+		t.Errorf("since read back = %s, want %s", got, failing)
+	}
+	if got := report.Checks[0].Since; !got.IsZero() {
+		t.Errorf("a check that passed has since %s, want none", got)
+	}
+	var older Report
+	if err := json.Unmarshal([]byte(`{"version":1,"checks":[{"name":"Push","outcome":"Failed","reason":"PushFailed","message":"m"}]}`),
+		&older); err != nil || len(older.Checks) != 1 || !older.Checks[0].Since.IsZero() {
+		t.Errorf("a report of an earlier release reads as %+v, %v, want a failed check with no since", older.Checks, err)
+	}
+}
+
 // The type of the file system of the volume is a field of the report and not a new version of it (docs/adr/0066): it is
 // absent without one, as TestReportFormat shows, and a reader that does not know it ignores it.
 func TestReportFormatWithTheTypeOfTheFileSystem(t *testing.T) {

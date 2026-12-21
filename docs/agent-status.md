@@ -67,22 +67,36 @@ fails and a poll that fails clear nothing.
 
 | Status | Reason | Means | What to check |
 | :-- | :-- | :-- | :-- |
-| `True` | `InSync` | No step of the sync has failed, and the agent has seen the checkout and the branch agree since it started, at `status.lastSyncedCommit` | Nothing |
-| `True` | `PullRequestOpen` | No step has failed, and the commits of the volume wait in a [pull request](pull-requests.md) for a person to merge it, so the volume and the followed branch do not agree yet. The `PullRequest` check has the number and the address | Review and merge the pull request, or close it |
-| `False` | The reason of the step that failed, as its check spells it: `FetchFailed`, `Blocked`, `TooManyDeletions`, `PushRejected` and the others of [the checks](#what-the-report-holds) | A step failed. The message says which step, what the reason means, and at which commit the volume and the repository last agreed | The check of the same name in the report and the log of the sync pod, which say which file and what the Git host said. The page of the step says what to do: [the checkout](checkout.md), [pulling](pull.md), [local changes](local-changes.md). For a push that the host refused and for a conflict that was not resolved, [recovering from a conflict or a rejected push](recovering-from-a-conflict-or-a-rejected-push.md) starts from these conditions |
+| `True` | `InSync` | No step of the sync has failed, or one has failed for less than four intervals with a reason that the sync puts right by itself ([below](#synced)), and the agent has seen the checkout and the branch agree since it started, at `status.lastSyncedCommit` | Nothing |
+| `True` | `PullRequestOpen` | No step has failed, or one has failed for less than four intervals with a reason that the sync puts right by itself, and the commits of the volume wait in a [pull request](pull-requests.md) for a person to merge it, so the volume and the followed branch do not agree yet. The `PullRequest` check has the number and the address | Review and merge the pull request, or close it |
+| `False` | The reason of the step that failed, as its check spells it: `FetchFailed`, `Blocked`, `TooManyDeletions`, `PushRejected` and the others of [the checks](#what-the-report-holds) | A step failed: at once for a reason that needs a person, and for one that the sync puts right by itself once the step has failed with it for four intervals ([below](#synced)). The message says which step, what the reason means, and at which commit the volume and the repository last agreed | The check of the same name in the report and the log of the sync pod, which say which file and what the Git host said. The page of the step says what to do: [the checkout](checkout.md), [pulling](pull.md), [local changes](local-changes.md). For a push that the host refused and for a conflict that was not resolved, [recovering from a conflict or a rejected push](recovering-from-a-conflict-or-a-rejected-push.md) starts from these conditions |
 | `False` | `SyncFailed` | A step failed with a reason that this release of the operator does not define, as an agent of another release can report | The log of the sync pod, and whether the operator and the agent image are of the same release |
 | `Unknown` | `AwaitingAgentReport` | The operator has not polled yet | Wait a minute |
 | `Unknown` | `SyncPending` | No step has failed, and the agent has not seen the volume and the repository agree since it started: the lock, the checkout, the first pull or the first push is still to come, as after every start of the sync pod | Wait: the first pull comes within one interval of the checkout |
 | `Unknown` | `AgentOutdated` | The report is of another pod template than the spec gives now, as while the sync pod is replaced after a change of the spec, or of an agent of the release before, which reports none. A change of only the pod affinity (`spec.placement.appSelector`) does not count: it changes nothing that the agent does, and neither does a template that waits for a new agent image ([upgrading the operator](#upgrading-the-operator)) | Wait for the new pod. If it lasts, `Ready` says whether the sync objects could not be updated (`ReconcileFailed`), and `kubectl describe pod` says why the new pod does not run |
 | `Unknown` | `AgentUnreachable` | The operator has not read a report for 3 minutes, whatever the reason, so it does not know what the sync does: `AgentUnreachable` is `True`, or it is `Unknown` because the sync pod does not run (`AgentNotRunning`) or the operator cannot make the call (`TokenUnavailable`, `KeysUnavailable`). For the second, the 3 minutes count only once a report has been read: a Treebind that was never read keeps `AwaitingAgentReport`. The next report puts it back | `AgentUnreachable` says why, and `Ready` says why the sync pod does not run |
 
-- **It follows the steps, not the files.** `True` says that no step failed and that the agent has seen the two agree, or, with
-  `PullRequestOpen`, that the commits wait in a pull request, and not
+- **It follows the steps, not the files.** `True` says that no step has failed for longer than the sync puts it right in, and
+  that the agent has seen the two agree, or, with `PullRequestOpen`, that the commits wait in a pull request, and not
   that nothing waits. Files that the application wrote and that have not settled, files that have settled and are not
   committed yet, and commits of the checkout that are not pushed yet are no failure, so they do not make `Synced` `False`.
   `status.lastSyncedCommit` says at which commit the volume and the repository last agreed.
 - **The reason is of the first step that failed.** The order is the one of the report. A reason that needs a person comes
   before one that waits for the Git host, so that a host that does not answer does not hide a file that someone has to move.
+  A failure that is still within its four intervals (next) is passed over.
+- **A step that puts itself right shows after four intervals.** A step that fails with `FetchFailed` or `PushFailed`, or, for
+  a Treebind that syncs in both directions, with `NonFastForward` or `Blocked`, is tried again by the agent, and is usually over
+  within a few tries. `Synced` says such a failure only once the step has failed with that reason for four times
+  `spec.sync.interval`, 2 minutes with the default of 30 seconds, counted by the agent's clock from the `since` of its check
+  to the time of the report. Until then it stays `True`, with the message of `True`. In a soak of 9.3 days a
+  `NonFastForward` was over in 16 seconds at the median, 41 seconds at the 99th percentile and 268 seconds at the most, a
+  `FetchFailed` in 49 seconds at the median and 62 at the 90th percentile, and a `PushFailed` in 115 seconds at the 90th
+  percentile; without the wait `Synced` turned `False` and back about 20 times a day, each time with an event. A reason that
+  needs a person, such as `PushRejected` or `TooManyDeletions`, shows at once. So does a failure from an agent of an earlier
+  release, which does not say since when, and a failure before the agent has seen the volume and the repository agree since
+  it started, when `Synced` is not `True` to begin with. The check in the report and the log of the sync pod say every
+  failure at once, and [`GitHostReachable`](#githostreachable) says when the host did not answer
+  ([ADR 0090](adr/0090-synced-waits-four-intervals-for-a-step-that-heals-itself.md)).
 - **A restart makes it `Unknown`.** The agent keeps what it saw in memory, so after every start of the sync pod `Synced` says
   `SyncPending` until the first pull or push that finds the two in agreement, or `False` if a step fails first. It is `True`
   again after that, with the commit and the time of the status as they were if nothing new came.
@@ -98,8 +112,8 @@ fails and a poll that fails clear nothing.
 | Status | Reason | Means | What to check |
 | :-- | :-- | :-- | :-- |
 | `True` | The reason of the update that could not be made: `Blocked`, `TooManyDeletions`, `TooManyCommits`, `CaseCollision`, `Refused`, `InsufficientSpace`, `SigningFailed` or `PullFailed` | The last pull found that your directory and the repository each have commits that the other lacks, and could not resolve it with `spec.sync.conflictPolicy`. Local work waits for a person | The message, the `Pull` and `Conflict` checks of the report, [conflicts](conflicts.md) and [what to do](recovering-from-a-conflict-or-a-rejected-push.md#a-conflict-that-was-not-resolved). A pull that passes without a conflict puts it back to `False` |
-| `False` | `ConflictResolved` | The last conflict that the agent found since it started was resolved by the policy. The message says which side won and where the version that lost is: with `followRemote` the commits of your directory are kept only on the volume, as `refs/treebind/local/<number>` in `.treebind/git`, and are never pushed to the Git host; with `followLocal` the repository's version is in the history of the branch, on the Git host | The `Conflict` check names the policy, the counts and the exact ref. [Where each policy leaves your version](recovering-from-a-conflict-or-a-rejected-push.md#where-each-policy-leaves-your-version) says how to read it |
-| `False` | `NoConflict` | The agent knows of no conflict that waits, and has resolved none since it started. It is also the answer for a `pull` Treebind, which has no conflict to resolve: an update that it cannot take, `Diverged` among them, makes `Synced` `False` | Nothing |
+| `False` | `ConflictResolved` | The last conflict that the agent found since it started was resolved by the policy: a file that both sides changed took the winner's version, or a file could not be put on it. The message says which side won and where the version that lost is: with `followRemote` the commits of your directory are kept only on the volume, as `refs/treebind/local/<number>` in `.treebind/git`, and are never pushed to the Git host; with `followLocal` the repository's version is in the history of the branch, on the Git host | The `Conflict` check names the policy, the counts and the exact ref. [Where each policy leaves your version](recovering-from-a-conflict-or-a-rejected-push.md#where-each-policy-leaves-your-version) says how to read it |
+| `False` | `NoConflict` | The agent knows of no conflict that waits, and has resolved none since it started. A pull that brought your directory and the repository together, with no file that both changed in different ways and none that could not be put on the winner's version, is no conflict and does not change it ([ADR 0089](adr/0089-a-pull-that-overrides-no-file-is-not-a-conflict.md)), so two writers that change different files leave it `NoConflict`. It is also the answer for a `pull` Treebind, which has no conflict to resolve: an update that it cannot take, `Diverged` among them, makes `Synced` `False` | Nothing |
 | `Unknown` | As `Synced` | `Conflict` is `Unknown` whenever `Synced` is, for a Treebind that only pulls too, with the same reason and message | See `Synced` |
 
 The agent keeps what it knows of a conflict in memory. After a restart the `Conflict` check is skipped until a conflict has
@@ -135,9 +149,10 @@ Whether the Git host of `spec.repository.url` answers the sync agent. After a ca
 the words of Git do not tell apart, the agent probes the host once: it looks up the name and opens a TCP connection to the port
 of the address (22 for `ssh://`, 443 for `https://`, or the port that the address names), with 5 seconds for each, sends nothing
 and closes it. For a Treebind with a proxy it connects to the proxy and sends the one request that asks it for the host
-(`CONNECT`), and nothing after it. It does not change `Synced` or `Ready`: `Synced` keeps the reason of the step, such as `FetchFailed`, and this
-condition says why the step could not reach the host
-([ADR 0058](adr/0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md)).
+(`CONNECT`), and nothing after it. It does not change `Synced` or `Ready`: `Synced` keeps the reason of the step, such as
+`FetchFailed`, once the step has failed with it for four intervals, and this condition says why the step could not reach the
+host, from the first call that failed. A host that is away for a minute now and then shows here and not in `Synced`, because
+the sync got through ([ADR 0058](adr/0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md)).
 
 | Status | Reason | Means | What to check |
 | :-- | :-- | :-- | :-- |
@@ -273,19 +288,19 @@ claim that is refused now, keeps `Ready` as the rest of this section says.
 
 When the sync pod is ready, `Ready` is `False` with the reason `NotSynced` only when `Synced` is `False` for the current spec
 and its reason is one that a person puts right. The message names the reason of `Synced`. For the reasons that the sync puts
-right by itself `Ready` stays `True`, while `Synced` still says them, because `Ready` is what `kubectl wait` and the health
-checks of a GitOps controller act on, and a Git host that is down should not turn every Treebind that uses it not ready
-([ADR 0030](adr/0030-the-agent-is-ready-after-its-first-pull-and-stays-ready-while-it-runs.md)).
+right by itself `Ready` stays `True`, while `Synced` says them once they have lasted four intervals, because `Ready` is what
+`kubectl wait` and the health checks of a GitOps controller act on, and a Git host that is down should not turn every Treebind
+that uses it not ready ([ADR 0030](adr/0030-the-agent-is-ready-after-its-first-pull-and-stays-ready-while-it-runs.md)).
 
 | Reason of `Synced` `False` | `Ready` |
 | :-- | :-- |
-| `FetchFailed`, `PushFailed` | Stays `True`: the Git host did not answer, and the agent asks again with a wait that grows |
+| `FetchFailed`, `PushFailed` | Stays `True`: the Git host did not answer, and the agent asks again with a wait that grows. `Synced` says them once the step has failed with them for four intervals, 2 minutes with the default ([`Synced`](#synced)) |
 | `AuthenticationFailed` | `False` with `NotSynced`: the Git host refused the token, the key or the GitHub App, or asked for one that the Treebind does not give. The agent asks again with a wait that grows, and the first try that passes after the Secret is put right clears it ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)) |
 | `HostKeyMismatch`, `HostKeyUnknown` | `False` with `NotSynced`: the known hosts do not have the key that the Git host offered, and a person verifies it before the ConfigMap is changed. The agent asks again with a wait that grows, and the first try that passes clears it ([host keys](host-keys.md)) |
 | `CertificateNotTrusted` | `False` with `NotSynced`: the certificate of the Git host does not verify or does not name it, and a person names the authority or puts the certificate right. The agent asks again with a wait that grows, and the first try that passes clears it ([reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority)) |
 | `SigningFailed` | `False` with `NotSynced`: the key of `spec.commit.signing` cannot be used, so the agent commits and pushes nothing, and a person puts the key right. The agent reads it again at the next try, and the first one that passes clears it ([signed commits](local-changes.md#it-signs-what-it-commits)) |
 | `VerificationFailed` | `False` with `NotSynced`: the tip of the update is not signed by a key that `spec.repository.verification` lists, or the file of its format cannot be used, so the agent applies nothing (or, for a Treebind of a directory that signs, pushes nothing on top of such a tip), and a person signs the tip or lists the key. The agent reads the files again at the next try, at the interval, and the first one that passes clears it ([it verifies what it pulls](pull.md#it-verifies-what-it-pulls)) |
-| `NonFastForward` and `Blocked`, for a Treebind that syncs in both directions | Stays `True`: the next pull brings the commits that the push lacked, and the next scan commits the edit that was in the way of the update |
+| `NonFastForward` (a push that the Git host's ref update found the branch moved under counts as one) and `Blocked`, for a Treebind that syncs in both directions | Stays `True`: the next pull brings the commits that the push lacked, and the next scan commits the edit that was in the way of the update. `Synced` says them once the step has failed with them for four intervals, as for `FetchFailed` |
 | `PullRequestClosed` | `False` with `NotSynced`: a person closed the [pull request](pull-requests.md) of the agent's branch with no merge, and a person decides what becomes of the changes |
 | `PushOutOfScope` | `False` with `NotSynced`: a commit that waits changes a path that the Treebind does not sync, and a person takes the commits that wait off the branch ([recovering](recovering-from-a-conflict-or-a-rejected-push.md#a-push-that-the-agent-refused-a-commit-outside-what-the-treebind-syncs)) |
 | `InsufficientSpace` | `False` with `NotSynced`: the claim has to be made larger or have room freed on it. The agent asks again before each write and goes on by itself once there is room ([room on the claim](git-directory.md#room-on-the-claim)) |
@@ -499,7 +514,7 @@ fails three times in a row counts as failed. Neither needs a token and neither s
 | Liveness | `/healthz` | The loop of the agent has been heard from within what it promised | It has not |
 
 **Ready means the agent has synced.** The first pull that ends `Passed` makes it ready: the checkout was at the tip of the
-branch (`UpToDate`), was brought to it (`Advanced`), has commits that the repository does not have yet (`Ahead`), or had a conflict with it that the policy resolved (`Resolved`). For a
+branch (`UpToDate`), was brought to it (`Advanced`), has commits that the repository does not have yet (`Ahead`), or it and the branch each had commits that the other lacked, and the policy brought them together, a conflict or not (`Resolved`). For a
 Treebind that syncs in both directions the first push that works makes it ready as well, whichever of the two comes first,
 so a Treebind on an empty repository is ready as soon as its first commit is pushed, and does not wait for a second pull. A
 push that is rejected, that fails or that finds nothing to push does not make it ready. The `Pull` and `Push` checks in the
@@ -591,18 +606,21 @@ condition says `KeysUnavailable` when that is why the agent refuses the token.
 ## What the report holds
 
 The report lists the agent's checks, in the order the agent runs them, each with an outcome
-(`Passed`, `Failed` or `Skipped`), a reason when it did not pass, and a message. `Writable`, `GitDir`, `Checkout`, `Pull`,
-`Commit`, `Push` and `Conflict` can each fail with `InsufficientSpace`, for a volume with too little
-[room](git-directory.md#room-on-the-claim). Beside the checks, `fsType` is the type of the file system of the volume, from the
+(`Passed`, `Failed` or `Skipped`), a reason when it did not pass, and a message. A check that failed has `since` as well:
+when it began to fail with its reason, by the agent's clock, over the results of the check that have all failed with that
+reason since. It is absent for a check that did not fail and from an agent of an earlier release, and the operator measures it
+against `time`, when the agent made the report, to hold a step that puts itself right for four intervals
+([`Synced`](#synced)). `Writable`, `GitDir`, `Checkout`, `Pull`, `Commit`, `Push` and `Conflict` can each fail with
+`InsufficientSpace`, for a volume with too little [room](git-directory.md#room-on-the-claim). Beside the checks, `fsType` is the type of the file system of the volume, from the
 mount that the `Mount` check found, such as `ext4`, with nothing else of that mount. It is absent until the check has found the
 mounted volume, and the operator copies it into [`status.volume.fsType`](#the-claim-in-statusvolume). For a Treebind that syncs in
 both directions, `localChanges` says how the changes on the volume are found, `scanIntervalSeconds` and `fileEvents`, which the
 operator copies into [`status.volume`](#the-claim-in-statusvolume) as `scanInterval` and `fileEvents`. `leftOut` counts the
 changed files that are left out of the commits, by reason ([`FilesLeftOut`](#filesleftout)), and `reachability` is a check
-named `Reachability` that says whether the Git host answered, with what the probe found and the host and the address it tried
-([`GitHostReachable`](#githostreachable)). It is a field of its own and not one of the checks, because it is no step of the
-sync: an operator of an earlier release would take it for a step that failed. `probe` is what the agent measured of the volume
-at its start: `symlinks`, `executableBit`, `case`, `ownEvents` and `otherClientsEvents`
+named `Reachability` that says whether the Git host answered, with what the probe found and the host and the address it tried,
+and `since` when it failed, as a check has ([`GitHostReachable`](#githostreachable)). It is a field of its own and not one of
+the checks, because it is no step of the sync: an operator of an earlier release would take it for a step that failed. `probe`
+is what the agent measured of the volume at its start: `symlinks`, `executableBit`, `case`, `ownEvents` and `otherClientsEvents`
 ([what the agent measures](storage-support.md#what-the-agent-measures)); it is absent until the volume checks have passed, and
 the operator does not read it. `volume` is what the agent measured of the claim
 at its last pull, its `sizeBytes`, its `freeBytes` and the `gitDirBytes` of the objects of its Git directory, from which the
@@ -616,12 +634,12 @@ system says no size, and from an agent of an earlier release:
 | `GitDir` | The directories where the agent keeps its Git directory are its own and private | [The Git directory](git-directory.md) |
 | `Lock` | The agent holds the writer lock of the volume, so that no other agent writes to it. It waits while another holds it | [ADR 0023](adr/0023-the-agent-holds-the-writer-lock-from-before-the-checkout.md) |
 | `Checkout` | The checkout of the repository, or of the directory of it that `spec.repository.path` names, is made, or the one that is there is opened, or why not, as `VerificationFailed` for a tip that no listed key signed | [The checkout](checkout.md), [the directory of the repository](repository-path.md) |
-| `Pull` | The last pull of the commits that the repository gained: at the tip, advanced, or why it did not work, for example `TooManyDeletions`, or `VerificationFailed` for an update whose tip no listed key signed. It is skipped until the first pull | [Pulling](pull.md), [the deletion guard](deletion-guard.md) |
+| `Pull` | The last pull of the commits that the repository gained: at the tip, advanced, a conflict that it resolved (the `Conflict` check says how), two sides that it brought together with no conflict (how many commits each had, the commit that was made and, when there is one, the ref under `refs/treebind/reconciled/` that keeps the commits of your directory), or why it did not work, for example `TooManyDeletions`, or `VerificationFailed` for an update whose tip no listed key signed. It is skipped until the first pull | [Pulling](pull.md), [the deletion guard](deletion-guard.md) |
 | `Changes` | The last scan of your directory for what the application changed: how many files, how many have settled, what is left out, which databases are in use, and what the events of the file system cannot do. Only for a Treebind that syncs in both directions. It is skipped until the first scan | [Local changes](local-changes.md) |
 | `Commit` | The last commit of the files that the scans found settled: how many and the short id, which files changed before they could be committed, that there was nothing to commit, or why it failed (`CommitFailed`, `SigningFailed` when the commit cannot be signed, or `TooManyCommits` when the limit of commits in an hour is reached). Only for a Treebind that syncs in both directions. It is skipped until a file settles, and while an update that was cut off waits for a pull to put it right | [Local changes](local-changes.md), [echo loops](echo-loops.md) |
 | `PullRequest` | What became of the [pull request](pull-requests.md#what-the-status-says) of the agent's own branch, for a Treebind that makes them: open, merged, closed with no merge, or why a call of GitHub did not work |
-| `Push` | The last push of the commits of the checkout: how many and the two ids, that there is nothing to push, or why it failed (`NonFastForward`, `PushRejected` with the words of the host, `PushOutOfScope` for a commit that changes a path that the Treebind does not sync, which the agent did not send, `PushFailed`, `AuthenticationFailed` for a token or a key that the host refused or that has no access to write, `HostKeyMismatch` or `HostKeyUnknown` for a [host key](host-keys.md) that the known hosts do not have). Only for a Treebind that syncs in both directions. It is skipped until the first scan | [Local changes](local-changes.md) |
-| `Conflict` | What the last resolution of a conflict between your directory and the repository did: the policy, how many commits each side had, how many files had the winner's version, how many were kept from the other side, the commit that was made and, for `followRemote`, the ref that keeps the commits of the directory. It is `Passed` with the reason `ConflictResolved`, and stays so until the next resolution. Only for a Treebind that syncs in both directions. It is skipped, saying that no conflict has been resolved since the agent started, until a conflict has been resolved. A resolution that could not be made makes it `Failed`, with the reason of the update (`Blocked`, `TooManyDeletions`, `TooManyCommits`, `CaseCollision`, `Refused`, `InsufficientSpace`, `PullFailed`), and the `Pull` check fails with the same reason and a message that says that the conflict was not resolved. The next pull that passes without a conflict puts the check back to what it said before: the last resolution, or `Skipped`. It does not change whether the agent is ready, and the operator derives the `Conflict` condition from it | [Conflicts](conflicts.md) |
+| `Push` | The last push of the commits of the checkout: how many and the two ids, that there is nothing to push, or why it failed (`NonFastForward`, also when the Git host found the branch moved while it took the push, `PushRejected` with the words of the host, `PushOutOfScope` for a commit that changes a path that the Treebind does not sync, which the agent did not send, `PushFailed`, `AuthenticationFailed` for a token or a key that the host refused or that has no access to write, `HostKeyMismatch` or `HostKeyUnknown` for a [host key](host-keys.md) that the known hosts do not have). Only for a Treebind that syncs in both directions. It is skipped until the first scan | [Local changes](local-changes.md) |
+| `Conflict` | What the last resolution of a conflict between your directory and the repository did: the policy, how many commits each side had, how many files had the winner's version, how many were kept from the other side, the commit that was made and, for `followRemote`, the ref that keeps the commits of the directory. It is `Passed` with the reason `ConflictResolved`, and stays so until the next resolution. A pull that brought the two sides together, with no file that both changed in different ways and none that could not be put on the winner's version, is no conflict: it leaves the check as it was, and the `Pull` check says what it did. Only for a Treebind that syncs in both directions. It is skipped, saying that no conflict has been resolved since the agent started, until a conflict has been resolved. A resolution that could not be made makes it `Failed`, with the reason of the update (`Blocked`, `TooManyDeletions`, `TooManyCommits`, `CaseCollision`, `Refused`, `InsufficientSpace`, `PullFailed`), and the `Pull` check fails with the same reason and a message that says that the conflict was not resolved. The next pull that passes without a conflict, one that brings the two sides together with no conflict included, puts the check back to what it said before: the last resolution, or `Skipped`. It does not change whether the agent is ready, and the operator derives the `Conflict` condition from it | [Conflicts](conflicts.md) |
 
 A check that cannot be tried because one before it failed, or that waits, is `Skipped`, with the reason
 `NotChecked` and the check that failed in the message. The operator shows what the checks say of the

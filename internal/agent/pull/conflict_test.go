@@ -58,7 +58,9 @@ func resolving(policy Policy) func(*Options) {
 }
 
 // local commits what the application did in the checkout: the files are written, the names in remove are
-// deleted, and one commit holds both. It returns the commit.
+// deleted, and one commit holds both. It returns the commit. The commit starts no maintenance, as the commit
+// step of the agent starts none (docs/adr/0013): from Git 2.54 the maintenance that a plain commit starts packs
+// the refs once 16 are loose, and the check of the Git directory refuses the packed-refs that it writes.
 func (w *world) local(t *testing.T, set map[string]string, remove ...string) string {
 	t.Helper()
 	names := make([]string, 0, len(set)+len(remove))
@@ -72,7 +74,8 @@ func (w *world) local(t *testing.T, set map[string]string, remove ...string) str
 		names = append(names, name)
 	}
 	w.f.InCheckout(w.l, append([]string{"add", "-A", "--"}, names...)...)
-	w.f.InCheckout(w.l, "-c", "user.name=App", "-c", "user.email=app@example.com", "commit", "-q", "-m", "local")
+	w.f.InCheckout(w.l, "-c", "user.name=App", "-c", "user.email=app@example.com", "-c", "maintenance.auto=false",
+		"commit", "-q", "-m", "local")
 	return w.head()
 }
 
@@ -280,8 +283,11 @@ func TestEachPolicyPutsTheFilesThatOnlyTheOtherSideChangedOnTheSideThatWins(t *t
 					if fmt.Sprint(w.parents(t, head)) != fmt.Sprint([]string{tip}) {
 						t.Errorf("the parents of the new commit are %v, want only the tip %s", w.parents(t, head), tip)
 					}
-					wantResolution(t, got, Resolution{Policy: policy, LocalCommits: 1, RemoteCommits: 1, Carried: 1, Commit: head, Local: firstLocal})
-					w.wantLocalRefs(t, ref{firstLocal, local})
+					// Only other files on each side: no conflict, so the commits of the checkout are kept apart from the refs of
+					// conflicts (docs/adr/0089).
+					wantResolution(t, got, Resolution{Policy: policy, LocalCommits: 1, RemoteCommits: 1, Carried: 1, Commit: head, Local: firstReconciled})
+					w.wantLocalRefs(t)
+					w.wantReconciledRefs(t, ref{firstReconciled, local})
 				case FollowLocal:
 					if fmt.Sprint(w.parents(t, head)) != fmt.Sprint([]string{local, tip}) {
 						t.Errorf("the parents of the new commit are %v, want the checkout and the tip", w.parents(t, head))
@@ -459,8 +465,9 @@ func TestAModeChangeAndAnEditOfTheSameFileAreOneConflictAndTheWinnerTakesBoth(t 
 
 func TestACheckoutAndARepositoryThatMadeTheSameChangeAreResolvedWithNothingToOverrideAndNoCommit(t *testing.T) {
 	// Both sides hold the same tree, so there is nothing for a policy to decide: the checkout moves to the tip of the
-	// repository, with either policy, and the commit of the checkout is kept in the ref for the local commits. Nothing is
-	// made that the repository would have to take, which is what ends a loop with a host that rewrites what it is sent.
+	// repository, with either policy, and the commit of the checkout is kept in a ref of the resolutions that were no conflict
+	// (docs/adr/0089). Nothing is made that the repository would have to take, which is what ends a loop with a host that
+	// rewrites what it is sent.
 	for _, policy := range []Policy{FollowRemote, FollowLocal} {
 		t.Run(string(policy), func(t *testing.T) {
 			w := newWorld(t, subPath, resolving(policy))
@@ -473,7 +480,7 @@ func TestACheckoutAndARepositoryThatMadeTheSameChangeAreResolvedWithNothingToOve
 			if err != nil || got.Outcome != Resolved || got.To != tip {
 				t.Fatalf("result = %+v, %v, want Resolved, at the tip %s", got, err, tip)
 			}
-			wantResolution(t, got, Resolution{Policy: policy, LocalCommits: 1, RemoteCommits: 1, Local: firstLocal})
+			wantResolution(t, got, Resolution{Policy: policy, LocalCommits: 1, RemoteCommits: 1, Local: firstReconciled})
 			if w.head() != tip {
 				t.Errorf("HEAD = %s, want the tip %s: the trees are the same, so no commit is made", w.head(), tip)
 			}
@@ -481,7 +488,8 @@ func TestACheckoutAndARepositoryThatMadeTheSameChangeAreResolvedWithNothingToOve
 			if dirty := w.dirty(t); dirty != "" {
 				t.Errorf("the checkout has changes after the resolution: %s", dirty)
 			}
-			w.wantLocalRefs(t, ref{firstLocal, local})
+			w.wantLocalRefs(t)
+			w.wantReconciledRefs(t, ref{firstReconciled, local})
 			w.wantRemote(t, remote)
 			if next, err := w.pull(t); err != nil || next.Outcome != UpToDate {
 				t.Errorf("the next pull = %+v, %v, want UpToDate: the checkout has nothing the repository lacks", next, err)
@@ -835,5 +843,31 @@ func TestFollowLocalStillMakesTheMergeWhenNothingOfTheRepositoryCanBeCarried(t *
 	}
 	if fmt.Sprint(w.parents(t, w.head())) != fmt.Sprint([]string{local, tip}) || !reflect.DeepEqual(got.Resolution.Dropped, []string{nested}) {
 		t.Errorf("parents = %v and dropped = %v, want the checkout and the tip, and %s dropped", w.parents(t, w.head()), got.Resolution.Dropped, nested)
+	}
+}
+
+// Two sides that each had commits are a conflict only when the policy had something to decide: a file that both changed to
+// different things, whose winner's version was taken, or a file that could not be put on the winner's version. Two sides that
+// changed other files are only brought together (docs/adr/0089).
+func TestAResolutionIsAConflictOnlyWhenItOverrodeAFileOrLeftOneOut(t *testing.T) {
+	for name, tt := range map[string]struct {
+		resolution Resolution
+		want       bool
+	}{
+		"other files on each side, with a commit": {
+			Resolution{Policy: FollowRemote, LocalCommits: 1, RemoteCommits: 1, Carried: 1, Commit: "c", Local: firstLocal}, false,
+		},
+		"the same files on both sides, with no commit": {Resolution{Policy: FollowLocal, LocalCommits: 2, RemoteCommits: 1, Local: firstLocal}, false},
+		"a file that both changed":                     {Resolution{Policy: FollowRemote, LocalCommits: 1, RemoteCommits: 1, Overridden: 1, Local: firstLocal}, true},
+		"a file that both changed, by followLocal":     {Resolution{Policy: FollowLocal, LocalCommits: 1, RemoteCommits: 1, Overridden: 2, Commit: "c"}, true},
+		"a file left out, and none that both changed": {
+			Resolution{Policy: FollowRemote, LocalCommits: 1, RemoteCommits: 1, Carried: 1, Dropped: []string{nested}, Commit: "c", Local: firstLocal}, true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := tt.resolution.Conflicted(); got != tt.want {
+				t.Errorf("Conflicted() of %+v = %v, want %v", tt.resolution, got, tt.want)
+			}
+		})
 	}
 }

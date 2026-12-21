@@ -498,3 +498,33 @@ func TestAutomaticGcDoesNotRun(t *testing.T) {
 		t.Errorf("a commit started a gc: %d packs", got)
 	}
 }
+
+// From Git 2.54 the maintenance that a commit, merge or fetch starts has a task that packs the refs into packed-refs once 16 are
+// loose, as the numbered refs of the agent can be, and the check of the Git directory refuses that file. Git before 2.54 packs the
+// refs there only in a gc, which TestAutomaticGcDoesNotRun covers, and this test proves nothing on it.
+func TestAutomaticMaintenanceDoesNotPackTheRefs(t *testing.T) {
+	arm := func(t *testing.T) *repo {
+		r := newRepo(t, outsideWork)
+		for i := range 20 {
+			r.plain("update-ref", fmt.Sprintf("refs/treebind/recovery/%08d", i+1), refHead)
+		}
+		// In the call, so that the packed-refs is there when the commit returns.
+		r.config("maintenance.autoDetach", "false")
+		return r
+	}
+	packed := func(r *repo) bool { return exists(filepath.Join(r.gitDir, "packed-refs")) }
+
+	control := arm(t)
+	control.plain(cmdCommit, "-q", flagAllowEmpty, "-m", "x")
+	if !packed(control) {
+		t.Skip("plain Git packed no refs after a commit, as Git before 2.54 does not outside a gc, so the test proves nothing")
+	}
+
+	r := arm(t)
+	if _, err := r.run(r.runner(), cmdCommit, "-q", flagAllowEmpty, "-m", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if packed(r) {
+		t.Error("a commit started a maintenance that packed the refs")
+	}
+}

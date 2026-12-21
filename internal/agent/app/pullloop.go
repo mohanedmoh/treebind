@@ -45,8 +45,10 @@ const CheckPull = "Pull"
 // CheckConflict is the name of the check that says what the last resolution of a conflict between the checkout and the
 // repository did (docs/adr/0034). It is in the report after the push, for a Treebind that syncs in both directions, and
 // is skipped until a conflict is found. It is failed, with the reason of the update, from a pull that found a conflict
-// and could not resolve it until the next pull that passes without one, which puts back what it said before. It never
-// changes what the agent says about being ready. The operator derives the Conflict condition of the Treebind from it.
+// and could not resolve it until the next pull that passes without one, which puts back what it said before. A pull that
+// brought the two together with no file that both changed in different ways and none that could not be carried is no
+// conflict, and only its Pull check says so (docs/adr/0089). It never changes what the agent says about being ready. The operator derives the Conflict condition of
+// the Treebind from it.
 const CheckConflict = "Conflict"
 
 // conflictNotResolved is what the Conflict check says until a conflict is resolved: it says nothing of whether one
@@ -186,8 +188,8 @@ type pulls struct {
 	logged, loggedConflict []string
 	// resolution is what the Conflict check said of the last conflict that was resolved, and is nil until there is one.
 	resolution *preflight.Result
-	// resolved is called when a pull resolved a conflict by making a commit, and is nil when there are no scans, so that
-	// nothing is pushed.
+	// resolved is called when a pull brought the checkout and the branch together by making a commit, for a conflict or not, and
+	// is nil when there are no scans, so that nothing is pushed.
 	resolved func()
 	// agreedAt, when it is set, is called after a pull that saw the checkout and the branch agree.
 	agreedAt func()
@@ -418,8 +420,14 @@ func (l *pulls) report(ctx context.Context, result pull.Result, err error, notes
 	}
 	l.p.pulling = &checked
 	if err == nil && result.Outcome == pull.Resolved && result.Resolution != nil {
-		conflict := conflictResult(result)
-		l.p.conflict, l.resolution = &conflict, &conflict
+		if result.Resolution.Conflicted() {
+			conflict := conflictResult(result)
+			l.p.conflict, l.resolution = &conflict, &conflict
+		} else {
+			// The two sides were only brought together, which the Pull check says, and no file was lost to the policy: it is a pull
+			// that found no conflict (docs/adr/0089).
+			l.unresolved(nil)
+		}
 		// A commit waits for a push, and a resolution that made none leaves the wait of a push that failed as it was: asking
 		// the Git host again at once for nothing new is what the wait is there against (R-19).
 		if l.resolved != nil && result.Resolution.Commit != "" {
@@ -442,7 +450,8 @@ func (l *pulls) report(ctx context.Context, result pull.Result, err error, notes
 
 // unresolved puts what a pull that resolved no conflict says in the Conflict check. A pull that found a conflict and
 // could not resolve it makes the check failed, with the reason of the update, until a pull passes with none, which puts
-// back what the check said before the failure: the last resolution, or not tried. A pull that failed for another cause
+// back what the check said before the failure: the last resolution, or not tried. A pull that brought the two sides together
+// with no conflict passes with none (docs/adr/0089). A pull that failed for another cause
 // says nothing of a conflict and leaves the check as it was. A Treebind that only pulls has no check. The failure is in
 // the log once, as the failure of the Pull check, which has the same message.
 func (l *pulls) unresolved(err error) {
@@ -491,8 +500,12 @@ func pullResult(result pull.Result, err error) (preflight.Result, bool) {
 			message += "; " + result.Warning
 		}
 	case pull.Resolved:
-		message = fmt.Sprintf("resolved a conflict on the branch %s by %s: the checkout moved from %s to %s; the Conflict check says how",
-			result.Branch, policyOf(result), shownOf(result.FromSource, result.From), shownOf(result.ToSource, result.To))
+		if result.Resolution != nil && !result.Resolution.Conflicted() {
+			message = broughtTogether(result)
+		} else {
+			message = fmt.Sprintf("resolved a conflict on the branch %s by %s: the checkout moved from %s to %s; the Conflict check says how",
+				result.Branch, policyOf(result), shownOf(result.FromSource, result.From), shownOf(result.ToSource, result.To))
+		}
 		if result.Warning != "" {
 			message += "; " + result.Warning
 		}
@@ -553,6 +566,34 @@ func policyOf(result pull.Result) pull.Policy {
 		return ""
 	}
 	return result.Resolution.Policy
+}
+
+// broughtTogether is the message of the Pull check for a pull that brought together a checkout and a branch that each had commits
+// that the other lacked, with no file that both changed in different ways and none that could not be put on the winner's
+// version. That is no conflict, and the Conflict check is left as it was (docs/adr/0089), so this message says what the Conflict
+// check says of a resolution: the policy, how many commits each side had, the commit that was made, or that none was, and where
+// the commits of the checkout are kept.
+func broughtTogether(result pull.Result) string {
+	res := result.Resolution
+	var b strings.Builder
+	fmt.Fprintf(&b, "brought the checkout and the repository together by %s, with no conflict: the checkout had %s and the branch %s of the "+
+		"repository had %s that the checkout did not, and no file was changed on both sides in different ways; the checkout moved from %s to %s",
+		res.Policy, plural(res.LocalCommits, "commit", "commits"), result.Branch, plural(res.RemoteCommits, "commit", "commits"),
+		shownOf(result.FromSource, result.From), shownOf(result.ToSource, result.To))
+	switch {
+	case res.Commit == "" && res.Policy == pull.FollowLocal:
+		b.WriteString("; both hold the same files, so no commit was made")
+	case res.Commit == "":
+		b.WriteString("; the branch had every change of the checkout, so no commit was made")
+	case res.Policy == pull.FollowLocal:
+		fmt.Fprintf(&b, "; the two were joined in a merge commit, with the %d file(s) that only the repository changed", res.Carried)
+	default:
+		fmt.Fprintf(&b, "; %d file(s) that only the application changed were put on the tip of the branch in a commit", res.Carried)
+	}
+	if res.Local != "" {
+		fmt.Fprintf(&b, "; the commits of the checkout are kept as %s", res.Local)
+	}
+	return b.String()
 }
 
 // conflictResult is the result of the Conflict check for a pull that resolved a conflict: which policy, how many commits

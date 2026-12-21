@@ -83,9 +83,16 @@ func TestTheChecksNameTheCommitsOfTheRepositoryAndNotTheSnapshots(t *testing.T) 
 		}
 	}
 	resolved, _ := pullResult(pull.Result{Outcome: pull.Resolved, Branch: testBranch, From: snapshotOne, To: snapshotTwo, FromSource: commitOne, ToSource: commitTwo,
-		Resolution: &pull.Resolution{Policy: pull.FollowRemote}}, nil)
+		Resolution: &pull.Resolution{Policy: pull.FollowRemote, Overridden: 1}}, nil)
 	if !strings.Contains(resolved.Message, shortOf(commitOne)) || !strings.Contains(resolved.Message, shortOf(commitTwo)) {
 		t.Errorf("resolved = %q, want it to name the commits of the repository", resolved.Message)
+	}
+	// A resolution that overrode no file is a reconciliation, which has a message of its own (docs/adr/0089).
+	reconciled, _ := pullResult(pull.Result{Outcome: pull.Resolved, Branch: testBranch, From: snapshotOne, To: snapshotTwo, FromSource: commitOne, ToSource: commitTwo,
+		Resolution: &pull.Resolution{Policy: pull.FollowRemote, LocalCommits: 1, RemoteCommits: 1, Overridden: 0}}, nil)
+	moved := "the checkout moved from " + shortOf(commitOne) + " to " + shortOf(commitTwo)
+	if !strings.HasPrefix(reconciled.Message, "brought the checkout and the repository together") || !strings.Contains(reconciled.Message, moved) {
+		t.Errorf("reconciled = %q, want a reconciliation that says %q", reconciled.Message, moved)
 	}
 	for outcome, result := range map[string]pull.Result{
 		"at the tip": {Outcome: pull.UpToDate, Branch: testBranch, From: snapshotTwo, To: snapshotTwo, ToSource: commitTwo},
@@ -97,7 +104,7 @@ func TestTheChecksNameTheCommitsOfTheRepositoryAndNotTheSnapshots(t *testing.T) 
 		}
 	}
 	for _, snapshot := range []string{shortOf(snapshotOne), shortOf(snapshotTwo)} {
-		if strings.Contains(advanced.Message, snapshot) || strings.Contains(resolved.Message, snapshot) {
+		if strings.Contains(advanced.Message, snapshot) || strings.Contains(resolved.Message, snapshot) || strings.Contains(reconciled.Message, snapshot) {
 			t.Errorf("a check names the snapshot %s", snapshot)
 		}
 	}

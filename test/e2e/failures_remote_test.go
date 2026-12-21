@@ -53,15 +53,16 @@ const (
 
 	// failureOutageBound is how long the agent and the operator have, from the moment the remote is taken away, to say so, and so
 	// how long it stays away at most. The next pull of the agent is due within an interval of the Treebind and is refused within a
-	// second, and the operator asks the agent every 30 seconds, a fifth more or less, so Synced says FetchFailed one poll later: on
-	// kind 27 to 32 seconds after the remote was taken away.
-	failureOutageBound = time.Minute
+	// second, Synced says a FetchFailed once the pulls have failed with it for four intervals, 20 seconds (docs/adr/0090), and the
+	// operator asks the agent every 30 seconds, a fifth more or less, so Synced says FetchFailed at the first poll after that: from
+	// 20 seconds to a little over a minute after the remote was taken away.
+	failureOutageBound = 90 * time.Second
 	// failureRecoveryBound is how long the agent has, from the moment the remote is back, to bring both changes to the other side.
 	// After a pull that failed the next one waits a random time between the interval and the interval doubled once for each pull
 	// in a row that failed, up to ten minutes (syncloop.Backoff), so the length of the outage sets it. A simulation of the
 	// back-off for the 5 seconds of the Treebind puts the next pull within 3 minutes 99.997% of the time after an outage of 45
-	// seconds, about the longest that one poll of the operator makes it, and within 4.5 minutes 99.97% of the time after a minute,
-	// the most that failureOutageBound lets it last. The push of what that pull resolves comes at the scan that the files it
+	// seconds, and within 4.5 minutes 99.97% of the time after a minute, about the longest that the four intervals and one poll of
+	// the operator make it. The push of what that pull resolves comes at the scan that the files it
 	// writes call for. On kind two or three pulls failed while the remote was away, and the files were on both sides 2 to 26
 	// seconds after it was back.
 	failureRecoveryBound = 5 * time.Minute
@@ -117,10 +118,11 @@ func remoteAwayAndBack(t syncTarget) {
 	t.appWrite(awayAppFile, awayAppContent)
 	t.pushFromGit(awayGitFile, awayGitContent)
 
-	// Both the pull and the push wait for the repository, so Ready stays True (docs/adr/0037). Synced takes the reason of the
-	// first step of the report that failed, and the pull comes before the push in it, so it says FetchFailed from the first pull
-	// that failed until a pull passes, whatever the push says. Only in the seconds between the push of the commit of the
-	// application and the next pull can a poll find the push alone failed, and Synced say PushFailed.
+	// Both the pull and the push wait for the repository, so Ready stays True (docs/adr/0037), and Synced says each once its step
+	// has failed with it for four intervals (docs/adr/0090). Synced takes the reason of the first step of the report that has, and
+	// the pull comes before the push in it, so it says FetchFailed from four intervals after the first pull that failed until a pull
+	// passes, whatever the push says. Only when the push failed before the pull, for the seconds between the two, can a poll find
+	// the push alone failed for that long, and Synced say PushFailed.
 	By("seeing Synced say FetchFailed at the seeded commit with Ready True, and the agent fail to push the application's commit")
 	var seen []string
 	Eventually(func(g Gomega) {
@@ -173,14 +175,15 @@ func remoteAwayAndBack(t syncTarget) {
 		"were on both sides after %s and Synced was True after %s\n", outage.Round(time.Second), firstAcceptedAfter(back),
 		arrived.Sub(back).Round(time.Second), synced.Sub(back).Round(time.Second))
 
-	By("checking that the agent was not started again, and that it resolved the two commits")
+	By("checking that the agent was not started again, and that it brought the two commits together with no conflict")
 	after := t.syncPod(Default)
 	Expect(after.uid).To(Equal(before.uid), "the pod of the sync was replaced")
 	Expect(after.restarts).To(Equal(before.restarts), "the agent was started again")
 	// The volume had a commit that the remote lacked and the remote one that the volume lacked, so the first pull that passed
-	// resolved the two by the policy of the Treebind, followRemote, which makes the commit of the file of the application again on
-	// the tip of the remote (docs/adr/0034). The Conflict check keeps the last resolution while the agent runs.
-	Expect(t.sync(Default).conflictReason).To(Equal("ConflictResolved"), "the two sides were brought together without a resolution")
+	// brought the two together by the policy of the Treebind, followRemote, which makes the commit of the file of the application
+	// again on the tip of the remote (docs/adr/0034). The two commits add different files, so no file was changed on both sides,
+	// and that is no conflict: Conflict stays NoConflict (docs/adr/0089).
+	Expect(t.sync(Default).conflictReason).To(Equal("NoConflict"), "two commits of different files were taken for a conflict")
 }
 
 // remoteSelectorBefore is the selector that the Service of the remote had before takeRemoteAway changed it, and is empty while

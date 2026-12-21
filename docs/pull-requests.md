@@ -106,8 +106,9 @@ The check `PullRequest` follows `Push` in the report ([reading the status](agent
 A call that did not work is made again after the wait of a push that failed, up to ten minutes.
 
 While a pull request waits, `Synced` is `True` with `PullRequestOpen`, in place of `InSync`, because the volume and the followed
-branch do not agree until someone merges it. A step of the sync that failed is said first. `Ready` is not made `False` by a pull
-request that waits.
+branch do not agree until someone merges it. A step of the sync that failed is said first, once it has failed for four
+intervals when its reason is one that the sync puts right by itself ([`Synced`](agent-status.md#synced)). `Ready` is not made
+`False` by a pull request that waits.
 
 ## What it is not
 

@@ -19,6 +19,7 @@ package push
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -145,6 +146,33 @@ func (w *world) installHook(content string) {
 	if err := os.WriteFile(hook, []byte(content), 0o755); err != nil {
 		w.t.Fatal(err)
 	}
+}
+
+// refLockRace is the line that a host writes for a push whose ref update found the branch at another commit than the push expected,
+// as a host does that updates the ref after it took the pack. The shas are shortened.
+const refLockRace = "cannot lock ref '%s': is at 4f2a9c1e0b7d but expected 9d03e5a7c1b2"
+
+// losesTheRefLockRace is a stand-in for git, for the Git option of a Runner, that runs what it is asked, but not a push: that one
+// ends as a push does that loses the race for the ref on the host, with the line of refLockRace for the ref and the status 1. It
+// uses what a shell has built in, because the tests run in the image of the agent too.
+func losesTheRefLockRace(t *testing.T, ref string) string {
+	t.Helper()
+	binary := filepath.Join(gittest.TempDir(t), "git")
+	line := fmt.Sprintf(refLockRace, ref)
+	script := fmt.Sprintf(`#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = push ]; then
+    printf 'To x\n!\t%%s:%%s\t[remote rejected] (%%s)\nDone\n' "%[1]s" "%[1]s" "%[2]s"
+    printf 'remote: error: %%s\nerror: failed to push some refs to x\n' "%[2]s" >&2
+    exit 1
+  fi
+done
+exec '%[3]s' "$@"
+`, ref, line, gittest.Binary(t))
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binary
 }
 
 var base = map[string]string{fileA: "a\n"}
@@ -274,6 +302,30 @@ func TestADivergedBranchIsNotForcedAndTheRepositoryIsAskedWhenItMayHaveMoved(t *
 	}
 	if n := w.fenced.Load(); n != 1 {
 		t.Errorf("the writer lock was checked %d times, want once, before the repository is asked: nothing is sent", n)
+	}
+}
+
+// The host updates the branch after it took the pack, and finds it at a commit that the push did not expect: another writer got to it
+// after the look. It is the repository having moved, as `fetch first` is, and the next pull puts it right.
+func TestAPushThatLosesTheRefLockRaceOnTheHostIsANonFastForwardAndIsNotForced(t *testing.T) {
+	w := newWorld(t, base, func(o *Options) { o.Git.Git = losesTheRefLockRace(t, headsPrefix+branchMain) })
+	before := w.remoteTip()
+	w.commit(fileB, "b\n")
+	trackedBefore := w.tracking()
+
+	_, err := w.push()
+
+	failure := w.wantFailure(err, ReasonNonFastForward)
+	for _, want := range []string{movedWhilePushing, "commits that the checkout does not have", "does not force it"} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("message = %q, want it to hold %q", failure.Message, want)
+		}
+	}
+	if w.remoteTip() != before {
+		t.Error("the repository changed")
+	}
+	if w.tracking() != trackedBefore {
+		t.Errorf("the tracking ref moved to %s after a push that was rejected", w.tracking())
 	}
 }
 

@@ -58,8 +58,9 @@ kubectl events --for treebind/<name>
 [Metrics and events](metrics-and-events.md#events) says which change makes which event. What each condition says
 ([the status page](agent-status.md#what-synced-and-conflict-say) has the whole of it):
 
-- **`Synced` `True` with `InSync`.** No step of the sync has failed, and the agent has seen the volume and the repository agree. If
-  something you expected has not reached the repository, the sync did not fail: see
+- **`Synced` `True` with `InSync`.** No step of the sync has failed, or one has failed for less than four intervals with a reason
+  that the sync puts right by itself, and the agent has seen the volume and the repository agree. If
+  something you expected has not reached the repository, the sync did not fail, or not for four intervals with one reason: see
   [my change has not reached the repository](#my-change-has-not-reached-the-repository).
 - **`Synced` `False`.** A step failed, and the reason is the one of that step. The message says which step, what the reason means,
   and at which commit the volume and the repository last agreed. It does not say which file or what the Git host said: the
@@ -73,8 +74,9 @@ kubectl events --for treebind/<name>
   `ConflictResolved` is a conflict that the policy did resolve.
 - **`Ready` `False` with `NotSynced`.** The sync pod is ready, but `Synced` is `False` with a reason that a person puts right. For
   `FetchFailed`, `PushFailed` and, in a `bidirectional` Treebind, `NonFastForward` and `Blocked`, `Ready` stays `True`, because the
-  next try puts them right by itself. A Treebind whose Git host is down is `Ready` and `Synced` is `False`: read `Synced`, and not
-  `Ready` alone.
+  next try puts them right by itself, and `Synced` says them only once the step has failed with them for four intervals, 2 minutes
+  with the default of 30 seconds ([the status page](agent-status.md#synced)). A Treebind whose Git host is down is `Ready` and
+  `Synced` is `False`: read `Synced`, and not `Ready` alone.
 
 What you do depends on the direction, the policy and whether the Treebind syncs a directory of the repository:
 
@@ -155,7 +157,8 @@ their owner. `MOUNT` is where the claim is mounted in that pod, `SUB` is `spec.t
 ## A push that the host refused
 
 `Synced` is `False` with `PushRejected`, `NonFastForward`, `PushFailed` or `AuthenticationFailed`, and the `Push` check, which comes
-after `Commit`, says the same with its message. The four are not the same:
+after `Commit`, says the same with its message. The check says it at once, and `Synced` says `NonFastForward` and `PushFailed` once
+the push has failed with them for four intervals. The four are not the same:
 
 | Reason | What it means |
 | :-- | :-- |
@@ -182,9 +185,11 @@ start. A host key that the known hosts do not have is a reason of its own, `Host
   nothing is pushed to another branch or forced: a command that would is refused by the Runner before Git starts. A Treebind that
   asks for [pull requests](pull-requests.md) is the exception: it pushes to a branch of its own, which it may replace with a lease.
 - **It puts `NonFastForward` right.** In a `bidirectional` Treebind the next pull brings the commits that the push lacked and, when the
-  checkout has commits of its own, resolves the conflict with `spec.sync.conflictPolicy` ([conflicts](conflicts.md)). The push is tried
-  again at the next scan after a resolution that made a commit, without waiting for the interval. You do nothing unless the `Pull`
-  check fails: then it is [a conflict that was not resolved](#a-conflict-that-was-not-resolved).
+  checkout has commits of its own, brings the two together with `spec.sync.conflictPolicy`. That is a conflict only when a file was
+  changed on both sides in different ways or one could not be carried ([conflicts](conflicts.md)): when the commits change different
+  files, the `Pull` check says that it brought them together with no conflict, and `Conflict` stays as it was. The push is tried
+  again at the next scan after a pull that made a commit to bring the two together, without waiting for the interval. You do nothing
+  unless the `Pull` check fails: then it is [a conflict that was not resolved](#a-conflict-that-was-not-resolved).
 
 ### What you do
 
@@ -341,7 +346,7 @@ agent keeps this in memory: after a restart `Conflict` says `NoConflict` until a
 | :-- | :-- | :-- |
 | `followRemote` | The repository | In the commits of your directory, under `refs/treebind/local/<number>` in the Git directory on the volume, and only there: they are never pushed, and the last 20 are kept |
 | `followLocal` | Your directory | The repository's version is in the history of the branch: the merge commit that the agent made has your directory's last commit as its first parent and the repository's tip as its second |
-| Either, when your directory and the branch hold the same files | Nobody: there is nothing to decide | Your commits are under `refs/treebind/local/<number>`, as for `followRemote` |
+| Either, when the pull brought the two sides together with no conflict: no file changed on both sides in different ways, and none that could not be carried, as when your directory and the branch hold the same files | Nobody: there is nothing to decide | No version lost, since every change of your directory is on the branch. With `followRemote`, and with `followLocal` when both sides hold the same files, your commits are under `refs/treebind/reconciled/<number>`, which the `Pull` check names, and the last 20 of them are kept apart from those of conflicts. Otherwise, with `followLocal`, they are in the history of the branch, in the merge |
 
 ## Getting your version back
 
@@ -602,7 +607,8 @@ where it began.
 - **A count of every refused push.** The metrics count the changes of `Synced`, so a push that the host refuses at every interval
   is one `PushRejected` until a push goes through ([metrics and events](metrics-and-events.md#metrics)).
 - **A side branch for the commits of a push that was refused.** Those commits wait on the branch of the checkout. The commits that a
-  policy leaves out are kept, under `refs/treebind/local/<number>`, which is [above](#where-each-policy-leaves-your-version).
+  policy leaves out are kept, under `refs/treebind/local/<number>`, or `refs/treebind/reconciled/<number>` after a pull with no
+  conflict, which is [above](#where-each-policy-leaves-your-version).
 - **A way to pause the agent, or to make it try now.** There is no setting for either. Deleting its pod makes it try at once, as
   [above](#my-change-has-not-reached-the-repository) says.
 - **Commands for a Treebind with `spec.repository.path`.** They were tried on a Treebind that syncs the whole repository.

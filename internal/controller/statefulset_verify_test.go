@@ -239,7 +239,7 @@ func TestAnUpdateThatIsNotSignedIsAReasonThatWaitsForAPersonAndSaysWhereToLook(t
 			failed := failedCheck(name, reason)
 			failed.Message = "the words of the agent"
 
-			got := syncedConditionOf(syncReport(direction, commitOne, failed), direction, commitOne, syncGeneration)
+			got := syncedConditionOf(syncReport(direction, commitOne, failed), direction, testSyncInterval, commitOne, syncGeneration)
 
 			if got.Status != metav1.ConditionFalse || got.Reason != reason {
 				t.Errorf("%s, %s: Synced = %s %s", direction, name, got.Status, got.Reason)

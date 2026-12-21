@@ -45,6 +45,8 @@ const (
 	commitTwo = "fedcba9876543210fedcba9876543210fedcba98"
 
 	syncGeneration = int64(7)
+	// testSyncInterval is the spec.sync.interval of the tests that make Synced alone, the default of the CRD.
+	testSyncInterval = 30 * time.Second
 
 	// agentText stands for what the agent writes in the message of a check: the names of files and the words of the Git
 	// host. A condition must not carry it, and neither the name of a check that the operator does not know.

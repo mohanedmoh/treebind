@@ -219,6 +219,11 @@ type Check struct {
 	Outcome string `json:"outcome"`
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message"`
+	// Since is when the check began to fail with its reason, by the agent's clock: the time of the first of the results of the
+	// check that have all failed with that reason, one after another, up to this one. It is absent for a check that did not fail,
+	// and from an agent of an earlier release. The operator measures it against the Time of the report, so that a step that puts
+	// itself right does not show as failed at once (docs/adr/0090).
+	Since time.Time `json:"since,omitzero"`
 }
 
 // Verifier decides whether a bearer token may read the report.

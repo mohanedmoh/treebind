@@ -32,6 +32,8 @@
   `GitHubAppHostNotAllowed` and `GitHubAppNetworkNotAllowed` for a GitHub App on a host, or with a route, that the installation does not allow
 - Extended by: [0083](0083-a-treebind-asks-for-a-pull-request-of-its-commits.md), which gives `Synced` the reasons `PullRequestOpen` and
   `PullRequestClosed` for a Treebind that sends its commits to a pull request
+- Extended by: [0090](0090-synced-waits-four-intervals-for-a-step-that-heals-itself.md), which keeps `Synced` `True` for four sync intervals while a step
+  fails with a reason that waits for the repository
 
 ## Context
 

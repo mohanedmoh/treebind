@@ -88,10 +88,12 @@ const (
 	writeEvery = 4 * time.Second
 )
 
-// wroteLine is a line of the log of the agent that says that it wrote: a commit, a push, a pull that moved the checkout, or a
-// conflict that it resolved (internal/agent/app). A pull that fails, as one that the fence stops does, writes nothing.
+// wroteLine is a line of the log of the agent that says that it wrote: a commit, a push, a pull that moved the checkout, a
+// conflict that it resolved, or two sides that it brought together with no conflict (internal/agent/app). A pull that fails, as
+// one that the fence stops does, writes nothing.
 var wroteLine = regexp.MustCompile(`check=(Commit outcome=Passed .*committed|Push outcome=Passed .*pushed|` +
-	`Pull outcome=Passed .*(advanced the checkout|resolved a conflict)|Conflict outcome=Passed)`)
+	`Pull outcome=Passed .*(advanced the checkout|resolved a conflict|brought the checkout and the repository together)|` +
+	`Conflict outcome=Passed)`)
 
 // holderNodeGoes is the Context of the specs of #121, which severalNodes calls with the workers that its BeforeAll chooses.
 func holderNodeGoes(workers *nodesWorkers) {

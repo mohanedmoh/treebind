@@ -45,7 +45,7 @@ func TestARefusedHostKeyIsAReasonThatWaitsForAPersonAndSaysWhatToDo(t *testing.T
 				failed.Message = "the words of the host, with SHA256:from-the-agent"
 				report := syncReport(direction, commitOne, failed)
 
-				got := syncedConditionOf(report, direction, commitOne, syncGeneration)
+				got := syncedConditionOf(report, direction, testSyncInterval, commitOne, syncGeneration)
 
 				if got.Status != metav1.ConditionFalse || got.Reason != reason {
 					t.Errorf("%s, %s, %s: Synced = %s %s", reason, direction, name, got.Status, got.Reason)

@@ -152,7 +152,7 @@ func TestAKeyThatCannotBeUsedIsAReasonThatWaitsForAPersonAndSaysWhereToLook(t *t
 		failed := failedCheck(name, reason)
 		failed.Message = "the words of the agent"
 
-		got := syncedConditionOf(syncReport(bidirectional, commitOne, failed), bidirectional, commitOne, syncGeneration)
+		got := syncedConditionOf(syncReport(bidirectional, commitOne, failed), bidirectional, testSyncInterval, commitOne, syncGeneration)
 
 		if got.Status != metav1.ConditionFalse || got.Reason != reason {
 			t.Errorf("%s: Synced = %s %s", name, got.Status, got.Reason)

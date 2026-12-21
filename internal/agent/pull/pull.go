@@ -221,8 +221,8 @@ type Options struct {
 	// lacks. It is empty for a Treebind that only pulls, which has no commits of its own to put on the repository's, and
 	// for which such a divergence is a failure, ReasonDiverged (docs/adr/0034).
 	Policy Policy
-	// LocalRefs is how many of the refs that keep the commits of the checkout after a followRemote resolution are kept.
-	// DefaultLocalRefs when it is zero.
+	// LocalRefs is how many of the refs that keep the commits of the checkout after a resolution that moved it to the tip are
+	// kept, in each of the namespaces of conflicts and of resolutions that were none. DefaultLocalRefs when it is zero.
 	LocalRefs int
 
 	// Gate is the breaker that bounds the commits of an hour (docs/adr/0035). A resolution that makes a commit asks it

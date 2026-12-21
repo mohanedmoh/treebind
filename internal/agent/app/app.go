@@ -644,7 +644,7 @@ func notTried(check, message string) *preflight.Result {
 }
 
 // publish stores the report's checks: the volume checks, then the lock, the checkout and the pulls, for
-// the steps that there are.
+// the steps that there are, each that failed with since when it has failed with its reason.
 func (a *agent) publish(p *progress) {
 	results := append([]preflight.Result(nil), p.volume...)
 	for _, step := range []*preflight.Result{p.lock, p.checkout, p.pulling, p.changes, p.commit, p.push, p.pullRequest, p.conflict} {
@@ -659,7 +659,42 @@ func (a *agent) publish(p *progress) {
 	}
 	published.fsType = fsTypeOf(p.volume)
 	published.probe = status.ProbeFrom(probeOf(p.volume))
+	// Every check goes through here, and only the loop publishes, so the report before is the one that the loop made last.
+	before := a.checks.Load()
+	if before == nil {
+		before = &checked{}
+	}
+	for i := range published.checks {
+		published.checks[i].Since = failingSince(published.checks[i], checkNamed(before.checks, published.checks[i].Name), published.at)
+	}
+	if published.reachability != nil {
+		published.reachability.Since = failingSince(*published.reachability, before.reachability, published.at)
+	}
 	a.checks.Store(published)
+}
+
+// failingSince is the Since of a check that is published at the time at, with before the check of the same name that was
+// published last, or nil (docs/adr/0090). A check that failed keeps the Since of the one before when that failed with the same
+// reason, and otherwise its failure begins at at, when its result is first published: a step publishes each of its results as
+// it comes, so the run of failures is that of the results of the step. A check that did not fail has none.
+func failingSince(check status.Check, before *status.Check, at time.Time) time.Time {
+	switch {
+	case check.Outcome != string(preflight.Failed):
+		return time.Time{}
+	case before != nil && before.Outcome == check.Outcome && before.Reason == check.Reason && !before.Since.IsZero():
+		return before.Since
+	}
+	return at
+}
+
+// checkNamed is the check of the name, or nil when there is none.
+func checkNamed(checks []status.Check, name string) *status.Check {
+	for i := range checks {
+		if checks[i].Name == name {
+			return &checks[i]
+		}
+	}
+	return nil
 }
 
 // fsTypeOf is the type of the file system of the volume that the volume checks found, empty when they found none.

@@ -44,26 +44,34 @@ const (
 	FollowLocal Policy = config.ConflictFollowLocal
 )
 
-// ReasonConflictResolved is the reason of the check that says that a conflict was resolved. A resolution that could not be
-// made is not one: it is a failed pull, with the reason of the update, a message that says the conflict was not
-// resolved, and Conflict set in its *Error (docs/adr/0034). It is API in the sense of docs/adr/0004.
+// ReasonConflictResolved is the reason of the check that says that a conflict was resolved: a resolution that took the winner's
+// version of a file that both sides changed, or left a file out, which Resolution.Conflicted says. One that did neither only
+// brought the two sides together and is not a conflict (docs/adr/0089). A resolution that could not be made is not one either:
+// it is a failed pull, with the reason of the update, a message that says the conflict was not resolved, and Conflict set in
+// its *Error (docs/adr/0034). It is API in the sense of docs/adr/0004.
 const ReasonConflictResolved = "ConflictResolved"
 
 const (
-	// DefaultLocalRefs is how many of the refs that keep the commits of the checkout after a resolution are kept.
+	// DefaultLocalRefs is how many of the refs that keep the commits of the checkout after a resolution are kept, in each of
+	// the two namespaces.
 	DefaultLocalRefs = 20
 
-	// localPrefix is the namespace of the refs that keep the commits a followRemote resolution left out of the branch. It
-	// is beside the recovery refs and works as they do: loose, numbered, local, and never pushed, because the push
-	// guard of the Runner refuses any destination that is not under refs/heads/.
+	// localPrefix is the namespace of the refs that keep the commits a followRemote resolution of a conflict left out of the
+	// branch, which the Conflict check names. It is beside the recovery refs and works as they do: loose, numbered, local,
+	// and never pushed, because the push guard of the Runner refuses any destination that is not under refs/heads/.
 	localPrefix = "refs/treebind/local/"
+
+	// reconciledPrefix is the namespace of the same refs for a resolution that was no conflict, which only brought the two
+	// sides together and lost nothing to the policy. It works as localPrefix does, with a count of its own (docs/adr/0089).
+	reconciledPrefix = "refs/treebind/reconciled/"
 
 	// indexBatch is how many files one command puts in the index, so that the command line stays short.
 	indexBatch = 200
 )
 
-// Resolution says how a conflict was resolved. The counts are of files, and a file is a path: a rename is a delete and
-// an add, and a file that only one side changed is not a conflict.
+// Resolution says how a checkout and a repository that each had commits that the other lacked were brought together by the
+// policy, which resolved a conflict when Conflicted says so. The counts are of files, and a file is a path: a rename is a
+// delete and an add, and a file that only one side changed is not a conflict.
 type Resolution struct {
 	// Policy is the policy that was applied.
 	Policy Policy
@@ -81,8 +89,17 @@ type Resolution struct {
 	// because the application had changed nothing that the repository did not, or because both sides hold the same files.
 	Commit string
 	// Local is the ref that keeps the commits of the checkout. It is set when the checkout was moved to the repository's tip:
-	// always with followRemote, and with followLocal when both sides hold the same files.
+	// always with followRemote, and with followLocal when both sides hold the same files. It is under refs/treebind/local/
+	// for a conflict and under refs/treebind/reconciled/ for a resolution that was none (docs/adr/0089).
 	Local string
+}
+
+// Conflicted says whether the resolution was of a conflict: whether the winner's version of a file that both sides changed was
+// taken, or a file could not be put on the winner's version. Two sides that each had commits, with no file that both changed
+// in different ways and none that could not be carried, lose nothing to the policy and are only brought together, as a push
+// that loses a race to another writer leaves them (docs/adr/0089).
+func (r Resolution) Conflicted() bool {
+	return r.Overridden > 0 || len(r.Dropped) > 0
 }
 
 // resolve resolves the conflict of a checkout at head and a repository at tip, which each have commits that the other
@@ -174,14 +191,17 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 		return Result{}, err
 	}
 	var refs []recoveryRef
+	// What the resolution is, a conflict or not, is known here: the files that both changed were counted, and the ones that
+	// could not be carried were found when the tree was made.
+	prefix, kind := refsOf(res)
 	if toTip {
-		if res.Local, refs, err = p.keepRef(ctx, localPrefix, "local", head, "the resolution"); err != nil {
+		if res.Local, refs, err = p.keepRef(ctx, prefix, kind, head, "the resolution"); err != nil {
 			return Result{}, err
 		}
 	}
 	if makesCommit {
 		if res.Commit, err = p.commitOf(running, head, tip, tree, res); err != nil {
-			p.tidyAfter(ctx, err, refs)
+			p.tidyAfter(ctx, err, refs, kind)
 			return Result{}, err
 		}
 		target = res.Commit
@@ -190,7 +210,7 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 	// A move to the tip is to a commit that is not a descendant of the checkout's, with a checkout that is refused for the same
 	// things as a merge is. followLocal's commit is a descendant of the checkout's, and is a fast-forward.
 	result, err := p.apply(ctx, head, target, move{switching: toTip})
-	warning := p.tidyAfter(ctx, err, refs)
+	warning := p.tidyAfter(ctx, err, refs, kind)
 	if err != nil {
 		return Result{}, err
 	}
@@ -207,11 +227,23 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 // tidyAfter removes the refs over the limit after a resolution that ended with err, and returns the warning of a ref that
 // could not be removed. They go whether the resolution went through or not: one that is refused at every interval, while the
 // application commits, makes a ref at each try, and none would go. Not after the lock was refused, since that is a write.
-func (p *Puller) tidyAfter(ctx context.Context, err error, refs []recoveryRef) string {
+// The refs are the ones of the namespace of the resolution, which kind names, and only those are counted.
+func (p *Puller) tidyAfter(ctx context.Context, err error, refs []recoveryRef, kind string) string {
 	if failure, ok := errors.AsType[*Error](err); ok && failure.unchecked {
 		return ""
 	}
-	return p.tidyRefs(ctx, refs, p.o.LocalRefs, "local")
+	return p.tidyRefs(ctx, refs, p.o.LocalRefs, kind)
+}
+
+// refsOf is the namespace of the refs that keep the commits of the checkout after the resolution, and its name in the messages:
+// the one of conflicts, whose ref the Conflict check names, or the one of the resolutions that only brought the two sides
+// together. Each keeps LocalRefs refs of its own, so that the pulls that bring two writers of different files together, one
+// after each push that loses a race, never remove the ref of the last conflict (docs/adr/0089).
+func refsOf(res Resolution) (prefix, kind string) {
+	if res.Conflicted() {
+		return localPrefix, "local"
+	}
+	return reconciledPrefix, "reconciled"
 }
 
 // allowCommit asks the breaker whether a resolution may make a commit. A hold is the reason TooManyCommits, with the words of

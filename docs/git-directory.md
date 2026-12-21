@@ -247,8 +247,8 @@ written. It keeps **4 MiB** and room for **256 files** free, beside what the ste
 | Before | Beside the 4 MiB and 256 files |
 | :-- | :-- |
 | A fetch, at the first checkout, at a start or at a pull | Nothing: how much a fetch brings is not known before it |
-| The files of the first checkout, of an update or of a resolved conflict | The most that the files hold at any point as Git writes them, in the order of their paths, after it has removed the ones that go: a rename, or a file that is replaced by one of its size, needs nothing |
-| A resolved conflict | The reserve, and then, before its commit, what moves at its update: a file that your directory wins is not written |
+| The files of the first checkout, of an update or of a resolved conflict, or of two sides brought together with no conflict | The most that the files hold at any point as Git writes them, in the order of their paths, after it has removed the ones that go: a rename, or a file that is replaced by one of its size, needs nothing |
+| A resolved conflict, or two sides brought together with no conflict | The reserve, and then, before its commit, what moves at its update: a file that your directory wins is not written |
 | A commit | One file for each content that Git does not have yet. A rename, a copy or a change of mode needs nothing, and the bytes are not asked for: Git compresses what it keeps |
 
 The agent counts on the side of too little, so that it never refuses a step that would fit: what it lets through and does not
@@ -295,7 +295,7 @@ the files. Every commit, fetch and resolved conflict adds objects to it, first e
 a block of the volume and an inode. The agent packs them: after a pull, when there are about 6,700 loose objects or 50 packs,
 the limits that Git has for its own garbage collection, it runs `git repack`, which puts them in a pack and removes the files.
 It removes no object that is not in the pack it has just written, and no ref, so the commits that the agent keeps for you under
-`refs/treebind/recovery` and `refs/treebind/local`, and under a ref you made by hand, stay. It does not run `git gc`, and you
+`refs/treebind/recovery`, `refs/treebind/local` and `refs/treebind/reconciled`, and under a ref you made by hand, stay. It does not run `git gc`, and you
 should not either (see [the deletion guard](deletion-guard.md#things-to-know)).
 
 How much room the Git directory needs, measured with the defaults (`sync.interval` 30 seconds, `sync.settleTime` 5 seconds,
