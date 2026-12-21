@@ -184,7 +184,7 @@ func TestAReachabilityAmongTheChecksWouldMakeAnOperatorOfAnEarlierReleaseSayRead
 	asAStep := *reachCheck(preflight.Failed, reach.ReasonConnectionTimedOut)
 	checks := syncReport(bidirectional, commitOne, failedCheck(app.CheckPull, treebindv1alpha1.ReasonFetchFailed), asAStep).Checks
 
-	_, reason, failed := failedStep(checks, bidirectional)
+	_, reason, failed := failedStep(checks, bidirectional, nil)
 	if !failed || reason != treebindv1alpha1.ReasonSyncFailed || WaitsForRepository(reason, bidirectional) {
 		t.Errorf("a failed Reachability among the checks gives Synced %q; this test says why it is not one of them", reason)
 	}

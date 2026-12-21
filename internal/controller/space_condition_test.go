@@ -35,7 +35,7 @@ func TestAVolumeWithoutRoomIsAReasonOfItsOwnThatWaitsForAPerson(t *testing.T) {
 		for _, name := range []string{preflight.CheckWritable, app.CheckCheckout, app.CheckPull} {
 			report := syncReport(direction, commitOne, failedCheck(name, "InsufficientSpace"))
 
-			got := syncedConditionOf(report, direction, commitOne, syncGeneration)
+			got := syncedConditionOf(report, direction, testSyncInterval, commitOne, syncGeneration)
 
 			if got.Status != metav1.ConditionFalse || got.Reason != "InsufficientSpace" ||
 				!strings.Contains(got.Message, "the volume has too little room") ||

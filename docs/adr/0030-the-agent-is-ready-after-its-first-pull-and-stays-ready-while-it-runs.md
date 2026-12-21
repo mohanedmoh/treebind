@@ -7,6 +7,8 @@
   makes the first push that works a sync too for a `bidirectional` Treebind
 - Extended by: [0037](0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md), which
   says how `Ready` follows `Synced`: a failure that waits for the Git host leaves it `True`
+- Superseded in part by: [0090](0090-synced-waits-four-intervals-for-a-step-that-heals-itself.md), on 2026-12-21, which has `Synced` say a pull that fails
+  after the first that passed, with a reason that waits for the repository, only once it has failed for four sync intervals
 
 ## Context
 

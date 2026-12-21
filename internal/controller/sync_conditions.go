@@ -18,6 +18,7 @@ package controller
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -322,7 +323,7 @@ func syncStatusOf(
 		agreedCommit = agreed.Commit
 	}
 	direction := treebind.Spec.Sync.Direction
-	synced := syncedConditionOf(report, direction, agreedCommit, generation)
+	synced := syncedConditionOf(report, direction, syncInterval(treebind), agreedCommit, generation)
 	conflict := conflictConditionOf(report, direction, treebind.Spec.Sync.ConflictPolicy, synced, generation)
 	leftOut := filesLeftOutConditionOf(report, direction, generation)
 	reachable := gitHostReachableConditionOf(report, generation, httpsProxyOf(treebind) != "")
@@ -456,17 +457,52 @@ func wholeSeconds(t time.Time) *metav1.Time {
 	return &kept
 }
 
-// syncedConditionOf is the Synced condition for a report of the current template. agreedCommit is the commit of
-// status.lastSyncedCommit once this poll has written it.
+// healGrace is how long a step may fail with a reason that waits for the repository before Synced says so: four sync
+// intervals, 2 minutes with the default of 30 seconds (docs/adr/0090). The step is tried again about once an interval, less
+// often while pulls fail and their wait grows, so a failure that lasts this long has outlived about four tries. In a soak of
+// 9.3 days a NonFastForward was over in 16 seconds at the median, 41 at the 99th percentile and 268 at the most, a
+// FetchFailed in 49 at the median and 62 at the 90th percentile, and a PushFailed in 115 at the 90th percentile; Synced
+// turned False and back about 20 times a day for them, each time with an event. An interval too long to be multiplied gives
+// the longest grace there is.
+func healGrace(interval time.Duration) time.Duration {
+	const tries = 4
+	if interval > math.MaxInt64/tries {
+		return math.MaxInt64
+	}
+	return tries * interval
+}
+
+// heldAt says of a failed check whether Synced holds its failure in a report made at the time at: whether the check has failed
+// with its reason since a time less than grace before at, both by the agent's clock. A check with no since, as from an agent of
+// an earlier release, one whose since is after at, as when the clock of the agent was set back, and any check of a report with
+// no time are not held, so that a failure that cannot be measured is said at once.
+func heldAt(at time.Time, grace time.Duration) func(status.Check) bool {
+	return func(check status.Check) bool {
+		if check.Since.IsZero() || at.IsZero() || at.Before(check.Since) {
+			return false
+		}
+		return at.Sub(check.Since) < grace
+	}
+}
+
+// syncedConditionOf is the Synced condition for a report of the current template. interval is spec.sync.interval, as the
+// CRD defaults it, and agreedCommit is the commit of status.lastSyncedCommit once this poll has written it.
+//
+// A step that failed with a reason that waits for the repository is held for healGrace: Synced does not say it while it is
+// True without it, as InSync or PullRequestOpen. Before the agent has seen the two agree since it started Synced would say
+// SyncPending, that no step has failed, so a failure that is held there is said at once, as it was before.
 func syncedConditionOf(
-	report *status.Report, direction treebindv1alpha1.SyncDirection, agreedCommit string, generation int64,
+	report *status.Report, direction treebindv1alpha1.SyncDirection, interval time.Duration, agreedCommit string, generation int64,
 ) metav1.Condition {
 	condition := metav1.Condition{Type: treebindv1alpha1.ConditionSynced, ObservedGeneration: generation}
-	if check, reason, failed := failedStep(report.Checks, direction); failed {
+	failedCondition := func(check status.Check, reason string) metav1.Condition {
 		condition.Status, condition.Reason = metav1.ConditionFalse, reason
 		condition.Message = failureMessage(stepPhrase(check.Name), reason, direction) + ". " +
 			agreementSentence(agreedCommit) + ". " + readMoreSentence
 		return condition
+	}
+	if check, reason, failed := failedStep(report.Checks, direction, heldAt(report.Time, healGrace(interval))); failed {
+		return failedCondition(check, reason)
 	}
 	if pullRequestIsOpen(report.Checks) {
 		// The commits of the volume wait in a pull request for a person, so the two do not agree until it is merged, and Synced says why
@@ -481,6 +517,9 @@ func syncedConditionOf(
 		condition.Message = "No step of the sync failed. " + agreementSentence(agreedCommit)
 		return condition
 	}
+	if check, reason, failed := failedStep(report.Checks, direction, nil); failed {
+		return failedCondition(check, reason)
+	}
 	condition.Status, condition.Reason, condition.Message =
 		metav1.ConditionUnknown, treebindv1alpha1.ReasonSyncPending, syncPendingMessage
 	return condition
@@ -491,8 +530,10 @@ func syncedConditionOf(
 // that a reason that waits for a person comes before one that waits for the repository: Ready acts on the reason of
 // Synced, and a Git host that does not answer must not hide a file that a person has to move. The Conflict check is a
 // step like the others, so a conflict that could not be resolved keeps its reason while a later pull fails for the
-// host.
-func failedStep(checks []status.Check, direction treebindv1alpha1.SyncDirection) (status.Check, string, bool) {
+// host. A failure that waits for the repository is passed over when held says that it is held, and held is nil for none.
+func failedStep(
+	checks []status.Check, direction treebindv1alpha1.SyncDirection, held func(status.Check) bool,
+) (status.Check, string, bool) {
 	var first status.Check
 	var firstReason string
 	for _, check := range checks {
@@ -502,6 +543,9 @@ func failedStep(checks []status.Check, direction treebindv1alpha1.SyncDirection)
 		reason := knownReason(check.Reason)
 		if !WaitsForRepository(reason, direction) {
 			return check, reason, true
+		}
+		if held != nil && held(check) {
+			continue
 		}
 		if firstReason == "" {
 			first, firstReason = check, reason

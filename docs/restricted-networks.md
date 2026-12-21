@@ -83,8 +83,9 @@ connected to the proxy would call the host reachable while the proxy answers `40
 | `False`, `HostNotResolved` | The name of the proxy did not resolve | The name in `httpsProxy`, and the DNS rule |
 | `False`, `NetworkUnreachable` | The pod has no route to the proxy's address | The address of the proxy |
 
-For a Treebind with a proxy, the message of each reason says "the proxy". `Synced` stays `False` with `FetchFailed` for a
-proxy that refuses, and the log of the sync pod has Git's words, such as `CONNECT tunnel failed, response 403`.
+For a Treebind with a proxy, the message of each reason says "the proxy". `Synced` is `False` with `FetchFailed` for a
+proxy that refuses, once the pulls have failed for four intervals, and the log of the sync pod has Git's words, such as
+`CONNECT tunnel failed, response 403`.
 
 ## SSH over port 443
 

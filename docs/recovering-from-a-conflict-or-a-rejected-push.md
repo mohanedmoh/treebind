@@ -73,8 +73,9 @@ kubectl events --for treebind/<name>
   `ConflictResolved` is a conflict that the policy did resolve.
 - **`Ready` `False` with `NotSynced`.** The sync pod is ready, but `Synced` is `False` with a reason that a person puts right. For
   `FetchFailed`, `PushFailed` and, in a `bidirectional` Treebind, `NonFastForward` and `Blocked`, `Ready` stays `True`, because the
-  next try puts them right by itself. A Treebind whose Git host is down is `Ready` and `Synced` is `False`: read `Synced`, and not
-  `Ready` alone.
+  next try puts them right by itself, and `Synced` says them only once the step has failed with them for four intervals, 2 minutes
+  with the default of 30 seconds ([the status page](agent-status.md#synced)). A Treebind whose Git host is down is `Ready` and
+  `Synced` is `False`: read `Synced`, and not `Ready` alone.
 
 What you do depends on the direction, the policy and whether the Treebind syncs a directory of the repository:
 
@@ -155,7 +156,8 @@ their owner. `MOUNT` is where the claim is mounted in that pod, `SUB` is `spec.t
 ## A push that the host refused
 
 `Synced` is `False` with `PushRejected`, `NonFastForward`, `PushFailed` or `AuthenticationFailed`, and the `Push` check, which comes
-after `Commit`, says the same with its message. The four are not the same:
+after `Commit`, says the same with its message. The check says it at once, and `Synced` says `NonFastForward` and `PushFailed` once
+the push has failed with them for four intervals. The four are not the same:
 
 | Reason | What it means |
 | :-- | :-- |

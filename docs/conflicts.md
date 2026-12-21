@@ -101,7 +101,8 @@ What to do for each reason of a conflict that was not resolved is in
 A conflict that cannot be resolved is a failed step, so `Synced` is `False` with the same reason, and `Ready` follows that as
 [the status page](agent-status.md#ready) says. `Conflict` is not an input of `Ready`: with `TooManyDeletions`, `TooManyCommits`,
 `Refused`, `InsufficientSpace` and `PullFailed`, which a person puts right, `Ready` turns `False` with `NotSynced`, and with `Blocked`, which the
-next scan and pull put right by committing the edit, it stays `True`. A resolution is not a conflict that waits: `ConflictResolved`
+next scan and pull put right by committing the edit, it stays `True`, and `Synced` says `Blocked` only once the pull has failed
+with it for four intervals, while `Conflict` says it at once. A resolution is not a conflict that waits: `ConflictResolved`
 is `False`, because the sync went on by the policy. The agent keeps what it knows in memory, so after a restart `Conflict` can
 say `NoConflict`, when `Synced` is `False` for another step, until a pull finds the conflict again.
 

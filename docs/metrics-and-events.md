@@ -38,7 +38,7 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 | What changed | Type | Reason |
 | :-- | :-- | :-- |
 | `Synced` to `True` | `Normal` | `InSync`, or `PullRequestOpen` while the commits wait in a [pull request](pull-requests.md) |
-| `Synced` to `False`, or to another reason while `False` | `Warning` | The reason of the step that failed: `PushRejected`, `FetchFailed`, `TooManyDeletions` and the others of [the table](recovering-from-a-conflict-or-a-rejected-push.md#which-section-deals-with-a-reason), or `SyncFailed` |
+| `Synced` to `False`, or to another reason while `False` | `Warning` | The reason of the step that failed: `PushRejected`, `FetchFailed`, `TooManyDeletions` and the others of [the table](recovering-from-a-conflict-or-a-rejected-push.md#which-section-deals-with-a-reason), or `SyncFailed`. `FetchFailed`, `PushFailed` and, for a Treebind that syncs in both directions, `NonFastForward` and `Blocked` come only once the step has failed with them for four intervals ([`Synced`](agent-status.md#synced)), so a step that puts itself right before then makes no event |
 | `Synced` to `Unknown` because the operator has not read the report for 3 minutes | `Warning` | `AgentUnreachable` |
 | `Synced` to `Unknown` for another reason | `Normal` | `SyncPending`, as after every start of the sync pod, or `AgentOutdated`, while the sync pod is replaced |
 | `Conflict` to `True`: a conflict that was not resolved | `Warning` | The reason of the update that could not be made: `Blocked`, `TooManyDeletions`, `TooManyCommits`, `CaseCollision`, `Refused`, `InsufficientSpace` or `PullFailed` |
@@ -128,7 +128,7 @@ kill $FORWARD
 | `treebind_sync_outcome_changes_total` | counter | `namespace`, `name`, `condition`, `status`, `reason` | The changes of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `VolumeReady` that the operator wrote, by what they changed to. One for each event above |
 | `treebind_sync_interval_seconds` | gauge | `namespace`, `name` | `spec.sync.interval`, in seconds |
 | `treebind_last_synced_commit_timestamp_seconds` | gauge | `namespace`, `name` | `status.lastSyncTime`: when the volume and the repository came to agree at `status.lastSyncedCommit`. It moves only when the commit changes, and is absent until there is one |
-| `treebind_in_sync_last_seen_timestamp_seconds` | gauge | `namespace`, `name` | When the operator last read a report that said `InSync` or `PullRequestOpen`. It stops while the sync fails, is pending, or cannot be read, and while the sync pod does not run. A pull request that waits for a person is no failure, so it does not stop it |
+| `treebind_in_sync_last_seen_timestamp_seconds` | gauge | `namespace`, `name` | When the operator last read a report that said `InSync` or `PullRequestOpen`. It stops while the sync fails, is pending, or cannot be read, and while the sync pod does not run. A pull request that waits for a person is no failure, so it does not stop it, and neither does a failure that the sync puts right by itself before it has lasted four intervals ([`Synced`](agent-status.md#synced)) |
 | `treebind_volume_size_bytes` | gauge | `namespace`, `name` | The size of the file system of the claim, in bytes, as the sync agent measured it at its last pull. It has no series for a file system that says no size, or while the agent is not known |
 | `treebind_volume_free_bytes` | gauge | `namespace`, `name` | What is free of it for a user who is not root, in bytes. [`VolumeRoomLow`](agent-status.md#volumeroomlow) is `True` when it is less than 10% of the size |
 | `treebind_git_directory_bytes` | gauge | `namespace`, `name` | The size of the objects of the Git directory of the sync agent, in bytes: the history, which only grows. It has no series until the agent has read it, and none for a file system that says no size, as for the other two |
@@ -178,7 +178,9 @@ time() - treebind_in_sync_last_seen_timestamp_seconds
 ```
 
 It fires for a sync that fails, for one that is pending, as with a second agent on the claim, for an agent that the operator
-cannot read, and for a sync pod that does not run. It does not fire for a Treebind with nothing to sync.
+cannot read, and for a sync pod that does not run. It does not fire for a Treebind with nothing to sync. For `FetchFailed`,
+`PushFailed`, and in both directions `NonFastForward` and `Blocked`, the time stops only once the step has failed for four
+intervals, so the alert comes that much later.
 
 <!-- tested: promql-others -->
 ```promql
