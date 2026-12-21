@@ -24,7 +24,7 @@ impact you expect. Do not include real credentials.
 
 ## Supported versions
 
-Treebind is alpha software. Its releases are pre-releases, and only the
+Treebind is beta software. Its releases are pre-releases, and only the
 **latest release** receives security fixes.
 
 | Version | Supported |
