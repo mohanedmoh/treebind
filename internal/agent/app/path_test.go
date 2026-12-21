@@ -83,7 +83,7 @@ func TestTheChecksNameTheCommitsOfTheRepositoryAndNotTheSnapshots(t *testing.T) 
 		}
 	}
 	resolved, _ := pullResult(pull.Result{Outcome: pull.Resolved, Branch: testBranch, From: snapshotOne, To: snapshotTwo, FromSource: commitOne, ToSource: commitTwo,
-		Resolution: &pull.Resolution{Policy: pull.FollowRemote}}, nil)
+		Resolution: &pull.Resolution{Policy: pull.FollowRemote, Overridden: 1}}, nil)
 	if !strings.Contains(resolved.Message, shortOf(commitOne)) || !strings.Contains(resolved.Message, shortOf(commitTwo)) {
 		t.Errorf("resolved = %q, want it to name the commits of the repository", resolved.Message)
 	}
