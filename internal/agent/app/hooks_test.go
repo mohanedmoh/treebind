@@ -135,9 +135,13 @@ func (p *owingPuller) Owed(context.Context) (pull.Owed, bool, error) {
 		return pull.Owed{}, false, p.owedErr
 	}
 	run := *p.owed
-	run.Commit = run.To
+	run.Commit = onTheHost(run.To)
 	return run, true, nil
 }
+
+// onTheHost is the commit on the Git host that the commit of the checkout stands for, which is another one for a Treebind that syncs one
+// directory of the repository.
+func onTheHost(commit string) string { return "aa" + commit[2:] }
 
 func (p *owingPuller) Waiting() bool { return p.stillOwed() }
 
@@ -226,7 +230,7 @@ func (h *hooked) pull(t *testing.T, a answer) {
 }
 
 func (h *hooked) event(from, to string, changed ...string) hook.Event {
-	return hook.Event{Point: hook.AfterPull, Dir: h.dir, From: from, To: to, Commit: to, Changed: changed}
+	return hook.Event{Point: hook.AfterPull, Dir: h.dir, From: from, To: to, Commit: onTheHost(to), Changed: changed}
 }
 
 func (h *hooked) wantTold(t *testing.T, want ...hook.Event) {
@@ -416,7 +420,7 @@ func TestTheFailureOfAnAfterPullHookIsReportedUntilARunGoesWell(t *testing.T) {
 	up.Store(true)
 	h.gate = h.clock.passUntil(t, "a run that goes well", h.gate, func() bool { return !h.puller.stillOwed() })
 	if got := hookReport(t, h.running); got.Outcome != outcomePassed || got.Reason != notify.ReasonSucceeded || !got.Since.IsZero() ||
-		!strings.HasSuffix(got.Message, "up to the commit "+otherCommit[:12]) {
+		!strings.HasSuffix(got.Message, "up to the commit "+onTheHost(otherCommit)[:12]) {
 		t.Errorf("hook = %+v, want it passed, with the commit", got)
 	}
 	if len(h.puller.began) != 0 {
@@ -426,7 +430,7 @@ func TestTheFailureOfAnAfterPullHookIsReportedUntilARunGoesWell(t *testing.T) {
 	// A pull that changed no file has nothing to say, and leaves the commit that the hooks were last told of.
 	h.puller.changesNothing(true)
 	h.pull(t, advanced(otherCommit, testCommit))
-	if got := hookReport(t, h.running); !strings.HasSuffix(got.Message, "up to the commit "+otherCommit[:12]) {
+	if got := hookReport(t, h.running); !strings.HasSuffix(got.Message, "up to the commit "+onTheHost(otherCommit)[:12]) {
 		t.Errorf("hook = %+v after a pull that changed no file, want it as before", got)
 	}
 	h.puller.changesNothing(false)
@@ -495,8 +499,8 @@ func TestAnAfterPullHookThatRanWellIsNotRunAgainWhenItCannotBeForgotten(t *testi
 		h.turn(t)
 	}
 	h.wantTold(t, h.event("", testCommit))
-	if got := hookReport(t, h.running); got.Outcome != outcomePassed {
-		t.Errorf("hook = %+v, want it passed", got)
+	if got := hookReport(t, h.running); got.Outcome != outcomePassed || !strings.HasSuffix(got.Message, onTheHost(testCommit)[:12]) {
+		t.Errorf("hook = %+v, want it passed, with the commit", got)
 	}
 	if text := h.logs.String(); strings.Contains(text, "a hook of the loop failed") || strings.Count(text, "a file that cannot be removed") != 1 {
 		t.Errorf("the log is %s, want no failure of a hook, and once what could not be done", text)
