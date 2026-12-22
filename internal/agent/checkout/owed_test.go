@@ -19,6 +19,7 @@ package checkout
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,16 +38,15 @@ func openOwing(f *fixture, l layout.Layout) (Result, error) {
 
 func wantOwedEverything(t *testing.T, l layout.Layout) {
 	t.Helper()
-	from, isOwed, err := owed.Read(l.GitDir)
-	if err != nil || !isOwed || from != "4b825dc642cb6eb9a060e54bf8d69288fbee4904" {
-		t.Errorf("owed from %q, %t, %v, want a run that is owed from the empty tree: the hooks were told of none of the files", from, isOwed, err)
+	if run, isOwed, err := owed.Read(l.StateDir); err != nil || !isOwed || run != (owed.Run{}) {
+		t.Errorf("owed %+v, %t, %v, want a run that is owed from no commit: the hooks were told of none of the files", run, isOwed, err)
 	}
 }
 
 func wantNothingOwed(t *testing.T, l layout.Layout) {
 	t.Helper()
-	if from, isOwed, err := owed.Read(l.GitDir); err != nil || isOwed {
-		t.Errorf("owed from %q, %t, %v, want nothing owed", from, isOwed, err)
+	if run, isOwed, err := owed.Read(l.StateDir); err != nil || isOwed {
+		t.Errorf("owed %+v, %t, %v, want nothing owed", run, isOwed, err)
 	}
 }
 
@@ -70,7 +70,9 @@ func TestAFirstCheckoutOwesTheHooksItsFilesAndOneThatIsOpenedAgainOwesNothing(t 
 			wantOwedEverything(t, l)
 
 			// The hooks were told, and the pod started again.
-			f.inCheckout(l, "update-ref", "-d", owed.Ref)
+			if err := owed.Clear(l.StateDir); err != nil {
+				t.Fatal(err)
+			}
 			if got, err := openOwing(f, l); err != nil || got.Outcome != Reopened {
 				t.Fatalf("result = %+v, %v, want Reopened", got, err)
 			}
@@ -122,20 +124,25 @@ func TestAFirstCheckoutThatWasStoppedIsFinishedAndStillOwesTheHooks(t *testing.T
 
 		wantOwedEverything(t, l)
 	})
-	// An adoption has no marker, so the ref is what is there of it, and it is not somebody else's.
-	t.Run("before the branch of an adopted directory was made", func(t *testing.T) {
+	// The branch is what says that a directory was adopted, so a run that is kept only after it would be lost for ever.
+	t.Run("while the branch of an adopted directory was made", func(t *testing.T) {
 		f := newFixture(t)
 		f.publish(branchMain, tracked)
 		l := f.layout(subPath)
 		for file, content := range tracked {
 			write(t, l, file, content)
 		}
-		if _, err := openOwing(f, l); err != nil {
+		o := f.options(l, branchMain)
+		o.OweHooks = true
+		o.Git.Git = filepath.Join(t.TempDir(), "git")
+		script := fmt.Sprintf("#!/bin/sh\nfor arg in \"$@\"; do if [ \"$arg\" = update-ref ]; then exit 1; fi; done\nexec '%s' \"$@\"\n", f.git)
+		if err := os.WriteFile(o.Git.Git, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Remove(filepath.Join(l.GitDir, "refs", "heads", branchMain)); err != nil {
-			t.Fatal(err)
+		if _, err := Open(context.Background(), o); err == nil {
+			t.Fatal("the branch was made")
 		}
+		wantOwedEverything(t, l)
 
 		if got, err := openOwing(f, l); err != nil || got.Outcome != Adopted {
 			t.Fatalf("result = %+v, %v, want Adopted", got, err)
@@ -156,11 +163,10 @@ func TestAFirstCheckoutThatCannotKeepWhatIsOwedIsMadeAndSaysSo(t *testing.T) {
 		t.Fatal("the simulated crash did not stop the checkout")
 	}
 	beforeCheckout = nil
-	ref := filepath.Join(l.GitDir, filepath.FromSlash(owed.Ref))
-	if err := os.Remove(ref); err != nil {
+	if err := owed.Clear(l.StateDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(ref, "kept"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(l.StateDir, owed.Name), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -170,9 +176,30 @@ func TestAFirstCheckoutThatCannotKeepWhatIsOwedIsMadeAndSaysSo(t *testing.T) {
 		t.Fatalf("result = %+v, %v, want Cloned", got, err)
 	}
 	wantFiles(t, l, tracked)
-	for _, want := range []string{"the hooks are not told of the files of this checkout", owed.Ref} {
+	for _, want := range []string{"the hooks are not told of the files of this checkout", owed.Name} {
 		if !strings.Contains(got.Warning, want) {
 			t.Errorf("warning = %q, want it to say %q", got.Warning, want)
 		}
+	}
+}
+
+// A machine that loses its power can leave the record of what is owed empty. It is for the hooks, and is no reason not to open the checkout.
+func TestACheckoutIsOpenedAgainWithARecordThatCannotBeRead(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, tracked)
+	l := f.layout(subPath)
+	if _, err := openOwing(f, l); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.StateDir, owed.Name), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := openOwing(f, l); err != nil || got.Outcome != Reopened || got.Warning != "" {
+		t.Errorf("result = %+v, %v, want Reopened with no warning", got, err)
+	}
+
+	if run, isOwed, err := owed.Read(l.StateDir); err != nil || !isOwed || !run.Every {
+		t.Errorf("owed %+v, %t, %v, want a run about every file", run, isOwed, err)
 	}
 }

@@ -715,7 +715,7 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 	if err := ctx.Err(); err != nil {
 		return Result{}, p.fail(ReasonPullFailed, "the update was not applied, because the agent was told to stop: %v", err)
 	}
-	owes, notKept := p.owe(ctx, from)
+	owes, notKept := p.owe(from)
 	// The journal says that the files of the update may be half written from here on, so that a start that finds
 	// it knows to put them back (docs/adr/0028). An update that cannot be recorded is not applied.
 	if err := p.writeJournal(from, to); err != nil {
@@ -745,7 +745,7 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 			if owes {
 				// Nothing changed, and an update that is refused at every interval is not to leave a run from an older commit. One that
 				// stays is of no harm: it is forgotten when the hooks are next to be told and no file differs.
-				_ = owed.Clear(ctx, p.git, p.o.Layout.GitDir)
+				_ = owed.Clear(p.o.Layout.StateDir)
 			}
 		} else {
 			failure.Cut = true

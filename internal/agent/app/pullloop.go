@@ -160,9 +160,12 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 		}
 	}
 	if a.Hooks.Has(hook.AfterPull) {
-		// What the first checkout, or an agent before this one, left to be told is due now.
-		l.tellAt = a.loopNow()
 		loop.Errand, loop.ErrandAt = l.tell, l.errandAt
+		// What the first checkout, or an agent before this one, left to be told is due now, but for the files of an update that was cut
+		// off: the first pull puts them right, and looks at what is owed then.
+		if cut, _ := pull.UpdateCutOff(options.Layout); !cut {
+			l.tellAt = a.loopNow()
+		}
 	}
 	if nudge != nil {
 		loop.Nudge, loop.NudgeFloor = nudge, a.NudgeFloor
@@ -199,18 +202,17 @@ type pulls struct {
 	agreedAt func()
 	// tellAt is when the hooks of AfterPull are to be told next of what they are owed, and is zero when nothing is known to be owed.
 	tellAt time.Time
-	// tellFailures is how many times in a row they could not be, and hookNote what the Pull check and the log said of the last.
+	// tellFailures is how many times in a row they could not be, and hookNote what the Pull check and the log say of the last.
 	tellFailures int
 	hookNote     string
-	// said is the Pull check of the last pull with no note at its end, and is nil until there was one.
-	said *preflight.Result
+	// told is the commit that the hooks ran well for when that could not be forgotten, and is empty otherwise.
+	told string
 	// maintainer packs the objects of the Git directory, and is made at the first pull that passed, and again after an hour
 	// when it could not be made. No maintenance is looked for before maintainAfter.
 	maintainer    Maintainer
 	maintainAfter time.Time
-	// maintenanceNote is what the last maintenance said when it could not be made, and is empty when there is none. upkeepNote is what
-	// the Pull check of the last pull says of the maintenance that followed it.
-	maintenanceNote, upkeepNote string
+	// maintenanceNote is what the last maintenance said when it could not be made, and is empty when there is none.
+	maintenanceNote string
 }
 
 // once runs one pull and puts what came of it in the report. It says whether the pull failed in the
@@ -249,15 +251,20 @@ func (l *pulls) once(ctx context.Context) bool {
 		tidied = tempNote(clearTempObjects(ctx, l.options.Layout.GitDir, l.a.fence))
 	}
 	failed := l.report(ctx, result, err, clearedNote(cleared), tidied, l.recovered(ctx, err))
-	if err == nil && (result.Outcome == pull.Advanced || result.Outcome == pull.Resolved) && l.a.Hooks.Has(hook.AfterPull) && ctx.Err() == nil {
-		l.tell(ctx)
+	if l.a.Hooks.Has(hook.AfterPull) && ctx.Err() == nil {
+		if (err == nil && (result.Outcome == pull.Advanced || result.Outcome == pull.Resolved)) || l.waiting() {
+			l.tell(ctx)
+		}
+		if ctx.Err() == nil {
+			l.addNote(l.hookNote)
+		}
 	}
-	l.upkeepNote = l.maintenanceNote
+	note := l.maintenanceNote
 	if err == nil || notRunForRoom(err) {
-		l.upkeepNote = l.maintain(ctx)
+		note = l.maintain(ctx)
 	}
 	if ctx.Err() == nil {
-		l.addNotes()
+		l.addNote(note)
 	}
 	return failed
 }
@@ -275,19 +282,14 @@ func (l *pulls) setUp() error {
 	return nil
 }
 
-// addNotes puts what is said of the hooks and of the maintenance at the end of the message of the Pull check of the last pull, and
-// publishes it when that changes it. The log has the notes on lines of their own, so the log line of the pull stays what the pull said.
-func (l *pulls) addNotes() {
-	if l.said == nil {
+// addNote puts a note at the end of the message of the Pull check, which the report already holds, and publishes it. The log has
+// the note on a line of its own, so the log line of the pull stays what the pull said.
+func (l *pulls) addNote(note string) {
+	if note == "" || l.p.pulling == nil {
 		return
 	}
-	checked := *l.said
-	if notes := joined(l.hookNote, l.upkeepNote); notes != "" {
-		checked.Message = shortened(checked.Message + "; " + notes)
-	}
-	if l.p.pulling != nil && *l.p.pulling == checked {
-		return
-	}
+	checked := *l.p.pulling
+	checked.Message = shortened(checked.Message + "; " + note)
 	l.p.pulling = &checked
 	l.a.publish(l.p)
 }
@@ -404,7 +406,7 @@ func (l *pulls) report(ctx context.Context, result pull.Result, err error, notes
 			checked.Message += "; " + note
 		}
 	}
-	l.p.pulling, l.said, l.upkeepNote = &checked, &checked, ""
+	l.p.pulling = &checked
 	if err == nil && result.Outcome == pull.Resolved && result.Resolution != nil {
 		if result.Resolution.Conflicted() {
 			conflict := conflictResult(result)

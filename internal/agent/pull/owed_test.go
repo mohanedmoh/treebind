@@ -19,6 +19,7 @@ package pull
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,14 +50,39 @@ func (w *world) wantOwed(t *testing.T, from, to string, files ...string) {
 	}
 }
 
-// wantNothingOwed fails the test if a run is owed, or if the ref of one is left when none is.
+// wantNothingOwed fails the test if a run is owed, or if the record of one is left when none is.
 func (w *world) wantNothingOwed(t *testing.T) {
 	t.Helper()
 	if got, isOwed, err := w.puller.Owed(context.Background()); err != nil || isOwed {
 		t.Errorf("Owed = %+v, %t, %v, want nothing owed", got, isOwed, err)
 	}
-	if from, isOwed, err := owed.Read(w.l.GitDir); err != nil || isOwed {
-		t.Errorf("the ref is at %q, %t, %v, want none when nothing is owed", from, isOwed, err)
+	w.wantNoRecord(t)
+}
+
+func (w *world) wantNoRecord(t *testing.T) {
+	t.Helper()
+	if run, isOwed, err := owed.Read(w.l.StateDir); err != nil || isOwed || w.puller.Waiting() {
+		t.Errorf("the record says %+v, %t, %v, and Waiting = %t, want none", run, isOwed, err, w.puller.Waiting())
+	}
+}
+
+// tell is a run of the hooks that fails: the agent keeps that it was made, and the run stays owed.
+func (w *world) tell(t *testing.T) Owed {
+	t.Helper()
+	got, isOwed, err := w.puller.Owed(context.Background())
+	if err != nil || !isOwed {
+		t.Fatalf("Owed = %+v, %t, %v, want a run that is owed", got, isOwed, err)
+	}
+	if err := w.puller.Telling(got.To); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func (w *world) pulled(t *testing.T) {
+	t.Helper()
+	if _, err := w.pull(t); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -185,9 +211,7 @@ func TestAPullThatGitRefusedOwesNothingNewAndKeepsWhatWasOwed(t *testing.T) {
 	w.f.Publish(branchMain, map[string]string{fileA: aChanged})
 	_, err := w.pull(t)
 	wantReason(t, err, ReasonBlocked)
-	if from, isOwed, err := owed.Read(w.l.GitDir); err != nil || isOwed {
-		t.Errorf("the ref is at %q, %t, %v, want none after a pull that wrote nothing", from, isOwed, err)
-	}
+	w.wantNoRecord(t)
 	gittest.Write(t, w.l, fileA, contentA)
 	second, err := w.pull(t)
 	if err != nil {
@@ -219,6 +243,9 @@ func TestAnUpdateThatWasCutOffOwesNothingOnceItIsPutRight(t *testing.T) {
 	if got, isOwed, err := w.puller.Owed(context.Background()); err == nil {
 		t.Errorf("Owed = %+v, %t, nil, want an error while the files may be half written", got, isOwed)
 	}
+	if w.puller.Waiting() {
+		t.Error("a run is waiting, want none that can be made while the files may be half written")
+	}
 	if _, err := w.puller.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -228,21 +255,22 @@ func TestAnUpdateThatWasCutOffOwesNothingOnceItIsPutRight(t *testing.T) {
 
 // What cannot be told apart is told as everything: the application reads its files once too often, and not once too few.
 func TestARunWhoseStartCannotBeReadIsOfEveryFile(t *testing.T) {
-	for name, content := range map[string]string{"an empty file": "", "an object that is gone": notThere + "\n"} {
+	for name, content := range map[string]string{"an empty file": "", "a commit that is gone": `{"version":1,"from":"` + notThere + `"}`} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t, subPath, owing)
-			ref := filepath.Join(w.l.GitDir, filepath.FromSlash(owed.Ref))
-			if err := os.MkdirAll(filepath.Dir(ref), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(w.l.StateDir, owed.Name), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(ref, []byte(content), 0o644); err != nil {
-				t.Fatal(err)
+			// It holds back no pull, which fetches and packs with the file there.
+			tip := w.f.Publish(branchMain, map[string]string{fileA: aChanged})
+			if got, err := w.pull(t); err != nil || got.Outcome != Advanced || got.Warning != "" {
+				t.Fatalf("result = %+v, %v, want Advanced with no warning", got, err)
 			}
 
 			got, isOwed, err := w.puller.Owed(context.Background())
 
-			if err != nil || !isOwed || got.From != "" || got.To != w.tip || got.Changed != nil {
-				t.Errorf("Owed = %+v, %t, %v, want a run to %s with no start and no list", got, isOwed, err, w.tip)
+			if err != nil || !isOwed || got.From != "" || got.To != tip || got.Changed != nil {
+				t.Errorf("Owed = %+v, %t, %v, want a run to %s with no start and no list", got, isOwed, err, tip)
 			}
 			w.told(t)
 			w.wantNothingOwed(t)
@@ -284,7 +312,7 @@ func TestAPullOfADirectoryOwesTheNamesInTheSyncedDirectory(t *testing.T) {
 	w.wantOwed(t, before, w.head(), fileA)
 }
 
-func TestAnAgentWithNoHooksKeepsNoRef(t *testing.T) {
+func TestAnAgentWithNoHooksKeepsNoRecord(t *testing.T) {
 	w := newWorld(t, subPath)
 	w.f.Publish(branchMain, map[string]string{fileA: aChanged})
 
@@ -295,10 +323,10 @@ func TestAnAgentWithNoHooksKeepsNoRef(t *testing.T) {
 	w.wantNothingOwed(t)
 }
 
-// A ref that cannot be written is the loss of a call to the application, and an update that is not applied is the loss of the sync.
+// A record that cannot be written is the loss of a call to the application, and an update that is not applied is the loss of the sync.
 func TestAPullThatCannotKeepWhatIsOwedIsAppliedAndSaysSo(t *testing.T) {
 	w := newWorld(t, subPath, owing)
-	if err := os.MkdirAll(filepath.Join(w.l.GitDir, filepath.FromSlash(owed.Ref), "kept"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(w.l.StateDir, owed.Name), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	tip := w.f.Publish(branchMain, map[string]string{fileA: aChanged})
@@ -308,11 +336,106 @@ func TestAPullThatCannotKeepWhatIsOwedIsAppliedAndSaysSo(t *testing.T) {
 	if err != nil || got.Outcome != Advanced || w.head() != tip {
 		t.Fatalf("result = %+v, %v, want Advanced", got, err)
 	}
-	for _, want := range []string{"the hooks are not told of this update", owed.Ref} {
+	for _, want := range []string{"the hooks are not told of this update", owed.Name} {
 		if !strings.Contains(got.Warning, want) {
 			t.Errorf("warning = %q, want it to say %q", got.Warning, want)
 		}
 	}
+}
+
+// The application read the files of a commit when the run for it failed, as one that answers with an error because the files are bad.
+// What brings the files back to where they were is what it has to be told of.
+func TestAChangeThatIsTakenBackAfterARunThatFailedIsStillOwed(t *testing.T) {
+	bad := map[string]string{fileA: aChanged, fileB: bChanged}
+	good := map[string]string{fileA: contentA, fileB: contentB}
+	for name, back := range map[string]func(t *testing.T, w *world){
+		"by a pull":    func(t *testing.T, w *world) { w.f.Publish(branchMain, good); w.pulled(t) },
+		"on the claim": func(t *testing.T, w *world) { w.local(t, good) },
+		"in part":      func(t *testing.T, w *world) { w.f.Publish(branchMain, map[string]string{fileA: contentA}); w.pulled(t) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, subPath, resolving(FollowRemote), owing)
+			w.f.Publish(branchMain, bad)
+			w.pulled(t)
+			if got := w.tell(t); len(got.Changed) != 2 {
+				t.Fatalf("the hooks were told of %v, want both files", got.Changed)
+			}
+			// The next try of the same run has the same list.
+			if got := w.tell(t); len(got.Changed) != 2 {
+				t.Fatalf("the hooks were told of %v at the second try, want both files", got.Changed)
+			}
+
+			back(t, w)
+
+			for _, when := range []string{"at first", "at the next try", "after a restart"} {
+				if when == "after a restart" {
+					w.puller = puller(t, w.f, w.l, resolving(FollowRemote), owing)
+				}
+				if !w.puller.Waiting() {
+					t.Errorf("%s: no run is waiting", when)
+				}
+				if got := w.tell(t); got.From != w.tip || got.To != w.head() || got.Changed != nil {
+					t.Errorf("%s: owed %+v, want it to %s, and about every file", when, got, w.head())
+				}
+			}
+			w.told(t)
+			w.wantNothingOwed(t)
+		})
+	}
+}
+
+// A change that is taken back before the hooks were run for it is none.
+func TestAChangeThatIsTakenBackBeforeARunIsNotOwed(t *testing.T) {
+	w := newWorld(t, subPath, owing)
+	w.f.Publish(branchMain, map[string]string{fileA: aChanged})
+	w.pulled(t)
+	w.f.Publish(branchMain, map[string]string{fileA: contentA})
+	w.pulled(t)
+
+	w.wantNothingOwed(t)
+}
+
+// Git moved the branch and was killed before it said so. The pull failed, and the update had finished.
+func TestAnUpdateThatFinishedInAPullThatFailedIsOwed(t *testing.T) {
+	w := newWorld(t, subPath, owing)
+	tip := w.f.Publish(branchMain, map[string]string{fileA: aChanged})
+	whole := w.puller
+	w.puller = puller(t, w.f, w.l, owing, func(o *Options) { o.Git.Git = killedAfter(t, "merge") })
+	if _, err := w.pull(t); err == nil {
+		t.Fatal("the merge was not killed")
+	}
+	w.puller = whole
+	if _, err := w.puller.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !w.puller.Waiting() {
+		t.Error("no run is waiting, want the one of the update that had finished")
+	}
+	w.wantOwed(t, w.tip, tip, fileA)
+}
+
+// killedAfter is a Git that ends as one that was killed, once a command of the name has done its work.
+func killedAfter(t *testing.T, command string) string {
+	t.Helper()
+	name := filepath.Join(gittest.TempDir(t), "git")
+	script := fmt.Sprintf("#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = %s ]; then '%s' \"$@\"; kill -9 $$; fi\ndone\nexec '%s' \"$@\"\n",
+		command, gittest.Binary(t), gittest.Binary(t))
+	if err := os.WriteFile(name, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+// Only the holder of the writer lock writes on the volume.
+func TestAnUpdateWithoutTheWriterLockOwesNothing(t *testing.T) {
+	w := newWorld(t, subPath, owing, func(o *Options) { o.Fence = func(context.Context) error { return errors.New("the lock is lost") } })
+	w.f.Publish(branchMain, map[string]string{fileA: aChanged})
+
+	_, err := w.pull(t)
+
+	wantReason(t, err, ReasonRefused)
+	w.wantNoRecord(t)
 }
 
 func TestNothingIsForgottenWithoutTheWriterLock(t *testing.T) {

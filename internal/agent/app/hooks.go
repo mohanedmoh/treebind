@@ -37,7 +37,12 @@ const (
 // Owing is a Puller that keeps, across a restart, what the hooks of AfterPull have not been told yet (docs/adr/0093). The Puller of
 // package pull is one, and the hooks of an agent whose puller is not one are not run.
 type Owing interface {
+	// Waiting says whether a run is owed that can be made now, and is asked after every pull.
+	Waiting() bool
+	// Owed is the run that is owed, if there is one.
 	Owed(ctx context.Context) (pull.Owed, bool, error)
+	// Telling is called before the hooks run for the commit, and Told once they ran well.
+	Telling(commit string) error
 	Told(ctx context.Context) error
 }
 
@@ -65,10 +70,18 @@ func hookWait(failures int) time.Duration {
 // errandAt is when the loop is to call tell, and the zero time when nothing is known to be owed.
 func (l *pulls) errandAt() time.Time { return l.tellAt }
 
-// tell runs the hooks of AfterPull when they are owed a run, and is called after a pull that moved the checkout, at the start, and as a
-// turn of the loop when the wait after a run that failed is over. It is a turn, and not a goroutine, so that no hook runs while a
-// pull writes files. A failure is in the message of the Pull check until a run goes well, and in the log once for as long as it
-// stays the same.
+// waiting says whether a run is owed that nothing is due for: what an update left that was put right after its pull had failed, or an
+// agent before this one that was stopped in the middle of an update. It is decided by what is kept and not by how the pull went, which
+// would have to know every way in which a checkout can have moved.
+func (l *pulls) waiting() bool {
+	owing, ok := l.puller.(Owing)
+	return ok && l.tellAt.IsZero() && owing.Waiting()
+}
+
+// tell runs the hooks of AfterPull when they are owed a run, and is called after a pull that moved the checkout or left a run that is
+// owed, at the start, and as a turn of the loop when the wait after a run that failed is over. It is a turn, and not a goroutine, so that
+// no hook runs while a pull writes files. A failure is in the log once for as long as it stays the same, and in the message of the Pull
+// check of every pull that follows until a run goes well.
 func (l *pulls) tell(ctx context.Context) {
 	l.a.working()
 	l.tellAt = time.Time{}
@@ -77,19 +90,17 @@ func (l *pulls) tell(ctx context.Context) {
 		// The agent was told to stop, which says nothing of the hooks. What is owed is there at the next start.
 		return
 	}
-	note := ""
-	if failure != nil {
-		l.tellFailures++
-		l.tellAt = l.a.loopNow().Add(hookWait(l.tellFailures))
-		note = failure.Error() + "; the hooks run again until they have run well"
-		if note != l.hookNote {
-			l.a.Logger.Warn("a hook of the loop failed", "point", string(hook.AfterPull), "error", failure.Error())
-		}
-	} else {
-		l.tellFailures = 0
+	if failure == nil {
+		l.tellFailures, l.hookNote = 0, ""
+		return
 	}
-	l.hookNote = note
-	l.addNotes()
+	l.tellFailures++
+	l.tellAt = l.a.loopNow().Add(hookWait(l.tellFailures))
+	note := failure.Error() + "; the hooks run again until they have run well"
+	if note != l.hookNote {
+		l.hookNote = note
+		l.a.Logger.Warn("a hook of the loop failed", "point", string(hook.AfterPull), "error", failure.Error())
+	}
 }
 
 // tellOwed runs the hooks with what they are owed, and forgets it when they ran well.
@@ -117,9 +128,25 @@ func (l *pulls) tellOwed(ctx context.Context) error {
 	if err := l.a.fence(ctx); err != nil {
 		return fmt.Errorf("the hooks of %s were not run, because the writer lock could not be checked: %w", hook.AfterPull, err)
 	}
-	event := hook.Event{Point: hook.AfterPull, Dir: l.options.Layout.WorkTree, From: owed.From, To: owed.To, Changed: owed.Changed}
-	if err := l.a.Hooks.Run(ctx, event); err != nil {
-		return err
+	if owed.To != l.told {
+		l.told = ""
+		if err := owing.Telling(owed.To); err != nil {
+			return err
+		}
+		event := hook.Event{Point: hook.AfterPull, Dir: l.options.Layout.WorkTree, From: owed.From, To: owed.To, Changed: owed.Changed}
+		if err := l.a.Hooks.Run(ctx, event); err != nil {
+			return err
+		}
 	}
-	return owing.Told(ctx)
+	if err := owing.Told(ctx); err != nil && ctx.Err() == nil {
+		// The hooks ran well, and are not run again for the same commit because the volume does not let the agent forget that they were
+		// to. An agent that starts before it does runs them once more.
+		if l.told == "" {
+			l.a.Logger.Warn("the hooks ran well, and are run again when the agent starts", "point", string(hook.AfterPull), "error", err.Error())
+		}
+		l.told, l.tellAt = owed.To, l.a.loopNow().Add(hookRetryMax)
+		return nil
+	}
+	l.told = ""
+	return nil
 }

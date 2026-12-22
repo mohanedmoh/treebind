@@ -41,8 +41,8 @@ const (
 	// the files of the branch, which is a run with no From. A pull that moved the checkout to a commit with the same files runs
 	// none. The files are in the work tree when the hooks run, and the Pull check has been published. A hook that fails does not undo
 	// the pull: it is said in the message of the Pull check, and all the hooks of the point run again, after a wait that grows from 10
-	// seconds to 5 minutes and at once after a pull that changed a file, with the commit that they missed as From. A run that is owed
-	// is made at the next start of the agent when a stop or a restart comes first.
+	// seconds to 5 minutes and at once after a pull that changed a file, with the commit that they missed as From. They run again too when
+	// that change was taken back meanwhile. A run that is owed is made at the next start of the agent when a stop or a restart comes first.
 	AfterPull Point = "AfterPull"
 	// BeforeCommit is before the commit step commits the files that have settled, after the lock files of a Git command that was
 	// stopped have been cleared. A hook that fails stops the commit: the Commit check says so with the reason CommitFailed, and the
@@ -71,8 +71,8 @@ type Event struct {
 	// checkout had no commit, or when nothing says which it was.
 	From, To string
 	// Changed are, at AfterPull, the files that differ between From and To, added, changed or removed, as Paths are written. It is nil
-	// when they are not known, and every file may have changed then. While a run is owed, what the application itself changed and the
-	// agent committed is among them. A hook is given a copy.
+	// when every file may have changed since the application read it: they are too many or not known, or a run for another commit failed.
+	// While a run is owed, what the application itself changed and the agent committed is among them. A hook is given a copy.
 	Changed []string
 	// Paths are, at BeforeCommit, the files that settled and that the commit that follows may take, relative to Dir and with slashes,
 	// as Git writes them. The commit still leaves out the files that hold a secret, are too large, or are a database in use. A hook

@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
 
-	http://www.apache.org/licenses/LICENSE-2.0
+    http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
@@ -13,177 +13,173 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-package owed_test
+
+package owed
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/treebind/treebind/internal/agent/checkout"
-	"github.com/treebind/treebind/internal/agent/git"
-	"github.com/treebind/treebind/internal/agent/gittest"
-	"github.com/treebind/treebind/internal/agent/layout"
-	"github.com/treebind/treebind/internal/agent/owed"
 )
 
 const (
-	branchMain = "main"
-	fileA      = "a.json"
-	emptyTree  = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+	first  = "1111111111111111111111111111111111111111"
+	second = "2222222222222222222222222222222222222222222222222222222222222222"
+	third  = "3333333333333333333333333333333333333333"
 )
 
-// opened is a checkout at a first commit, with a Runner for it.
-func opened(t *testing.T) (*gittest.Fixture, layout.Layout, *git.Runner, string) {
+func want(t *testing.T, dir string, run Run, isOwed bool) {
 	t.Helper()
-	f := gittest.New(t)
-	tip := f.Publish(branchMain, map[string]string{fileA: "a\n"})
-	l := f.Layout("dashboards")
-	if _, err := checkout.Open(context.Background(), f.CheckoutOptions(l, branchMain)); err != nil {
+	if got, owed, err := Read(dir); err != nil || got != run || owed != isOwed {
+		t.Errorf("Read = %+v, %t, %v, want %+v, %t", got, owed, err, run, isOwed)
+	}
+}
+
+func set(t *testing.T, dir, from string, began bool) {
+	t.Helper()
+	if got, err := Set(dir, from); err != nil || got != began {
+		t.Fatalf("Set = %t, %v, want %t", got, err, began)
+	}
+}
+
+func try(t *testing.T, dir, commit string) {
+	t.Helper()
+	if err := Try(dir, commit); err != nil {
 		t.Fatal(err)
 	}
-	runner, err := git.New(checkout.RunnerOptions(l, f.GitOptions()))
-	if err != nil {
+}
+
+func clearRun(t *testing.T, dir string) {
+	t.Helper()
+	if err := Clear(dir); err != nil {
 		t.Fatal(err)
 	}
-	return f, l, runner, tip
-}
-
-func refFile(l layout.Layout) string { return filepath.Join(l.GitDir, filepath.FromSlash(owed.Ref)) }
-
-func wantOwed(t *testing.T, l layout.Layout, from string, isOwed bool) {
-	t.Helper()
-	gotFrom, got, err := owed.Read(l.GitDir)
-	if err != nil || gotFrom != from || got != isOwed {
-		t.Errorf("Read = %q, %t, %v, want %q, %t", gotFrom, got, err, from, isOwed)
+	want(t, dir, Run{}, false)
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("the directory holds %v, %v, want nothing of a run that is forgotten", left, err)
 	}
 }
 
-func set(t *testing.T, l layout.Layout, runner *git.Runner, from string) bool {
-	t.Helper()
-	made, err := owed.Set(context.Background(), runner, l.GitDir, from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return made
-}
+// The first commit that the hooks missed is where the run begins, however many pulls follow.
+func TestARunIsOwedFromTheFirstCommitThatTheHooksMissed(t *testing.T) {
+	for _, from := range []string{first, second, ""} {
+		dir := t.TempDir()
+		want(t, dir, Run{}, false)
 
-func TestARunThatIsOwedIsKeptFromTheCommitThatItWasSetAt(t *testing.T) {
-	f, l, runner, tip := opened(t)
-	wantOwed(t, l, "", false)
+		set(t, dir, from, true)
+		set(t, dir, third, false)
 
-	if !set(t, l, runner, tip) {
-		t.Error("Set says that the run was owed before, want that it is owed from now on")
-	}
-
-	wantOwed(t, l, tip, true)
-	if got := f.InCheckout(l, "rev-parse", owed.Ref); got != tip {
-		t.Errorf("the ref is at %s, want %s: a file that is no ref does not keep the commit from being removed", got, tip)
+		want(t, dir, Run{From: from}, true)
+		clearRun(t, dir)
+		clearRun(t, dir)
 	}
 }
 
-// The first commit that the hooks missed is where the range begins, however many pulls follow.
-func TestARunThatIsOwedAlreadyKeepsItsStart(t *testing.T) {
-	f, l, runner, tip := opened(t)
-	set(t, l, runner, tip)
-	second := f.Publish(branchMain, map[string]string{fileA: "b\n"})
-	f.InCheckout(l, "fetch", "--quiet", f.Bare, branchMain)
+// A hook that failed may have made the application read the files. Once the checkout moves on after that, the files since the start of the
+// run are not all that it has to read again, also when the checkout comes back to a commit that was tried.
+func TestARunThatWasTriedForAnotherCommitIsAboutEveryFile(t *testing.T) {
+	dir := t.TempDir()
+	set(t, dir, first, true)
 
-	if set(t, l, runner, second) {
-		t.Error("Set says that the run is owed from now on, want that it was owed before")
+	try(t, dir, second)
+	try(t, dir, second)
+	want(t, dir, Run{From: first, Tried: second}, true)
+
+	set(t, dir, second, false)
+	want(t, dir, Run{From: first, Tried: second}, true)
+
+	try(t, dir, third)
+	want(t, dir, Run{From: first, Every: true, Tried: third}, true)
+	try(t, dir, second)
+	if run, _, _ := Read(dir); !run.Every {
+		t.Errorf("Read = %+v after the checkout came back, want it about every file", run)
 	}
-
-	wantOwed(t, l, tip, true)
+	clearRun(t, dir)
 }
 
-// A checkout that had no commit is owed everything. The tree is an object of the repository, so that a repack that reads every ref
-// does not depend on Git knowing it by itself.
-func TestARunFromNoCommitIsFromTheEmptyTree(t *testing.T) {
-	_, l, runner, _ := opened(t)
-
-	set(t, l, runner, "")
-
-	wantOwed(t, l, emptyTree, true)
-	if _, err := os.Stat(filepath.Join(l.GitDir, "objects", emptyTree[:2], emptyTree[2:])); err != nil {
-		t.Errorf("the empty tree is no object of the repository: %v", err)
-	}
+func TestARunThatIsNotOwedIsNotTried(t *testing.T) {
+	dir := t.TempDir()
+	try(t, dir, first)
+	want(t, dir, Run{}, false)
 }
 
-func TestClearForgetsTheRunAndIsNoFailureWhenNoneIsOwed(t *testing.T) {
-	_, l, runner, tip := opened(t)
-	set(t, l, runner, tip)
-
-	for range 2 {
-		if err := owed.Clear(context.Background(), runner, l.GitDir); err != nil {
-			t.Fatal(err)
-		}
-		wantOwed(t, l, "", false)
-	}
-}
-
-// A machine that lost its power can leave the file of a ref empty, and Git then neither moves nor deletes the ref. The run was owed, and
-// nothing says from where, so everything is.
-func TestARefThatCannotBeReadIsARunThatIsOwedFromNowhere(t *testing.T) {
-	for name, content := range map[string]string{"empty": "", "torn": emptyTree[:12], "a name": "ref: refs/heads/main\n"} {
+// A machine that lost its power, a person or another release: a run was owed, and nothing says of what.
+func TestAFileThatCannotBeUnderstoodIsARunAboutEveryFile(t *testing.T) {
+	for name, content := range map[string]string{
+		"empty": "", "torn": `{"version":1,"fr`, "zeros": strings.Repeat("\x00", 90), "of another format": `{"version":2,"from":""}`,
+		"with a field that is not known": `{"version":1,"from":"","paths":[]}`, "with more after it": `{"version":1,"from":""}{}`,
+		"from what is no commit": `{"version":1,"from":"main"}`, "tried for what is no commit": `{"version":1,"from":"","tried":"--output=x"}`,
+		"large": `{"version":1,"from":""}` + strings.Repeat(" ", maxFile),
+	} {
 		t.Run(name, func(t *testing.T) {
-			_, l, runner, tip := opened(t)
-			set(t, l, runner, tip)
-			if err := os.WriteFile(refFile(l), []byte(content), 0o644); err != nil {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, Name), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			wantOwed(t, l, "", true)
+			want(t, dir, Run{Every: true}, true)
 
-			if set(t, l, runner, tip) {
-				t.Error("Set says that the run is owed from now on, want that it was owed before: the caller takes back what it began")
-			}
-			wantOwed(t, l, emptyTree, true)
+			set(t, dir, first, false)
+			try(t, dir, first)
 
-			if err := os.WriteFile(refFile(l), []byte(content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := owed.Clear(context.Background(), runner, l.GitDir); err != nil {
-				t.Fatal(err)
-			}
-			wantOwed(t, l, "", false)
+			want(t, dir, Run{Every: true}, true)
+			clearRun(t, dir)
 		})
 	}
 }
 
-// A directory in the place of the ref is not the agent's, and nothing is removed for it.
-func TestWhatIsNoFileInThePlaceOfTheRefIsAnError(t *testing.T) {
-	_, l, runner, tip := opened(t)
-	kept := filepath.Join(refFile(l), "kept")
-	if err := os.MkdirAll(kept, 0o755); err != nil {
-		t.Fatal(err)
-	}
+// What is there and is no file is not the agent's. Nothing is read through it, and nothing is removed.
+func TestWhatIsNoFileInThePlaceOfTheRecordIsAnError(t *testing.T) {
+	for name, put := range map[string]func(place, outside string) error{
+		"a directory": func(place, _ string) error { return os.Mkdir(place, 0o755) },
+		"a link":      func(place, outside string) error { return os.Symlink(outside, place) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, outside := t.TempDir(), filepath.Join(t.TempDir(), "file")
+			if err := os.WriteFile(outside, []byte(`{"version":1,"from":""}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			place := filepath.Join(dir, Name)
+			if err := put(place, outside); err != nil {
+				t.Fatal(err)
+			}
 
-	if _, _, err := owed.Read(l.GitDir); err == nil {
-		t.Error("Read = nil, want an error")
-	}
-	if _, err := owed.Set(context.Background(), runner, l.GitDir, tip); err == nil {
-		t.Error("Set = nil, want an error")
-	}
-	if err := owed.Clear(context.Background(), runner, l.GitDir); err == nil {
-		t.Error("Clear = nil, want an error")
-	}
-	if _, err := os.Stat(kept); err != nil {
-		t.Errorf("what was in the place of the ref is gone: %v", err)
+			if _, _, err := Read(dir); err == nil {
+				t.Error("Read = nil, want an error")
+			}
+			if _, err := Set(dir, first); err == nil || !strings.Contains(err.Error(), Name) {
+				t.Errorf("Set = %v, want an error that names the file", err)
+			}
+			if err := Try(dir, first); err == nil {
+				t.Error("Try = nil, want an error")
+			}
+			if err := Clear(dir); err == nil {
+				t.Error("Clear = nil, want an error")
+			}
+			if _, err := os.Lstat(place); err != nil {
+				t.Errorf("what was in the place of the file is gone: %v", err)
+			}
+		})
 	}
 }
 
-func TestAGitThatDoesNotWriteTheRefIsAnError(t *testing.T) {
-	f, l, _, tip := opened(t)
-	o := f.GitOptions()
-	o.Git, o.Cgroup = gittest.KilledForMemoryAt(t, "update-ref", "", "")
-	runner, err := git.New(checkout.RunnerOptions(l, o))
-	if err != nil {
+// A run that cannot be kept is an error, and leaves nothing half written that the next start would read.
+func TestARunThatCannotBeWrittenIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, Name+".new"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-
-	if _, err := owed.Set(context.Background(), runner, l.GitDir, tip); err == nil || !strings.Contains(err.Error(), owed.Ref) {
-		t.Errorf("Set = %v, want an error that names the ref", err)
+	if began, err := Set(dir, first); err == nil || began {
+		t.Errorf("Set = %t, %v, want an error", began, err)
 	}
-	wantOwed(t, l, "", false)
+	want(t, dir, Run{}, false)
+
+	gone := filepath.Join(dir, "none")
+	if _, err := Set(gone, first); err == nil {
+		t.Error("Set = nil in a directory that is not there, want an error")
+	}
+	want(t, gone, Run{}, false)
+	if err := Clear(gone); err != nil {
+		t.Errorf("Clear = %v in a directory that is not there, want nothing to forget", err)
+	}
 }

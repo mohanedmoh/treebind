@@ -529,7 +529,7 @@ func (c *checkout) foreign(ctx context.Context) (string, error) {
 		return "", err
 	}
 	for ref := range strings.Lines(string(out.Stdout)) {
-		if ref = strings.TrimSpace(ref); !strings.HasPrefix(ref, remotePrefix) && !subtree.IsOwnRef(ref) && ref != owed.Ref {
+		if ref = strings.TrimSpace(ref); !strings.HasPrefix(ref, remotePrefix) && !subtree.IsOwnRef(ref) {
 			return ref, nil
 		}
 	}
@@ -625,7 +625,7 @@ func (c *checkout) populate(ctx context.Context, tip string) (Result, error) {
 	if err := c.writeMarker(tip); err != nil {
 		return Result{}, fail(ReasonCheckoutFailed, "the state directory %s cannot be written to: %v", c.Layout.StateDir, err)
 	}
-	c.owe(ctx)
+	c.owe()
 	if beforeCheckout != nil {
 		if err := beforeCheckout(); err != nil {
 			return Result{}, fail(ReasonCheckoutFailed, "%v", err)
@@ -666,7 +666,7 @@ func (c *checkout) adopt(ctx context.Context, tip string) (Result, error) {
 				"Empty the directory, or make it hold exactly the files of the branch",
 			c.Layout.WorkTree, c.branch, describeFiles(differing)))
 	}
-	c.owe(ctx)
+	c.owe()
 	if _, err := c.git.Run(ctx, "update-ref", headsPrefix+c.branch, tip); err != nil {
 		return Result{}, fail(ReasonCheckoutFailed, "the branch %s cannot be made: %v", c.branch, err)
 	}
@@ -676,11 +676,11 @@ func (c *checkout) adopt(ctx context.Context, tip string) (Result, error) {
 // owe leaves the hooks of the agent, when it has any, a run that is owed from nothing, because they were told of none of the files
 // of a first checkout. It is before the branch is made, so that a checkout with a commit has it. One that cannot be kept does not
 // hold the checkout back, and is said in the warning.
-func (c *checkout) owe(ctx context.Context) {
+func (c *checkout) owe() {
 	if !c.OweHooks {
 		return
 	}
-	if _, err := owed.Set(ctx, c.git, c.Layout.GitDir, ""); err != nil {
+	if _, err := owed.Set(c.Layout.StateDir, ""); err != nil {
 		c.warning = strings.Trim(c.warning+"; the hooks are not told of the files of this checkout: "+err.Error(), "; ")
 	}
 }
