@@ -191,6 +191,12 @@ func TestSyncedHoldsAFailureThatPutsItselfRightForFourIntervals(t *testing.T) {
 			synced: fetchFailedSaid,
 		},
 		{
+			name:      "and a failure a second short of four such days is held",
+			direction: bidirectional, agreed: commitOne, floor: new(int64(math.MaxInt64)),
+			checks: []status.Check{failingFor(fetchFailed, 4*24*time.Hour-time.Second)},
+			synced: inSync,
+		},
+		{
 			name:      "of two failures the one that has lasted four intervals, though it is not the first",
 			direction: bidirectional, agreed: commitOne,
 			checks: []status.Check{

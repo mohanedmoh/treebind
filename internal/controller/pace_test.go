@@ -45,7 +45,7 @@ func TestTheBudgetOfTheOperatorIs600PollsAMinuteUnlessItIsSaid(t *testing.T) {
 		{"1200", "forge.example.net=900, Git.Example.net.=0", HostBudget{
 			PollsPerMinute: 1200, Hosts: map[string]int{paceHost: 900, paceOther: 0},
 		}},
-		{" 30 ", " ::1=5,", HostBudget{PollsPerMinute: 30, Hosts: map[string]int{"::1": 5}}},
+		{" 30 ", " ::1=5, ", HostBudget{PollsPerMinute: 30, Hosts: map[string]int{"::1": 5}}},
 	}
 	for _, c := range cases {
 		got, err := ParseHostBudget(c.perMinute, c.byHost)
@@ -132,6 +132,9 @@ func TestTheFloorsShareTheBudgetOfAHostFairly(t *testing.T) {
 			want: map[paceGroup]time.Duration{{"a", paceHost}: 100 * time.Second}},
 		{name: "twice the budget", treebinds: pollers("a", paceURL, 30*time.Second, 1000),
 			want: map[paceGroup]time.Duration{{"a", paceHost}: 100 * time.Second}},
+		// 60 / (600 / 520) is a little over 52 in floating point, and is 52.
+		{name: "a floor of whole seconds is not rounded up by the error of the division", treebinds: pollers("a", paceURL, 30*time.Second, 520),
+			want: map[paceGroup]time.Duration{{"a", paceHost}: 52 * time.Second}},
 		{name: "a namespace with few keeps its interval",
 			treebinds: append(pollers("a", paceURL, 30*time.Second, 900), pollers("b", paceURL, 30*time.Second, 10)...),
 			want:      map[paceGroup]time.Duration{{"a", paceHost}: 94 * time.Second}},

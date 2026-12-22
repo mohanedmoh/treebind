@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
@@ -127,11 +128,27 @@ func TestNoPacerAndAHostWithNoBudgetGiveNoFloor(t *testing.T) {
 // A Treebind that is slower than the floor of its group keeps what it asks for: the floor changes nothing for it.
 func TestATreebindThatIsSlowerThanTheFloorIsNotGivenOne(t *testing.T) {
 	list := &listedTreebinds{}
-	list.set(append(pollers("a", paceURL, 30*time.Second, 1000), pollers("a", paceURL, 10*time.Minute, 1)...), nil)
+	treebinds := append(pollers("a", paceURL, 30*time.Second, 1000), pollers("a", paceURL, 10*time.Minute, 1)...)
+	// One whose interval is the floor itself.
+	list.set(append(treebinds, pollers("a", paceURL, 101*time.Second, 1)...), nil)
 	p := pacerOf(list, newFakeClock())
 
 	wantFloor(t, p, list.list[0], 101*time.Second)
 	wantFloor(t, p, list.list[1000], 0)
+	wantFloor(t, p, list.list[1001], 0)
+}
+
+// A Treebind that is being deleted asks for nothing, so it is given no floor while the others of its namespace have one.
+func TestATreebindThatIsBeingDeletedIsNotGivenAFloor(t *testing.T) {
+	list := &listedTreebinds{}
+	list.set(pollers("a", paceURL, 30*time.Second, 1000), nil)
+	p := pacerOf(list, newFakeClock())
+	gone := list.list[0]
+	now := metav1.Now()
+	gone.DeletionTimestamp = &now
+
+	wantFloor(t, p, list.list[1], 100*time.Second)
+	wantFloor(t, p, gone, 0)
 }
 
 // A floor that rises is told higher than it is counted and one that falls a little is kept, per namespace and host.
