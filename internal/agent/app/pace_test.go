@@ -55,9 +55,9 @@ func floorPulls(t *testing.T, file string) (*running, *fakePuller, []time.Durati
 		o.Config.PullFloorFile = file
 	})
 	f.awaitBegun(t)
-	at := []time.Duration{clock.seconds()}
+	first := clock.seconds()
 	f.answer(t, upToDate(testCommit))
-	return r, f, append(at, clock.seconds())
+	return r, f, []time.Duration{first, clock.seconds()}
 }
 
 func TestWaitsAtLeastTheFloorThatTheFileSaysBetweenTwoPulls(t *testing.T) {
