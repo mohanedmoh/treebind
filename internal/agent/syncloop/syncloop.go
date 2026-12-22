@@ -39,6 +39,10 @@ limitations under the License.
 // The pull is the same pull, made sooner than its time: it is not made sooner than a floor after the end of the pull before, and it is
 // not made sooner at all while the pulls are failing, so that a Git host that is failing is asked as the backoff says and not as
 // often as it is told that something changed (R-19). Signals that come together are one pull.
+//
+// A loop that is given a Floor waits no less than it between two pulls, give or take the jitter: it is how the operator holds the
+// agents of many Treebinds to a budget of one Git host (docs/adr/0091). The floor is read again while the loop waits, at least
+// every Recheck, so that a floor that falls is not waited out.
 package syncloop
 
 import (
@@ -66,6 +70,9 @@ const (
 
 	// DefaultNudgeFloor is the shortest time from the end of a pull to the next one that a nudge calls for.
 	DefaultNudgeFloor = 10 * time.Second
+
+	// DefaultRecheck is the longest single wait of a loop that has a Floor: a floor that falls is seen within it.
+	DefaultRecheck = time.Minute
 )
 
 // Clock is where the loop gets its waits. A test gives its own, so that no test waits.
@@ -135,6 +142,14 @@ type Options struct {
 	// NudgeFloor is the shortest time from the end of a pull to the next that a nudge calls for. DefaultNudgeFloor when it is zero.
 	NudgeFloor time.Duration
 
+	// Floor, when it is set and says more than the Interval, is the wait between two pulls in its place: the wait after a pull
+	// that did not fail is Floor moved by the jitter, and the wait after failures grows from it. A nudge does not bring a pull
+	// closer to the one before than it. It does not move the first pull, which comes at the Phase. It is called again at each
+	// wake of the loop, so it has to be cheap. A loop with a Floor needs a Clock that is a WallClock.
+	Floor func() time.Duration
+	// Recheck is the longest single wait while there is a Floor. DefaultRecheck when it is zero.
+	Recheck time.Duration
+
 	// Beat is called before each wait with how long the wait is, so that whatever watches the loop knows
 	// how long it is until the loop is heard from again (docs/adr/0030). It is called again, with a new
 	// length, when an event ends a wait sooner and the loop waits for the rest. It can be nil. The turns
@@ -166,11 +181,14 @@ func Run(ctx context.Context, o Options) error {
 	if o.NudgeFloor <= 0 {
 		o.NudgeFloor = DefaultNudgeFloor
 	}
+	if o.Recheck <= 0 {
+		o.Recheck = DefaultRecheck
+	}
 	if o.Scan != nil {
 		return runWithScans(ctx, o)
 	}
-	if o.Nudge != nil {
-		return runNudged(ctx, o)
+	if o.Nudge != nil || o.Floor != nil {
+		return runTimed(ctx, o)
 	}
 
 	wait := o.Phase
@@ -199,19 +217,18 @@ func Run(ctx context.Context, o Options) error {
 	}
 }
 
-// runNudged is Run for a loop that has no scans and a Nudge: each wait is until a time, which a signal may bring forward.
-func runNudged(ctx context.Context, o Options) error {
+// runTimed is Run for a loop that has no scans and has a Nudge or a Floor: each wait is until a time that may change while the
+// loop waits, because a signal brings it forward or the floor moves it.
+func runTimed(ctx context.Context, o Options) error {
 	clock, ok := o.Clock.(WallClock)
 	if !ok {
-		return errors.New("syncloop: a loop with a nudge needs a clock that has Now")
+		return errors.New("syncloop: a loop with a nudge or a floor needs a clock that has Now")
 	}
-	pullAt := clock.Now().Add(o.Phase)
-	var lastEnd time.Time
-	failures := 0
+	pulls := &schedule{o: &o, start: clock.Now()}
 	nudge := o.Nudge
 	for {
 		now := clock.Now()
-		wait := max(pullAt.Sub(now), 0)
+		wait := o.capped(max(pulls.due().Sub(now), 0))
 		o.Beat(wait)
 		select {
 		case <-ctx.Done():
@@ -222,41 +239,89 @@ func runNudged(ctx context.Context, o Options) error {
 				nudge = nil
 				continue
 			}
-			pullAt = nudgedPull(pullAt, now, lastEnd, o.NudgeFloor, failures)
+			pulls.nudge(now)
 			continue
 		}
 		// A wait that has passed and a stop that has come are both ready at times, and the stop wins.
 		if ctx.Err() != nil {
 			return nil
 		}
+		// The wait was a part of the wait for the pull, or the floor rose while it passed.
+		if clock.Now().Before(pulls.due()) {
+			continue
+		}
 		failed := o.Pull(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
-		if failed {
-			failures++
-		} else {
-			failures = 0
-		}
-		lastEnd = clock.Now()
-		pullAt = lastEnd.Add(Next(o.Interval, o.MaxWait, failures, o.Random()))
+		pulls.ran(clock.Now(), failed)
 	}
 }
 
-// nudgedPull is the time of the next pull after a nudge at now: the time it had, or the earlier time that the nudge calls for, which
-// is now or, when the last pull ended less than the floor ago, the end of the floor. After a pull that failed it is the time it had.
-func nudgedPull(pullAt, now, lastEnd time.Time, floor time.Duration, failures int) time.Time {
-	if failures > 0 {
-		return pullAt
+// capped is a wait that is no longer than the loop may go without reading the floor again.
+func (o *Options) capped(wait time.Duration) time.Duration {
+	if o.Floor == nil {
+		return wait
 	}
-	at := now
-	if floorEnds := lastEnd.Add(floor); floorEnds.After(at) {
-		at = floorEnds
+	return min(wait, o.Recheck)
+}
+
+// schedule says when the next pull of a loop that is timed is due.
+type schedule struct {
+	o *Options
+	// start is when the loop began: the first pull is due a phase after it.
+	start time.Time
+	// lastEnd is when the last pull ended, and zero before the first. failures is how many failed in a row, and draw is the
+	// random number of the wait after the last one.
+	lastEnd  time.Time
+	failures int
+	draw     float64
+	// nudged is when the first nudge since the last pull came that asks for a pull, and zero when none did.
+	nudged time.Time
+}
+
+// due is when the next pull is, from what the floor says now: a wait after the end of the last pull, or, after a nudge, the
+// sooner time that it calls for, which is when it came, or, when the last pull ended less than the floor of a nudge or the
+// floor of the operator ago, the end of the longer of the two.
+func (s *schedule) due() time.Time {
+	var floor time.Duration
+	if s.o.Floor != nil {
+		floor = max(s.o.Floor(), 0)
 	}
-	if at.Before(pullAt) {
+	at := s.start.Add(s.o.Phase)
+	if !s.lastEnd.IsZero() {
+		at = s.lastEnd.Add(Next(max(s.o.Interval, floor), s.o.MaxWait, s.failures, s.draw))
+	}
+	if s.nudged.IsZero() {
 		return at
 	}
-	return pullAt
+	early := s.nudged
+	if !s.lastEnd.IsZero() {
+		if ends := s.lastEnd.Add(max(s.o.NudgeFloor, floor)); ends.After(early) {
+			early = ends
+		}
+	}
+	if early.Before(at) {
+		return early
+	}
+	return at
+}
+
+// nudge takes a signal that came at now. After a pull that failed it does nothing: the wait is the backoff.
+func (s *schedule) nudge(now time.Time) {
+	if s.failures == 0 && s.nudged.IsZero() {
+		s.nudged = now
+	}
+}
+
+// ran takes the end of a pull: the wait after it is drawn now, and a nudge that came before it is answered by it.
+func (s *schedule) ran(end time.Time, failed bool) {
+	if failed {
+		s.failures++
+	} else {
+		s.failures = 0
+	}
+	s.lastEnd, s.draw, s.nudged = end, s.o.Random(), time.Time{}
 }
 
 // Next returns how long to wait before the next pull, after the number of pulls that failed in a row,
@@ -323,9 +388,9 @@ func runWithScans(ctx context.Context, o Options) error {
 	}
 
 	now := clock.Now()
-	pullAt, scanAt := now.Add(o.Phase), now
-	var lastScanEnd, lastPullEnd time.Time
-	failures := 0
+	pulls := &schedule{o: &o, start: now}
+	scanAt := now
+	var lastScanEnd time.Time
 	wake, soon, nudge := o.Wake, o.Soon, o.Nudge
 	// soonest makes the scan due at the gap after the last one, or at once when that is past, if that is sooner than it was due.
 	soonest := func(now time.Time) {
@@ -352,11 +417,11 @@ func runWithScans(ctx context.Context, o Options) error {
 				pending = false
 			}
 		}
-		due := pullAt
+		due := pulls.due()
 		if scanAt.Before(due) {
 			due = scanAt
 		}
-		wait := max(due.Sub(now), 0)
+		wait := o.capped(max(due.Sub(now), 0))
 		o.Beat(wait)
 		select {
 		case <-ctx.Done():
@@ -383,7 +448,7 @@ func runWithScans(ctx context.Context, o Options) error {
 				nudge = nil
 				continue
 			}
-			pullAt = nudgedPull(pullAt, now, lastPullEnd, o.NudgeFloor, failures)
+			pulls.nudge(now)
 			continue
 		}
 		// A wait that has passed and a stop that has come are both ready at times, and the stop wins.
@@ -392,6 +457,7 @@ func runWithScans(ctx context.Context, o Options) error {
 		}
 
 		now = clock.Now()
+		pullAt := pulls.due()
 		pullDue, scanDue := !pullAt.After(now), !scanAt.After(now)
 		switch {
 		case pullDue && (!scanDue || !scanAt.Before(pullAt)):
@@ -399,13 +465,7 @@ func runWithScans(ctx context.Context, o Options) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			if failed {
-				failures++
-			} else {
-				failures = 0
-			}
-			lastPullEnd = clock.Now()
-			pullAt = lastPullEnd.Add(Next(o.Interval, o.MaxWait, failures, o.Random()))
+			pulls.ran(clock.Now(), failed)
 		case scanDue:
 			started := now
 			next := o.Scan(ctx, started)
