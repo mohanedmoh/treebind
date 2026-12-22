@@ -41,6 +41,7 @@ import (
 	"github.com/treebind/treebind/internal/agent/lock"
 	"github.com/treebind/treebind/internal/agent/preflight"
 	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/syncloop"
 )
 
 const (
@@ -157,7 +158,12 @@ func TestTheNoteNamesAFewOfTheLockFilesThatWereRemoved(t *testing.T) {
 // the clock of the loop that the test passes by hand.
 func agentOn(t *testing.T, f *gittest.Fixture, clock *gatedClock) *running {
 	t.Helper()
-	return start(t, func(o *Options) {
+	return start(t, onTheClaim(f, clock))
+}
+
+// onTheClaim gives the agent the claim and the repository of a fixture, with the checkout and the pulls of the packages.
+func onTheClaim(f *gittest.Fixture, clock syncloop.Clock) func(*Options) {
+	return func(o *Options) {
 		o.Config.MountPath, o.Config.SubPath = f.Claim, subDir
 		o.Config.RepoURL, o.Config.RepoBranch = f.URL, testBranch
 		o.Config.SyncInterval = testInterval
@@ -170,7 +176,7 @@ func agentOn(t *testing.T, f *gittest.Fixture, clock *gatedClock) *running {
 			options.Git = f.GitOptions()
 			return pull.New(options)
 		}
-	})
+	}
 }
 
 func TestTheCheckoutOfAnAgentThatStartsAfterAKilledGitGoesOnAndSaysWhatItRemoved(t *testing.T) {

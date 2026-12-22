@@ -19,14 +19,21 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/treebind/treebind/internal/agent/checkout"
 	"github.com/treebind/treebind/internal/agent/commit"
+	"github.com/treebind/treebind/internal/agent/gittest"
 	"github.com/treebind/treebind/internal/agent/hook"
+	"github.com/treebind/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/lock"
 	"github.com/treebind/treebind/internal/agent/pull"
 	"github.com/treebind/treebind/internal/agent/scan"
 )
@@ -81,169 +88,438 @@ func withHook(point hook.Point, name string, log *hookLog, errs ...error) func(*
 	}
 }
 
-// reopened is a checkout that was made before, so that the hooks owe nothing for it.
-func reopened(context.Context, checkout.Options) (checkout.Result, error) {
-	return checkout.Result{Outcome: checkout.Reopened, Branch: testBranch, Commit: testCommit}, nil
+// owingPuller is a puller that a test answers, and that keeps what the hooks are owed as the one of package pull does, from the results
+// of the pulls: from the first commit that the hooks missed to the last. nothing makes the pulls change no file, and owedErr is why
+// what is owed cannot be told.
+type owingPuller struct {
+	*fakePuller
+
+	mu      sync.Mutex
+	owed    *pull.Owed
+	nothing bool
+	owedErr error
+	asked   int
 }
 
-// The files that a checkout cloned or adopted are files that the hooks were never told of, and they are told after the first pull, whatever
-// it finds. A checkout that was made before has been told of them.
-func TestAnAfterPullHookIsToldOfTheFilesOfTheFirstCheckoutAfterTheFirstPull(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		made func(context.Context, checkout.Options) (checkout.Result, error)
-		want []hook.Event
-	}{
-		{"cloned", cloned, []hook.Event{{Point: hook.AfterPull, To: testCommit}}},
-		{"adopted", func(context.Context, checkout.Options) (checkout.Result, error) {
-			return checkout.Result{Outcome: checkout.Adopted, Branch: testBranch, Commit: testCommit}, nil
-		}, []hook.Event{{Point: hook.AfterPull, To: testCommit}}},
-		{"reopened", reopened, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			log := &hookLog{}
-			f := newFakePuller()
-			change, options := withPuller(f, &loopClock{})
-			start(t, func(o *Options) { change(o); o.Checkout = tc.made; withHook(hook.AfterPull, "import", log)(o) })
-			f.awaitBegun(t)
-			pulled := <-options
+func (p *owingPuller) Pull(ctx context.Context) (pull.Result, error) {
+	result, err := p.fakePuller.Pull(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err == nil && !p.nothing && (result.Outcome == pull.Advanced || result.Outcome == pull.Resolved) {
+		if p.owed == nil {
+			p.owed = &pull.Owed{From: result.From}
+		}
+		p.owed.To, p.owed.Changed = result.To, append(p.owed.Changed, result.To[:4]+".json")
+	}
+	return result, err
+}
 
-			f.answer(t, upToDate(testCommit))
-			f.answer(t, upToDate(testCommit))
+func (p *owingPuller) Owed(context.Context) (pull.Owed, bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.asked++
+	if p.owedErr != nil || p.owed == nil {
+		return pull.Owed{}, false, p.owedErr
+	}
+	return *p.owed, true, nil
+}
 
-			var want []hook.Event
-			for _, event := range tc.want {
-				event.Dir = pulled.Layout.WorkTree
-				want = append(want, event)
+func (p *owingPuller) Told(context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.owed = nil
+	return nil
+}
+
+func (p *owingPuller) stillOwed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.owed != nil
+}
+
+// hooked is an agent with a puller that a test answers, a hook of AfterPull, and a loop that takes a turn when the test says so.
+type hooked struct {
+	*running
+	puller *owingPuller
+	clock  *gatedWall
+	// gate is the wait that the loop is in.
+	gate wallGate
+	log  *hookLog
+	// ranAt is when each run of the hook was, after the start of the agent.
+	ranAt []time.Duration
+	dir   string
+}
+
+// startHooked starts the agent, whose pulls are the interval apart, and returns while it waits for its first turn. run is the hook.
+func startHooked(t *testing.T, interval time.Duration, puller *owingPuller, run hook.Func) *hooked {
+	t.Helper()
+	puller.fakePuller = newFakePuller()
+	h := &hooked{puller: puller, clock: newGatedWall(), log: &hookLog{}, dir: "/work/dashboards"}
+	h.running = start(t, func(o *Options) {
+		withRepository(cloned)(o)
+		o.Hooks = &hook.Set{}
+		if err := o.Hooks.Add(hook.AfterPull, "import", func(ctx context.Context, event hook.Event) error {
+			h.ranAt = append(h.ranAt, h.clock.Now().Sub(wallStart))
+			h.log.add(event, "import")
+			return run(ctx, event)
+		}); err != nil {
+			t.Error(err)
+		}
+		o.Config.SyncInterval = interval
+		o.SyncClock, o.SyncRandom = h.clock, func() float64 { return 0.5 }
+		o.NewPuller = func(asked pull.Options) (Puller, error) {
+			if !asked.OweHooks {
+				t.Error("the puller is made without OweHooks, and keeps nothing for the hooks")
 			}
-			if got := log.told(); !reflect.DeepEqual(got, want) {
-				t.Errorf("the hook was told %+v, want %+v: once, after the first pull, for a checkout that was made now", got, want)
+			return puller, nil
+		}
+	})
+	h.gate = h.clock.wait(t)
+	return h
+}
+
+// turn lets the loop take its next turn, and returns when it waits again, which is when the turn is in the report.
+func (h *hooked) turn(t *testing.T) {
+	t.Helper()
+	h.gate.pass()
+	h.gate = h.clock.wait(t)
+}
+
+// pull lets the loop take its turns until it has pulled, with the answer.
+func (h *hooked) pull(t *testing.T, a answer) {
+	t.Helper()
+	h.puller.answers <- a
+	h.gate = h.clock.passUntil(t, "a pull", h.gate, func() bool { return len(h.puller.began) > 0 })
+	h.puller.awaitBegun(t)
+}
+
+func (h *hooked) event(from, to string, changed ...string) hook.Event {
+	return hook.Event{Point: hook.AfterPull, Dir: h.dir, From: from, To: to, Changed: changed}
+}
+
+func (h *hooked) wantTold(t *testing.T, want ...hook.Event) {
+	t.Helper()
+	if got := h.log.told(); len(got) != len(want) || (len(want) > 0 && !reflect.DeepEqual(got, want)) {
+		t.Errorf("the hook was told %+v, want %+v", got, want)
+	}
+}
+
+// runsWell is a hook that never fails, fails one that always does, and failsUntil one that fails until the application is up.
+func runsWell(context.Context, hook.Event) error { return nil }
+func fails(context.Context, hook.Event) error    { return errHookBoom }
+
+func failsUntil(up *atomic.Bool) hook.Func {
+	return func(context.Context, hook.Event) error {
+		if up.Load() {
+			return nil
+		}
+		return errHookBoom
+	}
+}
+
+// What an agent that was stopped left, and the files of a first checkout, are told at the start: the first pull can be an interval away.
+func TestAnAfterPullHookIsToldAtTheStartWhatIsOwed(t *testing.T) {
+	h := startHooked(t, time.Hour, &owingPuller{owed: &pull.Owed{To: testCommit, Changed: []string{fileOne}}}, runsWell)
+
+	h.turn(t)
+
+	if len(h.puller.began) != 0 {
+		t.Error("a pull was first, want the hook")
+	}
+	h.wantTold(t, h.event("", testCommit, fileOne))
+	if h.puller.stillOwed() {
+		t.Error("the run is still owed after the hook ran well")
+	}
+	h.pull(t, upToDate(testCommit))
+	h.wantTold(t, h.event("", testCommit, fileOne))
+}
+
+func TestAnAfterPullHookRunsAfterAPullThatMovedTheCheckoutAndOnlyThen(t *testing.T) {
+	h := startHooked(t, time.Minute, &owingPuller{}, runsWell)
+
+	h.pull(t, advanced(testCommit, otherCommit))
+	h.wantTold(t, h.event(testCommit, otherCommit, "fedc.json"))
+	h.pull(t, upToDate(otherCommit))
+	h.pull(t, answer{result: pull.Result{Outcome: pull.Ahead, Branch: testBranch, From: otherCommit, To: otherCommit}})
+	h.pull(t, failedPull(pull.ReasonPullFailed, "nothing answered"))
+	h.wantTold(t, h.event(testCommit, otherCommit, "fedc.json"))
+	h.pull(t, answer{result: pull.Result{Outcome: pull.Resolved, Branch: testBranch, From: otherCommit, To: testCommit}})
+	h.pull(t, upToDate(testCommit))
+
+	h.wantTold(t, h.event(testCommit, otherCommit, "fedc.json"), h.event(otherCommit, testCommit, "0123.json"))
+}
+
+// The branch got the checkout's own changes as another commit, as when a pull request is squashed.
+func TestAnAfterPullHookIsNotToldOfAPullThatChangedNoFile(t *testing.T) {
+	h := startHooked(t, time.Minute, &owingPuller{nothing: true}, runsWell)
+
+	h.pull(t, advanced(testCommit, otherCommit))
+
+	h.wantTold(t)
+	if got, _ := pullCheck(t, h.running); got.Outcome != outcomePassed || strings.Contains(got.Message, "hook") {
+		t.Errorf("pull = %+v, want it passed with nothing of a hook", got)
+	}
+}
+
+// The application is down. It is asked again on a schedule of its own, which grows, and which a pull that finds nothing or that fails does
+// not shorten.
+func TestAnAfterPullHookThatFailsIsTriedAgainAfterAWaitThatGrows(t *testing.T) {
+	h := startHooked(t, time.Minute, &owingPuller{}, fails)
+	h.pull(t, advanced(testCommit, otherCommit))
+	first := h.ranAt[0]
+	for range 13 {
+		h.pull(t, upToDate(otherCommit))
+		h.pull(t, failedPull(pull.ReasonBlocked, "a file is in the way"))
+	}
+
+	var waits []time.Duration
+	before := first
+	for _, at := range h.ranAt[1:] {
+		waits, before = append(waits, at-before), at
+	}
+	want := []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second,
+		5 * time.Minute, 5 * time.Minute, 5 * time.Minute}
+	if !slices.Equal(waits[:min(len(waits), len(want))], want) {
+		t.Errorf("the hook was tried again after %v, want %v", waits, want)
+	}
+}
+
+// What a pull brings is told at once, and the wait goes on growing: an application that is down is not up because a file changed.
+func TestAPullThatMovesOnRunsAHookThatWaitsAtOnceWithEverythingThatItMissed(t *testing.T) {
+	h := startHooked(t, time.Minute, &owingPuller{}, fails)
+	h.pull(t, advanced(testCommit, otherCommit))
+	for len(h.ranAt) < 5 { // The next try is 160 s after the fifth.
+		h.puller.answers <- upToDate(otherCommit)
+		h.turn(t)
+	}
+	pulled := h.clock.Now().Sub(wallStart)
+
+	for len(h.puller.answers) > 0 {
+		<-h.puller.answers
+	}
+	for len(h.puller.began) > 0 {
+		<-h.puller.began
+	}
+	h.pull(t, advanced(otherCommit, testCommit))
+
+	if n := len(h.ranAt); n != 6 || h.ranAt[5]-pulled > time.Minute {
+		t.Fatalf("the hook ran at %v, want a sixth run with the pull, within a minute of %v", h.ranAt, pulled)
+	}
+	if got, want := h.log.told()[5], h.event(testCommit, testCommit, "fedc.json", "0123.json"); !reflect.DeepEqual(got, want) {
+		t.Errorf("the hook was told %+v, want %+v: from the first commit that it missed", got, want)
+	}
+	if wait := h.gate.d; wait > time.Minute {
+		t.Errorf("the loop waits %v, want no longer than for the next pull", wait)
+	}
+	for len(h.ranAt) < 7 {
+		h.pull(t, upToDate(testCommit))
+	}
+	if wait := h.ranAt[6] - h.ranAt[5]; wait != 5*time.Minute {
+		t.Errorf("the seventh run came %v after the sixth, want 5m0s: the wait does not begin again", wait)
+	}
+}
+
+// The failure is in the message of the Pull check while the run is owed, whatever the pulls say, and goes with the run that goes well,
+// which does not wait for a pull.
+func TestTheFailureOfAnAfterPullHookIsSaidUntilARunGoesWell(t *testing.T) {
+	const said = `the hook "import" of AfterPull failed: boom`
+	var up atomic.Bool
+	h := startHooked(t, time.Minute, &owingPuller{}, failsUntil(&up))
+	message := func() string {
+		t.Helper()
+		got, _ := pullCheck(t, h.running)
+		if got.Outcome != outcomePassed {
+			t.Errorf("pull = %+v, want it passed: a hook that fails does not undo the pull", got)
+		}
+		return got.Message
+	}
+
+	h.pull(t, advanced(testCommit, otherCommit))
+	if got := message(); !strings.Contains(got, "advanced the checkout") || strings.Count(got, said) != 1 {
+		t.Errorf("message = %q, want what the pull did and the failure once", got)
+	}
+	h.pull(t, upToDate(otherCommit))
+	if got := message(); !strings.Contains(got, "at the tip") || strings.Count(got, said) != 1 {
+		t.Errorf("message = %q, want what the pull found and the failure once", got)
+	}
+
+	up.Store(true)
+	h.gate = h.clock.passUntil(t, "a run that goes well", h.gate, func() bool { return !h.puller.stillOwed() })
+	if got := message(); !strings.Contains(got, "at the tip") || strings.Contains(got, "hook") {
+		t.Errorf("message = %q, want what the pull found and nothing of the hook", got)
+	}
+	if len(h.puller.began) != 0 {
+		t.Error("the run that went well waited for a pull")
+	}
+
+	// A failure that comes back is a new one, and is in the log again. One that stays the same is there once.
+	up.Store(false)
+	h.pull(t, advanced(otherCommit, testCommit))
+	if n := strings.Count(h.logs.String(), "a hook of the loop failed"); n != 2 {
+		t.Errorf("the log says the failure %d times, want twice, once for each time that it began", n)
+	}
+}
+
+// An agent that is told to stop in the middle of a run leaves it to the next start, and it is no failure.
+func TestAnAfterPullHookThatIsStoppedStaysOwedAndIsNoFailure(t *testing.T) {
+	running := make(chan struct{})
+	h := startHooked(t, time.Minute, &owingPuller{owed: &pull.Owed{To: testCommit}}, func(ctx context.Context, _ hook.Event) error {
+		close(running)
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	h.gate.pass()
+	<-running
+
+	h.cancel()
+	if err := h.waitStopped(t); err != nil {
+		t.Fatal(err)
+	}
+
+	if !h.puller.stillOwed() {
+		t.Error("the run is not owed any more")
+	}
+	if strings.Contains(h.logs.String(), "a hook of the loop failed") {
+		t.Errorf("the log says a failure: %s", h.logs.String())
+	}
+}
+
+// What is owed cannot be told while an update that was cut off is not put right. It is looked at again, and the hook does not run.
+func TestAnAfterPullHookDoesNotRunWhileWhatIsOwedCannotBeTold(t *testing.T) {
+	h := startHooked(t, time.Minute, &owingPuller{owedErr: errors.New("the update was cut off")}, runsWell)
+	h.pull(t, advanced(testCommit, otherCommit))
+	h.wantTold(t)
+	if got, _ := pullCheck(t, h.running); !strings.Contains(got.Message, "the update was cut off") {
+		t.Errorf("pull = %+v, want it to say why the hooks were not told", got)
+	}
+
+	h.puller.mu.Lock()
+	h.puller.owedErr = nil
+	h.puller.mu.Unlock()
+	h.gate = h.clock.passUntil(t, "a run", h.gate, func() bool { return !h.puller.stillOwed() })
+
+	h.wantTold(t, h.event(testCommit, otherCommit, "fedc.json"))
+}
+
+// Only the holder of the writer lock speaks for the volume.
+func TestAnAfterPullHookDoesNotRunWithoutTheWriterLock(t *testing.T) {
+	_, lockDir := claimWithState(t)
+	held, err := lock.Acquire(context.Background(), lock.Config{Dir: lockDir, Holder: testPod, TTL: lockTTL, Clock: newFakeClock()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	hooks := &hook.Set{}
+	if err := hooks.Add(hook.AfterPull, "import", func(context.Context, hook.Event) error { ran = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	a := memoryAgent()
+	a.Hooks = hooks
+	a.held.Store(held)
+	if err := os.RemoveAll(lockDir); err != nil {
+		t.Fatal(err)
+	}
+	puller := &owingPuller{owed: &pull.Owed{To: testCommit}}
+	l := &pulls{a: a, p: &progress{}, puller: puller, options: pull.Options{Layout: layout.Layout{GitDir: gittest.TempDir(t)}}}
+
+	l.tell(context.Background())
+
+	if ran || !puller.stillOwed() {
+		t.Errorf("the hook ran = %t, still owed = %t, want no run without the lock, and the run still owed", ran, puller.stillOwed())
+	}
+	if l.errandAt().IsZero() {
+		t.Error("nothing is due, want the run to be tried again")
+	}
+}
+
+// The checkout keeps the files of a first checkout for the hooks, of an agent that has some.
+func TestTheCheckoutOwesTheHooksItsFilesWhenThereAreHooks(t *testing.T) {
+	for name, has := range map[string]bool{"with a hook": true, "with none": false} {
+		t.Run(name, func(t *testing.T) {
+			asked := make(chan bool, 10)
+			start(t, func(o *Options) {
+				withRepository(func(ctx context.Context, options checkout.Options) (checkout.Result, error) {
+					asked <- options.OweHooks
+					return cloned(ctx, options)
+				})(o)
+				if has {
+					withHook(hook.AfterPull, "import", &hookLog{})(o)
+				}
+			})
+			if got := <-asked; got != has {
+				t.Errorf("OweHooks = %t, want %t", got, has)
 			}
 		})
 	}
 }
 
-func TestAnAfterPullHookRunsAfterAPullThatMovedTheCheckoutAndOnlyThen(t *testing.T) {
-	log := &hookLog{}
-	f := newFakePuller()
-	change, options := withPuller(f, &loopClock{})
-	start(t, func(o *Options) { change(o); o.Checkout = reopened; withHook(hook.AfterPull, "import", log)(o) })
-	f.awaitBegun(t)
-	pulled := <-options
+// A real repository, a real claim and two agents, one after the other: the application is down while the first runs, and the second finds
+// nothing new. It tells the application of the same files, before its first pull.
+func TestAnAgentThatStartsAgainTellsTheHooksWhatTheOneBeforeItCouldNot(t *testing.T) {
+	f := gittest.New(t)
+	first := f.Publish(testBranch, map[string]string{jsonA: "a\n", jsonB: "b\n"})
+	var second string
+	told := func(run hook.Func, during func(clock *gatedWall, gate wallGate, log *hookLog) wallGate) []hook.Event {
+		t.Helper()
+		log, clock := &hookLog{}, newGatedWall()
+		r := start(t, func(o *Options) {
+			onTheClaim(f, clock)(o)
+			o.Hooks = &hook.Set{}
+			if err := o.Hooks.Add(hook.AfterPull, "import", func(ctx context.Context, event hook.Event) error {
+				log.add(event, "import")
+				return run(ctx, event)
+			}); err != nil {
+				t.Error(err)
+			}
+		})
+		during(clock, clock.wait(t), log)
+		r.cancel()
+		if err := r.waitStopped(t); err != nil {
+			t.Fatal(err)
+		}
+		return log.told()
+	}
+	dir := f.Layout(subDir).WorkTree
+	runs := func(n int) func(*gatedWall, wallGate, *hookLog) wallGate {
+		return func(clock *gatedWall, gate wallGate, log *hookLog) wallGate {
+			return clock.passUntil(t, "the run of the hook", gate, func() bool { return len(log.told()) >= n })
+		}
+	}
 
-	f.answer(t, advanced(testCommit, otherCommit))
-	f.answer(t, upToDate(otherCommit))
-	f.answer(t, answer{result: pull.Result{Outcome: pull.Ahead, Branch: testBranch, From: otherCommit, To: otherCommit}})
-	f.answer(t, failedPull(pull.ReasonPullFailed, "nothing answered"))
-	f.answer(t, answer{result: pull.Result{Outcome: pull.Resolved, Branch: testBranch, From: otherCommit, To: testCommit}})
-	f.answer(t, upToDate(testCommit))
-
+	// The files of the first checkout are told, and those of the commit that follows are not.
+	calls := 0
+	got := told(func(context.Context, hook.Event) error {
+		if calls++; calls == 1 {
+			return nil
+		}
+		return errHookBoom
+	}, func(clock *gatedWall, gate wallGate, log *hookLog) wallGate {
+		gate = runs(1)(clock, gate, log)
+		second = f.Publish(testBranch, map[string]string{jsonB: "changed\n"})
+		return runs(2)(clock, gate, log)
+	})
 	want := []hook.Event{
-		{Point: hook.AfterPull, Dir: pulled.Layout.WorkTree, From: testCommit, To: otherCommit},
-		{Point: hook.AfterPull, Dir: pulled.Layout.WorkTree, From: otherCommit, To: testCommit},
+		{Point: hook.AfterPull, Dir: dir, To: first, Changed: []string{jsonA, jsonB}},
+		{Point: hook.AfterPull, Dir: dir, From: first, To: second, Changed: []string{jsonB}},
 	}
-	if got := log.told(); !reflect.DeepEqual(got, want) {
-		t.Errorf("the hook was told %+v, want %+v: after the pull that advanced, and the one that resolved, and no other", got, want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the first agent told %+v, want %+v", got, want)
 	}
-}
 
-// A hook that fails at every pull is said once in the log, as long as it fails the same way, and the Pull check says it each time.
-func TestAnAfterPullHookThatKeepsFailingTheSameWayIsSaidOnceInTheLog(t *testing.T) {
-	log := &hookLog{}
-	f := newFakePuller()
-	change, _ := withPuller(f, &loopClock{})
-	r := start(t, func(o *Options) {
-		change(o)
-		o.Checkout = reopened
-		withHook(hook.AfterPull, "import", log, errHookBoom, errHookBoom, errHookBoom)(o)
+	if got := told(runsWell, runs(1)); !reflect.DeepEqual(got, want[1:]) {
+		t.Errorf("the second agent told %+v, want %+v", got, want[1:])
+	}
+
+	// And the third has nothing to tell.
+	got = told(runsWell, func(clock *gatedWall, gate wallGate, _ *hookLog) wallGate {
+		for range 3 {
+			gate.pass()
+			gate = clock.wait(t)
+		}
+		return gate
 	})
-	f.awaitBegun(t)
-
-	f.answer(t, advanced(testCommit, otherCommit))
-	f.answer(t, upToDate(otherCommit))
-	f.answer(t, upToDate(otherCommit))
-	got, _ := pullCheck(t, r)
-
-	if !strings.Contains(got.Message, "boom") {
-		t.Errorf("pull = %+v, want the failure in the Pull check at each pull", got)
-	}
-	if n := strings.Count(r.logs.String(), "a hook of the loop failed"); n != 1 {
-		t.Errorf("the log says the failure %d times, want once", n)
-	}
-}
-
-// A failure that comes back after the hook has run well is a new failure, and is said again.
-func TestAnAfterPullHookThatFailsAgainAfterRunningWellIsSaidAgain(t *testing.T) {
-	log := &hookLog{}
-	f := newFakePuller()
-	change, _ := withPuller(f, &loopClock{})
-	r := start(t, func(o *Options) {
-		change(o)
-		o.Checkout = reopened
-		withHook(hook.AfterPull, "import", log, errHookBoom, nil, errHookBoom)(o)
-	})
-	f.awaitBegun(t)
-
-	f.answer(t, advanced(testCommit, otherCommit))
-	f.answer(t, upToDate(otherCommit))
-	f.answer(t, advanced(otherCommit, testCommit))
-	pullCheck(t, r)
-
-	if n := strings.Count(r.logs.String(), "a hook of the loop failed"); n != 2 {
-		t.Errorf("the log says the failure %d times, want twice, once for each time that it began", n)
-	}
-}
-
-// The commits that a hook missed are the whole range that it is told when the next pull moves on, and not only the commits of that pull.
-func TestAnAfterPullHookThatFailedIsToldTheWholeRangeWhenTheNextPullMovesOn(t *testing.T) {
-	const thirdCommit = "89abcdef0123456789abcdef0123456789abcdef"
-	log := &hookLog{}
-	f := newFakePuller()
-	change, _ := withPuller(f, &loopClock{})
-	r := start(t, func(o *Options) {
-		change(o)
-		o.Checkout = reopened
-		withHook(hook.AfterPull, "import", log, errHookBoom)(o)
-	})
-	f.awaitBegun(t)
-
-	f.answer(t, advanced(testCommit, otherCommit))
-	pullCheck(t, r)
-	f.answer(t, advanced(otherCommit, thirdCommit))
-	pullCheck(t, r)
-
-	told := log.told()
-	if len(told) != 2 || told[1].From != testCommit || told[1].To != thirdCommit {
-		t.Errorf("the hook was told %+v, want the second run to cover the commits from the one that it missed to the last", told)
-	}
-}
-
-// A pull that failed has moved nothing, so the hooks that are owed wait for a pull that went well.
-func TestAnAfterPullHookThatIsOwedDoesNotRunAfterAPullThatFailed(t *testing.T) {
-	log := &hookLog{}
-	f := newFakePuller()
-	change, _ := withPuller(f, &loopClock{})
-	r := start(t, func(o *Options) {
-		change(o)
-		o.Checkout = reopened
-		withHook(hook.AfterPull, "import", log, errHookBoom)(o)
-	})
-	f.awaitBegun(t)
-
-	f.answer(t, advanced(testCommit, otherCommit))
-	pullCheck(t, r)
-	f.answer(t, failedPull(pull.ReasonFetchFailed, "the repository cannot be asked for the branch main: connection refused"))
-	pullCheck(t, r)
-
-	if n := len(log.told()); n != 1 {
-		t.Fatalf("the hook ran %d times, want no run after a pull that failed", n)
-	}
-
-	f.answer(t, upToDate(otherCommit))
-	pullCheck(t, r)
-
-	if n := len(log.told()); n != 2 {
-		t.Errorf("the hook ran %d times, want it run again by the pull that went well", n)
+	if len(got) != 0 {
+		t.Errorf("the third agent told %+v, want nothing", got)
 	}
 }
 
