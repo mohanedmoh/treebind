@@ -37,6 +37,9 @@ import (
 const (
 	commit = "0123456789abcdef0123456789abcdef01234567"
 	token  = "not-a-real-token"
+
+	flowsFile = "flows.json"
+	otherFile = "a.txt"
 )
 
 // request is what the application saw of one call.
@@ -140,7 +143,7 @@ func TestTheCallIsOneRequestToTheServiceOfTheNamespace(t *testing.T) {
 	o := options(a)
 	o.Path = "/flows?full=1"
 	o.Headers = []Header{{Name: "Node-RED-Deployment-Type", Value: "reload"}}
-	answer, err := caller(t, o).Call(t.Context(), Change{Commit: commit, Paths: []string{"flows.json"}})
+	answer, err := caller(t, o).Call(t.Context(), Change{Commit: commit, Paths: []string{flowsFile}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +295,7 @@ func TestAnApplicationThatDoesNotAnswerIsGivenUp(t *testing.T) {
 	c := caller(t, o)
 	c.timeout = 50 * time.Millisecond
 	_, err := c.Call(t.Context(), Change{Commit: commit})
-	failure(t, err, ReasonTimedOut)
+	_ = failure(t, err, ReasonTimedOut)
 
 	c.timeout = time.Minute
 	ctx, cancel := context.WithCancel(t.Context())
@@ -386,7 +389,7 @@ func TestAnAnswerThatWasGivenIsNotWaitedForToItsEnd(t *testing.T) {
 			t.Errorf("a call that was answered with 200 failed: %v", err)
 		}
 		if status != http.StatusOK {
-			failure(t, err, ReasonRefused)
+			_ = failure(t, err, ReasonRefused)
 		}
 	}
 }
@@ -423,11 +426,11 @@ func TestOnlyAChangeOfTheFilesOfTheHookIsACall(t *testing.T) {
 		patterns, changed []string
 		called            bool
 	}{
-		"no pattern":              {changed: []string{"a.txt"}, called: true},
-		"one of the files":        {patterns: []string{"flows.json"}, changed: []string{"a.txt", "flows.json"}, called: true},
-		"none of the files":       {patterns: []string{"flows.json"}, changed: []string{"a.txt", "b/c.txt"}},
+		"no pattern":              {changed: []string{otherFile}, called: true},
+		"one of the files":        {patterns: []string{flowsFile}, changed: []string{otherFile, flowsFile}, called: true},
+		"none of the files":       {patterns: []string{flowsFile}, changed: []string{otherFile, "b/c.txt"}},
 		"the second pattern":      {patterns: []string{"x", "b/**"}, changed: []string{"b/c.txt"}, called: true},
-		"files that are unknown":  {patterns: []string{"flows.json"}, called: true},
+		"files that are unknown":  {patterns: []string{flowsFile}, called: true},
 		"no pattern and no files": {called: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -448,17 +451,17 @@ func TestOnlyAChangeOfTheFilesOfTheHookIsACall(t *testing.T) {
 func TestThePayloadNamesTheFilesOfTheHook(t *testing.T) {
 	many := make([]string, maxPaths+1)
 	for i := range many {
-		many[i] = "flows.json"
+		many[i] = flowsFile
 	}
 	for name, test := range map[string]struct {
 		changed []string
 		want    []string
 	}{
-		"the files":           {changed: []string{"a.txt", "flows.json", "b/flows.json"}, want: []string{"flows.json", "b/flows.json"}},
+		"the files":           {changed: []string{otherFile, flowsFile, "b/flows.json"}, want: []string{flowsFile, "b/flows.json"}},
 		"unknown":             {},
 		"as many as can be":   {changed: many[1:], want: many[1:]},
 		"too many":            {changed: many},
-		"a name not in UTF-8": {changed: []string{"flows.json", "b\xff/flows.json"}},
+		"a name not in UTF-8": {changed: []string{flowsFile, "b\xff/flows.json"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := serve(t, nil)

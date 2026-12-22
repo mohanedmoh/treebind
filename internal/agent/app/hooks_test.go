@@ -539,16 +539,16 @@ func TestTheApplicationIsCalledAfterAPull(t *testing.T) {
 	r := start(t, func(o *Options) {
 		onTheClaim(f, clock)(o)
 		o.Config.PostPull = &notify.Options{
-			Namespace: o.Config.Namespace, Name: o.Config.Name, Service: "dashboards", Port: 3000, Path: "/reload", Timeout: 10 * time.Second,
+			Namespace: o.Config.Namespace, Name: o.Config.Name, Service: "grafana", Port: 3000, Path: "/reload", Timeout: 10 * time.Second,
 			ChangedPaths: true, Paths: []string{jsonA},
 			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return new(net.Dialer).DialContext(ctx, network, application.Listener.Addr().String())
 			},
 		}
 	})
-	want := func(commit, paths string) {
+	want := func(tip, paths string) {
 		t.Helper()
-		expected := called{commit, fmt.Sprintf(`{"treebind":"apps/dashboards","commit":%q,"changedPaths":%s}`, commit, paths)}
+		expected := called{tip, fmt.Sprintf(`{"treebind":"apps/dashboards","commit":%q,"changedPaths":%s}`, tip, paths)}
 		if n := len(calls); n != 1 {
 			t.Fatalf("the application was called %d times, want once", n)
 		}
@@ -561,7 +561,7 @@ func TestTheApplicationIsCalledAfterAPull(t *testing.T) {
 	want(first, `["`+jsonA+`"]`)
 
 	status503.Store(true)
-	second := f.Publish(testBranch, map[string]string{jsonA: "changed\n"})
+	second := f.Publish(testBranch, map[string]string{jsonA: "a, the second\n"})
 	gate = clock.passUntil(t, "a call that is refused", gate, func() bool { return len(calls) > 0 })
 	want(second, `["`+jsonA+`"]`)
 	got := hookReport(t, r)

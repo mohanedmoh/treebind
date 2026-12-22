@@ -15,9 +15,10 @@ limitations under the License.
 */
 
 // Package hook is where the loop of the agent lets code that is not its own run: two named points, one after a pull and one
-// before a commit (NFR-13, docs/adr/0086). Nothing is made for them yet: an agent that has no adapter has a Set with no hook in
-// it, and the points do nothing. An adapter is code of the agent, added to a Set where the agent starts. It is not code that a
-// Treebind or the application can name, because the loop runs in a container that holds the credential of the Git host.
+// before a commit (NFR-13, docs/adr/0086). The one hook there is calls the application after a pull (package notify,
+// docs/adr/0094), for a Treebind that asks for it. An agent that has no hook has a Set with none in it, and the points do nothing. A
+// hook is code of the agent, added to a Set where the agent starts. It is not code that a Treebind or the application can name,
+// because the loop runs in a container that holds the credential of the Git host.
 //
 // What a hook is given is a hint about what to do and not a ledger of what was done. A run of AfterPull that is owed is kept across a
 // restart and a stop (docs/adr/0093), and one that was cut off, or that a hook after it failed, is made again, so a hook is written to
@@ -40,7 +41,7 @@ const (
 	// AfterPull is after a pull that changed a file of the work tree, and after the first checkout of a volume that cloned or adopted
 	// the files of the branch, which is a run with no From. A pull that moved the checkout to a commit with the same files runs
 	// none. The files are in the work tree when the hooks run, and the Pull check has been published. A hook that fails does not undo
-	// the pull: it is said in the message of the Pull check, and all the hooks of the point run again, after a wait that grows from 10
+	// the pull: it is said in the report, apart from the checks, and all the hooks of the point run again, after a wait that grows from 10
 	// seconds to 5 minutes and at once after a pull that changed a file, with the commit that they missed as From. They run again too when
 	// that change was taken back meanwhile. A run that is owed is made at the next start of the agent when a stop or a restart comes first.
 	AfterPull Point = "AfterPull"
@@ -84,7 +85,8 @@ type Event struct {
 }
 
 // Func is a hook. It obeys its context, which ends when the time of all the hooks of the point (Timeout) is over and when the agent
-// is told to stop. What it returns is published in the status of the Treebind: the message of the Pull or the Commit check says it.
+// is told to stop. What it returns is published: by the field Hook of the report at AfterPull, and by the message of the Commit check at
+// BeforeCommit.
 type Func func(ctx context.Context, event Event) error
 
 // Error is the failure of a hook.

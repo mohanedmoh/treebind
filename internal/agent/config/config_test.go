@@ -1090,6 +1090,9 @@ func TestFromEnvHasNoWebhookWhenNoneIsSet(t *testing.T) {
 	}
 }
 
+// anyHookSetting is how an error names the settings of the hook when the call itself refuses them.
+const anyHookSetting = "TREEBIND_HOOK_*"
+
 // withHook is a complete environment with a hook after a pull, and with the changes.
 func withHook(changes map[string]string) map[string]string {
 	env := complete()
@@ -1100,7 +1103,7 @@ func withHook(changes map[string]string) map[string]string {
 
 func TestFromEnvTakesTheHookAfterAPull(t *testing.T) {
 	least := notify.Options{
-		Namespace: "apps", Name: "dashboards", Service: "node-red", Port: 1880, Path: "/flows", Method: "POST", Timeout: DefaultHookTimeout,
+		Namespace: complete()[EnvNamespace], Name: complete()[EnvName], Service: "node-red", Port: 1880, Path: "/flows", Method: "POST", Timeout: DefaultHookTimeout,
 	}
 	config, err := fromMap(withHook(nil))
 	if err != nil {
@@ -1142,13 +1145,13 @@ func TestFromEnvRefusesAHookThatCannotBeRight(t *testing.T) {
 		"no Service":              {map[string]string{EnvHookService: ""}, EnvHookService + " is not set"},
 		"only a token":            {map[string]string{EnvHookService: "", EnvHookPort: "", EnvHookPath: "", EnvHookTokenFile: "/a"}, EnvHookService + " is not set"},
 		"a port that is a name":   {map[string]string{EnvHookPort: "http"}, EnvHookPort + " must be a whole number"},
-		"a port that is too high": {map[string]string{EnvHookPort: "70000"}, "TREEBIND_HOOK_*"},
-		"a Service elsewhere":     {map[string]string{EnvHookService: "a.b"}, "TREEBIND_HOOK_*"},
+		"a port that is too high": {map[string]string{EnvHookPort: "70000"}, anyHookSetting},
+		"a Service elsewhere":     {map[string]string{EnvHookService: "a.b"}, anyHookSetting},
 		"a time that is none":     {map[string]string{EnvHookTimeout: "soon"}, EnvHookTimeout + " must be a duration"},
-		"a time that is too long": {map[string]string{EnvHookTimeout: "2m"}, "TREEBIND_HOOK_*"},
+		"a time that is too long": {map[string]string{EnvHookTimeout: "2m"}, anyHookSetting},
 		"another payload":         {map[string]string{EnvHookPayload: "Everything"}, EnvHookPayload + " must be"},
 		"headers that are none":   {map[string]string{EnvHookHeaders: `{"a":"b"}`}, EnvHookHeaders + " must be a JSON array"},
-		"a header of the agent":   {map[string]string{EnvHookHeaders: `[{"name":"Treebind-Name","value":"x"}]`}, "TREEBIND_HOOK_*"},
+		"a header of the agent":   {map[string]string{EnvHookHeaders: `[{"name":"Treebind-Name","value":"x"}]`}, anyHookSetting},
 		"patterns that are none":  {map[string]string{EnvHookPaths: `["/a"]`}, EnvHookPaths + " has a pattern"},
 		"a relative token":        {map[string]string{EnvHookTokenFile: "token"}, EnvHookTokenFile + " must be an absolute path"},
 	} {
