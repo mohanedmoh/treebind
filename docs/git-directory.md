@@ -20,6 +20,9 @@ spec:
   repository:
     url: ssh://git@example.com/team/dashboards.git
     branch: main
+    auth:
+      sshKeySecretRef: {name: deploy-key, key: id_ed25519}
+      knownHostsConfigMapRef: {name: git-known-hosts, key: known_hosts}
   target:
     claimName: grafana-data
     subPath: dashboards
