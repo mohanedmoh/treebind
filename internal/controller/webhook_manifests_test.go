@@ -400,13 +400,16 @@ func TestTheChartTellsTheOperatorTheNamesAndThePortOfItsWebhook(t *testing.T) {
 	}
 }
 
-// The API server is no pod, so the policy that lets it call the webhook names the port and no source, and the pods of the
-// operator that it is for.
-func checkThePolicyOpensOnlyTheWebhookPort(t *testing.T, policy networkingv1.NetworkPolicy) {
+// The API server is no pod, so the policy that lets it call the webhook names the port and, unless webhook.allowFrom narrows
+// it, no source; the pods of the operator are what it is for.
+func checkThePolicyOpensOnlyTheWebhookPort(t *testing.T, policy networkingv1.NetworkPolicy, from []networkingv1.NetworkPolicyPeer) {
 	t.Helper()
-	if len(policy.Spec.Ingress) != 1 || len(policy.Spec.Ingress[0].From) != 0 || len(policy.Spec.Ingress[0].Ports) != 1 ||
+	if len(policy.Spec.Ingress) != 1 || len(policy.Spec.Ingress[0].Ports) != 1 ||
 		policy.Spec.Ingress[0].Ports[0].Port.IntValue() != webhookPort {
-		t.Errorf("the ingress rules are %+v, want the port %d from every source", policy.Spec.Ingress, webhookPort)
+		t.Fatalf("the ingress rules are %+v, want the port %d", policy.Spec.Ingress, webhookPort)
+	}
+	if got, want := asJSON(policy.Spec.Ingress[0].From), asJSON(from); got != want {
+		t.Errorf("the sources are %s, want %s", got, want)
 	}
 	if policy.Spec.PodSelector.MatchLabels[controlPlane] != "controller-manager" {
 		t.Errorf("the policy selects %+v, want the pods of the operator", policy.Spec.PodSelector.MatchLabels)
@@ -415,24 +418,41 @@ func checkThePolicyOpensOnlyTheWebhookPort(t *testing.T, policy networkingv1.Net
 
 func TestTheNetworkPolicyOfTheChartForTheWebhookOpensOnlyItsPort(t *testing.T) {
 	helmBinary(t)
-	output, said, err := helmTemplate(t, map[string]any{
-		valuesKeyWebhook: map[string]any{valuesKeyEnabled: true}, valuesKeyNetPolicy: map[string]any{valuesKeyEnabled: true},
-	})
-	if err != nil {
-		t.Fatalf("helm template failed: %v\n%s", err, said)
+	var from []map[string]any
+	if err := yaml.Unmarshal([]byte("- namespaceSelector: {matchLabels: {"+namespaceNameLabel+": ingress-nginx}}"), &from); err != nil {
+		t.Fatal(err)
 	}
-	var policy *networkingv1.NetworkPolicy
-	for _, document := range helmDocuments(output) {
-		var found networkingv1.NetworkPolicy
-		if err := yaml.Unmarshal([]byte(document), &found); err == nil && found.Kind == kindNetworkPolicy &&
-			strings.HasSuffix(found.Name, "allow-webhook-traffic") {
-			policy = &found
-		}
+	peers := []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{namespaceNameLabel: "ingress-nginx"}}}}
+
+	for name, test := range map[string]struct {
+		webhook map[string]any
+		from    []networkingv1.NetworkPolicyPeer
+	}{
+		"every source":       {map[string]any{valuesKeyEnabled: true}, nil},
+		"the sources named":  {map[string]any{valuesKeyEnabled: true, valuesKeyAllowFrom: from}, peers},
+		"a null source list": {map[string]any{valuesKeyEnabled: true, valuesKeyAllowFrom: nil}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output, said, err := helmTemplate(t, map[string]any{
+				valuesKeyWebhook: test.webhook, valuesKeyNetPolicy: map[string]any{valuesKeyEnabled: true},
+			})
+			if err != nil {
+				t.Fatalf("helm template failed: %v\n%s", err, said)
+			}
+			var policy *networkingv1.NetworkPolicy
+			for _, document := range helmDocuments(output) {
+				var found networkingv1.NetworkPolicy
+				if err := yaml.Unmarshal([]byte(document), &found); err == nil && found.Kind == kindNetworkPolicy &&
+					strings.HasSuffix(found.Name, "allow-webhook-traffic") {
+					policy = &found
+				}
+			}
+			if policy == nil {
+				t.Fatal("the chart made no network policy for the webhook")
+			}
+			checkThePolicyOpensOnlyTheWebhookPort(t, *policy, test.from)
+		})
 	}
-	if policy == nil {
-		t.Fatal("the chart made no network policy for the webhook")
-	}
-	checkThePolicyOpensOnlyTheWebhookPort(t, *policy)
 }
 
 func TestTheNetworkPolicyOfTheComponentForTheWebhookOpensOnlyItsPort(t *testing.T) {
@@ -447,7 +467,7 @@ func TestTheNetworkPolicyOfTheComponentForTheWebhookOpensOnlyItsPort(t *testing.
 		t.Errorf("config/network-policy lists a policy of the webhook, which then opens its port where the webhook is not served")
 	}
 
-	checkThePolicyOpensOnlyTheWebhookPort(t, policy)
+	checkThePolicyOpensOnlyTheWebhookPort(t, policy, nil)
 }
 
 func TestTheChartMakesNoNetworkPolicyForTheWebhookWhenNoneIsAsked(t *testing.T) {

@@ -82,7 +82,7 @@ func checkTheBuildNamesWhatTheOperatorIsTold(t *testing.T, output, namespace str
 	}
 	checkTheConfigurationCallsTheWebhookOfTheOperator(t, objects.configuration)
 	checkTheRoleIsForTheOneConfiguration(t, objects.role, objects.configuration.Name)
-	checkThePolicyOpensOnlyTheWebhookPort(t, objects.policy)
+	checkThePolicyOpensOnlyTheWebhookPort(t, objects.policy, nil)
 
 	webhook := objects.configuration.Webhooks[0]
 	if got := webhook.ClientConfig.Service; got.Name != objects.service.Name || got.Namespace != namespace {

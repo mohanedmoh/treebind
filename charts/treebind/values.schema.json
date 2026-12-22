@@ -255,7 +255,8 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "$ref": "#/definitions/switch" },
-        "port": { "$ref": "#/definitions/number" }
+        "port": { "$ref": "#/definitions/number" },
+        "allowFrom": { "$ref": "#/definitions/list" }
       }
     },
     "receiver": {
