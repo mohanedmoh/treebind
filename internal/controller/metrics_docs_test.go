@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -93,6 +94,7 @@ func exportedFamilies(t *testing.T) map[string]exportedFamily {
 	m.recordConditions(treebind, treebindv1alpha1.ConditionSynced)
 	m.recordOutcomeChange(treebind, syncEvent{condition: treebindv1alpha1.ConditionSynced, status: yes, reason: reasonInSync})
 	m.recordSync(treebind, nil, agreedAt)
+	m.recordEffectiveInterval(treebind, time.Minute, true)
 	m.recordVolume(treebind, &status.Volume{SizeBytes: 10, FreeBytes: 5, GitDirBytes: 1}, true)
 	m.RecordWebhookDelivery(webhookreceiver.ResultAccepted)
 
@@ -167,13 +169,15 @@ func knownValues() map[string][]string {
 		treebindv1alpha1.ReasonClaimUnreadable, treebindv1alpha1.ReasonOtherReason, treebindv1alpha1.ReasonReachable)
 	reasons = append(reasons, slices.Collect(maps.Keys(unreachableSentences))...)
 	reasons = append(reasons, treebindv1alpha1.ReasonProxyRefused, treebindv1alpha1.ReasonFileTooLarge,
-		treebindv1alpha1.ReasonRoomLow, treebindv1alpha1.ReasonRoomEnough)
+		treebindv1alpha1.ReasonRoomLow, treebindv1alpha1.ReasonRoomEnough,
+		treebindv1alpha1.ReasonGitHostBudget, treebindv1alpha1.ReasonWithinBudget)
 	return map[string][]string{
 		labelCondition: {
 			treebindv1alpha1.ConditionReady, treebindv1alpha1.ConditionSpecSupported, treebindv1alpha1.ConditionSynced,
 			treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionAgentUnreachable,
 			treebindv1alpha1.ConditionFilesLeftOut, treebindv1alpha1.ConditionVolumeReady,
 			treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow,
+			treebindv1alpha1.ConditionPullsDelayed,
 		},
 		labelStatus: {string(yes), string(no), string(unknown)},
 		labelReason: reasons,

@@ -11,7 +11,8 @@ service account. The decisions behind this are in
 Whether the operator can read the report is the condition `AgentUnreachable`. It is
 about the operator's view of the agent, not about the sync, so it never changes
 `Ready`: the sync can work while the operator cannot read it. What the report says of
-the sync is in the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` and in `status.lastSyncedCommit`
+the sync is in the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed` and in
+`status.lastSyncedCommit`
 and `status.lastSyncTime`, which [a section of their own](#what-synced-and-conflict-say)
 describes.
 
@@ -42,11 +43,12 @@ seconds.
 
 ## What `Synced` and `Conflict` say
 
-From the same report the operator writes five more conditions and two fields of the status, in the same write as
+From the same report the operator writes six more conditions and two fields of the status, in the same write as
 `AgentUnreachable` and only when something changed. `kubectl describe treebind <name>` shows them, and `kubectl get treebind`
 shows `Ready`, `Synced` and `Conflict`. The decisions behind them are in
 [ADR 0037](adr/0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md).
-Changes of `Synced`, `Conflict`, [`FilesLeftOut`](#filesleftout), [`GitHostReachable`](#githostreachable) and [`VolumeRoomLow`](#volumeroomlow) are also events on the
+Changes of `Synced`, `Conflict`, [`FilesLeftOut`](#filesleftout), [`GitHostReachable`](#githostreachable), [`VolumeRoomLow`](#volumeroomlow) and
+[`PullsDelayed`](#pullsdelayed) are also events on the
 Treebind, and every condition is a metric:
 [metrics and events](metrics-and-events.md). [The quickstart](quickstart.md#7-read-the-outcome-in-kubectl-describe) shows them on
 a Treebind that syncs, and [an example](examples/dashboards-edited-in-the-application.md) after a conflict that the policy resolved.
@@ -197,6 +199,24 @@ and the log of the sync pod, which says them in a line `claim has room` when the
 once a minute. The agent measures at every pull, so a change shows within an interval and a poll. Like `FilesLeftOut`, it makes
 no event when it turns `Unknown`, or turns `False` from `Unknown`.
 
+### PullsDelayed
+
+Whether the [budget of polls for the Git host](pull.md#a-budget-for-each-git-host) makes the agent wait longer between two
+pulls than `spec.sync.interval`. It changes neither `Synced` nor `Ready`: the sync works, and a change of the repository reaches
+the volume later
+([ADR 0091](adr/0091-the-operator-gives-the-agents-of-a-git-host-a-floor-under-their-pull-interval.md)).
+
+| Status | Reason | Means | What to check |
+| :-- | :-- | :-- | :-- |
+| `True` | `GitHostBudget` | The agent holds a floor above the interval, and the message says both times | Nothing is broken. For a shorter wait, raise the budget of the host, or lengthen the intervals of the Treebinds that use it |
+| `False` | `WithinBudget` | The agent pulls at `spec.sync.interval` | Nothing |
+| `Unknown` | `SyncPending` | The agent reports no floor, as one of an earlier release does, which the budget does not slow | The image of the agent |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+
+The condition says what the agent holds, which reaches it a minute or two after the operator writes it. Like `FilesLeftOut`, it
+makes no event when it turns `Unknown`, or turns `False` from `Unknown`. The metric
+[`treebind_sync_effective_interval_seconds`](metrics-and-events.md#metrics) has the interval that the agent pulls at.
+
 ### VolumeReady
 
 Whether the volume can hold a checkout safely. The operator writes it in the same pass as `Ready`, from the claim, which it
@@ -340,7 +360,7 @@ While a Treebind waits, its sync pod runs on with the agent image and the settin
 
 - `Ready` stays `True`, and its message says that a change of the operator's own waits to replace the sync pod, and how
   many are replaced at a time.
-- `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` go on saying what the pod reports, and not `AgentOutdated`: the
+- `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed` go on saying what the pod reports, and not `AgentOutdated`: the
   template that it runs is of the current spec. The annotation `treebind.example.org/template-generation` of the
   StatefulSet `<name>-sync` names the generation of the Treebind whose spec its template is of. At the upgrade from a
   release older than 0.0.1-alpha.6, whose templates are others, the operator cannot tell that, and a Treebind that waits
@@ -368,7 +388,7 @@ The rest of this section is about the upgrades to the releases that changed the 
 Every sync pod is replaced once when the operator is upgraded to the release that writes these conditions. The pod template
 gains the variable `TREEBIND_TEMPLATE_HASH`, the hash of the rest of the template, which the agent reports so that the operator
 can tell a report of the current spec from one of the spec before. While a pod is replaced `Ready` says `SyncPodNotReady`, and
-`Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
+`Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
 and with `SyncPending` once it reads the new one. After that no pod is replaced for a change that the agent does not see, such as
 writing out `mountPath: /work`, which is the default.
 
@@ -658,5 +678,5 @@ system says no size, and from an agent of an earlier release:
 
 A check that cannot be tried because one before it failed, or that waits, is `Skipped`, with the reason
 `NotChecked` and the check that failed in the message. The operator shows what the checks say of the
-sync as the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow` ([above](#what-synced-and-conflict-say)). The checks themselves,
+sync as the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed` ([above](#what-synced-and-conflict-say)). The checks themselves,
 with their messages, which name files and quote the Git host, are in the report and in the agent's log.

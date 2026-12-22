@@ -50,6 +50,8 @@ var operatorReasons = []struct{ name, spelling string }{
 	{"NoConflict", treebindv1alpha1.ReasonNoConflict},
 	{"ConflictResolved", treebindv1alpha1.ReasonConflictResolved},
 	{"PullRequestOpen", treebindv1alpha1.ReasonPullRequestOpen},
+	{"GitHostBudget", treebindv1alpha1.ReasonGitHostBudget},
+	{"WithinBudget", treebindv1alpha1.ReasonWithinBudget},
 }
 
 // agentReasonsOfNoFailure are the reasons that the agent has and that Synced does not take as the reason of a step that

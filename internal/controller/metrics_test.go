@@ -329,6 +329,31 @@ func TestTheIntervalAndTheTimeOfTheLastSyncedCommit(t *testing.T) {
 	}
 }
 
+// The interval that a Treebind pulls at has a series while the poll says one, keeps it when the poll says nothing, and has
+// none when the poll says that the sync is not known or that the agent holds no floor.
+func TestTheEffectiveIntervalHasASeriesWhileThePollSaysOne(t *testing.T) {
+	m, registry := newTestMetrics(t)
+	treebind := metricsTreebind(testTreebindName, "one")
+	held := map[string]float64{treebindLabels(treebind): 100}
+
+	for _, step := range []struct {
+		name      string
+		effective time.Duration
+		said      bool
+		want      map[string]float64
+	}{
+		{"a floor above the interval", 100 * time.Second, true, held},
+		{"a poll that says nothing", 0, false, held},
+		{"no floor", 0, true, map[string]float64{}},
+	} {
+		m.recordEffectiveInterval(treebind, step.effective, step.said)
+
+		if got := gathered(t, registry, metricEffectiveInterval); !maps.Equal(got, step.want) {
+			t.Errorf("%s: %v, want %v", step.name, got, step.want)
+		}
+	}
+}
+
 func TestTheChangesOfTheOutcomeAreCountedByWhatTheyChangedTo(t *testing.T) {
 	m, registry := newTestMetrics(t)
 	treebind := metricsTreebind(testTreebindName, "one")
@@ -357,6 +382,7 @@ func TestATreebindThatIsGoneHasNoSeries(t *testing.T) {
 		m.recordConditions(treebind, treebindv1alpha1.ConditionSynced, treebindv1alpha1.ConditionReady)
 		m.recordOutcomeChange(treebind, syncEvent{condition: synced.Type, status: synced.Status, reason: synced.Reason})
 		m.recordSync(treebind, synced, agreedAt)
+		m.recordEffectiveInterval(treebind, time.Minute, true)
 	}
 	gone := metricsTreebind(testTreebindName, "one",
 		condition(treebindv1alpha1.ConditionSynced, yes, reasonInSync, agreedAt),
@@ -373,7 +399,8 @@ func TestATreebindThatIsGoneHasNoSeries(t *testing.T) {
 
 	m.forget(types.NamespacedName{Namespace: gone.Namespace, Name: gone.Name})
 
-	for _, family := range []string{metricCondition, metricOutcomeChanges, metricInterval, metricLastSynced, metricInSyncSeen} {
+	for _, family := range []string{metricCondition, metricOutcomeChanges, metricInterval, metricEffectiveInterval, metricLastSynced,
+		metricInSyncSeen} {
 		series := gathered(t, registry, family)
 		for labels := range series {
 			if strings.Contains(labels, treebindLabels(gone)+",") || strings.HasSuffix(labels, treebindLabels(gone)) {
@@ -410,6 +437,7 @@ func TestNilMetricsRecordNothingAndDoNotFail(t *testing.T) {
 	m.recordConditions(treebind, treebindv1alpha1.ConditionSynced)
 	m.recordOutcomeChange(treebind, syncEvent{})
 	m.recordSync(treebind, nil, agreedAt)
+	m.recordEffectiveInterval(treebind, time.Minute, true)
 	m.forget(types.NamespacedName{Namespace: treebind.Namespace, Name: treebind.Name})
 	m.RecordWebhookDelivery(webhookreceiver.ResultAccepted)
 }

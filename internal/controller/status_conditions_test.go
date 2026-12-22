@@ -581,6 +581,8 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 	synced, conflict := treebindv1alpha1.ConditionSynced, treebindv1alpha1.ConditionConflict
 	unreachable, leftOut := treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionFilesLeftOut
 	host, room := treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow
+	delayed := treebindv1alpha1.ConditionPullsDelayed
+	delayedTrue := existing(delayed, metav1.ConditionTrue, treebindv1alpha1.ReasonGitHostBudget)
 	roomLow := existing(room, metav1.ConditionTrue, treebindv1alpha1.ReasonRoomLow)
 	leftOutTrue := existing(leftOut, metav1.ConditionTrue, treebindv1alpha1.ReasonDatabaseInUse)
 	hostFalse := existing(host, metav1.ConditionFalse, treebindv1alpha1.ReasonConnectionTimedOut)
@@ -600,7 +602,7 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 			wantAdded: true,
 			wantByType: map[string]metav1.Condition{
 				synced: awaiting(synced), conflict: awaiting(conflict), leftOut: awaiting(leftOut), unreachable: awaiting(unreachable),
-				host: awaiting(host), room: awaiting(room),
+				host: awaiting(host), room: awaiting(room), delayed: awaiting(delayed),
 			},
 		},
 		{
@@ -609,7 +611,7 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 			wantAdded:  true,
 			wantByType: map[string]metav1.Condition{
 				synced: syncedTrue, conflict: awaiting(conflict), leftOut: awaiting(leftOut), unreachable: awaiting(unreachable),
-				host: awaiting(host), room: awaiting(room),
+				host: awaiting(host), room: awaiting(room), delayed: awaiting(delayed),
 			},
 		},
 		{
@@ -618,7 +620,7 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 			wantAdded:  true,
 			wantByType: map[string]metav1.Condition{
 				synced: syncedTrue, conflict: conflictTrue, leftOut: awaiting(leftOut), unreachable: awaiting(unreachable),
-				host: awaiting(host), room: awaiting(room),
+				host: awaiting(host), room: awaiting(room), delayed: awaiting(delayed),
 			},
 		},
 		{
@@ -627,7 +629,7 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 			wantAdded:  true,
 			wantByType: map[string]metav1.Condition{
 				synced: syncedFalse, conflict: conflictTrue, leftOut: leftOutTrue, unreachable: unreachableTrue,
-				host: awaiting(host), room: awaiting(room),
+				host: awaiting(host), room: awaiting(room), delayed: awaiting(delayed),
 			},
 		},
 		{
@@ -636,22 +638,31 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 			wantAdded:  true,
 			wantByType: map[string]metav1.Condition{
 				synced: syncedFalse, conflict: conflictTrue, leftOut: leftOutTrue, unreachable: unreachableTrue, host: hostFalse,
-				room: awaiting(room),
+				room: awaiting(room), delayed: awaiting(delayed),
+			},
+		},
+		{
+			name:       "PullsDelayed is added to a Treebind of a release before it, and nothing else changes",
+			conditions: []metav1.Condition{syncedFalse, conflictTrue, leftOutTrue, unreachableTrue, hostFalse, roomLow},
+			wantAdded:  true,
+			wantByType: map[string]metav1.Condition{
+				synced: syncedFalse, conflict: conflictTrue, leftOut: leftOutTrue, unreachable: unreachableTrue, host: hostFalse,
+				room: roomLow, delayed: awaiting(delayed),
 			},
 		},
 		{
 			name:       "existing conditions are never overwritten, whatever their value",
-			conditions: []metav1.Condition{syncedFalse, conflictTrue, leftOutTrue, unreachableTrue, hostFalse, roomLow},
+			conditions: []metav1.Condition{syncedFalse, conflictTrue, leftOutTrue, unreachableTrue, hostFalse, roomLow, delayedTrue},
 			wantByType: map[string]metav1.Condition{
 				synced: syncedFalse, conflict: conflictTrue, leftOut: leftOutTrue, unreachable: unreachableTrue, host: hostFalse,
-				room: roomLow,
+				room: roomLow, delayed: delayedTrue,
 			},
 		},
 		{
 			name: "an Unknown that is already there is left as it is",
 			conditions: []metav1.Condition{
 				existing(synced, metav1.ConditionUnknown, "Other"), conflictTrue, leftOutTrue,
-				existing(unreachable, metav1.ConditionUnknown, treebindv1alpha1.ReasonPollFailing), hostFalse, roomLow,
+				existing(unreachable, metav1.ConditionUnknown, treebindv1alpha1.ReasonPollFailing), hostFalse, roomLow, delayedTrue,
 			},
 			wantByType: map[string]metav1.Condition{
 				synced:      existing(synced, metav1.ConditionUnknown, "Other"),
@@ -660,6 +671,7 @@ func TestAddAwaitingReportConditions(t *testing.T) {
 				unreachable: existing(unreachable, metav1.ConditionUnknown, treebindv1alpha1.ReasonPollFailing),
 				host:        hostFalse,
 				room:        roomLow,
+				delayed:     delayedTrue,
 			},
 		},
 	}

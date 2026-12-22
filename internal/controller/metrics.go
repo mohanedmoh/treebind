@@ -41,11 +41,13 @@ const (
 	metricCondition      = "treebind_status_condition"
 	metricOutcomeChanges = "treebind_sync_outcome_changes_total"
 	metricInterval       = "treebind_sync_interval_seconds"
-	metricLastSynced     = "treebind_last_synced_commit_timestamp_seconds"
-	metricInSyncSeen     = "treebind_in_sync_last_seen_timestamp_seconds"
-	metricVolumeSize     = "treebind_volume_size_bytes"
-	metricVolumeFree     = "treebind_volume_free_bytes"
-	metricGitDirBytes    = "treebind_git_directory_bytes"
+	// metricEffectiveInterval is how often the agent pulls when a floor holds it above the interval (docs/adr/0091).
+	metricEffectiveInterval = "treebind_sync_effective_interval_seconds"
+	metricLastSynced        = "treebind_last_synced_commit_timestamp_seconds"
+	metricInSyncSeen        = "treebind_in_sync_last_seen_timestamp_seconds"
+	metricVolumeSize        = "treebind_volume_size_bytes"
+	metricVolumeFree        = "treebind_volume_free_bytes"
+	metricGitDirBytes       = "treebind_git_directory_bytes"
 	// metricWebhookDeliveries is made by the receiver of the webhook, in every replica that serves it, and not by a reconciler
 	// (docs/adr/0088). It has no namespace or name of a Treebind in a label: a path is the caller's to choose.
 	metricWebhookDeliveries = "treebind_webhook_deliveries_total"
@@ -64,6 +66,7 @@ type Metrics struct {
 	condition      *prometheus.GaugeVec
 	outcomeChanges *prometheus.CounterVec
 	interval       *prometheus.GaugeVec
+	effective      *prometheus.GaugeVec
 	lastSynced     *prometheus.GaugeVec
 	inSyncSeen     *prometheus.GaugeVec
 	volumeSize     *prometheus.GaugeVec
@@ -107,12 +110,18 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 		}, outcome),
 		outcomeChanges: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: metricOutcomeChanges,
-			Help: "Changes of the Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow and VolumeReady conditions of a Treebind " +
+			Help: "Changes of the Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow, PullsDelayed and VolumeReady conditions of a Treebind " +
 				"that the operator wrote, by the status and the reason that they changed to. Each is also an event on the Treebind.",
 		}, outcome),
 		interval: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: metricInterval,
 			Help: "How often the sync agent of a Treebind pulls, spec.sync.interval, in seconds.",
+		}, treebind),
+		effective: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: metricEffectiveInterval,
+			Help: "How often the sync agent of a Treebind pulls now, in seconds: the longer of spec.sync.interval and the floor " +
+				"under it that the agent says it holds, for the budget of the Git host. It has no series until the agent says a floor, " +
+				"and none while its sync is not known.",
 		}, treebind),
 		lastSynced: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: metricLastSynced,
@@ -151,7 +160,7 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 	for _, result := range webhookResults {
 		m.webhookDeliveries.WithLabelValues(result)
 	}
-	collectors := []prometheus.Collector{m.condition, m.outcomeChanges, m.interval, m.lastSynced, m.inSyncSeen,
+	collectors := []prometheus.Collector{m.condition, m.outcomeChanges, m.interval, m.effective, m.lastSynced, m.inSyncSeen,
 		m.volumeSize, m.volumeFree, m.gitDirBytes, m.webhookDeliveries}
 	errs := make([]error, 0, len(collectors))
 	for _, collector := range collectors {
@@ -211,7 +220,7 @@ func (m *Metrics) recordConditions(treebind *treebindv1alpha1.Treebind, conditio
 	}
 }
 
-// recordOutcomeChange counts a change of Synced, Conflict, FilesLeftOut, GitHostReachable or VolumeRoomLow, which is also an event.
+// recordOutcomeChange counts a change of Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow or PullsDelayed, which is also an event.
 func (m *Metrics) recordOutcomeChange(treebind *treebindv1alpha1.Treebind, change syncEvent) {
 	if m == nil {
 		return
@@ -267,6 +276,19 @@ func (m *Metrics) recordSync(treebind *treebindv1alpha1.Treebind, polled *metav1
 	m.inSyncSeen.WithLabelValues(name.Namespace, name.Name).Set(seconds(seen.at))
 }
 
+// recordEffectiveInterval sets the interval that the agent of the Treebind pulls at, or deletes its series when the poll says
+// none: an agent that says no floor, or a sync that is not known. A poll that says nothing (said is false) leaves it.
+func (m *Metrics) recordEffectiveInterval(treebind *treebindv1alpha1.Treebind, effective time.Duration, said bool) {
+	if m == nil || !said {
+		return
+	}
+	if effective <= 0 {
+		m.effective.DeleteLabelValues(treebind.Namespace, treebind.Name)
+		return
+	}
+	m.effective.WithLabelValues(treebind.Namespace, treebind.Name).Set(effective.Seconds())
+}
+
 // recordVolume sets the gauges of the claim of the Treebind from what the report of the current spec says, and deletes them when
 // the poll says that the sync is not known (volume is nil and said is true), because they would say what the claim was. A poll
 // that says nothing (said is false) leaves them as they are. A Git directory that the agent has not read has no series.
@@ -305,6 +327,7 @@ func (m *Metrics) forget(name types.NamespacedName) {
 	m.condition.DeletePartialMatch(labels)
 	m.outcomeChanges.DeletePartialMatch(labels)
 	m.interval.DeletePartialMatch(labels)
+	m.effective.DeletePartialMatch(labels)
 	m.lastSynced.DeletePartialMatch(labels)
 	m.inSyncSeen.DeletePartialMatch(labels)
 	m.volumeSize.DeletePartialMatch(labels)

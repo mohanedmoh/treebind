@@ -43,11 +43,12 @@ Conflict	False	NoConflict	The sync agent knows of no conflict between the volume
 FilesLeftOut	False	NoFilesLeftOut	No changed file is left out of the commits for a reason that the spec does not give
 GitHostReachable	True	Reachable	The Git host answered the sync agent's last call to it, or a probe of the host opened a connection after a call that failed. Synced says whether the sync works
 VolumeRoomLow	False	RoomEnough	The claim has 10% or more of its room free
+PullsDelayed	False	WithinBudget	The sync agent pulls at spec.sync.interval: the budget of polls for the Git host does not slow it
 AgentUnreachable	False	ReportReceived	The operator read the sync agent's report
 ```
 
 The second command prints the full id of that commit, a tab and the time. `kubectl describe treebind <name>` shows the same
-conditions, and below them the events of the Treebind, one for each change of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable` and `VolumeRoomLow`, with its time and the
+conditions, and below them the events of the Treebind, one for each change of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed`, with its time and the
 reason of the condition, and of the type `Warning` for a failure. To list them alone:
 
 <!-- tested: read-the-events -->
@@ -545,13 +546,14 @@ kubectl delete pod <name>-sync-0
 
 ## Noticing that nothing has synced for a while
 
-With Prometheus, alert on the time that the operator last saw the Treebind in sync, against its interval. The operator exports it
-for every Treebind, and this fires when that time is older than five intervals, and never sooner than 10 minutes:
+With Prometheus, alert on the time that the operator last saw the Treebind in sync, against the interval that its agent pulls at.
+The operator exports it for every Treebind, and this fires when that time is older than five intervals, and never sooner than 10
+minutes:
 
 <!-- tested: promql-not-in-sync -->
 ```promql
 time() - treebind_in_sync_last_seen_timestamp_seconds
-  > clamp_min(5 * treebind_sync_interval_seconds, 600)
+  > clamp_min(5 * (treebind_sync_effective_interval_seconds or treebind_sync_interval_seconds), 600)
 ```
 
 It fires for a step that keeps failing, for a sync that stays pending, as with a second agent on the claim, for an agent that the

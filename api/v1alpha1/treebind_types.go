@@ -807,7 +807,7 @@ type TreebindStatus struct {
 	// False, or Unknown.
 	//
 	// SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict,
-	// FilesLeftOut, GitHostReachable and VolumeRoomLow are set by the status poller from the sync agent's
+	// FilesLeftOut, GitHostReachable, VolumeRoomLow and PullsDelayed are set by the status poller from the sync agent's
 	// reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller
 	// and says whether the operator can read the agent's report. It does not
 	// change Ready.
@@ -1078,6 +1078,20 @@ const (
 	// treebind_git_directory_bytes have them. It changes neither Synced nor Ready
 	// (docs/adr/0074).
 	ConditionVolumeRoomLow = "VolumeRoomLow"
+
+	// ConditionPullsDelayed is the type of the condition that says whether the budget of
+	// polls for the Git host makes the sync agent leave more than spec.sync.interval
+	// between two pulls: True when it does, False when it does not, and Unknown while the
+	// operator cannot tell. It changes neither Synced nor Ready (docs/adr/0091).
+	ConditionPullsDelayed = "PullsDelayed"
+
+	// ReasonGitHostBudget means that the floor under the pull interval, which the operator
+	// gives for the budget of the Git host, is above spec.sync.interval. The condition is
+	// True and its message says both times.
+	ReasonGitHostBudget = "GitHostBudget"
+	// ReasonWithinBudget means that the sync agent pulls at spec.sync.interval. The
+	// condition is False.
+	ReasonWithinBudget = "WithinBudget"
 
 	// ReasonRoomLow means that less than 10% of the claim is free. The condition is True.
 	ReasonRoomLow = "RoomLow"

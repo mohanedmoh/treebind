@@ -261,7 +261,9 @@ and the agent waits the longer of `spec.sync.interval` and the floor. The operat
 kubectl get configmap <name>-sync-keys -o jsonpath='{.data.pull-floor}'
 ```
 
-It says `0s` for a Treebind that is not slowed.
+It says `0s` for a Treebind that is not slowed. The condition [`PullsDelayed`](agent-status.md#pullsdelayed) of the Treebind
+is `True` while its agent holds a floor above its interval, and the metric
+[`treebind_sync_effective_interval_seconds`](metrics-and-events.md#metrics) has the interval that the agent pulls at.
 
 The budget of a host is shared between the namespaces that pull from it first, and then between the Treebinds of each. A
 Treebind that asks for less than its share keeps its interval, and what it does not use goes to those that ask for more,
