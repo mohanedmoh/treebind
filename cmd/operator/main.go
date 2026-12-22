@@ -435,7 +435,10 @@ func main() {
 	// asks it for the certificate at each handshake.
 	var issuer *webhookcert.Issuer
 	if certificates != nil {
-		issuer = &webhookcert.Issuer{Configuration: certificates.Configuration, DNSNames: certificates.DNSNames()}
+		issuer = &webhookcert.Issuer{
+			Configuration: certificates.Configuration, DNSNames: certificates.DNSNames(),
+			PathPrefix: controller.SidecarWebhookPath,
+		}
 		webhookServerOptions = withIssuedCertificate(webhookServerOptions, issuer)
 	}
 
@@ -551,7 +554,11 @@ func main() {
 		os.Exit(1)
 	}
 	if servesTheSidecarWebhook(webhookPort, webhookCertPath, certificates != nil) {
-		(&controller.SidecarInjector{Reader: mgr.GetClient(), Reconciler: treebindReconciler}).SetupWithManager(mgr)
+		injector := &controller.SidecarInjector{Reader: mgr.GetClient(), Reconciler: treebindReconciler}
+		if issuer != nil {
+			injector.PathKey = issuer.PathKey
+		}
+		injector.SetupWithManager(mgr)
 	}
 	if certificates != nil {
 		// The configuration is read straight from the API server: the operator may get and update that one

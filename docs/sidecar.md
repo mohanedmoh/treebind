@@ -267,6 +267,33 @@ With kustomize, add `config/components/sidecar-webhook` in an overlay of `config
 mind: a private cluster whose control plane is outside the nodes needs port 9443 open, and the webhook is never called for the namespace of the operator or for `kube-system`, so a Treebind
 there never gets an agent in its pods. With the chart and `rbac.namespaced`, it is called only for the namespaces in `rbac.namespaces`, and the chart refuses the webhook when there is none besides its own.
 
+Neither manifest sets the path the API server calls: the operator writes one that holds a random key into the one `MutatingWebhookConfiguration`, in the
+same round that puts its certificate authority there, so that a pod cannot reach the webhook just by knowing it exists ([ADR 0092](adr/0092-the-webhook-of-the-sidecar-answers-only-a-path-that-holds-a-key.md)).
+To rotate the key, remove the path:
+
+```sh
+kubectl patch mutatingwebhookconfiguration treebind-sidecar --type=json \
+  -p '[{"op":"remove","path":"/webhooks/0/clientConfig/service/path"}]'
+```
+
+The next round of every replica writes a new one. Upgrading to the release that brings this (from one where the manifest still set the path itself) has a short
+window where the replicas that have not rolled yet answer with no agent, since they still serve the path the old manifest set: a pod made in that window has no
+agent, and the Treebind says `PodsWithoutSidecar` until it is made again.
+
+Rolling back does **not** heal itself the way the upgrade does. The release before this one has no issuer that manages the path: if its
+manifest sets `path: /mutate-pods` while a replica of this release is still running (the chart's rollout keeps one Ready before it
+replaces the next), that replica's next round can write a key back before it is replaced. The old release never matches a keyed path, so
+every call then gets `404` until the path is set back by hand:
+
+```sh
+kubectl patch mutatingwebhookconfiguration treebind-sidecar --type=json \
+  -p '[{"op":"add","path":"/webhooks/0/clientConfig/service/path","value":"/mutate-pods"}]'
+```
+
+Scaling the operator to 0 before the rollback avoids the window. An install that supplies its own certificate (`--webhook-cert-path`) has
+no issuer either, and the manifests set no path for it to find: such an install has to add `path: /mutate-pods` to its own copy of the
+configuration, since it no longer comes from the chart or the kustomize component.
+
 ## What it costs
 
 - **The credentials of the Treebind are in the pod of the application.** The key or the token is mounted into the container of the agent, but whoever may `exec` into the pod,

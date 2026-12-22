@@ -242,7 +242,7 @@ func TestTheNetworkPolicyOfTheWebhookDoesNotOpenThePortOfTheReceiver(t *testing.
 		t.Fatalf("helm template failed: %v\n%s", err, said)
 	}
 	objects, _ := webhookObjectsIn(t, output)
-	checkThePolicyOpensOnlyTheWebhookPort(t, objects.policy)
+	checkThePolicyOpensOnlyTheWebhookPort(t, objects.policy, nil)
 }
 
 // The component of kustomize makes the same: nothing in config/default, and with the component the Service, the policy and the

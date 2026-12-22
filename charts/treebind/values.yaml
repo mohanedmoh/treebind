@@ -316,6 +316,11 @@ webhook:
   enabled: false
   # Webhook server port
   port: 9443
+  # The sources that may call the port when networkPolicy.enabled is set. Every source when empty: the API server is no pod,
+  # so a selector cannot name it, and the path of the webhook (docs/adr/0092) is what actually decides who it answers.
+  # allowFrom:
+  # - ipBlock:
+  #     cidr: 10.0.0.0/16
 
 ## The receiver of the webhook of the Git host, for a Treebind with spec.repository.webhook. The Git host
 ## calls an ingress or a gateway that you run, over TLS, and that sends the delivery to the Service that this

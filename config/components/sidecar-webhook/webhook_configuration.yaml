@@ -1,10 +1,11 @@
-# There is no caBundle on purpose: every replica of the operator adds its own authority to it. A field that is not in
-# the manifest is left as it is by kubectl apply, and the operator puts its authorities back at each round when
-# something takes them out.
+# There is no caBundle and no path on purpose: every replica of the operator adds its own authority to the caBundle, and
+# writes a path that holds a key into clientConfig.service.path. A field that is not in the manifest is left as it is by
+# kubectl apply, and the operator puts the caBundle back, and a path that holds the right key, at each round when
+# something takes them out (docs/adr/0092).
 #
 # A pod that is not given the agent starts all the same (failurePolicy: Ignore): the application never waits for the
-# sidecar (docs/adr/0041). The label key and the path follow the group of the API and the webhook of the operator
-# (internal/controller/sidecar.go and sidecar_webhook.go), and a test holds them to it.
+# sidecar (docs/adr/0041). The label key follows the group of the API and the webhook of the operator
+# (internal/controller/sidecar.go and sidecar_webhook.go), and a test holds it to it.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
 metadata:
@@ -20,7 +21,6 @@ webhooks:
     service:
       name: treebind-webhook-service
       namespace: system
-      path: /mutate-pods
       port: 443
   failurePolicy: Ignore
   matchPolicy: Equivalent

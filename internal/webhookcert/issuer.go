@@ -19,11 +19,15 @@ package webhookcert
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,6 +67,11 @@ type Issuer struct {
 	Configuration string
 	// DNSNames are the names of the Service of the webhook, which the serving certificate is made for.
 	DNSNames []string
+	// PathPrefix is the path of the webhook with no key, such as "/mutate-pods". Where it is empty, the issuer manages no path: it
+	// leaves clientConfig.service.path exactly as it reads it, and PathKey always returns "". Where it is set, every webhook of the
+	// configuration whose path is not PathPrefix, a slash, and 64 lowercase hex characters is given one that is, so that a caller
+	// has to know the key to reach the handler the path is registered for.
+	PathPrefix string
 	// Interval is DefaultInterval when zero, Settle is DefaultSettle, and Now is time.Now when nil.
 	Interval, Settle time.Duration
 	Now              func() time.Time
@@ -73,6 +82,31 @@ type Issuer struct {
 	// next is a bundle that is made and has been put into the configuration, and waits to be served. It is kept across rounds, so
 	// that a write that failed on the way back is tried again with the same authority, and no other is left behind.
 	next *pending
+	// pathKey is the key of PathPrefix that the last successful round of trust found live in the configuration, empty until then
+	// and whenever PathPrefix is empty.
+	pathKey string
+}
+
+// PathKey is the key that the webhook's path holds, by the last round that read the configuration successfully. It is empty until
+// that first round, and always empty when PathPrefix is empty.
+func (i *Issuer) PathKey() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.pathKey
+}
+
+// pathKeyPattern is a path that holds a key: prefix, slash, 64 lowercase hex characters, the form crypto/rand.Read makes.
+func pathKeyRegexp(prefix string) *regexp.Regexp {
+	return regexp.MustCompile("^" + regexp.QuoteMeta(prefix) + "/[0-9a-f]{64}$")
+}
+
+// newPathKey is 32 bytes of crypto/rand, hex-encoded: 64 lowercase characters.
+func newPathKey() (string, error) {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return "", fmt.Errorf("make a key for the webhook's path: %w", err)
+	}
+	return hex.EncodeToString(key), nil
 }
 
 // pending is a bundle that is not served yet, and when its authority was seen in the configuration first.
@@ -107,6 +141,9 @@ func (i *Issuer) Ready(*http.Request) error {
 	}
 	if !i.now().Before(i.current.NotAfter) {
 		return errors.New("the certificate of this replica has expired and could not be replaced")
+	}
+	if i.PathPrefix != "" && i.pathKey == "" {
+		return errors.New("the key of the webhook's path is not known yet")
 	}
 	return nil
 }
@@ -159,7 +196,13 @@ func (i *Issuer) Reconcile(ctx context.Context) error {
 // still good, and writes only when that changes something. A conflict with another writer of the configuration (a replica) starts
 // over from a new read.
 func (i *Issuer) trust(ctx context.Context, now time.Time, authorities []byte) error {
+	var pattern *regexp.Regexp
+	if i.PathPrefix != "" {
+		pattern = pathKeyRegexp(i.PathPrefix)
+	}
+	var key string
 	err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		key = ""
 		configuration := &unstructured.Unstructured{}
 		configuration.SetGroupVersionKind(configurationKind)
 		if err := i.Reader.Get(ctx, client.ObjectKey{Name: i.Configuration}, configuration); err != nil {
@@ -171,6 +214,23 @@ func (i *Issuer) trust(ctx context.Context, now time.Time, authorities []byte) e
 		}
 		if len(webhooks) == 0 {
 			return errors.New("it has no webhook, so there is nothing that could trust this replica")
+		}
+		if pattern != nil {
+			for n := range webhooks {
+				webhook, ok := webhooks[n].(map[string]any)
+				if !ok {
+					continue
+				}
+				if path, _, _ := unstructured.NestedString(webhook, "clientConfig", "service", "path"); pattern.MatchString(path) {
+					key = strings.TrimPrefix(path, i.PathPrefix+"/")
+					break
+				}
+			}
+			if key == "" {
+				if key, err = newPathKey(); err != nil {
+					return err
+				}
+			}
 		}
 		changed := false
 		for n := range webhooks {
@@ -188,6 +248,14 @@ func (i *Issuer) trust(ctx context.Context, now time.Time, authorities []byte) e
 				}
 				changed = true
 			}
+			if pattern != nil {
+				if path, _, _ := unstructured.NestedString(webhook, "clientConfig", "service", "path"); !pattern.MatchString(path) {
+					if err := unstructured.SetNestedField(webhook, i.PathPrefix+"/"+key, "clientConfig", "service", "path"); err != nil {
+						return err
+					}
+					changed = true
+				}
+			}
 		}
 		if !changed {
 			return nil
@@ -199,6 +267,11 @@ func (i *Issuer) trust(ctx context.Context, now time.Time, authorities []byte) e
 	})
 	if err != nil {
 		return fmt.Errorf("update the caBundle of the webhook configuration %s: %w", i.Configuration, err)
+	}
+	if pattern != nil {
+		i.mu.Lock()
+		i.pathKey = key
+		i.mu.Unlock()
 	}
 	return nil
 }
