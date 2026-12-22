@@ -275,8 +275,9 @@ so a namespace with many Treebinds does not take the share of the others. With t
 | 100 Treebinds at 30s and 20 at 1s, in one namespace | The 100 keep 30s, and the 20 pull every 3s |
 
 So that a Treebind that comes or goes does not rewrite the floor of every other, a floor that rises is written a tenth
-higher than it is counted, one that falls is written again only when it has fallen by a fifth, and a host that had a floor
-keeps it while it is asked more than nine tenths of its budget.
+higher than it is counted, and one that falls is written again only when it has fallen by a fifth. A host that had floors
+and is within its budget again keeps floors while it is asked more than nine tenths of it, counted against those nine
+tenths and never longer than before. A restart of the operator counts anew.
 
 Set the budget with the values of the chart. `0` is no budget, and a host is named as it is in the address of the
 repository, without a port:

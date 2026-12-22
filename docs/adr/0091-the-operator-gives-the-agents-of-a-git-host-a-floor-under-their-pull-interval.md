@@ -38,11 +38,17 @@ may create a Treebind may not raise the share of their own.
 Treebinds, or one with short intervals, does not take the share of the others. In each step, what a member does not use goes to
 those that ask for more (max-min fairness). A Treebind that asks for less than its share keeps its interval.
 
+**What the agents are told moves in steps.** A floor that rises is written a tenth higher than it is counted, and one that
+falls is written again when it has fallen by a fifth, so that a Treebind that comes or goes does not rewrite every ConfigMap
+of the host. A host that had floors and is within its budget again keeps floors while it is asked more than nine tenths of it,
+counted anew against those nine tenths and never longer than before. On a host that is over its budget nothing is kept from
+an earlier count, so a namespace that has come under its share loses its floor. A restart of the operator counts anew.
+
 **The first pull is not floored.** It stays in the phase of `spec.sync.interval`, so that a sync pod is ready as soon as before,
 and a replacement of the sync pods (ADR 0060) takes no longer. Until a pull has not failed, the failures are tried again
 from the interval too, so that a start that cannot reach the host yet, as when the network of the pod is not ready, does not
 wait out a long floor. A host that is down or that refuses the credentials is then asked with the wait of ADR 0024, which grows
-to 5 minutes.
+to 10 minutes.
 
 **A push that did not work waits the floored interval** before it is tried again, worked out from the floor as it is then.
 

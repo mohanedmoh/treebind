@@ -88,30 +88,24 @@ func (p *Pacer) count(ctx context.Context) error {
 	}
 	asked := demand(treebinds.Items)
 	groups := map[paceGroup]groupFloor{}
-	for group, computed := range floorsFrom(asked, p.Budget) {
+	// over is the hosts that are asked more than their budget. What is counted for them now is all there is to say of them.
+	over := map[string]bool{}
+	for group, computed := range floorsFrom(asked, p.Budget, 1) {
 		groups[group] = groupFloor{computed: computed, published: publishedFloor(p.groups[group].published, computed)}
+		over[group.host] = true
 	}
-	// A host that had a floor and is still asked nine tenths of its budget or more keeps it, so that a Treebind that
-	// comes and goes at the edge of the budget does not turn the floor of every other one on and off.
+	// A host that had floors and is within its budget again, but still asked more than nine tenths of it, keeps floors, so
+	// that a Treebind that comes and goes at the edge of the budget does not turn the floor of every other one on and off.
+	// They are counted anew against those nine tenths, and are never longer than what was told, so that they fall with the
+	// demand.
+	kept := floorsFrom(asked, p.Budget, crowdedAt)
 	for group, had := range p.groups {
-		if _, counted := groups[group]; !counted && crowded(asked, p.Budget, group.host) {
-			if _, asks := asked[group.host][group.namespace]; asks {
-				groups[group] = had
-			}
+		if computed, stays := kept[group]; stays && !over[group.host] {
+			groups[group] = groupFloor{computed: computed, published: min(had.published, publishedFloor(had.published, computed))}
 		}
 	}
 	p.groups, p.counted = groups, p.clock()
 	return nil
-}
-
-// crowded says whether the host is asked more than nine tenths of its budget.
-func crowded(asked map[string]map[string][]float64, budget HostBudget, host string) bool {
-	polls := float64(budget.of(host))
-	var total float64
-	for _, asks := range asked[host] {
-		total += sum(asks)
-	}
-	return polls > 0 && total > crowdedAt*polls
 }
 
 func (p *Pacer) clock() time.Time {

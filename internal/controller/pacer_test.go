@@ -192,6 +192,38 @@ func TestAFloorEndsOnlyWellUnderTheBudget(t *testing.T) {
 	wantFloor(t, p, list.list[0], 0)
 }
 
+// The floor that a host keeps within its budget is not the one of a busier time: it falls with the demand.
+func TestAFloorThatIsKeptUnderTheBudgetFallsWithTheDemand(t *testing.T) {
+	clock := newFakeClock()
+	list := &listedTreebinds{}
+	list.set(pollers("a", paceURL, 30*time.Second, 1000), nil)
+	p := pacerOf(list, clock)
+	wantFloor(t, p, list.list[0], 100*time.Second)
+
+	// 570 polls a minute: within the budget and above nine tenths of it, where 100s would leave 171 of the 600.
+	list.set(pollers("a", paceURL, 30*time.Second, 285), nil)
+	clock.Advance(recountAfter)
+	wantFloor(t, p, list.list[0], 32*time.Second)
+}
+
+// A namespace that comes to ask for less than its share of a host that others keep over its budget keeps its interval again,
+// also one that asks for more than its share of nine tenths of the budget.
+func TestANamespaceThatComesUnderItsShareLosesItsFloor(t *testing.T) {
+	clock := newFakeClock()
+	list := &listedTreebinds{}
+	big := pollers("b", paceURL, 30*time.Second, 500)
+	list.set(append(pollers("a", paceURL, 30*time.Second, 500), big...), nil)
+	p := pacerOf(list, clock)
+	wantFloor(t, p, list.list[0], 100*time.Second)
+
+	// 280 polls a minute of the 300 that a may make, next to 1,000 of b.
+	small := pollers("a", paceURL, 30*time.Second, 140)
+	list.set(append(small, big...), nil)
+	clock.Advance(recountAfter)
+	wantFloor(t, p, small[0], 0)
+	wantFloor(t, p, big[0], 100*time.Second) // counted 94s, which is no fifth less
+}
+
 // A namespace whose Treebinds all leave a host leaves its floor behind: one that it makes there later is counted anew, and
 // is not given the floor of before.
 func TestAFloorOfANamespaceThatLeftItsHostIsForgotten(t *testing.T) {

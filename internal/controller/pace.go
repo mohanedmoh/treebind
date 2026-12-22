@@ -59,7 +59,7 @@ const (
 	publishUp   = 1.1
 	publishDown = 0.8
 
-	// crowdedAt is the share of its budget above which a host that had a floor keeps it.
+	// crowdedAt is the share of its budget above which a host that had floors keeps floors.
 	crowdedAt = 0.9
 
 	// roundUp is how far above a whole second a floor has to be to be rounded up to the next one, which keeps a floor that is a
@@ -189,14 +189,14 @@ func demand(treebinds []treebindv1alpha1.Treebind) map[string]map[string][]float
 // Treebinds, so that a member that asks for less than the others keeps what it asks for, and what it does not use goes to
 // those that ask for more. A group that is not slowed has no floor.
 func floorsOf(treebinds []treebindv1alpha1.Treebind, budget HostBudget) map[paceGroup]time.Duration {
-	return floorsFrom(demand(treebinds), budget)
+	return floorsFrom(demand(treebinds), budget, 1)
 }
 
-// floorsFrom is floorsOf of a demand that was counted already.
-func floorsFrom(asked map[string]map[string][]float64, budget HostBudget) map[paceGroup]time.Duration {
+// floorsFrom is floorsOf of a demand that was counted already, within the part of each budget: 1 for all of it.
+func floorsFrom(asked map[string]map[string][]float64, budget HostBudget, part float64) map[paceGroup]time.Duration {
 	var floors map[paceGroup]time.Duration
 	for host, namespaces := range asked {
-		polls := float64(budget.of(host))
+		polls := part * float64(budget.of(host))
 		if polls <= 0 {
 			continue
 		}
