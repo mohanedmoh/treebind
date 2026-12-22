@@ -78,17 +78,17 @@ func Read(gitDir string) (from string, isOwed bool, err error) {
 }
 
 // Set makes a run owed from the commit, or from nothing when from is empty, which is a checkout that has no commit, and says whether
-// it did. A run that is owed already keeps its start: the hooks missed what came after it, and not only what comes now. A ref that
-// cannot be read is made again from nothing. The caller holds the writer lock.
-func Set(ctx context.Context, runner *git.Runner, gitDir, from string) (made bool, err error) {
-	before, isOwed, err := Read(gitDir)
+// it is owed only from now on. A run that is owed already keeps its start: the hooks missed what came after it, and not only what comes
+// now. A ref that cannot be read is made again, from nothing, and was owed already. The caller holds the writer lock.
+func Set(ctx context.Context, runner *git.Runner, gitDir, from string) (began bool, err error) {
+	before, wasOwed, err := Read(gitDir)
 	if err != nil {
 		return false, fmt.Errorf("the ref %s cannot be looked at: %w", Ref, err)
 	}
-	if isOwed && before != "" {
+	if wasOwed && before != "" {
 		return false, nil
 	}
-	if isOwed {
+	if wasOwed {
 		if err := remove(gitDir); err != nil {
 			return false, err
 		}
@@ -106,7 +106,7 @@ func Set(ctx context.Context, runner *git.Runner, gitDir, from string) (made boo
 	if _, err := runner.Run(ctx, "update-ref", Ref, from, ""); err != nil {
 		return false, fmt.Errorf("the ref %s cannot be written: %w", Ref, err)
 	}
-	return true, nil
+	return !wasOwed, nil
 }
 
 // Clear forgets the run, once the hooks have been told or there is nothing to tell them. The caller holds the writer lock.

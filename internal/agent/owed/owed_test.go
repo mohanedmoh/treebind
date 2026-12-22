@@ -135,8 +135,8 @@ func TestARefThatCannotBeReadIsARunThatIsOwedFromNowhere(t *testing.T) {
 			}
 			wantOwed(t, l, "", true)
 
-			if !set(t, l, runner, tip) {
-				t.Error("Set left a ref that cannot be read as it is")
+			if set(t, l, runner, tip) {
+				t.Error("Set says that the run is owed from now on, want that it was owed before: the caller takes back what it began")
 			}
 			wantOwed(t, l, emptyTree, true)
 
