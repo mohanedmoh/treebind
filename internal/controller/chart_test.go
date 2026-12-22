@@ -93,6 +93,10 @@ type chartValues struct {
 		ArbitraryUserID *bool `json:"arbitraryUserID"`
 		MaxUnavailable  *int  `json:"maxUnavailable"`
 	} `json:"agent"`
+	GitHostBudget struct {
+		PollsPerMinute *int           `json:"pollsPerMinute"`
+		Hosts          map[string]int `json:"hosts"`
+	} `json:"gitHostBudget"`
 }
 
 var (

@@ -169,3 +169,24 @@ The port that the receiver listens on.
 {{- define "treebind.receiverPort" -}}
 {{- (.Values.receiver | default dict).port | default 8082 | int }}
 {{- end }}
+
+{{/*
+The budget of polls a minute of each Git host, as the operator reads it. Nothing set, as for a release whose values have no
+gitHostBudget, is the operator's default, and 0 is no budget.
+*/}}
+{{- define "treebind.gitHostPollsPerMinute" -}}
+{{- $polls := (.Values.gitHostBudget | default dict).pollsPerMinute }}
+{{- if and (ne $polls nil) (ne (toString $polls) "") }}{{ int $polls }}{{- else }}600{{- end }}
+{{- end }}
+
+{{/*
+The Git hosts with a budget of their own, as the operator reads them: host=polls joined by commas, in the order of the
+names.
+*/}}
+{{- define "treebind.gitHostPollsByHost" -}}
+{{- $comma := "" }}
+{{- range $host, $polls := (.Values.gitHostBudget | default dict).hosts }}
+{{- printf "%s%s=%d" $comma $host (int $polls) }}
+{{- $comma = "," }}
+{{- end }}
+{{- end }}

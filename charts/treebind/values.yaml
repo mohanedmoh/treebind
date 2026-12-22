@@ -190,6 +190,24 @@ agent:
   ##
   maxUnavailable: 1
 
+## The polls a minute of the repositories that the sync agents of one Git host share. A
+## sync agent asks its host for the repository at every pull, so many Treebinds with a
+## short interval can reach the rate limit of the host. The operator gives each agent a
+## floor under its interval that keeps the agents of one host within the budget, shared
+## evenly between the namespaces and then between their Treebinds, and no agent pulls
+## more often than spec.sync.interval asks. It counts the pulls, not the pushes and not
+## the calls of the host's REST API. A Treebind that is slowed says so in its status
+## (docs/pull.md#a-budget-for-each-git-host, docs/adr/0091).
+##
+gitHostBudget:
+  ## The budget of each Git host, by the host of spec.repository.url. 0 is no budget.
+  ##
+  pollsPerMinute: 600
+  ## The Git hosts with a budget of their own, by their name alone, with no port, such
+  ## as github.com: 900, or git.example.com: 0 for none.
+  ##
+  hosts: {}
+
 ## RBAC configuration
 ##
 rbac:
