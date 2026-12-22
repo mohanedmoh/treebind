@@ -121,6 +121,9 @@ func (k *refreshableKeys) Refresh() {
 }
 
 // The failures of a poll, as the client reports them.
+// recordedInSync is what the recorder says of the event of a Synced that became True.
+const recordedInSync = "Normal InSync Synced"
+
 var (
 	errNoConnection  = &statusclient.Error{Kind: statusclient.KindConnectionFailed, Message: msgRefusedConnection}
 	errTokenRefused  = &statusclient.Error{Kind: statusclient.KindTokenRefused, Message: msgTokenRefused}
@@ -435,14 +438,15 @@ var _ = Describe("The status poller", func() {
 			meta.SetStatusCondition(&resource.Status.Conditions, condition)
 		}
 		Expect(k8sClient.Status().Update(ctx, resource)).To(Succeed())
-		// AgentUnreachable, Synced, Conflict, FilesLeftOut, GitHostReachable and VolumeRoomLow are the poller's.
+		// AgentUnreachable, Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow and PullsDelayed are the poller's.
 		others := func(conditions []metav1.Condition) []metav1.Condition {
 			var kept []metav1.Condition
 			for _, condition := range conditions {
 				switch condition.Type {
 				case treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionSynced,
 					treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionFilesLeftOut,
-					treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow:
+					treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow,
+					treebindv1alpha1.ConditionPullsDelayed:
 				default:
 					kept = append(kept, condition)
 				}
@@ -975,7 +979,7 @@ var _ = Describe("The status poller", func() {
 
 			Expect(recorder.summaries()).To(Equal([]string{
 				"Normal SyncPending Synced",
-				"Normal InSync Synced",
+				recordedInSync,
 				"Warning PushRejected Synced",
 			}))
 			stored := get()
@@ -996,8 +1000,33 @@ var _ = Describe("The status poller", func() {
 				series(treebindv1alpha1.ConditionConflict, "False", reasonNoConflict),
 				series(treebindv1alpha1.ConditionFilesLeftOut, "Unknown", treebindv1alpha1.ReasonSyncPending),
 				series(treebindv1alpha1.ConditionGitHostReachable, "Unknown", treebindv1alpha1.ReasonSyncPending),
+				series(treebindv1alpha1.ConditionPullsDelayed, "Unknown", treebindv1alpha1.ReasonSyncPending),
 				series(treebindv1alpha1.ConditionSynced, "False", reasonPushRejected),
 				series(treebindv1alpha1.ConditionVolumeRoomLow, "Unknown", treebindv1alpha1.ReasonSyncPending),
+			}))
+		})
+
+		It("says in PullsDelayed that the agent holds a floor above its interval, and that it does not any more", func() {
+			held := func(seconds int64) {
+				report := currentReport(get(), commitOne)
+				report.PullFloorSeconds = &seconds
+				agents.answer(report)
+				poll()
+			}
+			delayed := func() *metav1.Condition {
+				return meta.FindStatusCondition(get().Status.Conditions, treebindv1alpha1.ConditionPullsDelayed)
+			}
+
+			held(100)
+			Expect(delayed()).To(And(HaveField("Status", metav1.ConditionTrue), HaveField("Reason", treebindv1alpha1.ReasonGitHostBudget),
+				HaveField("Message", ContainSubstring("every 1m40s and not every 30s"))))
+			held(0)
+			Expect(delayed()).To(And(HaveField("Status", metav1.ConditionFalse), HaveField("Reason", treebindv1alpha1.ReasonWithinBudget)))
+
+			Expect(recorder.summaries()).To(Equal([]string{
+				recordedInSync,
+				"Normal GitHostBudget PullsDelayed",
+				"Normal WithinBudget PullsDelayed",
 			}))
 		})
 
@@ -1021,7 +1050,7 @@ var _ = Describe("The status poller", func() {
 			poll()
 			poll()
 
-			Expect(recorder.summaries()).To(Equal([]string{"Normal InSync Synced"}))
+			Expect(recorder.summaries()).To(Equal([]string{recordedInSync}))
 		})
 
 		It("says when it last read a report that said InSync, and how often the agent pulls", func() {

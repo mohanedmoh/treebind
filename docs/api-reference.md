@@ -903,7 +903,7 @@ Type `[]object`, optional, list type `map` keyed by `type`.
 
 conditions represent the current state of the Treebind resource. Each condition has a unique type. The status of each condition is one of True, False, or Unknown.
 
-SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict, FilesLeftOut, GitHostReachable and VolumeRoomLow are set by the status poller from the sync agent's reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller and says whether the operator can read the agent's report. It does not change Ready.
+SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow and PullsDelayed are set by the status poller from the sync agent's reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller and says whether the operator can read the agent's report. It does not change Ready.
 
 Each item: Condition contains details for one aspect of the current state of this API Resource.
 
