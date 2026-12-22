@@ -12,7 +12,7 @@ Declare a `Treebind`. It pulls changes from Git, commits what your application w
 [![License](https://img.shields.io/github/license/mohanedmoh/treebind)](LICENSE)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/treebind)](https://artifacthub.io/packages/helm/treebind/treebind)
 
-[Quickstart](docs/quickstart.md) · [Examples](#examples) · [Documentation](#documentation) · [Discussions](https://github.com/mohanedmoh/treebind/discussions)
+[Quickstart](docs/quickstart.md) · [Docs site](https://mohanedmoh.github.io/treebind/) · [Examples](#examples) · [Documentation](#documentation) · [Discussions](https://github.com/mohanedmoh/treebind/discussions)
 
 ⭐ **If Treebind is useful to you, [star it on GitHub](https://github.com/mohanedmoh/treebind).** It helps other people find it.
 
@@ -131,6 +131,8 @@ Treebind is beta, and its releases are pre-releases. Keep your own backups of wh
 - **Some fields are accepted and ignored.** `spec.agent.resources.claims` is not built yet, and the condition `SpecSupported` says so.
 
 ## Documentation
+
+The same pages are a [site with a menu and search](https://mohanedmoh.github.io/treebind/). It follows the `main` branch, so it can describe what is not released yet.
 
 | Topic | Page |
 | :-- | :-- |
