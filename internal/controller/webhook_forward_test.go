@@ -32,10 +32,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
-	"github.com/mohanedmoh/treebind/internal/statusclient"
-	"github.com/mohanedmoh/treebind/internal/webhookreceiver"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/statusclient"
+	"github.com/treebind/treebind/internal/webhookreceiver"
 )
 
 // deliveringAgents plays the agents that a delivery is given to: each is known by its address, which is empty for a sync pod, and

@@ -25,15 +25,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/commit"
-	"github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
-	"github.com/mohanedmoh/treebind/internal/agent/syncloop"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/commit"
+	"github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/syncloop"
 )
 
 // An update that was cut off in the middle of its files leaves files that the scans take for changes of the application, and the

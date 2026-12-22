@@ -24,9 +24,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // signedWith gives the committer the key.

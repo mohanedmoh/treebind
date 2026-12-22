@@ -323,7 +323,7 @@ Treebind for it, since `spec.target.claimName` cannot be changed: its first chec
 ([the checkout](checkout.md)).
 
 If you drain or lose a node on other storage, the times you saw are welcome in
-[Discussions](https://github.com/mohanedmoh/treebind/discussions): the storage and its CSI driver, the Kubernetes version and the
+[Discussions](https://github.com/treebind/treebind/discussions): the storage and its CSI driver, the Kubernetes version and the
 provider, and the times from the loss to `NotReady`, to the taint, to the line `writer lock` of the new sync pod, and to `Synced`.
 
 ## What Treebind does not do

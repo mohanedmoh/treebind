@@ -27,7 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // journalName is the file in the state directory that says the agent began to apply an update, and has

@@ -27,10 +27,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // committer is the author of the commits of a resolution in these tests.

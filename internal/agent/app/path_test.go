@@ -21,9 +21,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
-	"github.com/mohanedmoh/treebind/internal/agent/push"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/push"
 )
 
 const (

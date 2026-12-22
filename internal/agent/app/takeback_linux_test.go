@@ -29,8 +29,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // The volume check closes a state directory that a walk for an fsGroup opened, and the agent copies its files once it holds the

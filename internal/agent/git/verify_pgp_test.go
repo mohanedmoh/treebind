@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/pgptest"
+	"github.com/treebind/treebind/internal/agent/pgptest"
 )
 
 // pgpCommit makes a commit of the tree of HEAD on top of it, which the signer signs.

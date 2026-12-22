@@ -24,15 +24,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/commit"
-	"github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
-	"github.com/mohanedmoh/treebind/internal/agent/pullrequest"
-	"github.com/mohanedmoh/treebind/internal/agent/push"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/commit"
+	"github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/pullrequest"
+	"github.com/treebind/treebind/internal/agent/push"
+	"github.com/treebind/treebind/internal/agent/scan"
 )
 
 // What the settings of a Treebind that makes pull requests make of the agent (docs/adr/0082).

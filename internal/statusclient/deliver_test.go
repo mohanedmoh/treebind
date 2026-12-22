@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 const deliveryBody = `{"ref":"refs/heads/main"}`

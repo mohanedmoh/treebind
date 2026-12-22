@@ -27,8 +27,8 @@ import (
 	"strings"
 	"testing"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/preflight"
 )
 
 // The reason of Synced False is the reason of the step of the agent that failed, and the reasons are API in the sense

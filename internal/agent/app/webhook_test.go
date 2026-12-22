@@ -29,9 +29,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
-	"github.com/mohanedmoh/treebind/internal/agent/syncloop"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/syncloop"
 )
 
 const (

@@ -27,8 +27,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // roomReport is the report of a bidirectional agent that is in sync and says what it measured of the claim: a volume of

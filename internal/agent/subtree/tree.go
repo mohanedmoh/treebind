@@ -29,7 +29,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // The modes that a tree gives its entries, as Git writes them in the tree object: a directory has no leading zero.

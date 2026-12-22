@@ -22,7 +22,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // SameChange says whether the commit head carries the same change over the branch that the checkout follows as the commit closedHead

@@ -43,7 +43,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // repository is a repository that the agent syncs with, generated with files of random text.

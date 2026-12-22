@@ -16,7 +16,7 @@ limitations under the License.
 
 package app
 
-import "github.com/mohanedmoh/treebind/internal/agent/preflight"
+import "github.com/treebind/treebind/internal/agent/preflight"
 
 // choice is what the measurements of the volume change in what the agent does (docs/adr/0079). The measurements never trade
 // safety for speed: an answer that is unknown is treated like the weaker one.

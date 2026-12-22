@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // measured is a probe of a volume that keeps case and the executable bit, with the events that the test says.

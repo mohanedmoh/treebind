@@ -24,8 +24,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // What is done about a file that a cut-off update changed, for each state that the file can be in. A write that is

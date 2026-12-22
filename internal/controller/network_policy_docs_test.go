@@ -27,7 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
 )
 
 // docs/network-policies.md has manifests that a person applies in a namespace with a default-deny policy. A selector that no pod

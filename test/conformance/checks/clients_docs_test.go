@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/facts"
 )
 
 // What docs/conformance.md says of the checks of several clients is held to the code: the reason of a cluster without two nodes, the

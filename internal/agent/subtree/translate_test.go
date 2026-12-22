@@ -22,10 +22,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/subtree"
+	"github.com/treebind/treebind/internal/agent/commitmsg"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/subtree"
 )
 
 var botAuthor = git.Identity{Name: "treebind-bot", Email: "treebind-bot@treebind.invalid"}

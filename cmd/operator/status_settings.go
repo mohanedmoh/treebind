@@ -28,7 +28,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
 )
 
 const (

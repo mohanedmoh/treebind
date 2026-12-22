@@ -30,10 +30,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/app"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
-	"github.com/mohanedmoh/treebind/internal/webhookreceiver"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/app"
+	"github.com/treebind/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/webhookreceiver"
 )
 
 // docs/metrics-and-events.md names the metrics, their labels, the events and the expressions to alert on, and the recovery

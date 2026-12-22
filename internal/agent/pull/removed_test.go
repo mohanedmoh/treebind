@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // A file that the application removed is a local edit (docs/pull.md: the pull never writes over the application's

@@ -30,9 +30,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/maintain"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/maintain"
+	"github.com/treebind/treebind/internal/agent/pull"
 )
 
 // The growth of the Git directory is measured, and not asserted, by TestGrowthOfTheGitDirectory: it runs only when

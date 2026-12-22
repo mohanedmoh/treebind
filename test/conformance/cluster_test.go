@@ -29,10 +29,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/conformance/checks"
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/conformance/checks"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // setup reads what the run is asked, looks at the cluster, and makes the namespace of the run and the ssh remote with a repository

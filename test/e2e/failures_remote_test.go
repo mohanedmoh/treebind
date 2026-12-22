@@ -29,7 +29,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // The remote of hack/dev-ssh.sh cannot be stopped as a pod: its repositories are in an emptyDir and its host keys are made when

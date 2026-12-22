@@ -21,7 +21,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/transient"
+	"github.com/treebind/treebind/internal/agent/transient"
 )
 
 // Reason says whether a file is synced and, when it is not, which rule leaves it out

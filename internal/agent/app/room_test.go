@@ -24,9 +24,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // roomOf is the volume and the Git directory of a test: what the probe says, what the measure of the objects says, and how

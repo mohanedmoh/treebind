@@ -24,12 +24,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
-	"github.com/mohanedmoh/treebind/internal/agent/lock"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/lock"
+	"github.com/treebind/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/pull"
 )
 
 // errFence is what a failure of the fence is wrapped in, so that the caller can tell a writer lock that

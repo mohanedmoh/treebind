@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/maintain"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/maintain"
+	"github.com/treebind/treebind/internal/agent/pull"
 )
 
 // fakeMaintainer is due when the test says, and answers each maintenance with what the test says.

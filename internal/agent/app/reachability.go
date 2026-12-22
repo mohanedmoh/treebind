@@ -21,10 +21,10 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
-	"github.com/mohanedmoh/treebind/internal/agent/reach"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/reach"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // The report says whether the Git host answers (docs/adr/0058). The Runner tells the agent how each call to the host

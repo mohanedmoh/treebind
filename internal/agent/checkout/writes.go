@@ -23,9 +23,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // Writes is what bringing the files of the work tree to the commit to writes, at most: the most room that the files need at any

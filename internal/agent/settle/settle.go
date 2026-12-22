@@ -32,8 +32,8 @@ package settle
 import (
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
-	"github.com/mohanedmoh/treebind/internal/agent/transient"
+	"github.com/treebind/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/transient"
 )
 
 // Observation is what the tracker says of the changes of one scan.

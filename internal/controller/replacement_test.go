@@ -44,9 +44,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // The image of the agent after an upgrade of the operator, in the tests of the replacements for a change of the operator's

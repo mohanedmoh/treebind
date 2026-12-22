@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/paths"
 )
 
 const appDB = "app.db"

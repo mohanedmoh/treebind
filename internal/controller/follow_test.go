@@ -41,7 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
 )
 
 // The sync pod follows the application to another node (FR-26, R-4, docs/adr/0047): it is deleted, and its replacement is

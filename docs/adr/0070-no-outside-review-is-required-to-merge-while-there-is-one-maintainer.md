@@ -6,7 +6,7 @@
 
 ## Context
 
-[GOVERNANCE.md](https://github.com/mohanedmoh/treebind/blob/main/GOVERNANCE.md) said that changes to the API, the lock protocol and anything security-related are
+[GOVERNANCE.md](https://github.com/treebind/treebind/blob/main/GOVERNANCE.md) said that changes to the API, the lock protocol and anything security-related are
 reviewed by a contributor before they merge. Of the last 100 merged pull requests (#251 to #395) none has a review from
 another account. The `main` ruleset requires zero approvals, because an author cannot approve their own pull request, and
 the project has one maintainer.

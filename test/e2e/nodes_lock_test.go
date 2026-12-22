@@ -34,7 +34,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // The specs of #121 take the node of the sync pod that holds the writer lock away while the application and a person with Git

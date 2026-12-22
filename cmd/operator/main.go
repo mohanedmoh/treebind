@@ -43,12 +43,12 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
-	"github.com/mohanedmoh/treebind/internal/controller"
-	"github.com/mohanedmoh/treebind/internal/statusclient"
-	"github.com/mohanedmoh/treebind/internal/webhookcert"
-	"github.com/mohanedmoh/treebind/internal/webhookreceiver"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/githubapp"
+	"github.com/treebind/treebind/internal/controller"
+	"github.com/treebind/treebind/internal/statusclient"
+	"github.com/treebind/treebind/internal/webhookcert"
+	"github.com/treebind/treebind/internal/webhookreceiver"
 	// +kubebuilder:scaffold:imports
 )
 

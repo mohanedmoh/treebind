@@ -31,8 +31,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // repair puts right what a pull that was cut off left, before the next one begins (docs/adr/0028). It reads first, and

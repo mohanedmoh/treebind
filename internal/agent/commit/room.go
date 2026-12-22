@@ -24,8 +24,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/scan"
 )
 
 // batch is the most bytes of paths or ids that one Git command is given, well under what a system lets a command line hold.

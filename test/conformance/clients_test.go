@@ -31,10 +31,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/conformance/checks"
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/conformance/checks"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // Group 4, several clients: two pods of the suite on two nodes, which mount the claim of the run at once, as only a claim of

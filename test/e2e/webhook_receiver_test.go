@@ -36,7 +36,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // The webhook of the Git host: the receiver of the operator takes a delivery, the agent of the Treebind checks its signature with

@@ -9,8 +9,8 @@ body:
         Reports from real storage help decide which setups Treebind can
         support. Run `make conformance STORAGE_CLASS=<name>` against a cluster
         that uses the storage class, then fill the fields from `report.md`
-        ([how to run it on your cluster](https://github.com/mohanedmoh/treebind/blob/main/docs/conformance.md#on-your-own-cluster)).
-        On EKS, AKS or GKE, [the cloud guides](https://github.com/mohanedmoh/treebind/blob/main/docs/cloud-smoke-test.md) say what a
+        ([how to run it on your cluster](https://github.com/treebind/treebind/blob/main/docs/conformance.md#on-your-own-cluster)).
+        On EKS, AKS or GKE, [the cloud guides](https://github.com/treebind/treebind/blob/main/docs/cloud-smoke-test.md) say what a
         cloud report adds. Do not post credentials, tokens or private hostnames.
   - type: input
     id: version

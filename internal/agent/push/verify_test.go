@@ -22,10 +22,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/pgptest"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/pgptest"
+	"github.com/treebind/treebind/internal/agent/pull"
 )
 
 func verifyingWith(allowed string) func(*Options) {

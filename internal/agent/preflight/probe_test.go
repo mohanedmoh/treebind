@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/watch"
+	"github.com/treebind/treebind/internal/agent/watch"
 )
 
 const (

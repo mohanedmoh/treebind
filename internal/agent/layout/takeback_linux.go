@@ -32,7 +32,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/config"
 )
 
 // closedName is the file in the marker that says that the take-back closed the state directory and went through all of it, and

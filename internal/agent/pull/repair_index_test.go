@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // The index is made again before a pull when it cannot be read, and reset when it holds what nothing here leaves

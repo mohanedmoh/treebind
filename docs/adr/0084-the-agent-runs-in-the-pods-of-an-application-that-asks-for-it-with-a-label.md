@@ -71,5 +71,5 @@ rest are standby. `ReadWriteOncePodClaim` does not apply to this mode.
 - The operator cannot replace the agent of a pod: it is what the webhook added when the pod was made. A new agent image, a changed spec
   and an upgrade reach a pod when it is made again, and until then `Synced` says `AgentOutdated`. `docs/sidecar.md` says so.
 - Not in this version: more than one Treebind in a pod, an injection into a pod that exists, a pod that mounts the claim twice, and a field
-  of the Treebind that decides the label. The breaking release ([#308](https://github.com/mohanedmoh/treebind/pull/308)) has to keep the value `sidecar`:
+  of the Treebind that decides the label. The breaking release ([#308](https://github.com/treebind/treebind/pull/308)) has to keep the value `sidecar`:
   its draft still removes it, and has to drop that row when it is rebased.

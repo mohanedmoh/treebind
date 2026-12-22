@@ -37,8 +37,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
 )
 
 // The sync pods are replaced a few at a time for a change of the operator's own (#87, R-31, docs/adr/0060). A change of the

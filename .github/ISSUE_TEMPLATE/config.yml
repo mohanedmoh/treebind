@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Questions and ideas
-    url: https://github.com/mohanedmoh/treebind/discussions
+    url: https://github.com/treebind/treebind/discussions
     about: Ask for help or float an idea before opening an issue
   - name: Report a security vulnerability
-    url: https://github.com/mohanedmoh/treebind/security/advisories/new
+    url: https://github.com/treebind/treebind/security/advisories/new
     about: Private report, never a public issue

@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/statusclient"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/statusclient"
 )
 
 func TestTheServerServesTheReceiverUntilItIsStopped(t *testing.T) {

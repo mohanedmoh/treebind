@@ -23,11 +23,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
-	"github.com/mohanedmoh/treebind/internal/agent/lock"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/heartbeat"
+	"github.com/treebind/treebind/internal/agent/lock"
+	"github.com/treebind/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // pending is how many timers are set on the clock and have not fired.

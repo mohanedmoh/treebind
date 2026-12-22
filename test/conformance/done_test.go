@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // The scenarios of the definition of done that need no access to a node (test/e2e/definition_of_done_test.go): the files that the

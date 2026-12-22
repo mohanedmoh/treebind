@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 func TestVolume(t *testing.T) {

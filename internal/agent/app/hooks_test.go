@@ -24,11 +24,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/commit"
-	"github.com/mohanedmoh/treebind/internal/agent/hook"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/commit"
+	"github.com/treebind/treebind/internal/agent/hook"
+	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/scan"
 )
 
 var errHookBoom = errors.New("boom")

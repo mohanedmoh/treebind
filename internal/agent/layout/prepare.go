@@ -25,7 +25,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/config"
 )
 
 // privateMode is the mode of the directories that the agent makes for its own state.

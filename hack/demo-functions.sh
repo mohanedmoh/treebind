@@ -41,12 +41,12 @@ title() {
   clear
   printf '\n\n\n  \033[1;35mTreebind\033[0m\n\n'
   printf '  Keep a Git repository and a Kubernetes volume in sync,\n  in both directions.\n\n'
-  printf '  \033[2mgithub.com/mohanedmoh/treebind\033[0m\n'
+  printf '  \033[2mgithub.com/treebind/treebind\033[0m\n'
 }
 
 outro() {
   clear
   printf '\n\n\n  What the application writes becomes a commit.\n'
   printf '  What you push becomes files in the application.\n\n'
-  printf '  \033[1;35mTreebind\033[0m  \033[2mgithub.com/mohanedmoh/treebind\033[0m\n'
+  printf '  \033[1;35mTreebind\033[0m  \033[2mgithub.com/treebind/treebind\033[0m\n'
 }

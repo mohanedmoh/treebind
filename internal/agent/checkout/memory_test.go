@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // fetchCommand is the subcommand of the errors of the tests.

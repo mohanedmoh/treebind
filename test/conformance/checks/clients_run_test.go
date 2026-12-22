@@ -20,8 +20,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // A run on ReadWriteMany with one node skips the first check of the group as needing two nodes, and the others say the same reason;

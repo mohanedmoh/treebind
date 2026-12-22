@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/webhook"
+	"github.com/treebind/treebind/internal/agent/webhook"
 )
 
 // delivered is what a test of the webhook endpoint saw the handler give its function.

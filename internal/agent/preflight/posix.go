@@ -26,8 +26,8 @@ import (
 	"sync/atomic"
 	"syscall"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // The probe of the POSIX check works in a directory of its own in the state directory, which the Git directory check

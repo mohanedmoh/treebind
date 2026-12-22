@@ -24,7 +24,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/mohanedmoh/treebind/internal/agent/reach"
+	"github.com/treebind/treebind/internal/agent/reach"
 )
 
 // walk follows keys of maps and indexes of lists through what yaml.Unmarshal gave.

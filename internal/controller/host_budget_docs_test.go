@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/pace"
+	"github.com/treebind/treebind/internal/agent/pace"
 )
 
 // The page of pulling (docs/pull.md) says the budget of polls a minute of a Git host, how it is shared and what it does to

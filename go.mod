@@ -1,4 +1,4 @@
-module github.com/mohanedmoh/treebind
+module github.com/treebind/treebind
 
 go 1.26.12
 

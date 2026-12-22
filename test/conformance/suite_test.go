@@ -39,8 +39,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/types"
 
-	"github.com/mohanedmoh/treebind/test/conformance/checks"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/conformance/checks"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // TestConformance runs the suite. The report is written by ReportAfterSuite, and here as well for a run that ended in a way that

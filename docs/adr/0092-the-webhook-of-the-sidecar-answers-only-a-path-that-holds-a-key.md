@@ -20,7 +20,7 @@ can check on every cluster, but it is alpha in Kubernetes 1.37 and Treebind supp
 **The path holds a key, and the operator keeps it.** `clientConfig.service.path` of the one webhook is `/mutate-pods/<64 lowercase hex
 characters>`, 32 bytes of `crypto/rand`. The manifests stop setting `path` (as they already leave `caBundle` unset): a field that is not in the
 manifest is left alone by `kubectl apply`, by Helm once nothing else declares it, and by server-side apply, which [a run on a kind cluster
-confirmed](https://github.com/mohanedmoh/treebind/issues/452) for all three. The `Issuer` of ADR 0085 already reads and writes that one
+confirmed](https://github.com/treebind/treebind/issues/452) for all three. The `Issuer` of ADR 0085 already reads and writes that one
 configuration on a schedule; it now also reads the live path of each webhook, and where it is not `/mutate-pods/` followed by 64 lowercase hex
 characters, writes a new key in the same update that trusts its authority. Every replica reads the same object, so they agree on one key without
 talking to each other.

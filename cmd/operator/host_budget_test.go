@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/controller"
+	"github.com/treebind/treebind/internal/controller"
 )
 
 // Each Git host has the default budget unless the installation says another, for all of them or for one, and a setting

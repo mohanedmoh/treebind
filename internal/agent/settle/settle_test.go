@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/scan"
 )
 
 const quiet = 5 * time.Second

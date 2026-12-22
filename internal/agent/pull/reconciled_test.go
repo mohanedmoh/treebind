@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // The commits of the checkout that a pull moves away from are kept under a ref of their own namespace: the refs of conflicts

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/subtree"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/subtree"
 )
 
 // The root tree of the repository with one directory replaced is the tree that Git makes by removing the directory and reading

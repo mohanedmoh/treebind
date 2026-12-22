@@ -59,7 +59,7 @@ database() {
 }
 
 config="$work/ko.yaml"
-printf 'baseImageOverrides:\n  github.com/mohanedmoh/treebind/cmd/agent: %s@%s\n' "$repository" "$old" > "$config"
+printf 'baseImageOverrides:\n  github.com/treebind/treebind/cmd/agent: %s@%s\n' "$repository" "$old" > "$config"
 export KO_CONFIG="$config"
 
 failures=0
@@ -104,7 +104,7 @@ check "the report is closed by all the packages that are watched" 'update "$new"
 
 check "a signature that does not verify is said in the report" 'COSIGN_FAILS=1 update "$new" | grep -qF "did not verify"'
 
-printf 'baseImageOverrides:\n  github.com/mohanedmoh/treebind/cmd/agent: gcr.io/distroless/static:nonroot\n' > "$work/other.yaml"
+printf 'baseImageOverrides:\n  github.com/treebind/treebind/cmd/agent: gcr.io/distroless/static:nonroot\n' > "$work/other.yaml"
 check "a pin that is not a Chainguard digest fails" '! KO_CONFIG="$work/other.yaml" update "$new"'
 
 # agent-base-issue.sh

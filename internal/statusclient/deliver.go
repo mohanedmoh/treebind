@@ -23,7 +23,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // maxAnswerBytes is how much of the body of the answer to a delivery is read, to let the connection end well. What the agent

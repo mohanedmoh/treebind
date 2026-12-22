@@ -26,9 +26,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/conformance/checks"
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/conformance/checks"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // appImage is the image of the pod of the application. Busybox has the shell and the tools that the checks use in it.

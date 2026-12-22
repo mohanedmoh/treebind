@@ -23,7 +23,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/mohanedmoh/treebind/internal/agent/passwd"
+	"github.com/treebind/treebind/internal/agent/passwd"
 )
 
 // The passwd file of the sync container (docs/adr/0042). The init container passwdContainerName writes it, as the

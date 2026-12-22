@@ -24,7 +24,7 @@ import (
 
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/mohanedmoh/treebind/internal/agent/auth"
+	"github.com/treebind/treebind/internal/agent/auth"
 )
 
 const (

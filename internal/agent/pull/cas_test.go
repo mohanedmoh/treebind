@@ -20,7 +20,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // The git merge --ff-only of the fast-forward of a pull moves the branch as a compare-and-swap (#106, docs/adr/0012): Git reads

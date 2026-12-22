@@ -30,10 +30,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
-	"github.com/mohanedmoh/treebind/internal/agent/secretscan"
+	"github.com/treebind/treebind/internal/agent/commitmsg"
+	"github.com/treebind/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/secretscan"
 )
 
 const (

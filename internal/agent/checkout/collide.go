@@ -21,8 +21,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/paths"
 )
 
 // maxCollisions is how many pairs of names a refusal names.

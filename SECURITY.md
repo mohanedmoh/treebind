@@ -6,9 +6,9 @@ Please report security problems privately. Do not open a public issue, pull
 request or discussion.
 
 Use GitHub's private vulnerability reporting: open the
-[Security tab](https://github.com/mohanedmoh/treebind/security) and choose
+[Security tab](https://github.com/treebind/treebind/security) and choose
 **Report a vulnerability**, or go straight to the
-[private report form](https://github.com/mohanedmoh/treebind/security/advisories/new).
+[private report form](https://github.com/treebind/treebind/security/advisories/new).
 
 Include what you found, how to reproduce it, the version affected, and the
 impact you expect. Do not include real credentials.

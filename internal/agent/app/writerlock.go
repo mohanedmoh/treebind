@@ -24,10 +24,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
-	"github.com/mohanedmoh/treebind/internal/agent/lock"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/heartbeat"
+	"github.com/treebind/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/lock"
+	"github.com/treebind/treebind/internal/agent/preflight"
 )
 
 const (

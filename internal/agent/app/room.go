@@ -19,8 +19,8 @@ package app
 import (
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // objectsEvery is how often at most the objects of the Git directory are read, which only grow, so that a minute is a measure of

@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/secretscan"
+	"github.com/treebind/treebind/internal/agent/commitmsg"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/secretscan"
 )
 
 // The secrets are made when the tests run, from pieces, so that no file of the repository holds one.

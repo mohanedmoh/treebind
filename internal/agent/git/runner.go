@@ -42,7 +42,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/reach"
+	"github.com/treebind/treebind/internal/agent/reach"
 )
 
 const (

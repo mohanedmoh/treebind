@@ -37,7 +37,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/diskspace"
 )
 
 // Timeout is how long the checks may take altogether. A volume that does not

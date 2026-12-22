@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
 )
 
 // The message of a resolved conflict is what a person reads to learn where the version that lost is, so the page that it sends

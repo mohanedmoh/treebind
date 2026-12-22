@@ -25,7 +25,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/watch"
+	"github.com/treebind/treebind/internal/agent/watch"
 )
 
 // The probe measures what the volume does, once at each start, after the checks of the volume passed. It never refuses a volume:

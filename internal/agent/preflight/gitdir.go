@@ -24,13 +24,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // gitDirDocsURL is where a user finds how the agent keeps its Git directory and what
 // the application has to mount.
-const gitDirDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/git-directory.md"
+const gitDirDocsURL = "https://github.com/treebind/treebind/blob/main/docs/git-directory.md"
 
 // checkGitDir takes back a state directory that a walk of the kubelet for an fsGroup opened
 // (docs/adr/0045), and then checks the directories where the agent keeps its Git directory,

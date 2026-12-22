@@ -24,8 +24,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/reach"
+	"github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/reach"
 )
 
 func TestTheAgentProbesTheGitHostThroughTheProxyItIsGiven(t *testing.T) {

@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/breaker"
+	"github.com/treebind/treebind/internal/agent/breaker"
 )
 
 const (

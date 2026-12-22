@@ -40,7 +40,7 @@ list() {
 # shellcheck source=retry.sh
 source "$here/retry.sh"
 
-pinned="$(awk '$1 == "github.com/mohanedmoh/treebind/cmd/agent:" { print $2 }' "$config")"
+pinned="$(awk '$1 == "github.com/treebind/treebind/cmd/agent:" { print $2 }' "$config")"
 if ! [[ "$pinned" =~ ^$repository@sha256:[0-9a-f]{64}$ ]]; then
   echo "$config does not pin the agent's base image to a $repository digest: '$pinned'" >&2
   exit 1

@@ -19,7 +19,7 @@ package checks
 import (
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // The names of the checks of group 3, failure and the writer lock.

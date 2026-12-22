@@ -42,8 +42,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/scan"
 )
 
 const (

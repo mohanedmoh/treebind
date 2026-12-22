@@ -19,7 +19,7 @@ package layout
 import (
 	"fmt"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/config"
 )
 
 // TakeBackMarkerName is the directory in the state directory that says that a take-back began and has not ended, and that

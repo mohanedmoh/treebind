@@ -34,10 +34,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/discovery"
 
-	"github.com/mohanedmoh/treebind/internal/agent/auth"
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
-	"github.com/mohanedmoh/treebind/internal/statusclient"
+	"github.com/treebind/treebind/internal/agent/auth"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/statusclient"
 )
 
 // The client calls a port that is written in the client, and the agent listens on

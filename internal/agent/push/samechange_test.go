@@ -20,7 +20,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/pullrequest"
+	"github.com/treebind/treebind/internal/agent/pullrequest"
 )
 
 // The agent finds the comparison of the pusher by the shape of its method, so a change of the method would turn it off with no error:

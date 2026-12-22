@@ -26,8 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // docs/conformance.md says what the suite checks, how it is run and what its report says, and what it says is held to the code

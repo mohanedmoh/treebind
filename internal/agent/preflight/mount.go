@@ -42,7 +42,7 @@ type mountEntry struct {
 }
 
 // storageDocsURL is where a user finds what storage Treebind refuses, and why.
-const storageDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/storage-support.md"
+const storageDocsURL = "https://github.com/treebind/treebind/blob/main/docs/storage-support.md"
 
 // The FUSE programs that mount an object store, which renames a file by a copy and a delete and not atomically, as the
 // mount table shows them (docs/adr/0057 cites the source of each). A FUSE mount has the type fuse, or fuse.<subtype> when

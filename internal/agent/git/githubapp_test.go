@@ -32,7 +32,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
+	"github.com/treebind/treebind/internal/agent/githubapp"
 )
 
 const (

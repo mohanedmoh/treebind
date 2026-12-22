@@ -30,8 +30,8 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/test/utils"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // The definition of done of the MVP: a new user applies one manifest, edits a file in the app pod and sees a commit on the remote

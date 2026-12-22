@@ -9,9 +9,9 @@ page that is linked beside it and was not tried, and AWS changes its pages.
 
 | What | Access mode | Status ([the matrix](storage-support.md#storage-support-matrix) has a row for the storage only) |
 | :-- | :-- | :-- |
-| Amazon EBS, through the EBS CSI driver of an EKS cluster with managed node groups | `ReadWriteOnce` | `Supported` on v0.0.1-alpha.8, with `fsGroup: 65532` on the application's pod ([report](https://github.com/mohanedmoh/treebind/issues/409)) |
+| Amazon EBS, through the EBS CSI driver of an EKS cluster with managed node groups | `ReadWriteOnce` | `Supported` on v0.0.1-alpha.8, with `fsGroup: 65532` on the application's pod ([report](https://github.com/treebind/treebind/issues/409)) |
 | Amazon EBS, through the block storage of EKS Auto Mode | `ReadWriteOnce` | Not tested |
-| Amazon EFS, through the EFS CSI driver | `ReadWriteMany` | `Supported` on v0.0.1-alpha.8 ([report](https://github.com/mohanedmoh/treebind/issues/408)) |
+| Amazon EFS, through the EFS CSI driver | `ReadWriteMany` | `Supported` on v0.0.1-alpha.8 ([report](https://github.com/treebind/treebind/issues/408)) |
 | EKS Auto Mode, self-managed nodes | | Not tested: the two runs above were on a managed node group |
 | Automatic node repair, the update of a managed node group, the replacement of Auto Mode nodes | | Not tested |
 | Pod security rules of EKS, and the SELinux of the nodes of Auto Mode | | Not tested |
@@ -55,7 +55,7 @@ binds. Look at `kubectl get csidriver` before the run.
 gives it the agent's group: set `fsGroup: 65532` and `fsGroupChangePolicy: OnRootMismatch` on the application's pod, and the
 same `fsGroup` as `spec.agent.fsGroup` of the Treebind ([what the volume needs](pod-security.md#what-the-volume-needs)). The
 suite of v0.0.1-alpha.8 does not set it on its own pod, so a run of that release fails on EBS unless something adds it, as an
-admission rule did in [the run of the maintainers](https://github.com/mohanedmoh/treebind/issues/409). The suite sets it from
+admission rule did in [the run of the maintainers](https://github.com/treebind/treebind/issues/409). The suite sets it from
 the release after that one.
 
 **An EBS volume is in one Availability Zone.** A volume and the instance that it is attached to have to be in the same zone
