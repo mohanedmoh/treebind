@@ -24,7 +24,9 @@ import (
 	"time"
 
 	"github.com/mohanedmoh/treebind/internal/agent/pace"
+	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/push"
+	"github.com/mohanedmoh/treebind/internal/agent/scan"
 )
 
 // floorFile is a file of the floor under the pull interval, as the operator gives it in the pod, with what it says.
@@ -171,5 +173,62 @@ func TestAFloorThatFallsShortensTheWaitForAPushThatFailed(t *testing.T) {
 
 	if n := w.pusher.calls.Load(); n != 2 {
 		t.Errorf("the pusher was called %d times after the floor fell and the interval passed, want 2", n)
+	}
+}
+
+// A push that worked leaves no wait behind it, so that a floor that rises afterwards does not hold back the push of the next
+// commit.
+func TestAFloorThatRisesAfterAPushThatWorkedDoesNotHoldBackTheNextPush(t *testing.T) {
+	w := newPushWorld()
+	w.pusher.answer = func(n int) (push.Result, error) {
+		if n == 1 {
+			return push.Result{}, pushFailure(push.ReasonNonFastForward, "the repository refused it")
+		}
+		return pushed(1), nil
+	}
+	file := floorFile(t, "0s")
+	start(t, w.with(func(o *Options) { o.Config.PullFloorFile = file }))
+	w.scanner.awaitBegun(t)
+	for w.pusher.calls.Load() < 2 {
+		w.next(t, scanAnswer{})
+	}
+
+	writeFloor(t, file, "1h")
+	w.settleNext(t, changed(fileOne, scan.Modified, 1))
+
+	if n := w.pusher.calls.Load(); n != 3 {
+		t.Errorf("the pusher was called %d times, want 3: the commit is pushed at once", n)
+	}
+}
+
+// What a resolution made is pushed at the next scan: the wait of the push that failed ends with it, however long the floor
+// would make it.
+func TestAResolutionEndsTheWaitOfAFailedPushWhateverTheFloor(t *testing.T) {
+	w := newPushWorld()
+	w.pusher.answer = func(n int) (push.Result, error) {
+		if n == 1 {
+			return push.Result{}, pushFailure(push.ReasonPushFailed, "no route to host")
+		}
+		return pushed(1), nil
+	}
+	puller := &scriptedPuller{answer: func(int) (pull.Result, error) { return resolution(pull.FollowLocal), nil }}
+	file := floorFile(t, "1h")
+	start(t, w.with(func(o *Options) {
+		o.NewPuller = func(pull.Options) (Puller, error) { return puller, nil }
+		o.Config.PullFloorFile = file
+	}))
+	w.scanner.awaitBegun(t)
+	for puller.calls.Load() < 1 {
+		w.next(t, scanAnswer{})
+	}
+	if n := w.pusher.calls.Load(); n != 1 {
+		t.Fatalf("the pusher was called %d times before the resolution, want once", n)
+	}
+
+	w.next(t, scanAnswer{})
+	w.next(t, scanAnswer{})
+
+	if n := w.pusher.calls.Load(); n != 2 {
+		t.Errorf("the pusher was called %d times, want 2: what the resolution made is pushed at once", n)
 	}
 }
