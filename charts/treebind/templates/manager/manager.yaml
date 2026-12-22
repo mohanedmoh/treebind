@@ -103,6 +103,10 @@ spec:
           value: {{ join "," (.Values.agent.githubAppHosts | default list) | quote }}
         - name: AGENT_MAX_UNAVAILABLE
           value: {{ .Values.agent.maxUnavailable | default 1 | int | quote }}
+        - name: GIT_HOST_POLLS_PER_MINUTE
+          value: {{ include "treebind.gitHostPollsPerMinute" . | quote }}
+        - name: GIT_HOST_POLLS_PER_MINUTE_BY_HOST
+          value: {{ include "treebind.gitHostPollsByHost" . | quote }}
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:

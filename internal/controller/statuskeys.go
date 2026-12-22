@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -36,6 +37,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	"github.com/mohanedmoh/treebind/internal/agent/pace"
 )
 
 const (
@@ -81,6 +83,9 @@ var errReadKeys = errors.New("read the cluster's public signing keys")
 type StatusKeyPublisher struct {
 	// Source is where the keys come from.
 	Source KeySource
+	// Pace says the floor under the pull interval of each Treebind, which the ConfigMap holds beside the keys
+	// (docs/adr/0091). Nil gives none.
+	Pace *Pacer
 
 	// now is time.Now unless a test replaces it.
 	now func() time.Time
@@ -88,6 +93,10 @@ type StatusKeyPublisher struct {
 	mu       sync.Mutex
 	written  map[types.NamespacedName]writtenKeys
 	prunedAt time.Time
+
+	// writing holds the writers of one ConfigMap apart, so that the reconcile and the poller cannot leave the older
+	// floor of the two behind: the one that writes last counted last.
+	writing [256]sync.Mutex
 }
 
 // writtenKeys is what the operator last wrote to the ConfigMap of one Treebind.
@@ -113,26 +122,34 @@ func (p *StatusKeyPublisher) Ensure(
 	}
 
 	name := types.NamespacedName{Namespace: treebind.Namespace, Name: statusKeysConfigMapName(treebind)}
-	hash := sha256.Sum256(keys)
+	writing := p.writingOf(name)
+	writing.Lock()
+	defer writing.Unlock()
+	floor, err := p.Pace.FloorOf(ctx, treebind)
+	if err != nil {
+		return err
+	}
+	data := statusKeysData(keys, floor)
+	hash := sha256.Sum256([]byte(data[statusKeysFile] + "\x00" + data[pace.Key]))
 	if p.upToDate(name, treebind.UID, hash) {
 		return nil
 	}
 
-	configMap := desiredStatusKeys(treebind, keys)
+	configMap := desiredStatusKeys(treebind, data)
 	if err := controllerutil.SetControllerReference(treebind, configMap, scheme); err != nil {
 		return fmt.Errorf("ensure ConfigMap %s: %w", name, err)
 	}
 	// The patch comes first. The ConfigMap is made once, and written again every
 	// time the keys change or the copy is old, and after a restart or a change of
 	// leader for every Treebind at once, so the common call is the patch.
-	err = patchOwnedStatusKeys(ctx, c, name, treebind.UID, keys)
+	err = patchOwnedStatusKeys(ctx, c, name, treebind.UID, data)
 	if apierrors.IsNotFound(err) {
 		err = c.Create(ctx, configMap)
 		if apierrors.IsAlreadyExists(err) {
 			// The reconcile and the poller both put the keys in place, and the other made
 			// the ConfigMap between the patch and the create. It is the Treebind's, if the
 			// owner test passes, so patch it after all.
-			err = patchOwnedStatusKeys(ctx, c, name, treebind.UID, keys)
+			err = patchOwnedStatusKeys(ctx, c, name, treebind.UID, data)
 		}
 	}
 	if err != nil {
@@ -140,7 +157,8 @@ func (p *StatusKeyPublisher) Ensure(
 	}
 
 	p.remember(name, treebind.UID, hash)
-	logf.FromContext(ctx).V(1).Info("Wrote the cluster's public signing keys", "configMap", name.String())
+	logf.FromContext(ctx).V(1).Info("Wrote the cluster's public signing keys and the pull floor",
+		"configMap", name.String(), "floor", data[pace.Key])
 	return nil
 }
 
@@ -155,16 +173,29 @@ func (p *StatusKeyPublisher) Refresh() {
 	}
 }
 
+// writingOf is the lock of the writes of the ConfigMap of the name.
+func (p *StatusKeyPublisher) writingOf(name types.NamespacedName) *sync.Mutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(name.String()))
+	return &p.writing[h.Sum32()%uint32(len(p.writing))]
+}
+
+// statusKeysData is what the ConfigMap of a Treebind holds: the cluster's keys, and the floor under the pull interval as the
+// agent reads it.
+func statusKeysData(keys []byte, floor time.Duration) map[string]string {
+	return map[string]string{statusKeysFile: string(keys), pace.Key: pace.Format(floor)}
+}
+
 // desiredStatusKeys returns the ConfigMap of keys of a Treebind. The owner
 // reference is added by the caller.
-func desiredStatusKeys(treebind *treebindv1alpha1.Treebind, keys []byte) *corev1.ConfigMap {
+func desiredStatusKeys(treebind *treebindv1alpha1.Treebind, data map[string]string) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      statusKeysConfigMapName(treebind),
 			Namespace: treebind.Namespace,
 			Labels:    objectLabels(treebind),
 		},
-		Data: map[string]string{statusKeysFile: string(keys)},
+		Data: data,
 	}
 }
 
@@ -176,11 +207,11 @@ func desiredStatusKeys(treebind *treebindv1alpha1.Treebind, keys []byte) *corev1
 // refused as well, which is why the operator makes it with the Treebind as its
 // only owner.
 func patchOwnedStatusKeys(
-	ctx context.Context, c client.Client, name types.NamespacedName, owner types.UID, keys []byte,
+	ctx context.Context, c client.Client, name types.NamespacedName, owner types.UID, data map[string]string,
 ) error {
 	patch, err := json.Marshal([]map[string]any{
 		{"op": "test", "path": "/metadata/ownerReferences/0/uid", "value": owner},
-		{"op": "add", "path": "/data", "value": map[string]string{statusKeysFile: string(keys)}},
+		{"op": "add", "path": "/data", "value": data},
 	})
 	if err != nil {
 		return fmt.Errorf("encode the patch: %w", err)

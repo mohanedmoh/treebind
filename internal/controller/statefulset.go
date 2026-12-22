@@ -40,6 +40,7 @@ import (
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/pace"
 	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
 
@@ -422,7 +423,7 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 		Name: statusKeysVolumeName,
 		VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
 			LocalObjectReference: corev1.LocalObjectReference{Name: statusKeysConfigMapName(treebind)},
-			Items:                []corev1.KeyToPath{{Key: statusKeysFile, Path: statusKeysFile}},
+			Items:                []corev1.KeyToPath{{Key: statusKeysFile, Path: statusKeysFile}, {Key: pace.Key, Path: pace.Key}},
 			Optional:             &optional,
 		}},
 	})
@@ -633,6 +634,7 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 		corev1.EnvVar{Name: agentconfig.EnvStatusAudience, Value: statusAudience(treebind)},
 		corev1.EnvVar{Name: agentconfig.EnvStatusSubject, Value: agent.StatusSubject},
 		corev1.EnvVar{Name: agentconfig.EnvStatusKeysFile, Value: path.Join(statusKeysMountPath, statusKeysFile)},
+		corev1.EnvVar{Name: agentconfig.EnvPullFloorFile, Value: path.Join(statusKeysMountPath, pace.Key)},
 	)
 	return agentPieces{mountPath: mountPath, volumes: volumes, mounts: mounts, env: env}, nil
 }

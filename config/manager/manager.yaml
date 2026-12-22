@@ -105,6 +105,15 @@ spec:
         # made, such as a new agent image (docs/agent-status.md#upgrading-the-operator).
         - name: AGENT_MAX_UNAVAILABLE
           value: "1"
+        # The polls a minute of the repositories that the sync agents of one Git host share,
+        # which the operator keeps them within (docs/pull.md#a-budget-for-each-git-host). 0 is
+        # no budget.
+        - name: GIT_HOST_POLLS_PER_MINUTE
+          value: "600"
+        # The Git hosts with a budget of their own, as host=polls joined by commas, such as
+        # github.com=900,git.example.com=0.
+        - name: GIT_HOST_POLLS_PER_MINUTE_BY_HOST
+          value: ""
         # The operator's service account, which the sync agents accept as the caller
         # of their status endpoint (docs/adr/0011).
         - name: POD_NAMESPACE

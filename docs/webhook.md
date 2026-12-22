@@ -1,6 +1,7 @@
 # Pulling at once: the webhook of the Git host
 
-By default the agent asks the repository at every `spec.sync.interval`, so a push is in the directory within about one interval (at most 1.2 times it). With a
+By default the agent asks the repository at every `spec.sync.interval`, so a push is in the directory within about one interval (at most 1.2 times it,
+or longer where [the budget of the Git host](pull.md#a-budget-for-each-git-host) raises it). With a
 webhook the Git host says that something was pushed, and the agent pulls within seconds. The poll goes on as it was: a delivery that is
 lost, refused or limited costs only the wait for the next poll. This page is for the person who runs the cluster and the repository:
 what to switch on, what to put at the Git host, how to read what it answers, and what a caller that is not the Git host can do.

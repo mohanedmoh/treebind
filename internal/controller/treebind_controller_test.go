@@ -677,7 +677,7 @@ var _ = Describe("Treebind Controller", func() {
 			reconcileOnce()
 
 			configMap := getKeysConfigMap()
-			Expect(configMap.Data).To(Equal(map[string]string{statusKeysFile: string(testKeySet())}))
+			Expect(configMap.Data).To(Equal(keysData(testKeySet())))
 			ref := metav1.GetControllerOf(configMap)
 			Expect(ref).NotTo(BeNil())
 			Expect(ref.UID).To(Equal(get().UID))

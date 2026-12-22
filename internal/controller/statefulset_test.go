@@ -117,7 +117,7 @@ func TestDesiredStatefulSetVolumes(t *testing.T) {
 		Name: statusKeysVolumeName,
 		VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
 			LocalObjectReference: corev1.LocalObjectReference{Name: testSyncName + "-keys"},
-			Items:                []corev1.KeyToPath{{Key: "jwks.json", Path: "jwks.json"}},
+			Items:                []corev1.KeyToPath{{Key: "jwks.json", Path: "jwks.json"}, {Key: "pull-floor", Path: "pull-floor"}},
 			Optional:             &optional,
 		}},
 	}
@@ -638,6 +638,9 @@ func TestTemplateHashFollowsTheCapOnDeletions(t *testing.T) {
 // Every sync pod now says fsGroupChangePolicy: OnRootMismatch (docs/adr/0061), and its sync container
 // requests ephemeral storage (docs/adr/0062). Each replaces every sync pod once more, and the hashes
 // are those of both.
+//
+// Every sync pod now mounts the floor under its pull interval and is told where it is (docs/adr/0091), which
+// replaces every sync pod once more, at the upgrade that brings the agent that reads it. The hashes are of that too.
 func TestATemplateWithoutListsIsTheOneOfTheOperatorBefore(t *testing.T) {
 	full := func() *treebindv1alpha1.Treebind {
 		treebind := newTreebind(testTreebindName)
@@ -657,9 +660,9 @@ func TestATemplateWithoutListsIsTheOneOfTheOperatorBefore(t *testing.T) {
 	}{
 		"a Treebind with the defaults": {
 			func() *treebindv1alpha1.Treebind { return newTreebind(testTreebindName) },
-			"9ed0fc43290abd95ec3dd28536ae15f9a3b5810a529ee5cdd564e92da8338f00",
+			"bcffc7f3f1c679d57568056446c6b900ab5f47b388b38af38eb083cf94873de1",
 		},
-		"a Treebind with every other field": {full, "bd8854e2a8b5e025ba1948f061a2deef232ddc1618e08d907453e36d6ab6741b"},
+		"a Treebind with every other field": {full, "9beff5e483875ef5c38b2eebf43ae99e5f3ce2b432c5842299f0fe02579fbdae"},
 	} {
 		for _, paths := range withoutLists() {
 			treebind := tt.treebind()
@@ -749,6 +752,7 @@ func TestAgentEnvironment(t *testing.T) {
 		{Name: "TREEBIND_STATUS_AUDIENCE", Value: "treebind.example.org/" + testNamespace + "/" + testTreebindName},
 		{Name: "TREEBIND_STATUS_SUBJECT", Value: testSubject},
 		{Name: "TREEBIND_STATUS_KEYS_FILE", Value: "/etc/treebind/status/jwks.json"},
+		{Name: "TREEBIND_PULL_FLOOR_FILE", Value: "/etc/treebind/status/pull-floor"},
 	}
 	// The hash of the rest of the template comes last. Its value is held by TestThePodTemplateHoldsTheHashOfTheRestOfIt.
 	n := len(container.Env)
@@ -785,7 +789,7 @@ func TestAgentEnvironmentWithEverySetting(t *testing.T) {
 		agentconfig.EnvRepoURL, agentconfig.EnvRepoBranch, agentconfig.EnvSyncInterval, agentconfig.EnvSyncDirection,
 		agentconfig.EnvPodName, agentconfig.EnvPathsInclude, agentconfig.EnvPathsExclude, agentconfig.EnvSSHKeyFile,
 		agentconfig.EnvKnownHostsFile, agentconfig.EnvStatusAddr, agentconfig.EnvStatusIssuer,
-		agentconfig.EnvStatusAudience, agentconfig.EnvStatusSubject, agentconfig.EnvStatusKeysFile,
+		agentconfig.EnvStatusAudience, agentconfig.EnvStatusSubject, agentconfig.EnvStatusKeysFile, agentconfig.EnvPullFloorFile,
 		agentconfig.EnvTemplateHash,
 	}
 	if !reflect.DeepEqual(names, want) {

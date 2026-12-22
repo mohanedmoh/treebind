@@ -230,6 +230,27 @@ func parseWebhookReceiverAddress(value string) (string, error) {
 	return value, nil
 }
 
+// gitHostPollsEnv and gitHostPollsByHostEnv are the variables that set the budget of polls a minute that the sync
+// agents of one Git host are held to: of every host, and of those that are named (docs/adr/0091).
+const (
+	gitHostPollsEnv       = "GIT_HOST_POLLS_PER_MINUTE"
+	gitHostPollsByHostEnv = "GIT_HOST_POLLS_PER_MINUTE_BY_HOST"
+)
+
+// parseHostBudget reads the two settings of the budget of the Git hosts. A value that cannot be read stops the
+// operator.
+func parseHostBudget(perMinute, byHost string) (controller.HostBudget, error) {
+	if _, err := controller.ParseHostBudget(perMinute, ""); err != nil {
+		return controller.HostBudget{}, fmt.Errorf("%s and --git-host-polls-per-minute: %w", gitHostPollsEnv, err)
+	}
+	budget, err := controller.ParseHostBudget(perMinute, byHost)
+	if err != nil {
+		return controller.HostBudget{}, fmt.Errorf("%s and --git-host-polls-per-minute-by-host: %w",
+			gitHostPollsByHostEnv, err)
+	}
+	return budget, nil
+}
+
 // envOrDefault returns the value of the environment variable, or fallback when
 // it is unset or empty.
 func envOrDefault(name, fallback string) string {
@@ -254,6 +275,7 @@ func main() {
 	var agentImage string
 	var arbitraryUserID string
 	var maxUnavailable string
+	var gitHostPolls, gitHostPollsByHost string
 	var githubAppHosts string
 	var statusIssuer, statusSubject string
 	var watchNamespaces string
@@ -299,6 +321,13 @@ func main() {
 		"The most sync pods that are replaced at a time for a change that no Treebind's spec made, such as a new agent "+
 			"image: the next ones are replaced when those are ready. Defaults to the "+maxUnavailableEnv+
 			" environment variable, and to 1.")
+	flag.StringVar(&gitHostPolls, "git-host-polls-per-minute", os.Getenv(gitHostPollsEnv),
+		"The budget of polls a minute of the repositories that the sync agents of one Git host share: each gets the floor "+
+			"under its pull interval that keeps them within it. 0 means none. Defaults to the "+gitHostPollsEnv+
+			" environment variable, and to "+strconv.Itoa(controller.DefaultPollsPerMinute)+".")
+	flag.StringVar(&gitHostPollsByHost, "git-host-polls-per-minute-by-host", os.Getenv(gitHostPollsByHostEnv),
+		"Git hosts with a budget of their own, as host=polls joined by commas, such as github.com=900,git.example.com=0. "+
+			"Defaults to the "+gitHostPollsByHostEnv+" environment variable.")
 	flag.StringVar(&statusIssuer, "status-issuer", os.Getenv("STATUS_ISSUER"),
 		"The issuer of the cluster's service account tokens, which the sync agents check in the operator's token. "+
 			"Read from the API server when empty.")
@@ -337,6 +366,12 @@ func main() {
 	agentMaxUnavailable, err := parseMaxUnavailable(maxUnavailable)
 	if err != nil {
 		setupLog.Error(err, "Invalid --agent-max-unavailable")
+		os.Exit(1)
+	}
+
+	gitHostBudget, err := parseHostBudget(gitHostPolls, gitHostPollsByHost)
+	if err != nil {
+		setupLog.Error(err, "Invalid --git-host-polls-per-minute or --git-host-polls-per-minute-by-host")
 		os.Exit(1)
 	}
 
@@ -483,8 +518,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	// One publisher serves both controllers, so that what it wrote is remembered once.
-	statusKeys := &controller.StatusKeyPublisher{Source: controller.NewKeyFetcher(controller.APIGetter(get))}
+	// One publisher serves both controllers, so that what it wrote is remembered once. With the keys of each agent it
+	// writes the floor under the agent's pull interval that the budget of its Git host asks.
+	statusKeys := &controller.StatusKeyPublisher{
+		Source: controller.NewKeyFetcher(controller.APIGetter(get)),
+		Pace:   &controller.Pacer{Reader: mgr.GetClient(), Budget: gitHostBudget},
+	}
 	// The metrics of the Treebinds are served on the metrics endpoint of the manager, with its own. Both controllers
 	// record in them, each the conditions that it owns.
 	treebindMetrics, err := controller.NewMetrics(metrics.Registry)

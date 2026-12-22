@@ -47,7 +47,8 @@ kubectl describe treebind <name>
 - **It spreads its questions.** Each wait is the interval give or take a fifth, and the first pull of a Treebind
   comes after a point in the interval that comes from its name, so that many Treebinds on one Git host do not
   ask it together. After a failure of the repository the wait grows, up to ten minutes, and goes back to the
-  interval at the first pull that works.
+  interval at the first pull that works. When the Treebinds of a host together ask it more often than its budget,
+  they wait longer than their interval ([a budget for each Git host](#a-budget-for-each-git-host)).
 - **It applies only what a listed key signed, when you ask for that.** With
   [`spec.repository.verification`](#it-verifies-what-it-pulls), an update whose tip is not signed by a key that you list is not
   applied, and the check says `VerificationFailed`.
@@ -244,6 +245,75 @@ from the conditions of the Treebind and says what to do.
 | `InsufficientSpace` | The claim has too little [room](git-directory.md#room-on-the-claim): nothing was fetched, applied or resolved, or the volume refused a write, one of the writer lock included, because it was full or over its quota. The agent removes the temporary object files that Git left, and the message names them | Make the claim larger, or free room on it ([room on the claim](git-directory.md#room-on-the-claim)) | At the interval when nothing was written; longer, up to ten minutes, after a write that the volume refused |
 | `PullFailed` | The agent could not read or write the volume, as for one that turned read-only, or the checkout is not what a pull expects, or it could not set up what pulls, or it could not remove a lock file that a killed Git left | The message says which | Longer, up to ten minutes |
 | `Refused` | The update was not applied, or lock files were not removed, because the agent could not check that it still holds the writer lock | The agent stops with the exit code 3 if the lock is lost, and its pod's restart waits for the lock again | Longer, up to ten minutes |
+
+## A budget for each Git host
+
+Every sync pod asks its Git host about the repository once every `spec.sync.interval`, so a thousand Treebinds at 30
+seconds ask one host 2,000 times a minute, and a host that is asked too often refuses every one of them. The operator
+counts the Treebinds by the host of `spec.repository.url` and keeps the polls that they make of one host within a budget,
+**600 polls a minute** unless the installation says another. While they ask for no more than that, nothing changes. When
+they ask for more, the operator gives those that ask for more than their share a floor, the least time between two pulls,
+and the agent waits the longer of `spec.sync.interval` and the floor. The operator writes the floor into the ConfigMap
+`<name>-sync-keys`, which the agent reads, so it reaches the agent in a minute or two, with no restart
+([ADR 0091](adr/0091-the-operator-gives-the-agents-of-a-git-host-a-floor-under-their-pull-interval.md)):
+
+```
+kubectl get configmap <name>-sync-keys -o jsonpath='{.data.pull-floor}'
+```
+
+It says `0s` for a Treebind that is not slowed.
+
+The budget of a host is shared between the namespaces that pull from it first, and then between the Treebinds of each. A
+Treebind that asks for less than its share keeps its interval, and what it does not use goes to those that ask for more,
+so a namespace with many Treebinds does not take the share of the others. With the budget of 600:
+
+| On one host | What happens |
+| :-- | :-- |
+| 200 Treebinds at 30s (400 polls a minute) | Nothing changes |
+| 1,000 Treebinds at 30s (2,000 polls a minute) | Each pulls every 100s |
+| 900 Treebinds at 30s in one namespace and 10 at 30s in another | The 10 keep 30s, and the 900 pull every 94s |
+| 100 Treebinds at 30s and 20 at 1s, in one namespace | The 100 keep 30s, and the 20 pull every 3s |
+
+So that a Treebind that comes or goes does not rewrite the floor of every other, a floor that rises is written a tenth
+higher than it is counted, and one that falls is written again only when it has fallen by a fifth. A host that had floors
+and is within its budget again keeps floors while it is asked more than nine tenths of it, counted against those nine
+tenths and never longer than before. A restart of the operator counts anew.
+
+Set the budget with the values of the chart. `0` is no budget, and a host is named as it is in the address of the
+repository, without a port:
+
+```yaml
+gitHostBudget:
+  pollsPerMinute: 600
+  hosts:
+    github.com: 900
+    git.example.com: 0
+```
+
+With `install.yaml` or kustomize, set `GIT_HOST_POLLS_PER_MINUTE` and `GIT_HOST_POLLS_PER_MINUTE_BY_HOST`
+(`github.com=900,git.example.com=0`) on the Deployment of the operator.
+
+What the budget counts, and what it does not:
+
+- It counts polls. A poll is one question for the tip of the branch, and a fetch only when the branch moved, so a branch
+  that moves at every poll costs the host twice the budget.
+- It does not count pushes, which follow what the application writes, and which `spec.commit.maxPerHour` bounds through the
+  commits of each Treebind. Nor the calls of a start, which asks the host at once, so that a restart of the whole cluster is
+  still a burst, nor the calls of the host's REST API for pull requests and GitHub App tokens.
+- The first pull after a start comes within `spec.sync.interval`, and until a pull has not failed the tries grow from the
+  interval too, so a new Treebind is not ready later because of the budget.
+- A [webhook](webhook.md) still makes an agent pull at once, but not sooner after its last pull than the floor. Many
+  Treebinds that hear one push pull at the same moment.
+- A host is told apart by its name alone, so another name or an address of the same host has a budget of its own.
+- The budget is of one operator, which counts the Treebinds of the namespaces that it serves. Two clusters that use one host
+  each have their own.
+- A sync pod of an earlier release, or a sidecar whose application's pod was not made again since the upgrade, reads no
+  floor. It is counted, and is not held back.
+
+The budget is a courtesy to the Git host and not a limit that a tenant cannot pass. Whoever may write ConfigMaps in a
+namespace can lower the floor of its Treebinds: the operator writes its own again within 10 minutes, but a ConfigMap
+that they delete and make again as their own is never written by the operator, which only logs that. They can also ask the
+host from a pod of their own.
 
 ## Things to know
 
