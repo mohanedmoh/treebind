@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/notify"
 	"github.com/treebind/treebind/internal/agent/preflight"
 )
 
@@ -174,6 +175,14 @@ func TestEveryReasonOfTheAgentIsNamedByTheAPIWithTheSameSpelling(t *testing.T) {
 	}
 	// ProxyRefused is one of a Treebind that has a proxy, and its sentences are held to the same reasons.
 	for reason := range proxyUnreachableSentences {
+		known[reason] = true
+	}
+	// The reasons of the call after a pull are the ones of a field of the report, and of no check, so Synced never has one
+	// (docs/adr/0094).
+	for _, reason := range []string{
+		notify.ReasonSucceeded, notify.ReasonUnreachable, notify.ReasonTimedOut, notify.ReasonUnauthorized, notify.ReasonRefused,
+		notify.ReasonNotRun,
+	} {
 		known[reason] = true
 	}
 	for reason, constants := range agent {
