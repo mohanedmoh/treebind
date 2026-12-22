@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/treebind/treebind/internal/agent/breaker"
+	"github.com/treebind/treebind/internal/agent/notify"
 )
 
 const (
@@ -1086,6 +1087,77 @@ func TestFromEnvHasNoWebhookWhenNoneIsSet(t *testing.T) {
 	}
 	if config.WebhookProvider != "" || config.WebhookSecretFile != "" {
 		t.Errorf("webhook = %q, %q, want none", config.WebhookProvider, config.WebhookSecretFile)
+	}
+}
+
+// withHook is a complete environment with a hook after a pull, and with the changes.
+func withHook(changes map[string]string) map[string]string {
+	env := complete()
+	env[EnvHookService], env[EnvHookPort], env[EnvHookPath] = "node-red", "1880", "/flows"
+	maps.Copy(env, changes)
+	return env
+}
+
+func TestFromEnvTakesTheHookAfterAPull(t *testing.T) {
+	least := notify.Options{
+		Namespace: "apps", Name: "dashboards", Service: "node-red", Port: 1880, Path: "/flows", Method: "POST", Timeout: DefaultHookTimeout,
+	}
+	config, err := fromMap(withHook(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.PostPull == nil || !reflect.DeepEqual(*config.PostPull, least) {
+		t.Errorf("hook = %+v, want %+v", config.PostPull, least)
+	}
+
+	config, err = fromMap(withHook(map[string]string{
+		EnvHookMethod: "PUT", EnvHookTimeout: "30s", EnvHookPayload: HookPayloadChangedPaths,
+		EnvHookHeaders: `[{"name":"X-A","value":"$(HOME) a"},{"name":"X-B","value":""}]`, EnvHookPaths: `["flows.json"]`,
+		EnvHookTokenFile: "/etc/treebind/hook/token",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := least
+	all.Method, all.Timeout, all.ChangedPaths, all.TokenFile = "PUT", 30*time.Second, true, "/etc/treebind/hook/token"
+	all.Headers, all.Paths = []notify.Header{{Name: "X-A", Value: "$(HOME) a"}, {Name: "X-B"}}, []string{"flows.json"}
+	if config.PostPull == nil || !reflect.DeepEqual(*config.PostPull, all) {
+		t.Errorf("hook = %+v, want %+v", config.PostPull, all)
+	}
+
+	config, err = fromMap(withHook(map[string]string{EnvHookUsernameFile: "/etc/treebind/hook/username", EnvHookPasswordFile: "/etc/treebind/hook/password"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.PostPull.UsernameFile != "/etc/treebind/hook/username" || config.PostPull.PasswordFile != "/etc/treebind/hook/password" {
+		t.Errorf("hook = %+v, want it with the files of the user", config.PostPull)
+	}
+}
+
+func TestFromEnvRefusesAHookThatCannotBeRight(t *testing.T) {
+	for name, test := range map[string]struct {
+		changes map[string]string
+		says    string
+	}{
+		"no Service":              {map[string]string{EnvHookService: ""}, EnvHookService + " is not set"},
+		"only a token":            {map[string]string{EnvHookService: "", EnvHookPort: "", EnvHookPath: "", EnvHookTokenFile: "/a"}, EnvHookService + " is not set"},
+		"a port that is a name":   {map[string]string{EnvHookPort: "http"}, EnvHookPort + " must be a whole number"},
+		"a port that is too high": {map[string]string{EnvHookPort: "70000"}, "TREEBIND_HOOK_*"},
+		"a Service elsewhere":     {map[string]string{EnvHookService: "a.b"}, "TREEBIND_HOOK_*"},
+		"a time that is none":     {map[string]string{EnvHookTimeout: "soon"}, EnvHookTimeout + " must be a duration"},
+		"a time that is too long": {map[string]string{EnvHookTimeout: "2m"}, "TREEBIND_HOOK_*"},
+		"another payload":         {map[string]string{EnvHookPayload: "Everything"}, EnvHookPayload + " must be"},
+		"headers that are none":   {map[string]string{EnvHookHeaders: `{"a":"b"}`}, EnvHookHeaders + " must be a JSON array"},
+		"a header of the agent":   {map[string]string{EnvHookHeaders: `[{"name":"Treebind-Name","value":"x"}]`}, "TREEBIND_HOOK_*"},
+		"patterns that are none":  {map[string]string{EnvHookPaths: `["/a"]`}, EnvHookPaths + " has a pattern"},
+		"a relative token":        {map[string]string{EnvHookTokenFile: "token"}, EnvHookTokenFile + " must be an absolute path"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := fromMap(withHook(test.changes))
+			if err == nil || !strings.Contains(err.Error(), test.says) {
+				t.Errorf("got the error %v, want one that says %q", err, test.says)
+			}
+		})
 	}
 }
 

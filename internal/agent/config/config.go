@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"path"
 	"slices"
@@ -36,6 +37,7 @@ import (
 
 	"github.com/treebind/treebind/internal/agent/breaker"
 	"github.com/treebind/treebind/internal/agent/githubapp"
+	"github.com/treebind/treebind/internal/agent/notify"
 	"github.com/treebind/treebind/internal/agent/paths"
 	"github.com/treebind/treebind/internal/agent/reach"
 	"github.com/treebind/treebind/internal/agent/webhook"
@@ -69,6 +71,21 @@ const (
 	// together, or neither is.
 	EnvWebhookProvider   = "TREEBIND_WEBHOOK_PROVIDER"
 	EnvWebhookSecretFile = "TREEBIND_WEBHOOK_SECRET_FILE"
+	// EnvHookService and the ones after it are the call that the agent makes after a pull that changed files (docs/adr/0094): the
+	// Service of the namespace, its port, the path, the method, the headers as a JSON array of objects with a name and a value, the
+	// files, in the pod, of a token or of a user and a password, which are never the content (NFR-3), the patterns of the files whose
+	// change is a call as a JSON array of strings, what the body says, and how long a call may take. There is no call without a Service.
+	EnvHookService      = "TREEBIND_HOOK_SERVICE"
+	EnvHookPort         = "TREEBIND_HOOK_PORT"
+	EnvHookPath         = "TREEBIND_HOOK_PATH"
+	EnvHookMethod       = "TREEBIND_HOOK_METHOD"
+	EnvHookHeaders      = "TREEBIND_HOOK_HEADERS"
+	EnvHookTokenFile    = "TREEBIND_HOOK_TOKEN_FILE"
+	EnvHookUsernameFile = "TREEBIND_HOOK_USERNAME_FILE"
+	EnvHookPasswordFile = "TREEBIND_HOOK_PASSWORD_FILE"
+	EnvHookPaths        = "TREEBIND_HOOK_PATHS"
+	EnvHookPayload      = "TREEBIND_HOOK_PAYLOAD"
+	EnvHookTimeout      = "TREEBIND_HOOK_TIMEOUT"
 	// EnvHTTPSProxy is the proxy that Git and the probe of the Git host go through for an https:// repository, as
 	// http://host:port (docs/adr/0072). Empty means none.
 	EnvHTTPSProxy = "TREEBIND_HTTPS_PROXY"
@@ -251,6 +268,8 @@ type Config struct {
 	// WebhookProvider is the Git host that signs the deliveries of the webhook, and WebhookSecretFile the file of its secret. Both are
 	// empty when the Treebind takes no webhook.
 	WebhookProvider, WebhookSecretFile string
+	// PostPull is the call of the application after a pull that changed its files, or nil when the Treebind has none.
+	PostPull *notify.Options
 	// TokenFile is the file of the token for an https:// repository, or empty when there is none. The agent never reads
 	// it: Git asks the agent's binary, started as its credential helper, which reads it at every question.
 	TokenFile string
@@ -405,6 +424,9 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	if installationErr != nil {
 		err = errors.Join(fmt.Errorf("%s %w", EnvGitHubAppInstallationID, installationErr), err)
 	}
+	postPull, postPullErr := readPostPull(get, getenv, config.Namespace, config.Name)
+	config.PostPull = postPull
+	err = errors.Join(err, postPullErr)
 	err = errors.Join(err, config.checkGitHubApp(get(EnvGitHubAppID) != "", get(EnvGitHubAppInstallationID) != ""), config.checkWebhook())
 	return config, errors.Join(err, includeErr, excludeErr, notScannedErr)
 }
@@ -444,6 +466,74 @@ func (c Config) checkWebhook() error {
 		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvWebhookSecretFile))
 	}
 	return errors.Join(problems...)
+}
+
+// What the body of the call after a pull says: nothing, or the names of the files that changed. The names are the ones of the CRD.
+const (
+	HookPayloadNone         = "None"
+	HookPayloadChangedPaths = "ChangedPaths"
+)
+
+// DefaultHookTimeout is how long the call after a pull may take when the Treebind does not say.
+const DefaultHookTimeout = 10 * time.Second
+
+// readPostPull reads the call after a pull, and returns nil when there is none. What the call itself refuses, package notify says. The
+// CRD says the same of the spec.
+func readPostPull(get, getenv func(string) string, namespace, name string) (*notify.Options, error) {
+	service := get(EnvHookService)
+	if service == "" {
+		for _, env := range []string{EnvHookPort, EnvHookPath, EnvHookMethod, EnvHookHeaders, EnvHookTokenFile, EnvHookUsernameFile,
+			EnvHookPasswordFile, EnvHookPaths, EnvHookPayload, EnvHookTimeout} {
+			if get(env) != "" {
+				return nil, fmt.Errorf("%s is not set, and %s is", EnvHookService, env)
+			}
+		}
+		return nil, nil
+	}
+	var problems []error
+	options := notify.Options{
+		Namespace: namespace, Name: name, Service: service, Path: get(EnvHookPath), Method: orDefault(get(EnvHookMethod), http.MethodPost),
+		TokenFile: get(EnvHookTokenFile), UsernameFile: get(EnvHookUsernameFile), PasswordFile: get(EnvHookPasswordFile),
+	}
+	for _, file := range []struct{ env, path string }{
+		{EnvHookTokenFile, options.TokenFile}, {EnvHookUsernameFile, options.UsernameFile}, {EnvHookPasswordFile, options.PasswordFile},
+	} {
+		if file.path != "" && !cleanAbsolute(file.path) {
+			problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", file.env))
+		}
+	}
+	var err error
+	if options.Port, err = strconv.Atoi(get(EnvHookPort)); err != nil {
+		problems = append(problems, fmt.Errorf("%s must be a whole number", EnvHookPort))
+	}
+	if options.Timeout, err = checkDuration(get(EnvHookTimeout), DefaultHookTimeout, notify.MinTimeout, "10s or 30s"); err != nil {
+		problems = append(problems, fmt.Errorf("%s %w", EnvHookTimeout, err))
+	}
+	if options.Paths, err = readPatterns(EnvHookPaths, get(EnvHookPaths)); err != nil {
+		problems = append(problems, err)
+	}
+	// Not trimmed: a space at the end of a value is the Treebind's.
+	if raw := getenv(EnvHookHeaders); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &options.Headers); err != nil {
+			problems = append(problems, fmt.Errorf("%s must be a JSON array of objects with a name and a value: %w", EnvHookHeaders, err))
+		}
+	}
+	switch payload := orDefault(get(EnvHookPayload), HookPayloadNone); payload {
+	case HookPayloadNone:
+	case HookPayloadChangedPaths:
+		options.ChangedPaths = true
+	default:
+		problems = append(problems, fmt.Errorf("%s must be %s or %s", EnvHookPayload, HookPayloadNone, HookPayloadChangedPaths))
+	}
+	if len(problems) == 0 {
+		if _, err := notify.New(options); err != nil {
+			problems = append(problems, fmt.Errorf("TREEBIND_HOOK_*: %w", err))
+		}
+	}
+	if len(problems) > 0 {
+		return nil, errors.Join(problems...)
+	}
+	return &options, nil
 }
 
 // checkGitHubApp says what is wrong with the settings of a GitHub App, when there are any: the three are set together, the key is

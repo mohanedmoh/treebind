@@ -70,6 +70,9 @@ type Event struct {
 	// From and To are, at AfterPull, the commits that the checkout moved between since the hooks last ran well: From is empty when the
 	// checkout had no commit, or when nothing says which it was.
 	From, To string
+	// Commit is, at AfterPull, the last commit of the branch on the Git host that the files are of, for a hook that names it to others: To
+	// can be a commit that is only on the volume. It is empty when it is not known.
+	Commit string
 	// Changed are, at AfterPull, the files that differ between From and To, added, changed or removed, as Paths are written. It is nil
 	// when every file may have changed since the application read it: they are too many or not known, or a run for another commit failed.
 	// While a run is owed, what the application itself changed and the agent committed is among them. A hook is given a copy.
