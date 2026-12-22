@@ -191,3 +191,24 @@ func TestAFloorEndsOnlyWellUnderTheBudget(t *testing.T) {
 	recount(285)
 	wantFloor(t, p, list.list[0], 0)
 }
+
+// A namespace whose Treebinds all leave a host leaves its floor behind: one that it makes there later is counted anew, and
+// is not given the floor of before.
+func TestAFloorOfANamespaceThatLeftItsHostIsForgotten(t *testing.T) {
+	clock := newFakeClock()
+	list := &listedTreebinds{}
+	stays := pollers("b", paceURL, 30*time.Second, 285)
+	list.set(append(pollers("a", paceURL, 30*time.Second, 200), stays[:200]...), nil)
+	p := pacerOf(list, clock)
+	wantFloor(t, p, list.list[0], 40*time.Second)
+
+	// a is gone, and b alone keeps the host above nine tenths of its budget, so b keeps its floor.
+	list.set(stays, nil)
+	clock.Advance(recountAfter)
+	wantFloor(t, p, stays[0], 40*time.Second)
+
+	back := pollers("a", paceURL, 30*time.Second, 1)
+	list.set(append(back, stays[1:]...), nil)
+	clock.Advance(recountAfter)
+	wantFloor(t, p, back[0], 0)
+}
