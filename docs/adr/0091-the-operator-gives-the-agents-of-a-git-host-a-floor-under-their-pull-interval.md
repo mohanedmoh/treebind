@@ -3,10 +3,10 @@
 - Status: accepted
 - Date: 2026-12-22
 - Issue: #249
-- Extends: [0024](0024-the-agent-pulls-on-an-interval-and-stays-up-when-a-pull-fails.md), whose interval is now the shortest wait
-  that the spec asks for and not the one the agent is held to,
-  [0008](0008-sync-pod-single-replica-statefulset.md), with a file of the ConfigMap that the sync pod mounts, and
-  [0011](0011-the-agent-status-endpoint.md), with a field of the report
+- Extends: [0024](0024-the-agent-pulls-on-a-schedule-that-spreads-the-load-and-waits-longer-while-the-repository-fails.md),
+  whose interval is now the shortest wait that the spec asks for and not the one the agent is held to, and
+  [0011](0011-the-agent-status-endpoint.md), with a field of the report and a second file of the ConfigMap that the sync pod
+  mounts
 
 ## Context
 
@@ -39,7 +39,7 @@ Treebinds, or one with short intervals, does not take the share of the others. I
 those that ask for more (max-min fairness). A Treebind that asks for less than its share keeps its interval.
 
 **The first pull is not floored.** It stays in the phase of `spec.sync.interval`, so that a sync pod is ready as soon as before,
-and a replacement of the sync pods (#249, ADR 0065) takes no longer. Until a pull has not failed, the failures are tried again
+and a replacement of the sync pods (ADR 0060) takes no longer. Until a pull has not failed, the failures are tried again
 from the interval too, so that a start that cannot reach the host yet, as when the network of the pod is not ready, does not
 wait out a long floor. A host that is down or that refuses the credentials is then asked with the wait of ADR 0024, which grows
 to 5 minutes.
