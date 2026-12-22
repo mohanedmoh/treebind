@@ -174,7 +174,7 @@ the lease on its own.
 kubectl -n treebind-system scale deployment/treebind-controller-manager --replicas=1
 
 # the Helm chart
-helm upgrade --install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+helm upgrade --install treebind oci://ghcr.io/treebind/charts/treebind --version <version> \
   --namespace treebind-system --create-namespace --reuse-values --set manager.replicas=1
 ```
 

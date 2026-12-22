@@ -33,13 +33,13 @@ kind create cluster --name treebind
 
 <!-- tested: install -->
 ```sh
-helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version 0.1.0-beta.1 \
+helm install treebind oci://ghcr.io/treebind/charts/treebind --version 0.1.0-beta.2 \
   --namespace treebind-system --create-namespace --wait
 ```
 
 This installs a published release of the chart: the `Treebind` custom resource definition, the operator as a Deployment of two
 replicas with leader election, and the roles it needs. The operator image and the sync agent image are pulled from
-`ghcr.io/mohanedmoh` with the tag of the release, for amd64 and arm64. The chart and the images are signed, and
+`ghcr.io/treebind` with the tag of the release, for amd64 and arm64. The chart and the images are signed, and
 [releasing](releasing.md#verify-a-release) says how to check them. `--wait` returns once the operator is ready.
 
 ## 2. Start a Git server in the cluster

@@ -345,7 +345,7 @@ func TestRealHelmNamesTheImagesOfTheOperatorAndOfTheAgent(t *testing.T) {
 		operator, agent string
 	}{
 		{"the defaults", nil,
-			"ghcr.io/mohanedmoh/treebind-operator:v0.0.0-dev", "ghcr.io/mohanedmoh/treebind-agent:v0.0.0-dev"},
+			"ghcr.io/treebind/treebind-operator:v0.0.0-dev", "ghcr.io/treebind/treebind-agent:v0.0.0-dev"},
 		{"a tag for each", images("example.com/op", "t1", "example.com/ag", "t2"), "example.com/op:t1", "example.com/ag:t2"},
 		{"a digest for each", images("example.com/op@sha256:aa", "ignored", "example.com/ag@sha256:bb", ""),
 			"example.com/op@sha256:aa", "example.com/ag@sha256:bb"},

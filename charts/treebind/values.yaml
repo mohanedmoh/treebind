@@ -20,7 +20,7 @@ manager:
   replicas: 2
 
   image:
-    repository: ghcr.io/mohanedmoh/treebind-operator
+    repository: ghcr.io/treebind/treebind-operator
     ## Image tag (defaults to "v" plus Chart.appVersion if not set). Pin a digest
     ## by putting it in the repository instead: repository: <name>@sha256:...
     ##
@@ -151,7 +151,7 @@ manager:
 ##
 agent:
   image:
-    repository: ghcr.io/mohanedmoh/treebind-agent
+    repository: ghcr.io/treebind/treebind-agent
     ## Image tag (defaults to "v" plus Chart.appVersion if not set). Pin a digest
     ## by putting it in the repository instead: repository: <name>@sha256:...
     ##

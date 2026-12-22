@@ -11,8 +11,9 @@
 # The operator (SOAK_MODE):
 #   dev      the default: the operator and the agent image are built from the checkout with ko into the nodes of the cluster, as
 #            `make dev` does, and the chart of the checkout installs them. Needs Go and ko (bin/ko, or KO).
-#   release  the published chart, oci://ghcr.io/mohanedmoh/charts/treebind, at TREEBIND_VERSION, which has to be set, such as
-#            0.0.1-alpha.7. The images are those of that release, which the nodes pull from ghcr.io/mohanedmoh.
+#   release  the published chart at TREEBIND_VERSION, which has to be set, such as 0.1.0-beta.2. The images are those of that
+#            release, which the nodes pull from ghcr.io. A release is at oci://ghcr.io/treebind/charts/treebind, and one up to
+#            0.1.0-beta.1 is under the owner that the repository had then (hack/published-chart.sh).
 #
 # The Git remote (SOAK_REMOTE):
 #   local    the default: the throwaway ssh remote of hack/dev-ssh.sh, in the namespace SOAK_REMOTE_NAMESPACE, with its repository
@@ -73,7 +74,8 @@ else
   SOAK_METRICS_SERVER_SHA256="${SOAK_METRICS_SERVER_SHA256:-}"
 fi
 RELEASE=treebind
-PUBLISHED_CHART=oci://ghcr.io/mohanedmoh/charts/treebind
+# shellcheck source=hack/published-chart.sh
+source "$SOAK_ROOT/hack/published-chart.sh"
 
 started=$SECONDS
 step() { printf '\n=== [%ss] %s\n' "$((SECONDS - started))" "$*"; }
@@ -91,7 +93,7 @@ case "$SOAK_MODE" in
     ;;
   release)
     semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[0-9]+)?$'
-    [[ "$TREEBIND_VERSION" =~ $semver ]] || problems+=("TREEBIND_VERSION is '$TREEBIND_VERSION': SOAK_MODE=release needs the version of a published release, such as 0.0.1-alpha.7")
+    [[ "$TREEBIND_VERSION" =~ $semver ]] || problems+=("TREEBIND_VERSION is '$TREEBIND_VERSION': SOAK_MODE=release needs the version of a published release, such as 0.1.0-beta.2")
     ;;
   *) problems+=("SOAK_MODE is '$SOAK_MODE': set it to dev or to release") ;;
 esac
@@ -206,9 +208,10 @@ if [ "$SOAK_MODE" = dev ]; then
     --set "agent.image.repository=${AGENT_IMAGE%:*}" --set "agent.image.tag=${AGENT_IMAGE##*:}" --wait --timeout 300s
   images="operator $OPERATOR_IMAGE, agent $AGENT_IMAGE"
 else
-  "$HELM" "${helm_args[@]}" install "$RELEASE" "$PUBLISHED_CHART" --version "$TREEBIND_VERSION" \
+  "$HELM" "${helm_args[@]}" install "$RELEASE" "$(published_chart "$TREEBIND_VERSION")" --version "$TREEBIND_VERSION" \
     --namespace "$SOAK_OPERATOR_NAMESPACE" --create-namespace --wait --timeout 300s
-  images="release $TREEBIND_VERSION: ghcr.io/mohanedmoh/treebind-operator:v$TREEBIND_VERSION, ghcr.io/mohanedmoh/treebind-agent:v$TREEBIND_VERSION"
+  registry="ghcr.io/$(published_owner "$TREEBIND_VERSION")"
+  images="release $TREEBIND_VERSION: $registry/treebind-operator:v$TREEBIND_VERSION, $registry/treebind-agent:v$TREEBIND_VERSION"
 fi
 k wait --for=condition=Established crd/treebinds.treebind.example.org --timeout=60s
 

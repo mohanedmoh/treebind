@@ -102,7 +102,7 @@ Push a commit from Git, and the file appears in the application's directory with
 You need Kubernetes 1.35 or later, [Helm](https://helm.sh), an existing PVC, and a Git repository that you can give an ssh deploy key.
 
 ```sh
-helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version 0.1.0-beta.1 \
+helm install treebind oci://ghcr.io/treebind/charts/treebind --version 0.1.0-beta.2 \
   --namespace treebind-system --create-namespace --wait
 ```
 

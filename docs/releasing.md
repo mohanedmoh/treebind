@@ -64,12 +64,12 @@ patch and say so in the notes of the bad release.
 3. Checks Chainguard's signature on the agent's base image, then builds the
    operator and agent images with [ko](https://ko.build) for
    `linux/amd64` and `linux/arm64`, and pushes them to
-   `ghcr.io/mohanedmoh/treebind-operator` and `ghcr.io/mohanedmoh/treebind-agent`,
+   `ghcr.io/treebind/treebind-operator` and `ghcr.io/treebind/treebind-agent`,
    tagged with the version and referred to by digest. ko attaches an SPDX SBOM to
    each image.
 4. Signs every image digest with cosign, keyless, using the workflow's identity.
 5. Packages the chart with the release version, pushes it to
-   `oci://ghcr.io/mohanedmoh/charts`, and signs it. For a pre-release it adds the
+   `oci://ghcr.io/treebind/charts`, and signs it. For a pre-release it adds the
    annotation `artifacthub.io/prerelease: "true"` to the chart first, and the step
    fails when the packaged chart has the annotation on a release that is not one
    or lacks it on one that is.
@@ -94,15 +94,16 @@ digest with the one from the release page:
 cosign verify \
   --certificate-identity-regexp '^https://github.com/treebind/treebind/\.github/workflows/release\.yml@refs/tags/v.+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/mohanedmoh/treebind-operator@sha256:<digest>
+  ghcr.io/treebind/treebind-operator@sha256:<digest>
 ```
 
 The same command works for `treebind-agent` and for
-`ghcr.io/mohanedmoh/charts/treebind@sha256:<digest>`.
+`ghcr.io/treebind/charts/treebind@sha256:<digest>`.
 
 The releases up to `v0.1.0-beta.1` were made before the repository moved to the
-`treebind` organization, so their signatures name the old address of the
-workflow. Verify them with this identity:
+`treebind` organization. Their images and chart are at `ghcr.io/mohanedmoh`, where
+they stay, so name that address for them in the command above. Their signatures name
+the old address of the workflow, so verify them with this identity:
 
 ```sh
   --certificate-identity-regexp '^https://github.com/mohanedmoh/treebind/\.github/workflows/release\.yml@refs/tags/v.+$' \
@@ -178,7 +179,7 @@ The workflow publishes three GHCR packages: `treebind-operator`,
 `treebind-agent` and `charts/treebind`. A package that a workflow creates is
 linked to this repository and takes its visibility, so while the repository is
 public the packages are public too. After the first release, check each one
-under your profile's **Packages**. If one is private, open it, then **Package
+under the organization's **Packages**. If one is private, open it, then **Package
 settings**, then **Change visibility**, then **Public**; GHCR has no API for
 that setting.
 
@@ -192,7 +193,7 @@ The chart carries what [Artifact Hub](https://artifacthub.io) shows of it: the `
 `charts/treebind/Chart.yaml` (license, category, the CRD, links) and the chart's `README.md`. The annotation
 `artifacthub.io/prerelease: "true"`, which makes Artifact Hub list a version as a pre-release, is not in the file: the release
 workflow adds it to the chart of a tag with a suffix, as it sets the version. The repository
-`oci://ghcr.io/mohanedmoh/charts/treebind` is registered in the Artifact Hub account of the owner, as a repository of kind Helm
+`oci://ghcr.io/treebind/charts/treebind` is registered in the Artifact Hub account of the owner, as a repository of kind Helm
 charts, and Artifact Hub reads each new version of the chart by itself.
 
 What makes the listing a verified publisher is `charts/artifacthub-repo.yml`, which holds the ID that Artifact Hub gave the

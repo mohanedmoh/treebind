@@ -359,6 +359,10 @@ jobs:
             exit 1
           fi
 
+      # Where the upgrade test and the soak find a published release of the chart, run against a stand-in for curl.
+      - name: Test where a published release is
+        run: hack/test-published-chart.sh
+
       - name: Lint the chart
         run: helm lint charts/treebind --strict
 

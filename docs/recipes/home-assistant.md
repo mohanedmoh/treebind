@@ -5,8 +5,7 @@ no history. Here every one becomes a commit. A push to the branch is in the runn
 restart: the agent pulls the files, and then asks Home Assistant to read its YAML again with [the call after a pull](../reload-hook.md). A file that
 cannot be read leaves the old automations running, and the Treebind says so.
 
-> **New in the release after `v0.1.0-beta.1`.** `spec.hooks` is not in `v0.1.0-beta.1` or any release before it. Until the next release is
-> out, the one that the quickstart installs refuses the Treebind of this page.
+> **New in `v0.1.0-beta.2`.** An earlier release refuses a Treebind with `spec.hooks`.
 
 **Only the YAML files that you name are synced, and much of a Home Assistant is not in YAML.** The integrations, the devices, the users, and the helpers
 and dashboards that are made in the UI are in `.storage/`. They stay on the volume, as do the passwords in `secrets.yaml` and the database with the

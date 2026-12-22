@@ -70,9 +70,10 @@ Besides `samples.jsonl`, `events.log` and `soak.env`, `up.sh` writes `setup.txt`
 cluster, as `make dev` does ([the dev cluster](development.md#the-dev-cluster)), and installs the chart of the checkout. It needs
 Go and `ko`. Use it to try the kit on a machine that has the checkout.
 
-`SOAK_MODE=release TREEBIND_VERSION=x.y.z` installs the published chart, `oci://ghcr.io/mohanedmoh/charts/treebind`, at that
-version, as [the quickstart](quickstart.md#1-install-the-operator) does, with the images of that release. Use it for the run that
-the issue is about.
+`SOAK_MODE=release TREEBIND_VERSION=x.y.z` installs the published chart, `oci://ghcr.io/treebind/charts/treebind`, at that
+version, as [the quickstart](quickstart.md#1-install-the-operator) does, with the images of that release. A release up to
+`0.1.0-beta.1` it installs from `oci://ghcr.io/mohanedmoh/charts/treebind`, where that one is. Use it for the run that the issue is
+about.
 
 ## What the writers write
 

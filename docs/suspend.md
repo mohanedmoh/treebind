@@ -4,7 +4,7 @@ Some work needs the volume to itself: putting a backup back, moving to another s
 rewrites its files. With `spec.suspend: true` the operator stops the sync pod and keeps everything else, and with the field off it goes on
 from where it was. Deleting the Treebind stops the sync too, but then you have to make it again.
 
-> **New in the release after `v0.1.0-beta.1`.** `spec.suspend` is not in `v0.1.0-beta.1` or any release before it.
+> **New in `v0.1.0-beta.2`.** An earlier release does not know `spec.suspend`, and its sync pod runs on.
 
 ## Pause, and go on
 

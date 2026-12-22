@@ -267,7 +267,7 @@ to put the certificate authority of its webhook into it. It makes the certificat
 With the chart:
 
 ```sh
-helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+helm upgrade treebind oci://ghcr.io/treebind/charts/treebind --version <version> \
   --namespace treebind-system --reuse-values --set webhook.enabled=true
 ```
 

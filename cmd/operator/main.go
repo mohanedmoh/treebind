@@ -54,7 +54,7 @@ import (
 
 // defaultAgentImage is the sync agent image used when neither --agent-image nor
 // the AGENT_IMAGE environment variable sets one.
-const defaultAgentImage = "ghcr.io/mohanedmoh/treebind-agent:latest"
+const defaultAgentImage = "ghcr.io/treebind/treebind-agent:latest"
 
 // The timing of leader election. They are set here, and not left to the library's
 // defaults, because docs/operator-replicas.md states how long a failover takes and

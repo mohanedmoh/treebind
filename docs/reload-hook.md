@@ -4,7 +4,7 @@ Many applications read their files when they start and when they are asked to, a
 agent makes one HTTP request to your application after each pull that changed files, so that it reads them again. This page says what the
 request is, how to set it up, which calls some applications have for it, and what it cannot do.
 
-> **New in the release after `v0.1.0-beta.1`.** `spec.hooks` is not in `v0.1.0-beta.1` or any release before it.
+> **New in `v0.1.0-beta.2`.** An earlier release refuses a Treebind with `spec.hooks`.
 
 ## Set it up
 

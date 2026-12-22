@@ -14,7 +14,7 @@
 # The pages install the published chart, whose images are the ones of a release, and a pull request is not a release. So
 # by default this builds the operator and the agent image from the checkout with ko into the nodes of the cluster, as
 # hack/test-chart.sh does, and puts first on the PATH of the blocks a helm that runs the pinned Helm with the same arguments,
-# except in `helm install` and `helm upgrade`: there the published chart has to be oci://ghcr.io/mohanedmoh/charts/treebind
+# except in `helm install` and `helm upgrade`: there the published chart has to be oci://ghcr.io/treebind/charts/treebind
 # with the version of the page (hack/quickstart-version.sh), and is replaced by charts/treebind, with --set for the two
 # images. Nothing else of any command changes. With RELEASED=1 there is no build and no such helm: the blocks run exactly as
 # the pages say, against the published chart and images, which is how a release is checked (docs/releasing.md).
