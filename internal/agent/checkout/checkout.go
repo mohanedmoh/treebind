@@ -42,6 +42,7 @@ import (
 	"github.com/treebind/treebind/internal/agent/diskspace"
 	"github.com/treebind/treebind/internal/agent/git"
 	"github.com/treebind/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/owed"
 	"github.com/treebind/treebind/internal/agent/subtree"
 )
 
@@ -312,6 +313,9 @@ type Options struct {
 	// Free says what the volume has free, which is asked before a fetch and before the files are written. diskspace.Of when
 	// nil.
 	Free diskspace.Probe
+	// OweHooks says that the agent has hooks that are told of the files that a pull brings, and so of the ones of a first checkout,
+	// which leaves a run owed from nothing (docs/adr/0093).
+	OweHooks bool
 }
 
 // ReasonCaseCollision means a commit has two names that differ only in case, and the volume holds one of such a pair.
@@ -525,7 +529,7 @@ func (c *checkout) foreign(ctx context.Context) (string, error) {
 		return "", err
 	}
 	for ref := range strings.Lines(string(out.Stdout)) {
-		if ref = strings.TrimSpace(ref); !strings.HasPrefix(ref, remotePrefix) && !subtree.IsOwnRef(ref) {
+		if ref = strings.TrimSpace(ref); !strings.HasPrefix(ref, remotePrefix) && !subtree.IsOwnRef(ref) && ref != owed.Ref {
 			return ref, nil
 		}
 	}
@@ -621,6 +625,7 @@ func (c *checkout) populate(ctx context.Context, tip string) (Result, error) {
 	if err := c.writeMarker(tip); err != nil {
 		return Result{}, fail(ReasonCheckoutFailed, "the state directory %s cannot be written to: %v", c.Layout.StateDir, err)
 	}
+	c.owe(ctx)
 	if beforeCheckout != nil {
 		if err := beforeCheckout(); err != nil {
 			return Result{}, fail(ReasonCheckoutFailed, "%v", err)
@@ -661,10 +666,23 @@ func (c *checkout) adopt(ctx context.Context, tip string) (Result, error) {
 				"Empty the directory, or make it hold exactly the files of the branch",
 			c.Layout.WorkTree, c.branch, describeFiles(differing)))
 	}
+	c.owe(ctx)
 	if _, err := c.git.Run(ctx, "update-ref", headsPrefix+c.branch, tip); err != nil {
 		return Result{}, fail(ReasonCheckoutFailed, "the branch %s cannot be made: %v", c.branch, err)
 	}
 	return c.result(ctx, Adopted)
+}
+
+// owe leaves the hooks of the agent, when it has any, a run that is owed from nothing, because they were told of none of the files
+// of a first checkout. It is before the branch is made, so that a checkout with a commit has it. One that cannot be kept does not
+// hold the checkout back, and is said in the warning.
+func (c *checkout) owe(ctx context.Context) {
+	if !c.OweHooks {
+		return
+	}
+	if _, err := owed.Set(ctx, c.git, c.Layout.GitDir, ""); err != nil {
+		c.warning = strings.Trim(c.warning+"; the hooks are not told of the files of this checkout: "+err.Error(), "; ")
+	}
 }
 
 // reopen opens a checkout from an earlier start, after checking that it shares history
