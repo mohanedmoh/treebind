@@ -284,7 +284,9 @@ no replica would become ready. Change them in `config/default`.
 The API server calls the operator on port 9443, from the control plane. Where the control plane is outside the nodes and
 a firewall stands between (a private GKE cluster, for one), the port has to be open, or every pod with the label waits 5
 seconds for the call and then starts without the agent. A tool that keeps a cluster the same as a repository (Argo CD, for
-one) sees the `caBundle` that the operator writes as a difference: tell it to ignore `/webhooks/*/clientConfig/caBundle`.
+one) sees the `caBundle` that the operator writes as a difference: tell it to ignore `/webhooks/*/clientConfig/caBundle`, and also
+`/webhooks/*/clientConfig/service/path`, which the operator writes a key into for the same reason the manifests leave it out
+([ADR 0092](adr/0092-the-webhook-of-the-sidecar-answers-only-a-path-that-holds-a-key.md), [the sidecar](sidecar.md#installing-the-webhook)).
 
 ## Checking what it can do
 

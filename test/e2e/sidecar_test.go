@@ -65,6 +65,8 @@ var (
 	scPodA = scName + "-app-a"
 	scPodB = scName + "-app-b"
 	scPodC = scName + "-app-c"
+	// noKeyCurlPod carries no label and no Kubernetes credential; it only reaches the webhook's Service off its keyed path.
+	noKeyCurlPod = scName + "-no-key-curl"
 )
 
 // sc is what the specs below sync, which they write to from the pod that they name.
@@ -245,6 +247,8 @@ func sidecarWebhook() {
 			output, err := utils.Run(exec.Command("kubectl", "logs", pod, "-n", scNamespace, "-c", sidecarContainer, "--tail=100"))
 			_, _ = fmt.Fprintf(GinkgoWriter, "the agent in %s:\n%s\n(%v)\n", pod, output, err)
 		}
+		output, err := utils.Run(exec.Command("kubectl", "logs", noKeyCurlPod, "-n", scNamespace))
+		_, _ = fmt.Fprintf(GinkgoWriter, "%s:\n%s\n(%v)\n", noKeyCurlPod, output, err)
 	})
 
 	It("should have every replica of the operator trusted, and give the operator the one configuration and no Secret", func() {
@@ -369,5 +373,39 @@ func sidecarWebhook() {
 			status, reason := scReady(g)
 			g.Expect(status).To(Equal("True"), "Ready is %q, %q", status, reason)
 		}, 2*time.Minute+dodRestartBound).Should(Succeed())
+	})
+
+	It("should answer 404 to a pod with no Kubernetes credential that reaches it off the keyed path", func() {
+		By("reading the live path of the configuration")
+		livePath, err := utils.Run(exec.Command("kubectl", "get", "mutatingwebhookconfiguration", webhookConfiguration,
+			"-o", "jsonpath={.webhooks[0].clientConfig.service.path}"))
+		Expect(err).NotTo(HaveOccurred(), "Failed to read the live path of the configuration")
+		Expect(livePath).To(MatchRegexp(`^/mutate-pods/[0-9a-f]{64}$`), "the operator has not written a keyed path yet")
+
+		By("making a pod with no Kubernetes credential that asks the webhook's Service for the bare path and a wrong key")
+		script := fmt.Sprintf(`set -e
+for p in /mutate-pods /mutate-pods/%s; do
+  code=$(curl -sS -k --max-time 10 -o /dev/null -w "%%{http_code}" https://treebind-webhook-service.%s.svc.cluster.local$p)
+  echo "$p -> $code"
+  [ "$code" = "404" ] || exit 1
+done`, strings.Repeat("0", 64), namespace)
+		_, err = utils.Run(exec.Command("kubectl", "run", noKeyCurlPod, "--restart=Never", "-n", scNamespace,
+			"--image=curlimages/curl:latest", "--overrides", fmt.Sprintf(`{
+				"spec": {
+					"automountServiceAccountToken": false,
+					"containers": [{"name": "curl", "image": "curlimages/curl:latest", "command": ["/bin/sh", "-c", %q]}]
+				}
+			}`, script)))
+		Expect(err).NotTo(HaveOccurred(), "Failed to make the curl pod")
+		defer func() {
+			_, _ = utils.Run(exec.Command("kubectl", "delete", "pod", noKeyCurlPod, "-n", scNamespace, "--ignore-not-found"))
+		}()
+
+		By("waiting for it to finish, and reading what it found")
+		Eventually(func(g Gomega) {
+			phase, err := utils.Run(exec.Command("kubectl", "get", "pod", noKeyCurlPod, "-n", scNamespace, "-o", "jsonpath={.status.phase}"))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(phase).To(Equal("Succeeded"), "the pod did not get 404 from both the bare path and the wrong key")
+		}, time.Minute).Should(Succeed())
 	})
 }
