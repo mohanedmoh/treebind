@@ -49,6 +49,8 @@ const (
 // below them. A value that is not here has every key named, which refuses a mistyped one.
 var passThrough = []string{
 	"global",
+	"grafana.dashboard.annotations",
+	"grafana.dashboard.labels",
 	"manager.affinity",
 	"manager.annotations",
 	"manager.labels",
@@ -61,6 +63,9 @@ var passThrough = []string{
 	"manager.strategy",
 	"prometheus.annotations",
 	"prometheus.labels",
+	"prometheus.rules.alertLabels",
+	"prometheus.rules.annotations",
+	"prometheus.rules.labels",
 	"serviceAccount.annotations",
 	"serviceAccount.labels",
 }
@@ -297,6 +302,15 @@ func TestRealHelmRefusesMistypedKeysAndValuesOfTheWrongType(t *testing.T) {
 		{"serviceAccount: {name: 5}", "/serviceAccount/name", gotNumber},
 		{"crd: false", "/crd", "got boolean, want"},
 
+		// A mistyped alert would leave the wait as it was, and a waiting time that Prometheus does not read would be refused
+		// by the API server only, at the end of an upgrade.
+		{"prometheus: {rules: {for: {TreebindNotSynced: 5m}}}", "/prometheus/rules/for", "'TreebindNotSynced' not allowed"},
+		{"prometheus: {rules: {for: {TreebindNotInSync: 10 minutes}}}", "/prometheus/rules/for/TreebindNotInSync", notDigits},
+		{"prometheus: {rules: {for: {TreebindNeedsAPerson: 0}}}", "/prometheus/rules/for/TreebindNeedsAPerson", gotNumber},
+		{`prometheus: {rules: {enabled: "false"}}`, "/prometheus/rules/enabled", notOneOf},
+		{"prometheus: {rules: {alertLabels: {tier: 1}}}", "/prometheus/rules/alertLabels/tier", gotNumber},
+		{`grafana: {dashboard: {enabled: "false"}}`, "/grafana/dashboard/enabled", notOneOf},
+
 		// The operator takes true or false, and the chart would write false for every other word.
 		{`agent: {arbitraryUserID: "yes"}`, atArbitraryUserID, notOneOf},
 		{`agent: {arbitraryUserID: "True"}`, atArbitraryUserID, notOneOf},
@@ -375,6 +389,8 @@ func documentedFlags() map[string][]string {
 		"sync pods replaced at a time (agent-status.md, test-upgrade.sh)": set("agent.maxUnavailable=2"),
 		"the table of the README of the chart": set("crd.keep=false", "metrics.secure=false", "metrics.port=8080",
 			"prometheus.enabled=true", "networkPolicy.enabled=true"),
+		"the rules and the dashboard (metrics-and-events.md)": set("prometheus.rules.enabled=true",
+			"grafana.dashboard.enabled=true"),
 		"the helper roles":                      set("rbac.helpers.enabled=true"),
 		"the aggregated helper roles (rbac.md)": set("rbac.helpers.enabled=true", "rbac.helpers.aggregate=true"),
 		// --set reads a number and a boolean where a name or a string is meant.
@@ -461,15 +477,21 @@ metrics: {enabled: null, secure: null}
 certManager: null
 webhook: null
 receiver: {enabled: null, port: null, allowFrom: null}
-prometheus: {enabled: null, labels: null, annotations: null}
+prometheus: {enabled: null, labels: null, annotations: null, rules: null}
+grafana: null
 networkPolicy: {enabled: null}
 global: null`,
+		"nulls in the rules and the dashboard switched on": `
+prometheus: {rules: {enabled: true, labels: null, annotations: null, alertLabels: null,
+  for: {TreebindNotInSync: null, TreebindNeedsAPerson: null}}}
+grafana: {dashboard: {enabled: true, labels: null, annotations: null}}`,
 		"empty values for what is passed through": `
 manager: {imagePullSecrets: "", podSecurityContext: "", securityContext: "", resources: "", affinity: [], nodeSelector: "",
   tolerations: {}, strategy: "", topologySpreadConstraints: "", labels: "", annotations: "", pod: "", extraVolumes: "",
   extraVolumeMounts: ""}
 serviceAccount: {annotations: "", labels: ""}
-prometheus: {enabled: true, labels: "", annotations: ""}`,
+prometheus: {enabled: true, labels: "", annotations: "", rules: {enabled: true, labels: "", annotations: "", alertLabels: ""}}
+grafana: {dashboard: {enabled: true, labels: "", annotations: ""}}`,
 		"empty switches": `
 metrics: {secure: ""}
 prometheus: {enabled: ""}`,

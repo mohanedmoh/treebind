@@ -1,0 +1,27 @@
+# The alert rules of docs/metrics-and-events.md, which templates/prometheus/prometheus-rule.yaml puts into a PrometheusRule
+# with prometheus.rules.enabled. A test holds them to the ones of the page. The {{ }} here are for Prometheus: Helm does not
+# render this file.
+groups:
+- name: treebind
+  rules:
+  - alert: TreebindNotInSync
+    expr: time() - treebind_in_sync_last_seen_timestamp_seconds > clamp_min(5 * (treebind_sync_effective_interval_seconds or treebind_sync_interval_seconds), 600)
+    labels:
+      severity: warning
+    annotations:
+      summary: Treebind {{ $labels.namespace }}/{{ $labels.name }} has not synced for five intervals
+      description: kubectl describe treebind -n {{ $labels.namespace }} {{ $labels.name }} says why.
+  - alert: TreebindNeedsAPerson
+    expr: treebind_status_condition{condition="Ready", reason="NotSynced"} == 1
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: A step of the sync of Treebind {{ $labels.namespace }}/{{ $labels.name }} failed for a reason that a person puts right
+  - alert: TreebindConflictNotResolved
+    expr: treebind_status_condition{condition="Conflict", status="True"} == 1
+    for: 5m
+    labels:
+      severity: warning
+    annotations:
+      summary: A conflict of Treebind {{ $labels.namespace }}/{{ $labels.name }} waits for a person ({{ $labels.reason }})

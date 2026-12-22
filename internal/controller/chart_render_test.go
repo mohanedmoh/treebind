@@ -656,7 +656,7 @@ func TestTheChartPassesTheFlagThatTheOperatorHasForTheNamespacesOfItsRoles(t *te
 func TestEveryTemplateOfTheChartParses(t *testing.T) {
 	root := "charts/treebind/templates"
 	var files []string
-	for _, dir := range []string{"manager", dirRBAC, "metrics", "network-policy", "prometheus", "crd"} {
+	for _, dir := range []string{"manager", dirRBAC, "metrics", "network-policy", "prometheus", dirGrafana, "crd"} {
 		entries, err := os.ReadDir(filepath.Join("..", "..", root, dir))
 		if err != nil {
 			t.Fatalf("read %s: %v", dir, err)

@@ -52,6 +52,10 @@
         { "enum": ["", []] }
       ]
     },
+    "duration": {
+      "type": ["string", "null"],
+      "pattern": "^(0|([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?)$"
+    },
     "list": {
       "anyOf": [
         { "type": ["array", "null"], "items": { "type": "object" } },
@@ -279,7 +283,48 @@
       "properties": {
         "enabled": { "$ref": "#/definitions/switch" },
         "labels": { "$ref": "#/definitions/map" },
-        "annotations": { "$ref": "#/definitions/map" }
+        "annotations": { "$ref": "#/definitions/map" },
+        "rules": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "$ref": "#/definitions/switch" },
+            "labels": { "$ref": "#/definitions/map" },
+            "annotations": { "$ref": "#/definitions/map" },
+            "alertLabels": {
+              "$comment": "The labels of an alert are strings, and --set reads digits as a number.",
+              "anyOf": [
+                { "type": ["object", "null"], "additionalProperties": { "type": "string" } },
+                { "enum": ["", []] }
+              ]
+            },
+            "for": {
+              "$comment": "By the name of the alert, so that a mistyped one is refused. A duration as the PrometheusRule CRD reads it.",
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "properties": {
+                "TreebindNotInSync": { "$ref": "#/definitions/duration" },
+                "TreebindNeedsAPerson": { "$ref": "#/definitions/duration" },
+                "TreebindConflictNotResolved": { "$ref": "#/definitions/duration" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "grafana": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "dashboard": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "$ref": "#/definitions/switch" },
+            "labels": { "$ref": "#/definitions/map" },
+            "annotations": { "$ref": "#/definitions/map" }
+          }
+        }
       }
     },
     "networkPolicy": {

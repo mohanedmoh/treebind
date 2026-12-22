@@ -36,6 +36,9 @@ From a checkout, which has no published images, build them into your cluster and
 - The roles that the operator needs, cluster-wide or in the namespaces that you name.
 - The metrics Service of the operator, which is served over HTTPS and to callers that may read `/metrics`, and, with
   `prometheus.enabled`, a ServiceMonitor for the Prometheus Operator.
+- With `prometheus.rules.enabled`, a PrometheusRule with the alerts of the metrics, and with `grafana.dashboard.enabled`, a
+  ConfigMap with a Grafana dashboard
+  ([metrics and events](https://github.com/treebind/treebind/blob/main/docs/metrics-and-events.md#the-alert-rules-and-the-dashboard-of-the-chart)).
 
 ## The values that most installs set
 
@@ -53,6 +56,10 @@ From a checkout, which has no published images, build them into your cluster and
 | `crd.keep` | `true` | Keep the CRD when the release is uninstalled. |
 | `metrics.secure`, `metrics.port` | `true`, `8443` | The metrics endpoint. |
 | `prometheus.enabled` | `false` | Install a ServiceMonitor. |
+| `prometheus.rules.enabled`, `prometheus.rules.labels`, `prometheus.rules.annotations` | `false`, none, none | Install a PrometheusRule with the alerts `TreebindNotInSync`, `TreebindNeedsAPerson` and `TreebindConflictNotResolved`. The labels are those that the `ruleSelector` of your Prometheus matches. Needs the CRDs of the Prometheus Operator. |
+| `prometheus.rules.alertLabels` | none | Labels of every alert, over those of the rule, such as `severity`. |
+| `prometheus.rules.for.<alert>` | `""`, `5m`, `5m` | How long each of the three alerts waits before it fires, in the order above. `0s` is no wait, `""` is the one of the rule. |
+| `grafana.dashboard.enabled`, `grafana.dashboard.labels`, `grafana.dashboard.annotations` | `false`, `grafana_dashboard: "1"`, none | Install a ConfigMap in the release namespace with the Grafana dashboard of the chart, with the label that the Grafana sidecar looks for. An annotation such as `grafana_folder` can name its folder, when your sidecar reads it. |
 | `webhook.enabled`, `webhook.port`, `webhook.allowFrom` | `false`, `9443`, `[]` | The webhook that adds the agent to the pods that carry the label `treebind.example.org/treebind`, for a Treebind with `spec.placement.mode: sidecar`. The operator makes the certificate of the webhook itself, in memory, and may get and update the one `MutatingWebhookConfiguration` that the chart makes; it still reaches no Secret. The operator also writes a key into the path the API server calls, so a pod cannot reach the webhook by guessing it. A pod that the webhook does not reach starts without the agent. With `networkPolicy.enabled` the chart also makes the policy that opens the port to every source, or to the peers of `allowFrom` (the entries of `from` of a NetworkPolicy). |
 | `receiver.enabled`, `receiver.port`, `receiver.allowFrom` | `false`, `8082`, `[]` | The receiver of the webhook of the Git host, for a Treebind with `spec.repository.webhook`. The operator listens on the port, and the chart makes a ClusterIP Service on port 80 for an ingress or a gateway of yours to send the delivery to, on plain HTTP: the TLS ends there, and the chart makes no Ingress. The path is `POST /v1/webhooks/<namespace>/<name>`. The operator never reads the secret of the webhook: it limits what it takes and forwards the delivery to the agent, which checks the signature and pulls at once. With `networkPolicy.enabled` the chart makes the policy that opens the port to every source, or to the peers of `receiver.allowFrom` (the entries of `from` of a NetworkPolicy). [The guide](../../docs/webhook.md) has the Ingress and the route to send the delivery with, and what each Git host sends. |
 | `networkPolicy.enabled` | `false` | Restrict ingress to the operator. The policies for the sync pods and for the operator's reach to them are examples in [network-policies.md](https://github.com/treebind/treebind/blob/main/docs/network-policies.md), not chart values. |

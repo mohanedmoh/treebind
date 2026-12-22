@@ -358,6 +358,53 @@ prometheus:
   ##
   # annotations: {}
 
+  ## The alerts of docs/metrics-and-events.md as a PrometheusRule, which needs the CRDs of the prometheus-operator too. An
+  ## upgrade of the chart brings the alerts of its release. They read the metrics of the operator, which the ServiceMonitor
+  ## above, or a scrape of your own that honors their labels, collects.
+  ##
+  rules:
+    enabled: false
+
+    ## Custom PrometheusRule labels, such as the ones that the ruleSelector of your Prometheus matches
+    ##
+    # labels: {}
+
+    ## Custom PrometheusRule annotations
+    ##
+    # annotations: {}
+
+    ## Labels of every alert, for Alertmanager to route by. One that the rule has too, such as severity, takes the value
+    ## from here.
+    ##
+    # alertLabels: {}
+
+    ## How long each alert waits before it fires (its "for"), as Prometheus writes a duration, such as 30m or 1h30m. How
+    ## long a sync may wait before a person is called is for each site to say. TreebindNotInSync waits five intervals of
+    ## the agent, and at least 10 minutes, before a time set here begins. "0s" is no wait, and "" is the one of the rule.
+    ##
+    for:
+      TreebindNotInSync: ""
+      TreebindNeedsAPerson: 5m
+      TreebindConflictNotResolved: 5m
+
+## A Grafana dashboard of the metrics of the operator, for Grafana to load.
+##
+grafana:
+  dashboard:
+    ## A ConfigMap in the release namespace with the dashboard, dashboards/treebind.json of the chart.
+    ##
+    enabled: false
+
+    ## The labels of the ConfigMap that the sidecar of Grafana looks for. Set grafana_dashboard to null to leave it off.
+    ##
+    labels:
+      grafana_dashboard: "1"
+
+    ## Custom ConfigMap annotations, such as the one that your sidecar reads the folder from:
+    ## annotations: {grafana_folder: Treebind}
+    ##
+    # annotations: {}
+
 ## Network policies for controlling traffic flow.
 ## Enable to restrict ingress to the controller manager.
 ##

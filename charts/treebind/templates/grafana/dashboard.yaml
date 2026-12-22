@@ -1,0 +1,28 @@
+{{- $dashboard := (.Values.grafana | default dict).dashboard | default dict }}
+{{- if $dashboard.enabled }}
+{{- /* Values with no labels, as helm upgrade --reuse-values gives those of an earlier release, get the one of values.yaml. */}}
+{{- $labels := ternary $dashboard.labels (dict "grafana_dashboard" "1") (hasKey $dashboard "labels") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "treebind.name" . }}
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- with $labels }}
+    {{- range $key, $value := omit . "app.kubernetes.io/managed-by" "app.kubernetes.io/name" "helm.sh/chart" "app.kubernetes.io/instance" }}
+    {{- /* --set reads digits as a number, and a label is a string. */}}
+    {{- toYaml (dict $key (toString $value)) | nindent 4 }}
+    {{- end }}
+    {{- end }}
+  {{- with $dashboard.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  name: {{ include "treebind.resourceName" (dict "suffix" "grafana-dashboard" "context" $) }}
+  namespace: {{ .Release.Namespace }}
+data:
+  treebind.json: |-
+    {{- .Files.Get "dashboards/treebind.json" | nindent 4 }}
+{{- end }}
