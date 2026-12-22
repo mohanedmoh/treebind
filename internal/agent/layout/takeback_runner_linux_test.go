@@ -27,9 +27,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // The copies of the take-back hold what the files held when they were copied, also what a member of the group wrote through a

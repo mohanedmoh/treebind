@@ -42,8 +42,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 const (

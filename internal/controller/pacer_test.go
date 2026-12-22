@@ -27,7 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
 )
 
 // listedTreebinds is a reader of the Treebinds of a test, which counts how often it is asked.

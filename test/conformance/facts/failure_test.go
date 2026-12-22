@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // The words of the status of a Treebind that the tests repeat.

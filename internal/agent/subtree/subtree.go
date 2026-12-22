@@ -38,9 +38,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // The reasons of an Error. They are API in the sense of docs/adr/0004: users and tooling will match on them.
@@ -66,7 +66,7 @@ type Error struct {
 func (e *Error) Error() string { return e.Message }
 
 // docsURL is where a person finds what repository.path does and how to put right a checkout that was made for another one.
-const docsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/repository-path.md"
+const docsURL = "https://github.com/treebind/treebind/blob/main/docs/repository-path.md"
 
 // Mismatch is the refusal of a checkout that was made for the directory made of the repository, which is empty for the whole
 // repository, when the Treebind now names the directory want, which is empty too for the whole repository. Both ways out are in

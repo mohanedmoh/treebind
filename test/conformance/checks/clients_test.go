@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // groupClients is the group of the checks of several clients.

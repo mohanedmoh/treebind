@@ -438,7 +438,7 @@ deleting the CRD deletes every Treebind of the cluster.
 ## What this page does not show
 
 - **Treebind is beta.** Its releases are pre-releases, and its API is `v1alpha1`. The API group, `treebind.example.org`, is a
-  placeholder that will change before a stable release ([#15](https://github.com/mohanedmoh/treebind/issues/15)), and with it
+  placeholder that will change before a stable release ([#15](https://github.com/treebind/treebind/issues/15)), and with it
   the `apiVersion` of every Treebind, which you will then have to create again; the claims keep their data. Keep your own
   backups of what is on a claim.
 - **Its tests run on kind.** This page and most end-to-end tests run on kind clusters of one node, with kind's `local-path`

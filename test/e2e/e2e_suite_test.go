@@ -28,7 +28,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/utils"
 )
 
 var (

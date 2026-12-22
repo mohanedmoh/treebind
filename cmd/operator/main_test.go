@@ -33,7 +33,7 @@ import (
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	"github.com/mohanedmoh/treebind/internal/webhookcert"
+	"github.com/treebind/treebind/internal/webhookcert"
 )
 
 // The manager only builds its leader elector when it starts, so timings that break

@@ -25,8 +25,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // leftOutReport is the report of a bidirectional agent that is in sync and says what it leaves out.

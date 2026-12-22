@@ -34,10 +34,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/jsonpath"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/app"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/app"
+	"github.com/treebind/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // The kubectl commands of docs/recovering-from-a-conflict-or-a-rejected-push.md read the fields of a Treebind, so they are

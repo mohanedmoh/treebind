@@ -16,12 +16,12 @@ by digest in the workflows. That image can be an older patch release than the
 newest one.
 
 Helm accepts the chart on Kubernetes 1.35 or later (`kubeVersion` in
-[`Chart.yaml`](https://github.com/mohanedmoh/treebind/blob/main/charts/treebind/Chart.yaml)), and so also on a version newer
+[`Chart.yaml`](https://github.com/treebind/treebind/blob/main/charts/treebind/Chart.yaml)), and so also on a version newer
 than those in the table, which no workflow tests.
 
 ## On every change of the code
 
-[`ci.yml`](https://github.com/mohanedmoh/treebind/blob/main/.github/workflows/ci.yml) runs these on 1.37, for a pull request
+[`ci.yml`](https://github.com/treebind/treebind/blob/main/.github/workflows/ci.yml) runs these on 1.37, for a pull request
 that changes code and for each push to `main`:
 
 - The end-to-end suite, on amd64 and on arm64.
@@ -38,7 +38,7 @@ before anything is published.
 
 ## Nightly
 
-[`nightly.yml`](https://github.com/mohanedmoh/treebind/blob/main/.github/workflows/nightly.yml) runs these on each of 1.35, 1.36
+[`nightly.yml`](https://github.com/treebind/treebind/blob/main/.github/workflows/nightly.yml) runs these on each of 1.35, 1.36
 and 1.37, once a day on `main`, and can be started by hand from the Actions tab:
 
 - The end-to-end suite, on amd64 and on arm64.
@@ -56,5 +56,5 @@ The window moves when its oldest version leaves support. A newer release of
 Kubernetes does not move it before that. The oldest version is then removed from
 the table, the next one is added, and the node images in the workflows are
 updated: those in `nightly.yml`, and the default in
-[`e2e.yml`](https://github.com/mohanedmoh/treebind/blob/main/.github/workflows/e2e.yml), which every change of the code is
+[`e2e.yml`](https://github.com/treebind/treebind/blob/main/.github/workflows/e2e.yml), which every change of the code is
 tested on.

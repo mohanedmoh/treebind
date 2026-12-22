@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // The journal is written before the merge and removed after it (docs/adr/0028).

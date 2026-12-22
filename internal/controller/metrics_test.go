@@ -29,9 +29,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
-	"github.com/mohanedmoh/treebind/internal/webhookreceiver"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/webhookreceiver"
 )
 
 // newTestMetrics returns metrics registered on a registry of their own, which the test reads.

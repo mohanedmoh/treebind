@@ -24,8 +24,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // A checkout and a repository that each gained commits are resolved by the conflict policy of the Treebind

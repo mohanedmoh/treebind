@@ -27,12 +27,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/commitmsg"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/scan"
 )
 
 const (

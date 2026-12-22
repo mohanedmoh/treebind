@@ -23,7 +23,7 @@ package checks
 import (
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // Scope says which of the four groups of the suite this version of it has (docs/conformance.md). The report carries it, so that a

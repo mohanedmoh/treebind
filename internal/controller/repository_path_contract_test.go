@@ -24,7 +24,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
 )
 
 // repositoryPathCandidates are values for repository.path that sit on both sides of every rule of the API server (CEL and the

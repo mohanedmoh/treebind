@@ -1,4 +1,4 @@
-module github.com/mohanedmoh/treebind/hack/secretrules
+module github.com/treebind/treebind/hack/secretrules
 
 go 1.26.12
 

@@ -32,10 +32,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/app"
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/internal/agent/app"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // The checks of failure and the writer lock (group 3), the ones that need no access to a node: test/e2e has those that kill or

@@ -27,8 +27,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/breaker"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/breaker"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // A commit is bounded by the breaker (docs/adr/0035): it asks before anything is written, and says that a commit was made

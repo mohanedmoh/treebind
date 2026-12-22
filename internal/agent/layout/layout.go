@@ -32,8 +32,8 @@ import (
 	"fmt"
 	"path"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // GitDirName is the Git directory inside the state directory, and LockDirName the directory of the

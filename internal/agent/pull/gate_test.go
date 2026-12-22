@@ -26,8 +26,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/breaker"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/breaker"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // A resolution that makes a commit is bounded by the breaker as the commits of the commit step are (docs/adr/0035): it asks

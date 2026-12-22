@@ -25,17 +25,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/commitmsg"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/commitmsg"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/lock"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
-	"github.com/mohanedmoh/treebind/internal/agent/push"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
-	"github.com/mohanedmoh/treebind/internal/agent/syncloop"
+	"github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/lock"
+	"github.com/treebind/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/push"
+	"github.com/treebind/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/syncloop"
 )
 
 // A Treebind that syncs in both directions resolves a conflict by its policy in the turn of the pull, says so in the

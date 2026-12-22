@@ -27,8 +27,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
 )
 
 // The sub path, the mount path, the branch and the address of the repository are passed to the agent as plain environment

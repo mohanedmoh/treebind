@@ -28,7 +28,7 @@ import (
 	"strconv"
 	"strings"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
 )
 
 // The access modes that a run can use. The other two of the issue template, ReadWriteOncePod and ReadOnlyMany, are claims that

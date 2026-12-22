@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // A push whose pack-objects the kernel killed sends part of a pack, and the repository answers that it could not unpack it,

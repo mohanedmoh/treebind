@@ -20,7 +20,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // pushOwn is Push for a Treebind that sends the commits of its checkout to a branch of its own, so that a person merges them with a

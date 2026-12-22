@@ -43,8 +43,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
 )
 
 // The sync pod of a claim that one node mounts at a time has to run on the node of the application (FR-25, R-4):

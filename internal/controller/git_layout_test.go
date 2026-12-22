@@ -28,8 +28,8 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // The Git directory is beside the synced directory on the claim (docs/adr/0016). That

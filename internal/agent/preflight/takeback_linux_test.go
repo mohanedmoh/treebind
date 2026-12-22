@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // problemLink is what the take-back says of a link.

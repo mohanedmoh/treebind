@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // refusedLogin is the Error of a Git command that the host did not let in.

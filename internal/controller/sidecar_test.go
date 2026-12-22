@@ -25,9 +25,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // testClaimVolume is the volume of the application's pod that holds the claim, which the sidecar mounts.

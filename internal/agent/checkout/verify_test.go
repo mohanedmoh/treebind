@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/pgptest"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/pgptest"
 )
 
 // signer is an SSH key that a test signs commits with, and a file of signers that lists it.

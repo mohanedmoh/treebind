@@ -26,11 +26,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/breaker"
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
-	"github.com/mohanedmoh/treebind/internal/agent/watch"
+	"github.com/treebind/treebind/internal/agent/breaker"
+	"github.com/treebind/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/watch"
 )
 
 // layouts are the two places of the synced directory: a sub path of the claim, and the claim.

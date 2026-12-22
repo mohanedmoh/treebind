@@ -30,7 +30,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // failureLabel is the Ginkgo label of the specs that cause a failure on purpose: they kill the agent, take the remote away or fill

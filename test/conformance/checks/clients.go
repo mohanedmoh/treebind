@@ -19,8 +19,8 @@ package checks
 import (
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // The checks of group 4, several clients: two pods on two nodes that mount the claim of the run at once, which only a ReadWriteMany

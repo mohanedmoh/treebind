@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
 )
 
 // A person who may create a Treebind, and may not change StatefulSets or Services, must not be able to make the

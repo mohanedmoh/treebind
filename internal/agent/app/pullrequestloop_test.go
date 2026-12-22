@@ -24,11 +24,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
-	"github.com/mohanedmoh/treebind/internal/agent/pullrequest"
-	"github.com/mohanedmoh/treebind/internal/agent/push"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/pullrequest"
+	"github.com/treebind/treebind/internal/agent/push"
+	"github.com/treebind/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 const (

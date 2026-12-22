@@ -23,9 +23,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
-	"github.com/mohanedmoh/treebind/internal/agent/subtree"
+	"github.com/treebind/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/subtree"
 )
 
 // The commits that a push would send are checked, one by one, against what the Treebind syncs, before anything is sent

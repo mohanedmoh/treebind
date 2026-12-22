@@ -34,11 +34,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mohanedmoh/treebind/internal/agent/breaker"
-	"github.com/mohanedmoh/treebind/internal/agent/githubapp"
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
-	"github.com/mohanedmoh/treebind/internal/agent/reach"
-	"github.com/mohanedmoh/treebind/internal/agent/webhook"
+	"github.com/treebind/treebind/internal/agent/breaker"
+	"github.com/treebind/treebind/internal/agent/githubapp"
+	"github.com/treebind/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/reach"
+	"github.com/treebind/treebind/internal/agent/webhook"
 )
 
 // The names of the environment variables.

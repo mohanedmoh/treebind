@@ -25,7 +25,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/subtree"
+	"github.com/treebind/treebind/internal/agent/subtree"
 )
 
 // The reasons of a checkout of a directory of the repository, which are the ones of package subtree.

@@ -26,13 +26,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
-	"github.com/mohanedmoh/treebind/internal/agent/pull"
-	"github.com/mohanedmoh/treebind/internal/agent/push"
-	"github.com/mohanedmoh/treebind/internal/agent/reach"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/heartbeat"
+	"github.com/treebind/treebind/internal/agent/pull"
+	"github.com/treebind/treebind/internal/agent/push"
+	"github.com/treebind/treebind/internal/agent/reach"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // What the calls to the Git host of a test end with, as the Runner returns them.

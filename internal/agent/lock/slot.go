@@ -28,7 +28,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/diskspace"
 )
 
 const (

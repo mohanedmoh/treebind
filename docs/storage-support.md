@@ -13,11 +13,11 @@ below fills in as people [report results](#report-a-result) of
 
 | Storage | Access mode | Result | Treebind version | Date | Tested on | Report |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| local-path (`rancher.io/local-path`) | ReadWriteOnce | Supported | v0.0.1-alpha.7 | 2026-12-03 | Kubernetes 1.37.0, kind, 1 node | [#359](https://github.com/mohanedmoh/treebind/issues/359) |
-| NFS, Linux kernel server (`nfs.csi.k8s.io`), `nfsvers=4.1`, `mountPermissions: "0777"` | ReadWriteMany | Supported | v0.0.1-alpha.7 | 2026-12-03 | Kubernetes 1.37.0, kind, 3 nodes | [#363](https://github.com/mohanedmoh/treebind/issues/363) |
+| local-path (`rancher.io/local-path`) | ReadWriteOnce | Supported | v0.0.1-alpha.7 | 2026-12-03 | Kubernetes 1.37.0, kind, 1 node | [#359](https://github.com/treebind/treebind/issues/359) |
+| NFS, Linux kernel server (`nfs.csi.k8s.io`), `nfsvers=4.1`, `mountPermissions: "0777"` | ReadWriteMany | Supported | v0.0.1-alpha.7 | 2026-12-03 | Kubernetes 1.37.0, kind, 3 nodes | [#363](https://github.com/treebind/treebind/issues/363) |
 | CephFS / RBD | | Not tested | | | | |
-| AWS EBS (`ebs.csi.aws.com`), `gp3`, ext4, `fsGroup: 65532` on the application's pod | ReadWriteOnce | Supported | v0.0.1-alpha.8 | 2026-12-14 | Kubernetes 1.37.1, Amazon EKS with a managed node group, 2 nodes | [#409](https://github.com/mohanedmoh/treebind/issues/409) |
-| AWS EFS (`efs.csi.aws.com`), access points with `uid` and `gid` `65532` | ReadWriteMany | Supported | v0.0.1-alpha.8 | 2026-12-14 | Kubernetes 1.37.1, Amazon EKS with a managed node group, 2 nodes | [#408](https://github.com/mohanedmoh/treebind/issues/408) |
+| AWS EBS (`ebs.csi.aws.com`), `gp3`, ext4, `fsGroup: 65532` on the application's pod | ReadWriteOnce | Supported | v0.0.1-alpha.8 | 2026-12-14 | Kubernetes 1.37.1, Amazon EKS with a managed node group, 2 nodes | [#409](https://github.com/treebind/treebind/issues/409) |
+| AWS EFS (`efs.csi.aws.com`), access points with `uid` and `gid` `65532` | ReadWriteMany | Supported | v0.0.1-alpha.8 | 2026-12-14 | Kubernetes 1.37.1, Amazon EKS with a managed node group, 2 nodes | [#408](https://github.com/treebind/treebind/issues/408) |
 | Azure Files / Disk | | Not tested | | | | |
 | GCP Filestore / PD | | Not tested | | | | |
 
@@ -46,7 +46,7 @@ row of the matrix.
   with `vers=4.0` or `vers=3` listed every time. If a directory of an NFS volume fails
   to list now and then, try `vers=4.0` in the `mountOptions` of the StorageClass or of
   the PersistentVolume
-  ([#303](https://github.com/mohanedmoh/treebind/issues/303)).
+  ([#303](https://github.com/treebind/treebind/issues/303)).
 
 ## Storage that is refused
 
@@ -184,7 +184,7 @@ for the write of another client, so the agent finds such a change by its scan, w
 
 Run [the conformance suite](conformance.md) (`make conformance STORAGE_CLASS=<name>`)
 [on your own cluster](conformance.md#on-your-own-cluster) against your storage class and open a
-[storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml).
+[storage conformance report](https://github.com/treebind/treebind/issues/new?template=conformance_report.yml).
 Please remove credentials and private hostnames from the output first. On EKS, AKS or GKE, start from
 [the guides for the clouds](cloud-smoke-test.md): they say what to try, what a cloud adds to a report, and how to clean up, and they
 claim nothing beyond what the matrix lists.

@@ -29,10 +29,10 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 
-	"github.com/mohanedmoh/treebind/test/conformance/checks"
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/conformance/checks"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // What the run makes in the cluster, by name. The namespace and the remote's are the run's own, and the objects in them are named

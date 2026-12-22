@@ -22,9 +22,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/checkout"
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/checkout"
+	"github.com/treebind/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/preflight"
 )
 
 func TestChooseTakesTheWeakerAnswerForWhatItDoesNotKnow(t *testing.T) {

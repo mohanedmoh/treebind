@@ -4,7 +4,7 @@ Every test of Treebind so far lasts a few minutes. The soak test is a kit to run
 kind cluster, with an application that writes to the synced directory all the time and a person who pushes to the repository
 every few minutes, and to record what happens. It is plain shell scripts and Kubernetes manifests in `hack/soak`, and this page.
 It is a measurement, like [the footprint](footprint.md): it decides nothing, and what a run found goes in the issue
-([#294](https://github.com/mohanedmoh/treebind/issues/294)).
+([#294](https://github.com/treebind/treebind/issues/294)).
 
 ## What it records
 

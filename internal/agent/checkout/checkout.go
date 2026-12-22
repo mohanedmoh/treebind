@@ -38,11 +38,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
-	"github.com/mohanedmoh/treebind/internal/agent/subtree"
+	"github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/subtree"
 )
 
 // DefaultFetchTimeout is how long the first fetch and the checkout may take. A large
@@ -51,10 +51,10 @@ const DefaultFetchTimeout = 30 * time.Minute
 
 // gitDirDocsURL is where a user finds how the agent keeps its Git directory, and how to put
 // right one that the agent refuses.
-const gitDirDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/git-directory.md"
+const gitDirDocsURL = "https://github.com/treebind/treebind/blob/main/docs/git-directory.md"
 
 // memoryDocsURL is where a user finds how much memory and room a large repository needs, and how a kill for memory looks.
-const memoryDocsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/checkout.md#memory-and-room-for-a-large-repository"
+const memoryDocsURL = "https://github.com/treebind/treebind/blob/main/docs/checkout.md#memory-and-room-for-a-large-repository"
 
 // MemoryHint is what the message of a step adds to the error of a Git command when the kernel killed Git, or a process that
 // it started, for memory while it ran (git.KilledForMemory), and is empty for any other error. Every try needs the memory
@@ -85,7 +85,7 @@ const SigningHint = "; the commit cannot be signed: put an SSH private key with 
 // has one for 65532 only.
 const SigningPasswdHint = "; the commit cannot be signed: ssh-keygen refuses a user ID that has no entry in /etc/passwd, " +
 	"and the image has one only for 65532: tell the operator to give the sync pods a passwd file, as " +
-	"https://github.com/mohanedmoh/treebind/blob/main/docs/pod-security.md#any-user-id says"
+	"https://github.com/treebind/treebind/blob/main/docs/pod-security.md#any-user-id says"
 
 // SigningHintOf returns what the message of a SigningFailed for err adds to the words of Git.
 func SigningHintOf(err error) string {
@@ -104,7 +104,7 @@ const VerificationHint = ". Nothing was written to the directory. Push a commit 
 // check a signature as it does to make one (git.VerifyNeedsPasswdEntry). The signature is not what is wrong.
 const VerificationPasswdHint = ". Nothing was written to the directory. ssh-keygen refuses a user ID that has no entry in " +
 	"/etc/passwd, and the image has one only for 65532: tell the operator to give the sync pods a passwd file, as " +
-	"https://github.com/mohanedmoh/treebind/blob/main/docs/pod-security.md#any-user-id says"
+	"https://github.com/treebind/treebind/blob/main/docs/pod-security.md#any-user-id says"
 
 // CheckSigned returns nil when the runner verifies nothing, or when the commit is signed by a key that its files of keys list.
 // Otherwise it is an *Error with ReasonVerificationFailed whose message says which of the verdicts it is (refusal), or that a

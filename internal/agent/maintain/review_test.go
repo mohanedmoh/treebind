@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // unreachable adds blobs that nothing reaches, which a repack of the loose objects leaves loose.

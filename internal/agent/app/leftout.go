@@ -20,9 +20,9 @@ import (
 	"maps"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/commit"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/commit"
+	"github.com/treebind/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // databaseGrace is how long a database has to have been in use, with changes that are not committed, before the report

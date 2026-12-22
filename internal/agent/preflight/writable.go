@@ -23,8 +23,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/paths"
 )
 
 const (
@@ -35,7 +35,7 @@ const (
 	testFilePrefix = paths.PreflightFilePrefix
 
 	// docsURL is where a user finds what a volume has to allow.
-	docsURL = "https://github.com/mohanedmoh/treebind/blob/main/docs/pod-security.md"
+	docsURL = "https://github.com/treebind/treebind/blob/main/docs/pod-security.md"
 )
 
 // testFileBase is the start of the name of a file of the writable check of the pod, which an underscore and a random number

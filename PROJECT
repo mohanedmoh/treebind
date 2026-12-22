@@ -7,7 +7,7 @@ domain: example.org
 layout:
 - go.kubebuilder.io/v4
 projectName: treebind
-repo: github.com/mohanedmoh/treebind
+repo: github.com/treebind/treebind
 resources:
 - api:
     crdVersion: v1
@@ -16,6 +16,6 @@ resources:
   domain: example.org
   group: treebind
   kind: Treebind
-  path: github.com/mohanedmoh/treebind/api/v1alpha1
+  path: github.com/treebind/treebind/api/v1alpha1
   version: v1alpha1
 version: "3"

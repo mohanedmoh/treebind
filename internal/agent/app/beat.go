@@ -19,7 +19,7 @@ package app
 import (
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/heartbeat"
+	"github.com/treebind/treebind/internal/agent/heartbeat"
 )
 
 // stuckLogEvery is how often at most a late loop is logged. The kubelet asks every ten seconds.

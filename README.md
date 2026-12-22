@@ -6,15 +6,15 @@
 
 Declare a `Treebind`. It pulls changes from Git, commits what your application writes, and pushes it back.
 
-[![CI](https://github.com/mohanedmoh/treebind/actions/workflows/ci.yml/badge.svg)](https://github.com/mohanedmoh/treebind/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/mohanedmoh/treebind/actions/workflows/codeql.yml/badge.svg)](https://github.com/mohanedmoh/treebind/actions/workflows/codeql.yml)
-[![Release](https://img.shields.io/github/v/release/mohanedmoh/treebind?include_prereleases&label=release)](https://github.com/mohanedmoh/treebind/releases)
-[![License](https://img.shields.io/github/license/mohanedmoh/treebind)](LICENSE)
+[![CI](https://github.com/treebind/treebind/actions/workflows/ci.yml/badge.svg)](https://github.com/treebind/treebind/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/treebind/treebind/actions/workflows/codeql.yml/badge.svg)](https://github.com/treebind/treebind/actions/workflows/codeql.yml)
+[![Release](https://img.shields.io/github/v/release/treebind/treebind?include_prereleases&label=release)](https://github.com/treebind/treebind/releases)
+[![License](https://img.shields.io/github/license/treebind/treebind)](LICENSE)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/treebind)](https://artifacthub.io/packages/helm/treebind/treebind)
 
-[Quickstart](docs/quickstart.md) · [Docs site](https://mohanedmoh.github.io/treebind/) · [Examples](#examples) · [Documentation](#documentation) · [Discussions](https://github.com/mohanedmoh/treebind/discussions)
+[Quickstart](docs/quickstart.md) · [Docs site](https://treebind.github.io/treebind/) · [Examples](#examples) · [Documentation](#documentation) · [Discussions](https://github.com/treebind/treebind/discussions)
 
-⭐ **If Treebind is useful to you, [star it on GitHub](https://github.com/mohanedmoh/treebind).** It helps other people find it.
+⭐ **If Treebind is useful to you, [star it on GitHub](https://github.com/treebind/treebind).** It helps other people find it.
 
 </div>
 
@@ -122,8 +122,8 @@ Each example is a complete, tested walk-through that starts where the quickstart
 
 Treebind is beta, and its releases are pre-releases. Keep your own backups of what is on a claim, and read this before you use it with anything that matters.
 
-- **The API will change once more.** It is `v1alpha1`, and the group `treebind.example.org` is a placeholder ([#15](https://github.com/mohanedmoh/treebind/issues/15)). When the group changes you will create every Treebind again; the claims keep their data. Until then a release upgrades in place and keeps your Treebinds, which the upgrade test checks on every change ([API versioning](docs/api-versioning.md)).
-- **Tested on kind.** Most end-to-end tests run on kind clusters of one node with `local-path` storage; those of where the sync pod runs, of a drain and of an application that moves run on three nodes, with volumes that every node mounts. Every change of the code also runs the conformance suite against NFS on three nodes. `v0.0.1-alpha.5` was also tried by hand on a cluster of two nodes, with local and NFS volumes. **Four setups are listed as supported** ([storage support](docs/storage-support.md)): on kind, `local-path` on one node and NFS from the server of the Linux kernel on three; on Amazon EKS, EBS and EFS, each from one run of the conformance suite. Against a real Git host it was tried by hand on GitHub, over ssh and with a token, and nowhere else ([#291](https://github.com/mohanedmoh/treebind/issues/291), [#412](https://github.com/mohanedmoh/treebind/issues/412)).
+- **The API will change once more.** It is `v1alpha1`, and the group `treebind.example.org` is a placeholder ([#15](https://github.com/treebind/treebind/issues/15)). When the group changes you will create every Treebind again; the claims keep their data. Until then a release upgrades in place and keeps your Treebinds, which the upgrade test checks on every change ([API versioning](docs/api-versioning.md)).
+- **Tested on kind.** Most end-to-end tests run on kind clusters of one node with `local-path` storage; those of where the sync pod runs, of a drain and of an application that moves run on three nodes, with volumes that every node mounts. Every change of the code also runs the conformance suite against NFS on three nodes. `v0.0.1-alpha.5` was also tried by hand on a cluster of two nodes, with local and NFS volumes. **Four setups are listed as supported** ([storage support](docs/storage-support.md)): on kind, `local-path` on one node and NFS from the server of the Linux kernel on three; on Amazon EKS, EBS and EFS, each from one run of the conformance suite. Against a real Git host it was tried by hand on GitHub, over ssh and with a token, and nowhere else ([#291](https://github.com/treebind/treebind/issues/291), [#412](https://github.com/treebind/treebind/issues/412)).
 - **Placement next to the application is opt-in.** With a `ReadWriteOnce` claim on several nodes, set [`spec.placement.appSelector`](docs/storage-support.md#access-modes-and-where-the-sync-pod-runs), or the scheduler can put the two on different nodes. When the application moves to another node, the operator replaces the sync pod beside it, after 30 seconds and at most once in 2 minutes ([when the application moves](docs/storage-support.md#when-the-application-moves)); a Deployment needs `strategy: type: Recreate` to move such a claim at all.
 - **The agent in your own pods is opt-in, and new.** With `spec.placement.mode: sidecar` a webhook of the operator puts the agent into the pods of an application, for a claim of `ReadWriteOncePod` or for a Job ([the sidecar](docs/sidecar.md)). The webhook is off by default, a pod made while it is down has no agent, and none of it has been tried on a cloud.
 - **One sync pod, and a lost node needs a person.** A drain moves the sync pod within seconds on a `ReadWriteMany` claim; a disk that one node attaches has to move first, and on a local volume the sync waits until the node is uncordoned. When a node is lost, Kubernetes does not replace the sync pod until the node is back, its Node is deleted, as a cloud does for a machine that is gone, or someone confirms that it is down and gives it the out-of-service taint, and the new agent then waits 30 seconds for the writer lock ([a drained or lost node](docs/node-loss-and-drain.md)).
@@ -132,7 +132,7 @@ Treebind is beta, and its releases are pre-releases. Keep your own backups of wh
 
 ## Documentation
 
-The same pages are a [site with a menu and search](https://mohanedmoh.github.io/treebind/). It follows the `main` branch, so it can describe what is not released yet.
+The same pages are a [site with a menu and search](https://treebind.github.io/treebind/). It follows the `main` branch, so it can describe what is not released yet.
 
 | Topic | Page |
 | :-- | :-- |
@@ -145,10 +145,10 @@ The same pages are a [site with a menu and search](https://mohanedmoh.github.io/
 
 ## Contributing
 
-Contributions are welcome, and you do not need to know Kubernetes internals to start. Issues labelled [`good first issue`](https://github.com/mohanedmoh/treebind/labels/good%20first%20issue) are self-contained, with named files and an acceptance test. A maintainer gives a first response within three working days.
+Contributions are welcome, and you do not need to know Kubernetes internals to start. Issues labelled [`good first issue`](https://github.com/treebind/treebind/labels/good%20first%20issue) are self-contained, with named files and an acceptance test. A maintainer gives a first response within three working days.
 
 - Start with [CONTRIBUTING.md](CONTRIBUTING.md). Commits are signed off (`git commit -s`), and [docs/development.md](docs/development.md) gets you a working setup.
-- Ask questions and share ideas in [Discussions](https://github.com/mohanedmoh/treebind/discussions).
+- Ask questions and share ideas in [Discussions](https://github.com/treebind/treebind/discussions).
 - **Storage reports wanted.** The [storage support matrix](docs/storage-support.md) fills in from what people report: [run the conformance suite on your cluster](docs/conformance.md#on-your-own-cluster). The maintainers have run it on EKS once, and not on AKS or GKE: [the cloud guides](docs/cloud-smoke-test.md) say what to try and how to report it.
 - Decisions are made as described in [GOVERNANCE.md](GOVERNANCE.md). Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 

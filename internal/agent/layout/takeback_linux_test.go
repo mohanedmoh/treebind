@@ -30,7 +30,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // stateFiles are the files of a state directory as the agent and Git leave them, relative to the claim, with their modes: the

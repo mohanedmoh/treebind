@@ -23,8 +23,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/paths"
 )
 
 // The guard of the scope (docs/adr/0053). Before a push, every commit that it would send is checked against what the Treebind

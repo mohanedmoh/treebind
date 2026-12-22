@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // Held is a Git command that a test started and that waits inside a write, holding the lock files

@@ -212,7 +212,7 @@ func baseImage(t *testing.T, agent bool) string {
 	}
 	pattern := `(?m)^defaultBaseImage: (\S+)$`
 	if agent {
-		pattern = `(?m)^  github.com/mohanedmoh/treebind/cmd/agent: (\S+)$`
+		pattern = `(?m)^  github.com/treebind/treebind/cmd/agent: (\S+)$`
 	}
 	match := regexp.MustCompile(pattern).FindSubmatch(data)
 	if match == nil {

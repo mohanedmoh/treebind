@@ -21,9 +21,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/app"
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/conformance/report"
+	"github.com/treebind/treebind/internal/agent/app"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/conformance/report"
 )
 
 // What docs/conformance.md says of the checks of failure and the writer lock is held to the code that they share with this package.

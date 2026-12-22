@@ -29,8 +29,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/mohanedmoh/treebind/internal/agent/syncloop"
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/internal/agent/syncloop"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // The kills in the middle of a step of Git. The agent runs no hook and no filter, so the moment is told by files that the agent

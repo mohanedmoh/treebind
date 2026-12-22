@@ -23,7 +23,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // nothingWritten ends the message of every refusal of the cap.

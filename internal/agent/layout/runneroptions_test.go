@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // The Runner of the agent is made from the layout in one place, so that every step that runs Git looks at the Git directory

@@ -19,7 +19,7 @@ package subtree
 import (
 	"context"
 
-	"github.com/mohanedmoh/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // What the tests of package subtree_test, which make their repositories with the fixtures of the agent and so cannot be in this

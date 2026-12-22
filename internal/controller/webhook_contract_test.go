@@ -30,11 +30,11 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
-	"github.com/mohanedmoh/treebind/internal/agent/webhook"
-	"github.com/mohanedmoh/treebind/internal/statusclient"
-	"github.com/mohanedmoh/treebind/internal/webhookreceiver"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/webhook"
+	"github.com/treebind/treebind/internal/statusclient"
+	"github.com/treebind/treebind/internal/webhookreceiver"
 )
 
 // The receiver, the client of the operator and the endpoint of the agent are each tested alone. This puts the real ones against each

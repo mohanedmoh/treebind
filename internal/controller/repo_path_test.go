@@ -19,7 +19,7 @@ package controller
 import (
 	"testing"
 
-	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	agentconfig "github.com/treebind/treebind/internal/agent/config"
 )
 
 // The directory of the repository that is the synced directory (docs/adr/0036) is passed to the agent as TREEBIND_REPO_PATH,

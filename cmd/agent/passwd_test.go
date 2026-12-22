@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/passwd"
+	"github.com/treebind/treebind/internal/agent/passwd"
 )
 
 // withPasswdSource makes the passwd file of the image, for the test, the one given.

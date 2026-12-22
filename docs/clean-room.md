@@ -22,7 +22,7 @@ this repository, an issue, a discussion or a pull request:
   your employer's written permission to contribute.
 - Code from another project under Apache-2.0 or a compatible licence, with the
   source and licence stated in the pull request and an attribution added to
-  [NOTICE](https://github.com/mohanedmoh/treebind/blob/main/NOTICE).
+  [NOTICE](https://github.com/treebind/treebind/blob/main/NOTICE).
 - Ideas, public documentation and published specifications, described in your
   own words.
 
@@ -35,7 +35,7 @@ another implementation's functions, file layout or internal names.
 
 Plans, design notes and issues in this project follow the same rule. If you are
 unsure whether something crosses the line, ask in
-[Discussions](https://github.com/mohanedmoh/treebind/discussions) before you
+[Discussions](https://github.com/treebind/treebind/discussions) before you
 write any code.
 
 ## Your responsibility

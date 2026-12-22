@@ -30,7 +30,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/scan"
 )
 
 // commitSeen commits what a scan saw, and calls between, when it is set, after the committer has looked at the files and

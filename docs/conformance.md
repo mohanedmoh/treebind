@@ -16,7 +16,7 @@ and one access mode in your cluster, and writes a report that says what held. `m
 - **It has its four groups.** The checks of the volume, of the definition of done, of failure and the writer lock (the sync pod
   deleted in the middle of a burst of writes, a rollout, a second agent on the claim), and of several clients on `ReadWriteMany`
   (exclusive create and rename from two nodes) are here
-  ([#108](https://github.com/mohanedmoh/treebind/issues/108)). The report says so on its `Suite covers` line, and `report.json` in
+  ([#108](https://github.com/treebind/treebind/issues/108)). The report says so on its `Suite covers` line, and `report.json` in
   `scope`, so that a report that is accepted says what it was measured against.
 - **It builds nothing and makes no cluster.** The operator has to be installed in the cluster of the current kubeconfig, and the
   suite uses the agent image that the operator gives its sync pods.
@@ -49,7 +49,7 @@ read what the agent wrote: an NFS export with `root_squash` does not, and the ru
 A report that can go into [the matrix](storage-support.md#storage-support-matrix) is of a release of Treebind, measured by the
 suite of that release, so both come from one tag.
 
-1. **Choose a release** on the [releases page](https://github.com/mohanedmoh/treebind/releases), one newer than 0.0.1-alpha.6:
+1. **Choose a release** on the [releases page](https://github.com/treebind/treebind/releases), one newer than 0.0.1-alpha.6:
    that release and the ones before it have no `VolumeReady` condition, and a run against one of them stops at
    `volume/volume-ready` and says so. If your cluster runs a newer one already, that is the release. Put it in `VERSION`, without
    its `v`:
@@ -73,7 +73,7 @@ helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version "$VERSI
 
 <!-- tested: check-out-the-release -->
 ```sh
-git clone --depth 1 --branch "v$VERSION" https://github.com/mohanedmoh/treebind.git
+git clone --depth 1 --branch "v$VERSION" https://github.com/treebind/treebind.git
 cd treebind
 ```
 
@@ -140,7 +140,7 @@ over says what it waited for and what it saw last.
 `ReadWriteOnce` against `standard` (local-path) on one node, and in `ReadWriteMany` against NFS on three nodes. Both have to end with
 every check passed. The NFS server is the one of the Linux kernel, in the image `registry.k8s.io/e2e-test-images/volume/nfs:1.6.0`
 of the Kubernetes tests, its volumes are made by `csi-driver-nfs` 4.13.6, and they are mounted with `nfsvers=4.1`
-([the manifests](https://github.com/mohanedmoh/treebind/blob/main/hack/nfs/nfs.yaml)). What passes there says nothing of another server or other mount options. A run of CI is no
+([the manifests](https://github.com/treebind/treebind/blob/main/hack/nfs/nfs.yaml)). What passes there says nothing of another server or other mount options. A run of CI is no
 [report](storage-support.md#how-a-report-becomes-a-row), and changes no row of the matrix.
 
 **The exit status is for the run, not for the class.** `make conformance` exits 0 when the suite ran to the end, whatever the
@@ -376,7 +376,7 @@ A required check that was skipped for another reason, and any required check whe
 
 ## Sending a report
 
-Open a [storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml) and fill
+Open a [storage conformance report](https://github.com/treebind/treebind/issues/new?template=conformance_report.yml) and fill
 its fields from `report.md`: its headings are the fields of the form, in the order of the form, and the last block is the output.
 Read it before you post it. The report hides the names of the nodes and of the remote and every address, but a message that the
 cluster gave can hold something that the suite does not know to hide. Add what the report cannot know: the distribution and the

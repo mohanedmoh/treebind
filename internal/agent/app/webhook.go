@@ -21,8 +21,8 @@ import (
 	"errors"
 	"os"
 
-	"github.com/mohanedmoh/treebind/internal/agent/status"
-	"github.com/mohanedmoh/treebind/internal/agent/webhook"
+	"github.com/treebind/treebind/internal/agent/status"
+	"github.com/treebind/treebind/internal/agent/webhook"
 )
 
 // takeDelivery checks a delivery of the webhook of the Git host that the operator forwarded, against the secret of the Treebind, and asks

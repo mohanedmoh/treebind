@@ -114,7 +114,7 @@ device is no file system, and has nothing for Treebind to sync into.
   at once. A node that is deleted or restarted without a drain gives the agent no time, and the next agent waits for the lock to run
   out ([a node that is lost](node-loss-and-drain.md#a-node-that-is-lost)). Each cloud page says what its upgrade and its repair do.
   These pages do not ask you to test a drain or a lost node; if you do, the times are welcome in
-  [Discussions](https://github.com/mohanedmoh/treebind/discussions), as [that page](node-loss-and-drain.md#by-storage) says.
+  [Discussions](https://github.com/treebind/treebind/discussions), as [that page](node-loss-and-drain.md#by-storage) says.
 - **The size of the claim.** The suite asks for a claim of `1Gi` and has no setting for the size. A class whose smallest volume is
   larger may not bind it. Then `volume/claim-binds` fails with the last event of the claim, no required check passes, and by the rules
   of [the status](conformance.md#reading-the-report) the report says `Failed`, though the cause is the size and not the sync. Say so
@@ -141,7 +141,7 @@ Nothing of a test should stay in the account. In this order:
 
 ## Sending a report
 
-Open a [storage conformance report](https://github.com/mohanedmoh/treebind/issues/new?template=conformance_report.yml) for each run, and
+Open a [storage conformance report](https://github.com/treebind/treebind/issues/new?template=conformance_report.yml) for each run, and
 fill the fields from `report.md` as [sending a report](conformance.md#sending-a-report) says. The form is the same for a cloud, with
 two fields that carry more:
 

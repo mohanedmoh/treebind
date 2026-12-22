@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/gittest"
+	"github.com/treebind/treebind/internal/agent/gittest"
 )
 
 // A journal that stays keeps the commit step from committing (docs/adr/0028), so a pull that cannot remove it has not put

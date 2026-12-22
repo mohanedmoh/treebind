@@ -19,7 +19,7 @@ issuer="https://token.actions.githubusercontent.com"
 identity="https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main"
 config="${KO_CONFIG:-$(dirname "$0")/../.ko.yaml}"
 
-base="${1:-$(awk '$1 == "github.com/mohanedmoh/treebind/cmd/agent:" { print $2 }' "$config")}"
+base="${1:-$(awk '$1 == "github.com/treebind/treebind/cmd/agent:" { print $2 }' "$config")}"
 if ! [[ "$base" =~ ^cgr\.dev/chainguard/git@sha256:[0-9a-f]{64}$ ]]; then
   echo "The agent's base image (the argument, or the pin in $config) is not a cgr.dev/chainguard/git digest: '$base'" >&2
   exit 1

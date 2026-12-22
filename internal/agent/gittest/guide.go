@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 // cLocale is the locale that Git words its messages in, so that a test reads them as they are written.

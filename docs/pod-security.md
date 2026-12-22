@@ -275,7 +275,7 @@ For your application's pod:
   group and its mode, but the first mount of a root that does not match still walks
   once. The sync pod sets `OnRootMismatch` itself.
 - After a walk, the agent takes `.treebind` back at its next start
-  ([#313](https://github.com/mohanedmoh/treebind/issues/313),
+  ([#313](https://github.com/treebind/treebind/issues/313),
   [ADR 0045](adr/0045-the-agent-takes-back-a-state-directory-that-a-walk-for-fsgroup-opened.md)):
   it closes it to the group again, as `chmod -R g-rwxs` would, without following a
   link, copies the files outside the object store into new ones, and then checks what

@@ -22,7 +22,7 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
   touches the API (`api/`), adds a dependency, or will be more than about 200
   lines.
 - Questions and ideas go to
-  [GitHub Discussions](https://github.com/mohanedmoh/treebind/discussions), not
+  [GitHub Discussions](https://github.com/treebind/treebind/discussions), not
   to issues.
 
 ## Make a change
@@ -152,6 +152,6 @@ The full rules are in [docs/clean-room.md](docs/clean-room.md).
 ## Getting help
 
 Ask in
-[GitHub Discussions](https://github.com/mohanedmoh/treebind/discussions). For
+[GitHub Discussions](https://github.com/treebind/treebind/discussions). For
 anything about conduct, use the contact in
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Thank you for helping.

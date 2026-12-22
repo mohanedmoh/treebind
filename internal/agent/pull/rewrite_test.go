@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/push"
+	"github.com/treebind/treebind/internal/agent/push"
 )
 
 // A host that gives back what it was sent as another commit with the same files made a loop of the agent with followLocal:

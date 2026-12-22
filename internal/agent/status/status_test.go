@@ -30,7 +30,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/preflight"
+	"github.com/treebind/treebind/internal/agent/preflight"
 )
 
 const (

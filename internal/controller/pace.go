@@ -27,9 +27,9 @@ import (
 	"strings"
 	"time"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/pace"
-	"github.com/mohanedmoh/treebind/internal/agent/status"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/pace"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 // flooredInterval is how often the agent of the report pulls: the longer of the interval of the Treebind and the floor that

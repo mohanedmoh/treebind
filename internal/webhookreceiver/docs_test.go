@@ -30,9 +30,9 @@ import (
 	"sync"
 	"testing"
 
-	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
-	"github.com/mohanedmoh/treebind/internal/agent/syncloop"
-	"github.com/mohanedmoh/treebind/internal/agent/webhook"
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
+	"github.com/treebind/treebind/internal/agent/syncloop"
+	"github.com/treebind/treebind/internal/agent/webhook"
 )
 
 // The guide of the webhook (docs/webhook.md) tells a person what the receiver answers, what it limits, and what each Git host sends.

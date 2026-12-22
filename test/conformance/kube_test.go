@@ -26,8 +26,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohanedmoh/treebind/test/conformance/facts"
-	"github.com/mohanedmoh/treebind/test/utils"
+	"github.com/treebind/treebind/test/conformance/facts"
+	"github.com/treebind/treebind/test/utils"
 )
 
 // pollEvery is how often a wait looks again. A look is one kubectl, which takes a fraction of a second.

@@ -4,12 +4,12 @@ site_name: Treebind
 site_description: Keep a Git repository and a Kubernetes volume in sync, in both directions.
 # The address of the site is one setting. The workflow that publishes the site sets it; leave it empty here.
 site_url: ""
-repo_url: https://github.com/mohanedmoh/treebind
-repo_name: mohanedmoh/treebind
+repo_url: https://github.com/treebind/treebind
+repo_name: treebind/treebind
 edit_uri: edit/main/docs/
 copyright: >-
   These pages follow the main branch, so they can describe things that are not released yet. The pages of a released
-  version are in its tag on <a href="https://github.com/mohanedmoh/treebind/releases">GitHub</a>.
+  version are in its tag on <a href="https://github.com/treebind/treebind/releases">GitHub</a>.
 docs_dir: docs
 site_dir: site
 # The recording script of the demo is a tool of the repository, not a page.
@@ -56,7 +56,7 @@ extra_css:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/mohanedmoh/treebind
+      link: https://github.com/treebind/treebind
       name: Treebind on GitHub
 
 markdown_extensions:

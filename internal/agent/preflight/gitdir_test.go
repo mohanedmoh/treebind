@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/mohanedmoh/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/layout"
 )
 
 func TestCheckGitDirPassesOnAClaimItCanMakeTheDirectoriesIn(t *testing.T) {

@@ -27,8 +27,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/diskspace"
-	"github.com/mohanedmoh/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/scan"
 )
 
 // withFiles is a volume that has the reserve and the bytes more, and room for the files more, whichever it says when it is asked.

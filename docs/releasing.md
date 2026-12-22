@@ -1,7 +1,7 @@
 # Releasing
 
 Releases are cut from `main` by pushing an annotated tag. The
-[release workflow](https://github.com/mohanedmoh/treebind/blob/main/.github/workflows/release.yml) does the rest. Only the
+[release workflow](https://github.com/treebind/treebind/blob/main/.github/workflows/release.yml) does the rest. Only the
 repository owner can create or move release tags, and, like every workflow, the
 release waits for the owner's approval before it starts.
 
@@ -23,7 +23,7 @@ patch and say so in the notes of the bad release.
    `make test-upgrade` on the commit that you are about to tag: it upgrades
    the newest published release to that commit and checks that a Treebind keeps
    syncing and nothing is lost (see [the upgrade test](development.md#the-upgrade)).
-2. Open the draft release notes (see [release.yml](https://github.com/mohanedmoh/treebind/blob/main/.github/release.yml) for
+2. Open the draft release notes (see [release.yml](https://github.com/treebind/treebind/blob/main/.github/release.yml) for
    how pull requests are sorted). Each breaking change says what to do instead.
 3. Set the version that [the quickstart](quickstart.md) installs, the `--version`
    of its `helm install`, to the version you are about to tag, without the `v`,
@@ -46,7 +46,7 @@ patch and say so in the notes of the bad release.
    `install.yaml`, which the quickstart does not use, and check that the operator
    rolls out and names the agent image of the release:
    ```sh
-   kubectl apply -f https://github.com/mohanedmoh/treebind/releases/download/v0.1.0/install.yaml
+   kubectl apply -f https://github.com/treebind/treebind/releases/download/v0.1.0/install.yaml
    kubectl -n treebind-system rollout status deployment/treebind-controller-manager
    kubectl -n treebind-system get deployment treebind-controller-manager \
      -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="AGENT_IMAGE")].value}'
@@ -91,14 +91,23 @@ digest with the one from the release page:
 
 ```sh
 cosign verify \
-  --certificate-identity-regexp '^https://github.com/mohanedmoh/treebind/\.github/workflows/release\.yml@refs/tags/v.+$' \
+  --certificate-identity-regexp '^https://github.com/treebind/treebind/\.github/workflows/release\.yml@refs/tags/v.+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/mohanedmoh/treebind-operator@sha256:<digest>
 ```
 
 The same command works for `treebind-agent` and for
-`ghcr.io/mohanedmoh/charts/treebind@sha256:<digest>`. Check the downloaded
-assets against `checksums.txt`:
+`ghcr.io/mohanedmoh/charts/treebind@sha256:<digest>`.
+
+The releases up to `v0.1.0-beta.1` were made before the repository moved to the
+`treebind` organization, so their signatures name the old address of the
+workflow. Verify them with this identity:
+
+```sh
+  --certificate-identity-regexp '^https://github.com/mohanedmoh/treebind/\.github/workflows/release\.yml@refs/tags/v.+$' \
+```
+
+Check the downloaded assets against `checksums.txt`:
 
 ```sh
 sha256sum --check --ignore-missing checksums.txt

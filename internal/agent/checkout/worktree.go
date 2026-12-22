@@ -23,7 +23,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/config"
 )
 
 // markerName is the file in the state directory that says the agent began to write the

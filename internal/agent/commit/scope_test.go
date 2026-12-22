@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohanedmoh/treebind/internal/agent/paths"
-	"github.com/mohanedmoh/treebind/internal/agent/push"
+	"github.com/treebind/treebind/internal/agent/paths"
+	"github.com/treebind/treebind/internal/agent/push"
 )
 
 // A commit step and a push of one Treebind have one filter. What the commit step commits, the push has to take: its guard

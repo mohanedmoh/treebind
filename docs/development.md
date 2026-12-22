@@ -1,7 +1,7 @@
 # Local development
 
 A contributor needs a laptop, a container runtime and no cloud account.
-[CONTRIBUTING.md](https://github.com/mohanedmoh/treebind/blob/main/CONTRIBUTING.md) links here.
+[CONTRIBUTING.md](https://github.com/treebind/treebind/blob/main/CONTRIBUTING.md) links here.
 
 ## Prerequisites
 
@@ -30,7 +30,7 @@ first use.
 ```sh
 git clone https://github.com/<you>/treebind.git
 cd treebind
-git remote add upstream https://github.com/mohanedmoh/treebind.git
+git remote add upstream https://github.com/treebind/treebind.git
 
 make install        # install the CRD into the current cluster
 make run            # run the operator from your machine
@@ -164,7 +164,7 @@ of the container can kill or stop, so they kill and freeze it from its node, thr
 GitHub's runners and current Linux distributions do. The specs remove that pod when they end. The first of them kills the agent
 between two steps, as an out-of-memory kill does, and checks that its container comes back in the same pod, waits a TTL of the
 writer lock that the killed agent did not give up, takes it with a higher epoch, and brings in what was written on both sides while
-it was down ([#55](https://github.com/mohanedmoh/treebind/issues/55)). The next ones kill the agent in the middle of `git add` and
+it was down ([#55](https://github.com/treebind/treebind/issues/55)). The next ones kill the agent in the middle of `git add` and
 in the middle of the files of an update, and kill a Git that the agent started in the middle of `git add`, each on a burst of 3000
 small files, which with their objects take about 25 MB of the node's disk until the spec removes its claim and its repository.
 
