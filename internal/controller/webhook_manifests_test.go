@@ -153,8 +153,10 @@ func checkTheConfigurationCallsTheWebhookOfTheOperator(t *testing.T, got admissi
 	if webhook.ClientConfig.Service == nil || webhook.ClientConfig.URL != nil {
 		t.Fatalf("the webhook is not called through the Service: %+v", webhook.ClientConfig)
 	}
-	if path := webhook.ClientConfig.Service.Path; path == nil || *path != SidecarWebhookPath {
-		t.Errorf("the path is %v, want %s, which the operator serves", path, SidecarWebhookPath)
+	// The manifests set no path, the way they set no caBundle: the operator writes a path that holds a key, which an apply
+	// that left it out does not reset.
+	if path := webhook.ClientConfig.Service.Path; path != nil {
+		t.Errorf("the manifest sets the path %q, want none: the operator writes one that holds a key", *path)
 	}
 	if len(webhook.ClientConfig.CABundle) != 0 {
 		t.Errorf("the manifest sets a caBundle, which every replica of the operator writes and an apply would reset")

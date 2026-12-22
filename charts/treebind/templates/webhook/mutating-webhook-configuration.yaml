@@ -1,6 +1,7 @@
 {{- if include "treebind.webhookEnabled" . }}
-# There is no caBundle on purpose: every replica of the operator adds its own authority to it, and puts it back when
-# something takes it out. The label key and the path follow the group of the API and the webhook of the operator.
+# There is no caBundle and no path on purpose: every replica of the operator adds its own authority to the caBundle, and
+# writes a path that holds a key into clientConfig.service.path, putting both back when something takes them out
+# (docs/adr/0092). The label key follows the group of the API and the webhook of the operator.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
 metadata:
@@ -18,7 +19,6 @@ webhooks:
     service:
       name: {{ include "treebind.resourceName" (dict "suffix" "webhook-service" "context" $) }}
       namespace: {{ .Release.Namespace }}
-      path: /mutate-pods
       port: 443
   failurePolicy: Ignore
   matchPolicy: Equivalent
