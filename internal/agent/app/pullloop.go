@@ -166,6 +166,9 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 	if nudge != nil {
 		loop.Nudge, loop.NudgeFloor = nudge, a.NudgeFloor
 	}
+	if a.floor != nil {
+		loop.Floor = a.floor.Floor
+	}
 	err := syncloop.Run(ctx, loop)
 	if err != nil {
 		// Only an interval that is not positive, which the settings of the agent do not allow.

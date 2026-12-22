@@ -473,7 +473,7 @@ func (s *scans) pushStep(ctx context.Context, now time.Time, committed bool) {
 		} else {
 			s.pushFailures = 0
 		}
-		s.pushAfter = now.Add(syncloop.Next(s.a.Config.SyncInterval, syncloop.DefaultMaxWait, s.pushFailures, s.a.draw()))
+		s.pushAfter = now.Add(syncloop.Next(s.a.pullInterval(), syncloop.DefaultMaxWait, s.pushFailures, s.a.draw()))
 		return
 	}
 	s.pushPending, s.pushFailures, s.pushAfter = false, 0, time.Time{}
