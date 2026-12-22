@@ -344,7 +344,7 @@ func TestTheEffectiveIntervalHasASeriesWhileThePollSaysOne(t *testing.T) {
 	}{
 		{"a floor above the interval", 100 * time.Second, true, held},
 		{"a poll that says nothing", 0, false, held},
-		{"none", 0, true, map[string]float64{}},
+		{"no floor", 0, true, map[string]float64{}},
 	} {
 		m.recordEffectiveInterval(treebind, step.effective, step.said)
 
