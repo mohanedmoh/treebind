@@ -541,20 +541,35 @@ func TestTheIssuerWritesAKeyWhenThePathHasNone(t *testing.T) {
 	}
 }
 
+// TestTwoIssuersThatRaceAgreeOnOneKey makes one's write to the configuration race for real: while one is in the middle of its
+// own write, two reads the configuration (which still has no key), makes its own, and writes it first. One's write conflicts
+// and is retried, and the retry has to read the key that two won with, not keep the one it first made for itself.
 func TestTwoIssuersThatRaceAgreeOnOneKey(t *testing.T) {
-	cl := testClient(t, interceptor.Funcs{}, testConfigurationObject())
+	var two *Issuer
+	raced := false
+	cl := testClient(t, interceptor.Funcs{Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+		if raced {
+			return c.Update(ctx, obj, opts...)
+		}
+		raced = true
+		if err := two.Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return apierrors.NewConflict(schema.GroupResource{Group: "admissionregistration.k8s.io", Resource: "mutatingwebhookconfigurations"},
+			obj.GetName(), errors.New("the object has been modified"))
+	}}, testConfigurationObject())
 	one, _ := testIssuerWithPath(cl)
-	two, _ := testIssuerWithPath(cl)
+	two, _ = testIssuerWithPath(cl)
 
 	if err := one.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := two.Reconcile(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 
+	if !raced {
+		t.Fatalf("the race was not made: two never got between one's read and its write")
+	}
 	if one.PathKey() != two.PathKey() {
-		t.Errorf("the two issuers hold the keys %q and %q, want one key", one.PathKey(), two.PathKey())
+		t.Errorf("the two issuers hold the keys %q and %q, want one key: one's retry kept its own key instead of rereading two's", one.PathKey(), two.PathKey())
 	}
 	if one.PathKey() == "" {
 		t.Errorf("PathKey() is empty after a successful Reconcile")
