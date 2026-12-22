@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -500,5 +501,137 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 func TestAnIssuerServesWithoutALeader(t *testing.T) {
 	if (&Issuer{}).NeedLeaderElection() {
 		t.Errorf("an issuer needs the leader: a replica that is not the leader would serve nothing")
+	}
+}
+
+// pathKeyPattern is the shape of a path that holds a key: the prefix, a slash, and 64 lowercase hex characters.
+var pathKeyPattern = regexp.MustCompile(`^/mutate-pods/[0-9a-f]{64}$`)
+
+func testIssuerWithPath(cl client.Client) (*Issuer, *clock) {
+	issuer, clk := testIssuer(cl)
+	issuer.PathPrefix = "/mutate-pods"
+	return issuer, clk
+}
+
+func pathOf(t *testing.T, cl client.Client, n int) string {
+	t.Helper()
+	service := configurationOf(t, cl).Webhooks[n].ClientConfig.Service
+	if service == nil || service.Path == nil {
+		return ""
+	}
+	return *service.Path
+}
+
+func TestTheIssuerWritesAKeyWhenThePathHasNone(t *testing.T) {
+	cl := testClient(t, interceptor.Funcs{}, testConfigurationObject())
+	issuer, _ := testIssuerWithPath(cl)
+
+	reconcile(t, issuer)
+
+	for n := range configurationOf(t, cl).Webhooks {
+		if path := pathOf(t, cl, n); !pathKeyPattern.MatchString(path) {
+			t.Errorf("webhook %d has the path %q, want it to match %s", n, path, pathKeyPattern)
+		}
+	}
+	if key := issuer.PathKey(); !pathKeyPattern.MatchString("/mutate-pods/" + key) {
+		t.Errorf("PathKey() = %q, want 64 lowercase hex characters", key)
+	}
+	if got := pathOf(t, cl, 0); got != "/mutate-pods/"+issuer.PathKey() {
+		t.Errorf("the live path is %q, want it to agree with PathKey()", got)
+	}
+}
+
+func TestTwoIssuersThatRaceAgreeOnOneKey(t *testing.T) {
+	cl := testClient(t, interceptor.Funcs{}, testConfigurationObject())
+	one, _ := testIssuerWithPath(cl)
+	two, _ := testIssuerWithPath(cl)
+
+	if err := one.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := two.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if one.PathKey() != two.PathKey() {
+		t.Errorf("the two issuers hold the keys %q and %q, want one key", one.PathKey(), two.PathKey())
+	}
+	if one.PathKey() == "" {
+		t.Errorf("PathKey() is empty after a successful Reconcile")
+	}
+}
+
+func TestTheIssuerKeepsAKeyThatIsAlreadyThere(t *testing.T) {
+	configuration := testConfigurationObject()
+	const existing = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	path := "/mutate-pods/" + existing
+	for n := range configuration.Webhooks {
+		configuration.Webhooks[n].ClientConfig.Service = &admissionregistrationv1.ServiceReference{Path: &path}
+	}
+	cl := testClient(t, interceptor.Funcs{}, configuration)
+	issuer, _ := testIssuerWithPath(cl)
+
+	reconcile(t, issuer)
+
+	if issuer.PathKey() != existing {
+		t.Errorf("PathKey() = %q, want the key that was already there, %q", issuer.PathKey(), existing)
+	}
+	if got := pathOf(t, cl, 0); got != path {
+		t.Errorf("the live path is %q, want the one that was already there unchanged", got)
+	}
+}
+
+func TestTheIssuerReplacesAPathThatIsNotTheRightShape(t *testing.T) {
+	for _, bad := range []string{
+		"", "/mutate-pods", "/mutate-pods/", "/mutate-pods/" + strings.Repeat("a", 63),
+		"/mutate-pods/" + strings.Repeat("A", 64), "/other-path/" + strings.Repeat("a", 64),
+	} {
+		t.Run(bad, func(t *testing.T) {
+			configuration := testConfigurationObject()
+			if bad != "" {
+				path := bad
+				configuration.Webhooks[0].ClientConfig.Service = &admissionregistrationv1.ServiceReference{Path: &path}
+			}
+			cl := testClient(t, interceptor.Funcs{}, configuration)
+			issuer, _ := testIssuerWithPath(cl)
+
+			reconcile(t, issuer)
+
+			if got := pathOf(t, cl, 0); !pathKeyPattern.MatchString(got) {
+				t.Errorf("the live path is %q, want a replaced key that matches %s", got, pathKeyPattern)
+			}
+		})
+	}
+}
+
+func TestTheIssuerIsNotReadyWithoutAKeyAndIsOnceItHasOne(t *testing.T) {
+	cl := testClient(t, interceptor.Funcs{}, testConfigurationObject())
+	issuer, clk := testIssuerWithPath(cl)
+
+	if err := issuer.Ready(nil); err == nil {
+		t.Errorf("Ready() = nil before a key has been written")
+	}
+
+	settle(t, issuer, clk)
+
+	if err := issuer.Ready(nil); err != nil {
+		t.Errorf("Ready() = %v once the certificate is trusted and a key is held", err)
+	}
+}
+
+func TestAnIssuerWithNoPathPrefixManagesNoKey(t *testing.T) {
+	cl := testClient(t, interceptor.Funcs{}, testConfigurationObject())
+	issuer, clk := testIssuer(cl)
+
+	settle(t, issuer, clk)
+
+	if key := issuer.PathKey(); key != "" {
+		t.Errorf("PathKey() = %q, want none: PathPrefix was not set", key)
+	}
+	if path := pathOf(t, cl, 0); path != "" {
+		t.Errorf("the live path is %q, want it untouched: PathPrefix was not set", path)
+	}
+	if err := issuer.Ready(nil); err != nil {
+		t.Errorf("Ready() = %v once the certificate is trusted, with no path to manage", err)
 	}
 }
