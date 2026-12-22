@@ -60,6 +60,8 @@ const (
 	ReasonUnauthorized = "HookUnauthorized"
 	// ReasonRefused is a call that was answered with any other status.
 	ReasonRefused = "HookRefused"
+	// ReasonNotRun is a call that the agent itself could not come to, because it could not read what is owed or check the writer lock.
+	ReasonNotRun = "HookNotRun"
 )
 
 const (

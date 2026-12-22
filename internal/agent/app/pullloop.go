@@ -198,9 +198,9 @@ type pulls struct {
 	agreedAt func()
 	// tellAt is when the hooks of AfterPull are to be told next of what they are owed, and is zero when nothing is known to be owed.
 	tellAt time.Time
-	// tellFailures is how many times in a row they could not be, and hookNote what the Pull check and the log say of the last.
+	// tellFailures is how many times in a row they could not be, and toldFailure what the log said of the last.
 	tellFailures int
-	hookNote     string
+	toldFailure  string
 	// told is the commit that the hooks ran well for when that could not be forgotten, and is empty otherwise.
 	told string
 	// maintainer packs the objects of the Git directory, and is made at the first pull that passed, and again after an hour
@@ -247,13 +247,9 @@ func (l *pulls) once(ctx context.Context) bool {
 		tidied = tempNote(clearTempObjects(ctx, l.options.Layout.GitDir, l.a.fence))
 	}
 	failed := l.report(ctx, result, err, clearedNote(cleared), tidied, l.recovered(ctx, err))
-	if l.a.Hooks.Has(hook.AfterPull) && ctx.Err() == nil {
-		if (err == nil && (result.Outcome == pull.Advanced || result.Outcome == pull.Resolved)) || l.waiting() {
-			l.tell(ctx)
-		}
-		if ctx.Err() == nil {
-			l.addNote(l.hookNote)
-		}
+	moved := err == nil && (result.Outcome == pull.Advanced || result.Outcome == pull.Resolved)
+	if l.a.Hooks.Has(hook.AfterPull) && ctx.Err() == nil && (moved || l.waiting()) {
+		l.tell(ctx)
 	}
 	note := l.maintenanceNote
 	if err == nil || notRunForRoom(err) {

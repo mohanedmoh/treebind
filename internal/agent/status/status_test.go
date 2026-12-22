@@ -173,6 +173,32 @@ func TestReportFormatWithWhatTheAgentKnowsOfTheGitHost(t *testing.T) {
 	}
 }
 
+// The hook after a pull is a field of its own, for the reason that Reachability is, and what the application said is apart from the message,
+// which is what the operator puts into the status of the Treebind (docs/adr/0094).
+func TestReportFormatSaysHowTheHookAfterAPullWentApartFromTheChecks(t *testing.T) {
+	const want = `{"version":1,"treebind":{"namespace":"apps","name":"dashboards"},` +
+		`"startedAt":"2026-11-12T09:00:00Z","time":"2026-11-12T09:30:00Z","checks":[],` +
+		`"hook":{"name":"Hook","outcome":"Failed","reason":"HookRefused","message":"404","answer":"no such page"}}`
+	said := &Hook{Check: Check{Name: CheckHook, Outcome: string(preflight.Failed), Reason: "HookRefused", Message: "404"}, Answer: "no such page"}
+	handler := NewHandler(func() Report {
+		return Report{Treebind: sampleReport().Treebind, StartedAt: started, Hook: said}
+	}, onlyGoodToken)
+	handler.now = func() time.Time { return reported }
+
+	w := request(handler, http.MethodGet, Path, "Bearer "+goodToken)
+
+	if got := w.Body.String(); got != want {
+		t.Errorf("the report changed:\n got %s\nwant %s", got, want)
+	}
+	var report Report
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil {
+		t.Fatalf("the body is not a report: %v", err)
+	}
+	if report.Hook == nil || *report.Hook != *said || len(report.Checks) != 0 {
+		t.Errorf("read back: hook %+v and checks %+v, want %+v and no checks", report.Hook, report.Checks, said)
+	}
+}
+
 // A check that failed says since when it has failed with its reason, by the agent's clock (docs/adr/0090). It is a field of the
 // check and not a new version of the report: absent for a check that did not fail, as TestReportFormat shows, and from an agent of
 // an earlier release.

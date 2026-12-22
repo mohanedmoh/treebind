@@ -20,6 +20,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -36,9 +40,11 @@ import (
 	"github.com/treebind/treebind/internal/agent/hook"
 	"github.com/treebind/treebind/internal/agent/layout"
 	"github.com/treebind/treebind/internal/agent/lock"
+	"github.com/treebind/treebind/internal/agent/notify"
 	"github.com/treebind/treebind/internal/agent/owed"
 	"github.com/treebind/treebind/internal/agent/pull"
 	"github.com/treebind/treebind/internal/agent/scan"
+	"github.com/treebind/treebind/internal/agent/status"
 )
 
 var errHookBoom = errors.New("boom")
@@ -128,7 +134,9 @@ func (p *owingPuller) Owed(context.Context) (pull.Owed, bool, error) {
 	if p.owedErr != nil || p.owed == nil {
 		return pull.Owed{}, false, p.owedErr
 	}
-	return *p.owed, true, nil
+	owed := *p.owed
+	owed.Commit = owed.To
+	return owed, true, nil
 }
 
 func (p *owingPuller) Waiting() bool { return p.stillOwed() }
@@ -212,7 +220,7 @@ func (h *hooked) pull(t *testing.T, a answer) {
 }
 
 func (h *hooked) event(from, to string, changed ...string) hook.Event {
-	return hook.Event{Point: hook.AfterPull, Dir: h.dir, From: from, To: to, Changed: changed}
+	return hook.Event{Point: hook.AfterPull, Dir: h.dir, From: from, To: to, Commit: to, Changed: changed}
 }
 
 func (h *hooked) wantTold(t *testing.T, want ...hook.Event) {
@@ -359,38 +367,54 @@ func TestTheWaitOfAnAfterPullHookBeginsAgainAfterARunThatWentWell(t *testing.T) 
 	}
 }
 
-// The failure is in the message of the Pull check of every pull while the run is owed, and goes with the run that goes well, which does not
-// wait for a pull.
-func TestTheFailureOfAnAfterPullHookIsSaidUntilARunGoesWell(t *testing.T) {
-	const said = `the hook "import" of AfterPull failed: boom`
+// hookReport is the report's field of the hooks, and fails the test when there is none.
+func hookReport(t *testing.T, r *running) status.Hook {
+	t.Helper()
+	got := r.report(t).Hook
+	if got == nil {
+		t.Fatal("the report says nothing of the hooks")
+	}
+	if got.Name != status.CheckHook {
+		t.Errorf("the check is named %q, want %q", got.Name, status.CheckHook)
+	}
+	return *got
+}
+
+// The failure is a field of the report while the run is owed, whatever the pulls say, and goes with the run that goes well, which does not
+// wait for a pull. The Pull check says nothing of it, because the pull did what it is for.
+func TestTheFailureOfAnAfterPullHookIsReportedUntilARunGoesWell(t *testing.T) {
+	const said = `the hook "import" of AfterPull failed: boom; it is tried again until it goes well`
 	var up atomic.Bool
 	h := startHooked(t, time.Minute, &owingPuller{}, failsUntil(&up))
-	message := func() string {
-		t.Helper()
-		got, _ := pullCheck(t, h.running)
-		if got.Outcome != outcomePassed {
-			t.Errorf("pull = %+v, want it passed: a hook that fails does not undo the pull", got)
-		}
-		return got.Message
+	if got := h.report(t).Hook; got != nil {
+		t.Errorf("hook = %+v before the agent has looked whether a run is owed, want none", got)
+	}
+	h.turn(t)
+	if got := hookReport(t, h.running); got.Outcome != outcomePassed || got.Reason != notify.ReasonSucceeded || !got.Since.IsZero() {
+		t.Errorf("hook = %+v, want it passed when nothing is owed", got)
 	}
 
 	h.pull(t, advanced(testCommit, otherCommit))
-	if got := message(); !strings.Contains(got, "advanced the checkout") || strings.Count(got, said) != 1 {
-		t.Errorf("message = %q, want what the pull did and the failure once", got)
+	first := hookReport(t, h.running)
+	if first.Outcome != outcomeFailed || first.Reason != notify.ReasonNotRun || first.Message != said || first.Since.IsZero() {
+		t.Errorf("hook = %+v, want it failed, since when, and %q", first, said)
 	}
 	h.pull(t, upToDate(otherCommit))
-	if got := message(); !strings.Contains(got, "at the tip") || strings.Count(got, said) != 1 {
-		t.Errorf("message = %q, want what the pull found and the failure once", got)
+	if got := hookReport(t, h.running); got.Message != said || !got.Since.Equal(first.Since) {
+		t.Errorf("hook = %+v, want it as before, since %s", got, first.Since)
+	}
+	if got, _ := pullCheck(t, h.running); got.Outcome != outcomePassed || strings.Contains(got.Message, "hook") {
+		t.Errorf("pull = %+v, want it passed and with nothing of the hook", got)
 	}
 
 	up.Store(true)
 	h.gate = h.clock.passUntil(t, "a run that goes well", h.gate, func() bool { return !h.puller.stillOwed() })
+	if got := hookReport(t, h.running); got.Outcome != outcomePassed || got.Reason != notify.ReasonSucceeded || !got.Since.IsZero() ||
+		!strings.HasSuffix(got.Message, "up to the commit "+otherCommit[:12]) {
+		t.Errorf("hook = %+v, want it passed, with the commit", got)
+	}
 	if len(h.puller.began) != 0 {
 		t.Error("the run that went well waited for a pull")
-	}
-	h.pull(t, upToDate(otherCommit))
-	if got := message(); !strings.Contains(got, "at the tip") || strings.Contains(got, "hook") {
-		t.Errorf("message = %q, want what the pull found and nothing of the hook", got)
 	}
 
 	// A failure that comes back is a new one, and is in the log again. One that stays the same is there once.
@@ -457,6 +481,9 @@ func TestAnAfterPullHookThatRanWellIsNotRunAgainWhenItCannotBeForgotten(t *testi
 		h.turn(t)
 	}
 	h.wantTold(t, h.event("", testCommit))
+	if got := hookReport(t, h.running); got.Outcome != outcomePassed {
+		t.Errorf("hook = %+v, want it passed", got)
+	}
 	if text := h.logs.String(); strings.Contains(text, "a hook of the loop failed") || strings.Count(text, "a file that cannot be removed") != 1 {
 		t.Errorf("the log is %s, want no failure of a hook, and once what could not be done", text)
 	}
@@ -474,6 +501,96 @@ func TestAnAfterPullHookThatRanWellIsNotRunAgainWhenItCannotBeForgotten(t *testi
 	h.wantTold(t, h.event("", testCommit), h.event("", otherCommit), h.event("", testCommit))
 	if h.puller.stillOwed() {
 		t.Error("the run is still owed")
+	}
+}
+
+// A run that came to nothing, because what was owed was taken back, is no failure any more.
+func TestAFailureOfAnAfterPullHookEndsWhenNothingIsOwed(t *testing.T) {
+	h := startHooked(t, time.Minute, &owingPuller{owed: &pull.Owed{To: testCommit}}, fails)
+	h.turn(t)
+	if got := hookReport(t, h.running); got.Outcome != outcomeFailed {
+		t.Errorf("hook = %+v, want it failed", got)
+	}
+	_ = h.puller.Told(t.Context())
+	h.turn(t)
+	if got := hookReport(t, h.running); got.Outcome != outcomePassed {
+		t.Errorf("hook = %+v, want it passed", got)
+	}
+}
+
+// The whole of the call: the settings of the agent, a real repository, and an application that is down at first. The application is asked
+// once for the files of the first checkout, and until it answers well, and what it says is in the report and not in the message.
+func TestTheApplicationIsCalledAfterAPull(t *testing.T) {
+	f := gittest.New(t)
+	first := f.Publish(testBranch, map[string]string{jsonA: "a\n", jsonB: "b\n"})
+	f.Layout(subDir)
+	type called struct{ commit, body string }
+	calls, status503 := make(chan called, 10), atomic.Bool{}
+	application := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		calls <- called{r.Header.Get(notify.HeaderCommit), string(body)}
+		if status503.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, "starting\n")
+		}
+	}))
+	defer application.Close()
+	clock := newGatedWall()
+	r := start(t, func(o *Options) {
+		onTheClaim(f, clock)(o)
+		o.Config.PostPull = &notify.Options{
+			Namespace: o.Config.Namespace, Name: o.Config.Name, Service: "dashboards", Port: 3000, Path: "/reload", Timeout: 10 * time.Second,
+			ChangedPaths: true, Paths: []string{jsonA},
+			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, network, application.Listener.Addr().String())
+			},
+		}
+	})
+	want := func(commit, paths string) {
+		t.Helper()
+		expected := called{commit, fmt.Sprintf(`{"treebind":"apps/dashboards","commit":%q,"changedPaths":%s}`, commit, paths)}
+		if n := len(calls); n != 1 {
+			t.Fatalf("the application was called %d times, want once", n)
+		}
+		if got := <-calls; got != expected {
+			t.Errorf("the application was called with %+v, want %+v", got, expected)
+		}
+	}
+	gate := clock.wait(t)
+	gate = clock.passUntil(t, "the call for the first checkout", gate, func() bool { return len(calls) > 0 })
+	want(first, `["`+jsonA+`"]`)
+
+	status503.Store(true)
+	second := f.Publish(testBranch, map[string]string{jsonA: "changed\n"})
+	gate = clock.passUntil(t, "a call that is refused", gate, func() bool { return len(calls) > 0 })
+	want(second, `["`+jsonA+`"]`)
+	got := hookReport(t, r)
+	if got.Reason != notify.ReasonRefused || got.Answer != "starting" || !strings.Contains(got.Message, "503") || strings.Contains(got.Message, "starting") {
+		t.Errorf("hook = %+v, want it refused with 503, and the answer apart from the message", got)
+	}
+
+	status503.Store(false)
+	gate = clock.passUntil(t, "the next try", gate, func() bool { return len(calls) > 0 })
+	want(second, `["`+jsonA+`"]`)
+	if got := hookReport(t, r); got.Outcome != outcomePassed || got.Answer != "" {
+		t.Errorf("hook = %+v, want it passed", got)
+	}
+
+	// A change of a file that is not one of the hook's is no call, and nothing is owed after it.
+	third := f.Publish(testBranch, map[string]string{jsonB: "changed\n"})
+	clock.passUntil(t, "a pull that is no call", gate, func() bool {
+		return strings.HasSuffix(hookReport(t, r).Message, third[:12])
+	})
+	if n := len(calls); n != 0 {
+		t.Errorf("the application was called %d times for a file that is not one of the hook's", n)
+	}
+}
+
+// Settings that the call refuses stop the agent, which says why, and are not a hook that never runs.
+func TestAnAgentWithAHookThatCannotBeRightDoesNotStart(t *testing.T) {
+	r := start(t, func(o *Options) { o.Config.PostPull = &notify.Options{Service: "a.b"} })
+	if err := r.waitStopped(t); err == nil {
+		t.Error("the agent stopped with no error")
 	}
 }
 
@@ -506,8 +623,8 @@ func TestAnAfterPullHookDoesNotRunWhileWhatIsOwedCannotBeTold(t *testing.T) {
 	h := startHooked(t, time.Minute, &owingPuller{owedErr: errors.New("the update was cut off")}, runsWell)
 	h.pull(t, advanced(testCommit, otherCommit))
 	h.wantTold(t)
-	if got, _ := pullCheck(t, h.running); !strings.Contains(got.Message, "the update was cut off") {
-		t.Errorf("pull = %+v, want it to say why the hooks were not told", got)
+	if got := hookReport(t, h.running); got.Reason != notify.ReasonNotRun || !strings.Contains(got.Message, "the update was cut off") {
+		t.Errorf("hook = %+v, want it to say why the hooks were not told", got)
 	}
 
 	h.puller.mu.Lock()
@@ -772,8 +889,8 @@ func TestAnAgentThatStartsAgainTellsTheHooksWhatTheOneBeforeItCouldNot(t *testin
 		return runs(2)(clock, gate, log)
 	})
 	want := []hook.Event{
-		{Point: hook.AfterPull, Dir: dir, To: first, Changed: []string{jsonA, jsonB}},
-		{Point: hook.AfterPull, Dir: dir, From: first, To: second, Changed: []string{jsonB}},
+		{Point: hook.AfterPull, Dir: dir, To: first, Commit: first, Changed: []string{jsonA, jsonB}},
+		{Point: hook.AfterPull, Dir: dir, From: first, To: second, Commit: second, Changed: []string{jsonB}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the first agent told %+v, want %+v", got, want)
