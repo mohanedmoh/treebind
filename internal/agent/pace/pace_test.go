@@ -19,6 +19,7 @@ package pace
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -140,6 +141,9 @@ func TestAFileThatIsLongerThanAFloorIsNotReadWhole(t *testing.T) {
 	}
 	f.holds(t, string(long))
 	f.want(t, 100*time.Second, 1)
+	// The start of a file that is too long says a floor, which is not taken: the file is not one that the operator wrote.
+	f.holds(t, "30s"+strings.Repeat(" ", 100))
+	f.want(t, 100*time.Second, 1)
 }
 
 func TestAReaderWithNothingToWarnWithStillReads(t *testing.T) {
@@ -159,6 +163,7 @@ func TestTheOperatorWritesAFloorInWholeSecondsRoundedUp(t *testing.T) {
 	}{
 		{0, "0s"},
 		{-time.Second, "0s"},
+		{-time.Hour, "0s"},
 		{time.Millisecond, "1s"},
 		{100 * time.Second, "100s"},
 		{93*time.Second + time.Millisecond, "94s"},

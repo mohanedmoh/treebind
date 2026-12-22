@@ -39,7 +39,12 @@ Treebinds, or one with short intervals, does not take the share of the others. I
 those that ask for more (max-min fairness). A Treebind that asks for less than its share keeps its interval.
 
 **The first pull is not floored.** It stays in the phase of `spec.sync.interval`, so that a sync pod is ready as soon as before,
-and a replacement of the sync pods (#249, ADR 0065) takes no longer.
+and a replacement of the sync pods (#249, ADR 0065) takes no longer. Until a pull has not failed, the failures are tried again
+from the interval too, so that a start that cannot reach the host yet, as when the network of the pod is not ready, does not
+wait out a long floor. A host that is down or that refuses the credentials is then asked with the wait of ADR 0024, which grows
+to 5 minutes.
+
+**A push that did not work waits the floored interval** before it is tried again, worked out from the floor as it is then.
 
 **Pushes, the calls of a start and REST calls are not counted.** A push is made when there is a commit to send, and the commits of
 an hour are bounded already (ADR 0035). A start asks the host once or twice, and agents start rarely. A pull request is
@@ -55,6 +60,9 @@ its interval. A file that is there and cannot be read keeps the last floor that 
 - The price is latency: past the budget, a change of the repository reaches the volume later. A delivery of a webhook (ADR 0088)
   still calls for a pull, but not sooner after the last one than the floor.
 - A Treebind that pulls more slowly than its share is not slowed, and a cluster under the budget sees no change at all.
+- A floor that falls lets the agents whose wait it ends pull within a minute or two, as the kubelet brings them the new file,
+  which is a burst once. A pull that a webhook calls for comes at the floor with no jitter, so a host with many deliveries gets a
+  little more than the budget. A floor is at most 24 hours, which holds the budget up to 1,440 Treebinds for each poll a minute.
 - `Synced` waits four intervals for a step that heals itself (ADR 0090), and has to count with the floored interval, or a host
   with a floor would turn `Synced` `False` for a step that is tried again no sooner than the floor.
 - An agent of an earlier release ignores the file and pulls at its interval until its sync pod is replaced.

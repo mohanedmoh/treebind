@@ -127,9 +127,104 @@ func TestAFloorThatRisesPutsOffAPullThatIsNotYetDue(t *testing.T) {
 }
 
 func TestTheBackoffGrowsFromTheFloor(t *testing.T) {
-	// The first pull fails: the wait after it is drawn between the floor and twice the floor, and the random source says half.
-	pulls, _ := floored(t, Options{}, 3, always(100*time.Second), 1)
-	wantAt(t, pulls, 10, 160, 260)
+	// The second pull fails: the wait after it is drawn between the floor and twice the floor, and the random source says half.
+	pulls, _ := floored(t, Options{}, 4, always(100*time.Second), 2)
+	wantAt(t, pulls, 10, 110, 260, 360)
+}
+
+// A start that cannot reach the repository yet, as when the network of the pod is not ready, is tried again from the interval:
+// the floor does not hold back the first pull that works, which the pod is ready after.
+func TestUntilAPullDoesNotFailTheRetryGrowsFromTheIntervalAndNotFromTheFloor(t *testing.T) {
+	pulls, _ := floored(t, Options{}, 4, always(100*time.Second), 1, 2)
+	wantAt(t, pulls, 10, 55, 130, 230)
+}
+
+func TestAWaitBesideScansIsNotLongerThanTheRecheckEither(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clock := newTickClock()
+	pulls := 0
+	err := Run(ctx, Options{
+		Interval: interval, Phase: 10 * time.Second, ScanInterval: time.Hour, Clock: clock,
+		Random: func() float64 { return 0.5 },
+		Floor:  func() time.Duration { return 30 * time.Minute },
+		Pull: func(context.Context) bool {
+			if pulls++; pulls == 2 {
+				cancel()
+			}
+			return false
+		},
+		Scan: func(context.Context, time.Time) time.Duration { return 0 },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if longest := slices.Max(clock.waits); longest != DefaultRecheck {
+		t.Errorf("the longest wait was %v, want %v", longest, DefaultRecheck)
+	}
+}
+
+// stoppingClock is a clock whose wait ends at the moment the loop is told to stop.
+type stoppingClock struct {
+	now  time.Time
+	stop context.CancelFunc
+}
+
+func (c *stoppingClock) Now() time.Time { return c.now }
+
+func (c *stoppingClock) After(d time.Duration) <-chan time.Time {
+	c.now = c.now.Add(d)
+	c.stop()
+	ch := make(chan time.Time, 1)
+	ch <- c.now
+	return ch
+}
+
+// A wait that has passed and a stop that has come are both ready at once, and a select takes either: the stop wins.
+func TestAStopThatComesAsAFlooredWaitEndsWins(t *testing.T) {
+	for range 64 {
+		ctx, cancel := context.WithCancel(t.Context())
+		pulls := 0
+		err := Run(ctx, Options{
+			Interval: interval, Phase: time.Second, Clock: &stoppingClock{stop: cancel},
+			Floor: func() time.Duration { return 0 },
+			Pull:  func(context.Context) bool { pulls++; return false },
+		})
+		cancel()
+		if err != nil || pulls != 0 {
+			t.Fatalf("Run = %v with %d pulls, want it stopped with none", err, pulls)
+		}
+	}
+}
+
+// The floor is for the floor: a loop that has none waits as it did, one wait for one pull however long.
+func TestWithNoFloorAWaitIsNotSplit(t *testing.T) {
+	for _, scans := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		clock := newTickClock()
+		pulls := 0
+		o := Options{
+			Interval: 5 * time.Minute, Phase: 10 * time.Second, Clock: clock, Random: func() float64 { return 0.5 },
+			Nudge: make(chan struct{}),
+			Pull: func(context.Context) bool {
+				if pulls++; pulls == 2 {
+					cancel()
+				}
+				return false
+			},
+		}
+		if scans {
+			o.ScanInterval = time.Hour
+			o.Scan = func(context.Context, time.Time) time.Duration { return 0 }
+		}
+		if err := Run(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		if longest := slices.Max(clock.waits); longest != 5*time.Minute {
+			t.Errorf("with scans %v the longest wait was %v, want the one wait of 5m", scans, longest)
+		}
+	}
 }
 
 func TestAFloorHoldsBesideScans(t *testing.T) {

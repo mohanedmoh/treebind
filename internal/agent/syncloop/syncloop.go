@@ -143,9 +143,11 @@ type Options struct {
 	NudgeFloor time.Duration
 
 	// Floor, when it is set and says more than the Interval, is the wait between two pulls in its place: the wait after a pull
-	// that did not fail is Floor moved by the jitter, and the wait after failures grows from it. A nudge does not bring a pull
-	// closer to the one before than it. It does not move the first pull, which comes at the Phase. It is called again at each
-	// wake of the loop, so it has to be cheap. A loop with a Floor needs a Clock that is a WallClock.
+	// that did not fail is Floor moved by the jitter, and the wait after failures grows from it, once a pull has not failed.
+	// Until then the failures are tried again from the Interval, so that a start that cannot reach the repository yet does not
+	// wait out a long floor. A nudge does not bring a pull closer to the one before than the floor. It does not move the first
+	// pull, which comes at the Phase. It is called again at each wake of the loop, so it has to be cheap. A loop with a Floor
+	// needs a Clock that is a WallClock.
 	Floor func() time.Duration
 	// Recheck is the longest single wait while there is a Floor. DefaultRecheck when it is zero.
 	Recheck time.Duration
@@ -276,6 +278,8 @@ type schedule struct {
 	lastEnd  time.Time
 	failures int
 	draw     float64
+	// answered says that a pull has not failed since the loop began, so that the floor holds for the failures that follow.
+	answered bool
 	// nudged is when the first nudge since the last pull came that asks for a pull, and zero when none did.
 	nudged time.Time
 }
@@ -286,11 +290,16 @@ type schedule struct {
 func (s *schedule) due() time.Time {
 	var floor time.Duration
 	if s.o.Floor != nil {
-		floor = max(s.o.Floor(), 0)
+		floor = s.o.Floor()
 	}
 	at := s.start.Add(s.o.Phase)
 	if !s.lastEnd.IsZero() {
-		at = s.lastEnd.Add(Next(max(s.o.Interval, floor), s.o.MaxWait, s.failures, s.draw))
+		// Every pull so far has failed when none has been answered, and the floor does not hold back the retries of a start.
+		between := s.o.Interval
+		if s.answered {
+			between = max(between, floor)
+		}
+		at = s.lastEnd.Add(Next(between, s.o.MaxWait, s.failures, s.draw))
 	}
 	if s.nudged.IsZero() {
 		return at
@@ -319,7 +328,7 @@ func (s *schedule) ran(end time.Time, failed bool) {
 	if failed {
 		s.failures++
 	} else {
-		s.failures = 0
+		s.failures, s.answered = 0, true
 	}
 	s.lastEnd, s.draw, s.nudged = end, s.o.Random(), time.Time{}
 }

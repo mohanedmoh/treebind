@@ -134,3 +134,42 @@ func TestAPushThatFailedIsTriedAgainAfterTheFlooredInterval(t *testing.T) {
 		t.Errorf("the pusher was called %d times after the floored interval, want 2", n)
 	}
 }
+
+// The wait of a push that failed is worked out from the floor as it is when the push is due, so that a floor that falls is not
+// waited out, as for a pull.
+func TestAFloorThatFallsShortensTheWaitForAPushThatFailed(t *testing.T) {
+	w := newPushWorld()
+	w.pusher.answer = func(n int) (push.Result, error) {
+		if n == 1 {
+			return push.Result{}, pushFailure(push.ReasonNonFastForward, "the repository refused it")
+		}
+		return pushed(1), nil
+	}
+	file := floorFile(t, "1h")
+	start(t, w.with(func(o *Options) { o.Config.PullFloorFile = file }))
+	w.scanner.awaitBegun(t)
+
+	// The push of the first scan fails. The interval of the settings is 30s, and the scans are 3s apart.
+	w.next(t, scanAnswer{})
+	for range 5 {
+		w.next(t, scanAnswer{})
+	}
+	if n := w.pusher.calls.Load(); n != 1 {
+		t.Fatalf("the pusher was called %d times within the floor, want 1", n)
+	}
+	// With the floor gone, the wait is the interval of 30s from the failure, and no shorter.
+	writeFloor(t, file, "0s")
+	for range 3 {
+		w.next(t, scanAnswer{})
+	}
+	if n := w.pusher.calls.Load(); n != 1 {
+		t.Fatalf("the pusher was called %d times within the interval of the settings, want 1", n)
+	}
+	for range 3 {
+		w.next(t, scanAnswer{})
+	}
+
+	if n := w.pusher.calls.Load(); n != 2 {
+		t.Errorf("the pusher was called %d times after the floor fell and the interval passed, want 2", n)
+	}
+}
