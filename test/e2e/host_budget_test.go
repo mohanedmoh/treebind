@@ -201,7 +201,8 @@ func hostBudget() {
 				g.Expect(hbDelayed(g, name)).To(HavePrefix("False|"))
 			}, 3*time.Minute).Should(Succeed())
 		}
-		time.Sleep(10 * time.Second)
+		// The agent says that it holds no floor as soon as it has read the file, and its loop acts on it at its next wake.
+		time.Sleep(70 * time.Second)
 		start = time.Now()
 		time.Sleep(time.Minute)
 		again := hbConnections(start)
