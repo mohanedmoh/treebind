@@ -148,13 +148,15 @@ type scans struct {
 	// pusher is what pushes the commits. It is nil when it could not be made, which the Push check says, and when
 	// the agent has none. A push is tried when pushPending says that commits may wait: at the first scan, for
 	// commits that an earlier run left, after a commit, and again after a try that did not work, no sooner than
-	// pushAfter. pushFailures counts the tries in a row that failed in a way that a longer wait is for.
+	// pushDue. pushFailedAt is when the last try failed, and zero when the next may come at once, and pushDraw is the random
+	// number of the wait after it. pushFailures counts the tries in a row that failed in a way that a longer wait is for.
 	pusher      Pusher
 	pushPending bool
 	// pulls is what makes the pull request of the own branch, and is nil for an agent that makes none, or one that cannot (the check
 	// says so).
 	pulls        PullRequests
-	pushAfter    time.Time
+	pushFailedAt time.Time
+	pushDraw     float64
 	pushFailures int
 	loggedPush   []string
 	// pullRequestPending says that the pull request of the own branch is to be made or looked for, for the commit pullRequestHead: a
@@ -413,7 +415,7 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	if due := s.pullRequestAfter.Sub(now); s.pullRequestPending && due > 0 && (next == 0 || due < next) {
 		next = due
 	}
-	if due := s.pushAfter.Sub(now); s.pushPending && due > 0 && (next == 0 || due < next) {
+	if due := s.pushDue().Sub(now); s.pushPending && due > 0 && (next == 0 || due < next) {
 		// A push that was refused is tried at the scan after its wait, which a long wait of the scans would pass.
 		next = due
 	}
@@ -435,12 +437,21 @@ func (s *scans) pushSoon() {
 	if s.pusher == nil {
 		return
 	}
-	s.pushPending, s.pushAfter, s.pushFailures = true, time.Time{}, 0
+	s.pushPending, s.pushFailedAt, s.pushFailures = true, time.Time{}, 0
 	// Not at the end of a wait that slow scans made long.
 	select {
 	case s.soon <- struct{}{}:
 	default:
 	}
+}
+
+// pushDue is the time from which a push may be tried: the zero time, which is at once, or a wait after the try that failed
+// last. The wait is worked out from the floor as it is now (pullInterval), so that a floor that falls is not waited out.
+func (s *scans) pushDue() time.Time {
+	if s.pushFailedAt.IsZero() {
+		return time.Time{}
+	}
+	return s.pushFailedAt.Add(syncloop.Next(s.a.pullInterval(), syncloop.DefaultMaxWait, s.pushFailures, s.pushDraw))
 }
 
 // pushStep pushes the commits of the checkout when some may wait and the wait after a failed try is over, and puts
@@ -455,7 +466,7 @@ func (s *scans) pushStep(ctx context.Context, now time.Time, committed bool) {
 	if committed {
 		s.pushPending = true
 	}
-	if !s.pushPending || now.Before(s.pushAfter) {
+	if !s.pushPending || now.Before(s.pushDue()) {
 		return
 	}
 	result, err := s.pusher.Push(ctx)
@@ -473,10 +484,10 @@ func (s *scans) pushStep(ctx context.Context, now time.Time, committed bool) {
 		} else {
 			s.pushFailures = 0
 		}
-		s.pushAfter = now.Add(syncloop.Next(s.a.Config.SyncInterval, syncloop.DefaultMaxWait, s.pushFailures, s.a.draw()))
+		s.pushFailedAt, s.pushDraw = now, s.a.draw()
 		return
 	}
-	s.pushPending, s.pushFailures, s.pushAfter = false, 0, time.Time{}
+	s.pushPending, s.pushFailures, s.pushFailedAt = false, 0, time.Time{}
 	if result.OwnBranch && s.pulls != nil && (result.Outcome == push.Pushed || result.Outcome == push.NothingToPush) {
 		// The commits are on the own branch, and the pull request of it is made or looked for next.
 		s.pullRequestPending, s.pullRequestHead, s.pullRequestAfter, s.pullRequestFailures = true, result.To, time.Time{}, 0

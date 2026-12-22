@@ -113,6 +113,10 @@ type Report struct {
 	// LocalChanges says how the agent finds the files that change on the volume, for a Treebind that syncs in both
 	// directions once it scans (docs/adr/0079). It is absent otherwise, and from an agent of an earlier release.
 	LocalChanges *LocalChanges `json:"localChanges,omitempty"`
+	// PullFloorSeconds is the floor under the pull interval that the agent holds its pulls to, in seconds, as the operator
+	// gave it and as the agent reads it when the report is made: zero says that it has none. It is absent for an agent that
+	// is given no floor to read, such as one of an earlier release or one in a pod that does not mount it (docs/adr/0091).
+	PullFloorSeconds *int64 `json:"pullFloorSeconds,omitempty"`
 }
 
 // Which writes of the volume the file events of the sync pod cover, the values of LocalChanges.FileEvents.

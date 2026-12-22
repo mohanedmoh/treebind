@@ -55,6 +55,7 @@ import (
 	"github.com/mohanedmoh/treebind/internal/agent/layout"
 	"github.com/mohanedmoh/treebind/internal/agent/lock"
 	"github.com/mohanedmoh/treebind/internal/agent/maintain"
+	"github.com/mohanedmoh/treebind/internal/agent/pace"
 	"github.com/mohanedmoh/treebind/internal/agent/preflight"
 	"github.com/mohanedmoh/treebind/internal/agent/pull"
 	"github.com/mohanedmoh/treebind/internal/agent/pullrequest"
@@ -126,7 +127,7 @@ type Options struct {
 	// It defaults to none, so that nothing is fetched: the agent starts with checkout.Open.
 	Checkout func(ctx context.Context, options checkout.Options) (checkout.Result, error)
 	// NewPuller makes what pulls into the checkout, once the checkout is made, and the pulls go on
-	// every Config.SyncInterval until the agent stops. It defaults to none, so that nothing is pulled:
+	// every Config.SyncInterval, or every floor that the operator gives when that is longer, until the agent stops. It defaults to none, so that nothing is pulled:
 	// the agent starts with pull.New. Both sync directions only pull for now.
 	NewPuller func(options pull.Options) (Puller, error)
 	// NewScanner makes what scans the synced directory for local changes, once the checkout is made, for a
@@ -216,6 +217,9 @@ type agent struct {
 	// holder names this start of the agent in the writer lock: the name of its pod, and a token
 	// that differs between two starts of it.
 	holder string
+	// floor reads the floor under the pull interval that the operator gives, and is nil for an agent that is given none
+	// (docs/adr/0091).
+	floor *pace.File
 	// held is the writer lock once it is taken, which the fence of a pull checks.
 	held atomic.Pointer[lock.Lock]
 	// nudge is where a delivery of the webhook that is right asks the pull loop for a pull, and is nil while there is no loop: before the
@@ -280,6 +284,11 @@ func Run(ctx context.Context, options Options) error {
 	a.refuse = &rateLimit{every: refusedLogEvery, now: a.Now}
 	a.stuck = &rateLimit{every: stuckLogEvery, now: a.Now}
 	a.beats = heartbeat.New(a.HeartbeatClock)
+	if a.Config.PullFloorFile != "" {
+		a.floor = pace.Open(a.Config.PullFloorFile, func(err error) {
+			a.Logger.Warn("the floor under the pull interval cannot be read, so the last one that was read is kept", "error", err)
+		})
+	}
 
 	listener := a.Listener
 	if listener == nil {
@@ -453,7 +462,22 @@ func (a *agent) report() status.Report {
 		report.LeftOut, report.Reachability, report.FSType = latest.leftOut, latest.reachability, latest.fsType
 		report.Volume, report.Probe, report.LocalChanges = latest.room, latest.probe, latest.localChanges
 	}
+	// Read now and not at the last publish, so that a floor that changes is in the report before the next pull, which a floor
+	// can put a long way off.
+	if a.floor != nil {
+		seconds := int64(a.floor.Floor() / time.Second)
+		report.PullFloorSeconds = &seconds
+	}
 	return report
+}
+
+// pullInterval is how long the agent waits between two pulls of the repository: the interval of the settings, or the floor
+// that the operator gives when it is longer (docs/adr/0091).
+func (a *agent) pullInterval() time.Duration {
+	if a.floor == nil {
+		return a.Config.SyncInterval
+	}
+	return max(a.Config.SyncInterval, a.floor.Floor())
 }
 
 // becomeReady turns the readiness on, once, and says why in the log. It is called after the report holds what made

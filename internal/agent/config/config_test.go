@@ -101,13 +101,15 @@ func TestFromEnvTakesWhatTheOperatorSets(t *testing.T) {
 	env[EnvMountPath] = "/data/dashboards"
 	env[EnvStatusAddr] = "127.0.0.1:9000"
 	env[EnvStatusKeysFile] = "/keys/jwks.json"
+	env[EnvPullFloorFile] = "/keys/pull-floor"
 
 	config, err := fromMap(env)
 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.MountPath != "/data/dashboards" || config.StatusAddr != "127.0.0.1:9000" || config.StatusKeysFile != "/keys/jwks.json" {
+	if config.MountPath != "/data/dashboards" || config.StatusAddr != "127.0.0.1:9000" || config.StatusKeysFile != "/keys/jwks.json" ||
+		config.PullFloorFile != "/keys/pull-floor" {
 		t.Errorf("the settings were not taken: %+v", config)
 	}
 }
@@ -319,6 +321,8 @@ func TestFromEnvRefusesWhatCannotWork(t *testing.T) {
 		{"a mount path with a slash at the end", map[string]string{EnvMountPath: "/work/"}, EnvMountPath + " must be an absolute path"},
 		{"a relative keys file", map[string]string{EnvStatusKeysFile: "jwks.json"}, EnvStatusKeysFile + " must be an absolute path"},
 		{"a keys file that climbs out", map[string]string{EnvStatusKeysFile: "/etc/../jwks.json"}, EnvStatusKeysFile + " must be an absolute path"},
+		{"a relative floor file", map[string]string{EnvPullFloorFile: "pull-floor"}, EnvPullFloorFile + " must be an absolute path"},
+		{"a floor file that climbs out", map[string]string{EnvPullFloorFile: "/etc/../pull-floor"}, EnvPullFloorFile + " must be an absolute path"},
 		{"an address with no port", map[string]string{EnvStatusAddr: "localhost"}, EnvStatusAddr + " must be an address with a port"},
 		{"an address that is a port only", map[string]string{EnvStatusAddr: "8080"}, EnvStatusAddr + " must be an address with a port"},
 		{"an address with an empty port", map[string]string{EnvStatusAddr: "localhost:"}, EnvStatusAddr + " must be an address with a port"},

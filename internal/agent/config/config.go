@@ -147,6 +147,9 @@ const (
 	EnvStatusAudience = "TREEBIND_STATUS_AUDIENCE"
 	EnvStatusSubject  = "TREEBIND_STATUS_SUBJECT"
 	EnvStatusKeysFile = "TREEBIND_STATUS_KEYS_FILE"
+	// EnvPullFloorFile is the file of the floor under the pull interval, which the operator writes (docs/adr/0091). A pod
+	// that has none has no floor.
+	EnvPullFloorFile = "TREEBIND_PULL_FLOOR_FILE"
 )
 
 // The defaults of the settings that have one.
@@ -310,6 +313,9 @@ type Config struct {
 	StatusIssuer, StatusAudience, StatusSubject string
 	// StatusKeysFile is the file with the cluster's public signing keys.
 	StatusKeysFile string
+	// PullFloorFile is the file of the floor under the pull interval, which the operator writes, or empty when there is none:
+	// the agent then pulls at SyncInterval and reports no floor (docs/adr/0091).
+	PullFloorFile string
 }
 
 // FromEnv reads the settings with getenv, which is os.Getenv in the agent. It
@@ -375,6 +381,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		StatusAudience:           get(EnvStatusAudience),
 		StatusSubject:            get(EnvStatusSubject),
 		StatusKeysFile:           orDefault(get(EnvStatusKeysFile), DefaultStatusKeys),
+		PullFloorFile:            get(EnvPullFloorFile),
 	}
 	err := config.validate()
 	if intervalErr != nil {
@@ -541,6 +548,9 @@ func (c Config) validate() error {
 	}
 	if !cleanAbsolute(c.StatusKeysFile) {
 		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvStatusKeysFile))
+	}
+	if c.PullFloorFile != "" && !cleanAbsolute(c.PullFloorFile) {
+		problems = append(problems, fmt.Errorf("%s must be an absolute path with no .. and no trailing slash", EnvPullFloorFile))
 	}
 	if !validAddress(c.StatusAddr) {
 		problems = append(problems, fmt.Errorf("%s must be an address with a port from 0 to 65535, such as :8080", EnvStatusAddr))

@@ -615,7 +615,10 @@ against `time`, when the agent made the report, to hold a step that puts itself 
 mount that the `Mount` check found, such as `ext4`, with nothing else of that mount. It is absent until the check has found the
 mounted volume, and the operator copies it into [`status.volume.fsType`](#the-claim-in-statusvolume). For a Treebind that syncs in
 both directions, `localChanges` says how the changes on the volume are found, `scanIntervalSeconds` and `fileEvents`, which the
-operator copies into [`status.volume`](#the-claim-in-statusvolume) as `scanInterval` and `fileEvents`. `leftOut` counts the
+operator copies into [`status.volume`](#the-claim-in-statusvolume) as `scanInterval` and `fileEvents`. `pullFloorSeconds` is the floor
+under the pull interval that the operator gives the agent, in seconds, `0` when there is none, as the agent reads it when the
+report is made: the agent waits at least this long between two pulls ([ADR 0091](adr/0091-the-operator-gives-the-agents-of-a-git-host-a-floor-under-their-pull-interval.md)).
+It is absent from an agent of an earlier release, and from a pod that is given no floor to read. `leftOut` counts the
 changed files that are left out of the commits, by reason ([`FilesLeftOut`](#filesleftout)), and `reachability` is a check
 named `Reachability` that says whether the Git host answered, with what the probe found and the host and the address it tried,
 and `since` when it failed, as a check has ([`GitHostReachable`](#githostreachable)). It is a field of its own and not one of
