@@ -303,7 +303,8 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			"lastSyncedCommit", treebind.Status.LastSyncedCommit, "fsType", fsTypeOfVolume(treebind.Status.Volume))
 	}
 	r.report(treebind, before, polled.synced)
-	r.Metrics.recordVolume(treebind, polled.volume, polled.volumeSaid)
+	r.Metrics.recordVolume(treebind, polled.volume, polled.said)
+	r.Metrics.recordEffectiveInterval(treebind, polled.effectiveInterval, polled.said)
 
 	if outcome.failure != nil {
 		return ctrl.Result{RequeueAfter: jittered(statusPollRetryInterval)}, nil

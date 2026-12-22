@@ -58,6 +58,36 @@ func TestPullsDelayedSaysWhetherTheBudgetRaisesTheInterval(t *testing.T) {
 	}
 }
 
+// What a poll says of the interval that the agent pulls at: the longer of spec.sync.interval and the floor that the report
+// says, and none for a report that says no floor, or while the sync is not known.
+func TestThePollSaysTheIntervalThatTheAgentPullsAt(t *testing.T) {
+	treebind := syncTreebind(bidirectional, treebindv1alpha1.TreebindStatus{})
+	treebind.Spec.Sync.Interval = &metav1.Duration{Duration: 30 * time.Second}
+	report := func(floor *int64) *status.Report {
+		report := syncReport(bidirectional, commitOne)
+		report.PullFloorSeconds = floor
+		return report
+	}
+	for name, test := range map[string]struct {
+		report      *status.Report
+		unreachable metav1.ConditionStatus
+		want        time.Duration
+		said        bool
+	}{
+		"a floor above the interval": {report(new(int64(100))), no, 100 * time.Second, true},
+		"a floor below it":           {report(new(int64(10))), no, 30 * time.Second, true},
+		"a floor of zero":            {report(new(int64(0))), no, 30 * time.Second, true},
+		"no floor said":              {report(nil), no, 0, true},
+		"an agent not reached":       {report(new(int64(100))), yes, 0, true},
+		"a poll that says nothing":   {nil, no, 0, false},
+	} {
+		got := syncStatusOf(treebind, test.report, test.unreachable, 0, hashOfSpec)
+		if got.effectiveInterval != test.want || got.said != test.said {
+			t.Errorf("%s: an interval of %v, said %t, want %v and %t", name, got.effectiveInterval, got.said, test.want, test.said)
+		}
+	}
+}
+
 // While the operator cannot tell, it says Unknown of PullsDelayed for the same reason as of Synced.
 func TestPullsDelayedIsUnknownWithSynced(t *testing.T) {
 	polled := unknownSyncStatus(treebindv1alpha1.ReasonAgentOutdated, agentOutdatedMessage, 3)

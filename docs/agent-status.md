@@ -214,7 +214,8 @@ the volume later
 | `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
 
 The condition says what the agent holds, which reaches it a minute or two after the operator writes it. Like `FilesLeftOut`, it
-makes no event when it turns `Unknown`, or turns `False` from `Unknown`.
+makes no event when it turns `Unknown`, or turns `False` from `Unknown`. The metric
+[`treebind_sync_effective_interval_seconds`](metrics-and-events.md#metrics) has the interval that the agent pulls at.
 
 ### VolumeReady
 

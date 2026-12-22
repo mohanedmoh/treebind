@@ -129,6 +129,7 @@ kill $FORWARD
 | `treebind_status_condition` | gauge | `namespace`, `name`, `condition`, `status`, `reason` | A condition of the Treebind with its status and its reason, of value 1. Each condition has one series, of what it says now: `Ready`, `SpecSupported`, `VolumeReady`, `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow`, `PullsDelayed` and `AgentUnreachable` |
 | `treebind_sync_outcome_changes_total` | counter | `namespace`, `name`, `condition`, `status`, `reason` | The changes of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow`, `PullsDelayed` and `VolumeReady` that the operator wrote, by what they changed to. One for each event above |
 | `treebind_sync_interval_seconds` | gauge | `namespace`, `name` | `spec.sync.interval`, in seconds |
+| `treebind_sync_effective_interval_seconds` | gauge | `namespace`, `name` | How often the sync agent pulls now, in seconds: the longer of `spec.sync.interval` and the floor under it that the agent says it holds for the [budget of the Git host](pull.md#a-budget-for-each-git-host). It has no series until the agent says a floor, and none while its sync is not known or for an agent of an earlier release, which says none |
 | `treebind_last_synced_commit_timestamp_seconds` | gauge | `namespace`, `name` | `status.lastSyncTime`: when the volume and the repository came to agree at `status.lastSyncedCommit`. It moves only when the commit changes, and is absent until there is one |
 | `treebind_in_sync_last_seen_timestamp_seconds` | gauge | `namespace`, `name` | When the operator last read a report that said `InSync` or `PullRequestOpen`. It stops while the sync fails, is pending, or cannot be read, and while the sync pod does not run. A pull request that waits for a person is no failure, so it does not stop it, and neither does a failure that the sync puts right by itself before it has lasted four intervals ([`Synced`](agent-status.md#synced)) |
 | `treebind_volume_size_bytes` | gauge | `namespace`, `name` | The size of the file system of the claim, in bytes, as the sync agent measured it at its last pull. It has no series for a file system that says no size, or while the agent is not known |
@@ -151,7 +152,7 @@ kill $FORWARD
   ([operator replicas](operator-replicas.md)). The other serves the endpoint with no series of a Treebind. After a failover the
   new leader makes every series again at its first poll of each Treebind, within a poll interval.
 - **A Treebind that is deleted takes its series with it**, the counters too, as soon as the operator sees the deletion.
-- **How many series.** A Treebind has 16 gauge series, one for each of its 10 conditions and the 6 others, and a counter series
+- **How many series.** A Treebind has 17 gauge series, one for each of its 10 conditions and the 7 others, and a counter series
   for each status and reason that `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow`, `PullsDelayed` and `VolumeReady` have changed to since
   the replica began to lead: a handful, and at most about 40. No label holds a commit, a file,
   a message or a time.
@@ -170,13 +171,15 @@ The project ships no rule, because how long a sync may wait before a person is c
 the expressions to start from.
 
 **No sync has succeeded for several intervals.** The time that the operator last saw the Treebind in sync, against five of
-its intervals, and never less than 10 minutes, because the operator reads a report every 30 seconds, a fifth more or less,
-and the scrape and the evaluation add their own intervals:
+the intervals that its agent pulls at, and never less than 10 minutes, because the operator reads a report every 30 seconds,
+a fifth more or less, and the scrape and the evaluation add their own intervals. A [budget of the Git host](pull.md#a-budget-for-each-git-host)
+can raise that interval above `spec.sync.interval`, and the `or` takes `spec.sync.interval` for a Treebind whose agent says
+none:
 
 <!-- tested: promql-not-in-sync -->
 ```promql
 time() - treebind_in_sync_last_seen_timestamp_seconds
-  > clamp_min(5 * treebind_sync_interval_seconds, 600)
+  > clamp_min(5 * (treebind_sync_effective_interval_seconds or treebind_sync_interval_seconds), 600)
 ```
 
 It fires for a sync that fails, for one that is pending, as with a second agent on the claim, for an agent that the operator
@@ -216,7 +219,7 @@ spec:
   - name: treebind
     rules:
     - alert: TreebindNotInSync
-      expr: time() - treebind_in_sync_last_seen_timestamp_seconds > clamp_min(5 * treebind_sync_interval_seconds, 600)
+      expr: time() - treebind_in_sync_last_seen_timestamp_seconds > clamp_min(5 * (treebind_sync_effective_interval_seconds or treebind_sync_interval_seconds), 600)
       labels:
         severity: warning
       annotations:

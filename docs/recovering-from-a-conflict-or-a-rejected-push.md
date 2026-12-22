@@ -546,13 +546,14 @@ kubectl delete pod <name>-sync-0
 
 ## Noticing that nothing has synced for a while
 
-With Prometheus, alert on the time that the operator last saw the Treebind in sync, against its interval. The operator exports it
-for every Treebind, and this fires when that time is older than five intervals, and never sooner than 10 minutes:
+With Prometheus, alert on the time that the operator last saw the Treebind in sync, against the interval that its agent pulls at.
+The operator exports it for every Treebind, and this fires when that time is older than five intervals, and never sooner than 10
+minutes:
 
 <!-- tested: promql-not-in-sync -->
 ```promql
 time() - treebind_in_sync_last_seen_timestamp_seconds
-  > clamp_min(5 * treebind_sync_interval_seconds, 600)
+  > clamp_min(5 * (treebind_sync_effective_interval_seconds or treebind_sync_interval_seconds), 600)
 ```
 
 It fires for a step that keeps failing, for a sync that stays pending, as with a second agent on the claim, for an agent that the

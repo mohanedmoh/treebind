@@ -1017,10 +1017,16 @@ var _ = Describe("The status poller", func() {
 				return meta.FindStatusCondition(get().Status.Conditions, treebindv1alpha1.ConditionPullsDelayed)
 			}
 
+			effective := func() []float64 {
+				return slices.Collect(maps.Values(gatheredSeries(registry, metricEffectiveInterval)))
+			}
+
 			held(100)
+			Expect(effective()).To(Equal([]float64{100}))
 			Expect(delayed()).To(And(HaveField("Status", metav1.ConditionTrue), HaveField("Reason", treebindv1alpha1.ReasonGitHostBudget),
 				HaveField("Message", ContainSubstring("every 1m40s and not every 30s"))))
 			held(0)
+			Expect(effective()).To(Equal([]float64{30}))
 			Expect(delayed()).To(And(HaveField("Status", metav1.ConditionFalse), HaveField("Reason", treebindv1alpha1.ReasonWithinBudget)))
 
 			Expect(recorder.summaries()).To(Equal([]string{

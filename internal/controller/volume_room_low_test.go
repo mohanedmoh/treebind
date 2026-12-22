@@ -338,8 +338,8 @@ func TestWhichPollsSaySomethingOfTheClaim(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := syncStatusOf(treebind, c.report, c.unreachable, c.unreadFor, hashOfSpec)
 
-			if got.volumeSaid != c.said || (got.volume != nil) != c.volume {
-				t.Errorf("volumeSaid = %t and volume %v, want %t and a volume %t", got.volumeSaid, got.volume, c.said, c.volume)
+			if got.said != c.said || (got.volume != nil) != c.volume {
+				t.Errorf("said = %t and volume %v, want %t and a volume %t", got.said, got.volume, c.said, c.volume)
 			}
 		})
 	}
