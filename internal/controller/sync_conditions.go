@@ -323,7 +323,8 @@ func syncStatusOf(
 		agreedCommit = agreed.Commit
 	}
 	direction := treebind.Spec.Sync.Direction
-	synced := syncedConditionOf(report, direction, syncInterval(treebind), agreedCommit, generation)
+	// Synced holds a failure that waits for the repository for four tries, and a try is no sooner than the floor.
+	synced := syncedConditionOf(report, direction, flooredInterval(syncInterval(treebind), report), agreedCommit, generation)
 	conflict := conflictConditionOf(report, direction, treebind.Spec.Sync.ConflictPolicy, synced, generation)
 	leftOut := filesLeftOutConditionOf(report, direction, generation)
 	reachable := gitHostReachableConditionOf(report, generation, httpsProxyOf(treebind) != "")

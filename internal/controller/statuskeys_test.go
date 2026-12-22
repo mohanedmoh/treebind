@@ -46,10 +46,16 @@ import (
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	"github.com/mohanedmoh/treebind/internal/agent/auth"
 	agentconfig "github.com/mohanedmoh/treebind/internal/agent/config"
+	"github.com/mohanedmoh/treebind/internal/agent/pace"
 )
 
 // foreignData is the content of a ConfigMap that the operator did not make.
 const foreignData = "somebody else's"
+
+// keysData is what the ConfigMap of keys holds with no floor under the pull interval.
+func keysData(keys []byte) map[string]string {
+	return map[string]string{statusKeysFile: string(keys), pace.Key: "0s"}
+}
 
 // staticKeys is a KeySource that returns what a test says.
 type staticKeys struct {
@@ -105,7 +111,7 @@ func signToken(t testing.TB, key *rsa.PrivateKey, kid string, claims map[string]
 func TestTheAgentAcceptsTheKeysTheOperatorPublishes(t *testing.T) {
 	treebind := newTreebind(testTreebindName)
 	treebind.Namespace = testNamespace
-	configMap := desiredStatusKeys(treebind, testKeySet())
+	configMap := desiredStatusKeys(treebind, statusKeysData(testKeySet(), 100*time.Second))
 	container, pod := agentContainer(t, treebind)
 
 	env := map[string]string{}
@@ -152,6 +158,11 @@ func TestTheAgentAcceptsTheKeysTheOperatorPublishes(t *testing.T) {
 		}
 	}
 	keysFile := filepath.Join(dir, strings.TrimPrefix(config.StatusKeysFile, mount.MountPath+"/"))
+	// The floor under the pull interval is in the same volume, and the agent reads it as the operator writes it.
+	floorFile := filepath.Join(dir, strings.TrimPrefix(config.PullFloorFile, mount.MountPath+"/"))
+	if got := pace.Open(floorFile, func(err error) { t.Error(err) }).Floor(); got != 100*time.Second {
+		t.Errorf("the agent reads a floor of %v from %s, want the 100s that the operator wrote", got, config.PullFloorFile)
+	}
 
 	verifier, err := auth.New(auth.Config{
 		Issuer: config.StatusIssuer, Audience: config.StatusAudience, Subject: config.StatusSubject, KeysFile: keysFile,
@@ -369,11 +380,84 @@ var _ = Describe("The ConfigMap of keys", func() {
 		return got
 	}
 
+	Context("when the operator has a budget for the Git host", func() {
+		var listed *listedTreebinds
+
+		BeforeEach(func() {
+			listed = &listedTreebinds{}
+			listed.set(pollers(namespace, paceURL, 30*time.Second, 1000), nil)
+			publisher.Pace = &Pacer{Reader: listed, Budget: HostBudget{PollsPerMinute: 600}, now: clock.Now}
+			treebind.Spec.Repository.URL = paceURL
+		})
+
+		It("holds the floor of the Treebind beside the keys, and writes it again when the floor changes", func() {
+			Expect(ensure()).To(Succeed())
+			Expect(get().Data).To(HaveKeyWithValue(pace.Key, "100s"))
+			Expect(ensure()).To(Succeed())
+			Expect(writes.get()).To(Equal(writeCounts{creates: 1, patches: 1}))
+
+			listed.set(pollers(namespace, paceURL, 30*time.Second, 100), nil)
+			clock.Advance(recountAfter)
+			Expect(ensure()).To(Succeed())
+
+			Expect(get().Data).To(Equal(keysData(testKeySet())))
+			Expect(writes.get()).To(Equal(writeCounts{creates: 1, patches: 2}))
+		})
+
+		It("writes nothing while the floors were never counted", func() {
+			listed.set(nil, errors.New("the cache is not ready"))
+
+			Expect(ensure()).To(MatchError(ContainSubstring("the cache is not ready")))
+			Expect(writes.get()).To(Equal(writeCounts{}))
+		})
+
+		It("does not leave an older floor when a second writer of the same ConfigMap comes while the first writes", func() {
+			Expect(ensure()).To(Succeed())
+			listed.set(pollers(namespace, paceURL, 30*time.Second, 2000), nil)
+			clock.Advance(statusKeysRepublish)
+
+			var held atomic.Bool
+			release, patched := make(chan struct{}), make(chan struct{}, 8)
+			watching, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			slow := interceptor.NewClient(watching, interceptor.Funcs{
+				Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch,
+					opts ...client.PatchOption,
+				) error {
+					if held.CompareAndSwap(false, true) {
+						patched <- struct{}{}
+						<-release
+					} else {
+						defer func() { patched <- struct{}{} }()
+					}
+					return c.Patch(ctx, obj, patch, opts...)
+				},
+			})
+			var both sync.WaitGroup
+			write := func() {
+				both.Go(func() {
+					defer GinkgoRecover()
+					Expect(publisher.Ensure(ctx, slow, k8sClient.Scheme(), treebind)).To(Succeed())
+				})
+			}
+			write()
+			Eventually(patched).Should(Receive()) // the first is held on its way to the API server
+			listed.set(pollers(namespace, paceURL, 30*time.Second, 100), nil)
+			clock.Advance(recountAfter)
+			write()
+			Consistently(patched, 300*time.Millisecond).ShouldNot(Receive())
+			close(release)
+			both.Wait()
+
+			Expect(get().Data).To(HaveKeyWithValue(pace.Key, "0s"))
+		})
+	})
+
 	It("is created with the keys under the name the pod mounts, and the Treebind as its owner", func() {
 		Expect(ensure()).To(Succeed())
 
 		got := get()
-		Expect(got.Data).To(Equal(map[string]string{statusKeysFile: string(testKeySet())}))
+		Expect(got.Data).To(Equal(keysData(testKeySet())))
 		Expect(got.Labels).To(Equal(objectLabels(treebind)))
 		ref := metav1.GetControllerOf(got)
 		Expect(ref).NotTo(BeNil())
@@ -428,7 +512,7 @@ var _ = Describe("The ConfigMap of keys", func() {
 
 		Expect(other.Ensure(ctx, raced, k8sClient.Scheme(), treebind)).To(Succeed())
 
-		Expect(get().Data).To(Equal(map[string]string{statusKeysFile: string(rotated)}))
+		Expect(get().Data).To(Equal(keysData(rotated)))
 		Expect(patches.Load()).To(Equal(int32(2)))
 	})
 
@@ -442,7 +526,7 @@ var _ = Describe("The ConfigMap of keys", func() {
 
 		// A later write is one patch.
 		Expect(writes.get()).To(Equal(writeCounts{creates: 1, patches: 2}))
-		Expect(get().Data).To(Equal(map[string]string{statusKeysFile: string(changed)}))
+		Expect(get().Data).To(Equal(keysData(changed)))
 	})
 
 	It("is written again once the copy is old, which puts back what someone edited", func() {
@@ -454,7 +538,7 @@ var _ = Describe("The ConfigMap of keys", func() {
 		clock.Advance(statusKeysRepublish)
 		Expect(ensure()).To(Succeed())
 
-		Expect(get().Data).To(Equal(map[string]string{statusKeysFile: string(testKeySet())}))
+		Expect(get().Data).To(Equal(keysData(testKeySet())))
 	})
 
 	It("is written again once the copy is old, which puts back a ConfigMap that someone emptied", func() {
@@ -467,7 +551,7 @@ var _ = Describe("The ConfigMap of keys", func() {
 		clock.Advance(statusKeysRepublish)
 		Expect(ensure()).To(Succeed())
 
-		Expect(get().Data).To(Equal(map[string]string{statusKeysFile: string(testKeySet())}))
+		Expect(get().Data).To(Equal(keysData(testKeySet())))
 	})
 
 	It("is created again once the copy is old, if someone deleted it", func() {

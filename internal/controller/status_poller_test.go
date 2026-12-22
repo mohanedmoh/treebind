@@ -311,7 +311,7 @@ var _ = Describe("The status poller", func() {
 		Expect(keys.refreshes.Load()).To(Equal(int32(1)))
 		configMap := &corev1.ConfigMap{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: treebind.Name + "-sync-keys"}, configMap)).To(Succeed())
-		Expect(configMap.Data).To(Equal(map[string]string{statusKeysFile: string(rotated)}))
+		Expect(configMap.Data).To(Equal(keysData(rotated)))
 		expectCondition(metav1.ConditionUnknown, treebindv1alpha1.ReasonPollFailing)
 	})
 

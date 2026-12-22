@@ -59,6 +59,8 @@ func TestSyncedHoldsAFailureThatPutsItselfRightForFourIntervals(t *testing.T) {
 		checks []status.Check
 		// noTime takes the time of the report away.
 		noTime bool
+		// floor is the pullFloorSeconds of the report, which is left out when nil.
+		floor  *int64
 		synced *wantCondition
 		// conflict is compared when it is set.
 		conflict *wantCondition
@@ -159,6 +161,36 @@ func TestSyncedHoldsAFailureThatPutsItselfRightForFourIntervals(t *testing.T) {
 			synced: fetchFailedSaid,
 		},
 		{
+			name:      "a floor above the interval lengthens the grace: four of the floor are held",
+			direction: bidirectional, agreed: commitOne, floor: new(int64(100)),
+			checks: []status.Check{failingFor(fetchFailed, 400*time.Second-time.Second)},
+			synced: inSync,
+		},
+		{
+			name:      "and said when the floored interval has passed four times",
+			direction: bidirectional, agreed: commitOne, floor: new(int64(100)),
+			checks: []status.Check{failingFor(fetchFailed, 400*time.Second)},
+			synced: fetchFailedSaid,
+		},
+		{
+			name:      "a floor below the interval, or none, changes nothing",
+			direction: bidirectional, agreed: commitOne, floor: new(int64(10)),
+			checks: []status.Check{failingFor(fetchFailed, 2*time.Minute)},
+			synced: fetchFailedSaid,
+		},
+		{
+			name:      "a floor below zero is not one",
+			direction: bidirectional, agreed: commitOne, floor: new(int64(-100)),
+			checks: []status.Check{failingFor(fetchFailed, 2*time.Minute)},
+			synced: fetchFailedSaid,
+		},
+		{
+			name:      "a floor longer than a day, which no operator gives, counts as a day",
+			direction: bidirectional, agreed: commitOne, floor: new(int64(math.MaxInt64)),
+			checks: []status.Check{failingFor(fetchFailed, 4*24*time.Hour)},
+			synced: fetchFailedSaid,
+		},
+		{
 			name:      "of two failures the one that has lasted four intervals, though it is not the first",
 			direction: bidirectional, agreed: commitOne,
 			checks: []status.Check{
@@ -197,6 +229,7 @@ func TestSyncedHoldsAFailureThatPutsItselfRightForFourIntervals(t *testing.T) {
 			if tc.noTime {
 				report.Time = time.Time{}
 			}
+			report.PullFloorSeconds = tc.floor
 
 			got := syncStatusOf(treebind, report, no, 0, hashOfSpec)
 

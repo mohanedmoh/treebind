@@ -469,6 +469,13 @@ where it granted `get`, `list` and `watch`. An operator without the role writes 
 template does not change, so no sync pod is replaced for it
 ([ADR 0065](adr/0065-status-volume-names-the-driver-of-the-volume-and-the-optional-role-that-reads-it-only-gets.md)).
 
+From the release that holds the pulls of a Git host to a budget on, the sync pod mounts a second file of the ConfigMap of
+its keys, the floor under its pull interval, and is told where it is, so every sync pod is replaced once at the upgrade, a
+few at a time (above), as at every release that changes the agent image. A sidecar gets the file when its application's pods
+are made again. An operator of an earlier release writes no floor, and an agent of an earlier release reads none and pulls at
+`spec.sync.interval`, though the operator counts it as if it held its floor
+([ADR 0091](adr/0091-the-operator-gives-the-agents-of-a-git-host-a-floor-under-their-pull-interval.md)).
+
 From the release that writes `status.volume.fsType` on, the sync agent reports the type of the file system of its volume. A
 Treebind gets `fsType` once its sync pod runs the new agent, which the upgrade replaces a few at a time (above), and at the
 first poll of it. An agent of an earlier release, as one of a pinned `agent.image` or `AGENT_IMAGE`, reports none, and its
@@ -597,6 +604,11 @@ token, the operator reads the keys again at once, because that is what a rotatio
 the cluster's keys looks like before the new keys have reached the pod. The kubelet
 takes about a minute to show a changed ConfigMap in a running pod, so after a
 rotation `PollFailing` for a short time is normal.
+
+The same ConfigMap holds `pull-floor`, the least time between two pulls that the budget of
+the Git host asks of this agent, `0s` for none. The agent reads it where it reads the keys,
+and the operator writes it again when it changes
+([ADR 0091](adr/0091-the-operator-gives-the-agents-of-a-git-host-a-floor-under-their-pull-interval.md)).
 
 The operator may create and patch ConfigMaps in every namespace for this, and nothing
 else: it reads no ConfigMap and changes only one that the Treebind owns. A ConfigMap

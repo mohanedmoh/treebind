@@ -29,7 +29,19 @@ import (
 
 	treebindv1alpha1 "github.com/mohanedmoh/treebind/api/v1alpha1"
 	"github.com/mohanedmoh/treebind/internal/agent/pace"
+	"github.com/mohanedmoh/treebind/internal/agent/status"
 )
+
+// flooredInterval is how often the agent of the report pulls: the longer of the interval of the Treebind and the floor that
+// the agent holds (docs/adr/0091). A floor that is below zero counts as none, and one longer than pace.Max, which no
+// operator gives, as that.
+func flooredInterval(interval time.Duration, report *status.Report) time.Duration {
+	if report.PullFloorSeconds == nil {
+		return interval
+	}
+	seconds := max(min(*report.PullFloorSeconds, int64(pace.Max/time.Second)), 0)
+	return max(interval, time.Duration(seconds)*time.Second)
+}
 
 // The operator holds the sync agents of one Git host to a budget of polls a minute, by giving each a floor under its pull
 // interval (docs/adr/0091, R-19). This file says how the budget is set and how it is shared; pacer.go says when.
@@ -46,6 +58,9 @@ const (
 	// again.
 	publishUp   = 1.1
 	publishDown = 0.8
+
+	// crowdedAt is the share of its budget above which a host that had a floor keeps it.
+	crowdedAt = 0.9
 
 	// roundUp is how far above a whole second a floor has to be to be rounded up to the next one, which keeps a floor that is a
 	// whole number of seconds from becoming one more by the error of a floating point division.
@@ -174,8 +189,13 @@ func demand(treebinds []treebindv1alpha1.Treebind) map[string]map[string][]float
 // Treebinds, so that a member that asks for less than the others keeps what it asks for, and what it does not use goes to
 // those that ask for more. A group that is not slowed has no floor.
 func floorsOf(treebinds []treebindv1alpha1.Treebind, budget HostBudget) map[paceGroup]time.Duration {
+	return floorsFrom(demand(treebinds), budget)
+}
+
+// floorsFrom is floorsOf of a demand that was counted already.
+func floorsFrom(asked map[string]map[string][]float64, budget HostBudget) map[paceGroup]time.Duration {
 	var floors map[paceGroup]time.Duration
-	for host, namespaces := range demand(treebinds) {
+	for host, namespaces := range asked {
 		polls := float64(budget.of(host))
 		if polls <= 0 {
 			continue
