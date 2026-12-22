@@ -56,7 +56,7 @@
     {
       "id": 1,
       "type": "row",
-      "title": "What needs attention?",
+      "title": "Needs attention",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -69,7 +69,7 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "How many Treebinds does the operator report?",
+      "title": "Treebinds",
       "description": "The Treebinds that the operator has series of. 0 while there are Treebinds in the cluster means that Prometheus reads nothing of them from the operator.",
       "datasource": {
         "type": "prometheus",
@@ -77,7 +77,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
+        "w": 4,
         "x": 0,
         "y": 1
       },
@@ -130,7 +130,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "How many Treebinds are not ready?",
+      "title": "Not ready",
       "description": "The Treebinds whose Ready is False or Unknown.",
       "datasource": {
         "type": "prometheus",
@@ -138,8 +138,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 8,
+        "w": 4,
+        "x": 4,
         "y": 1
       },
       "fieldConfig": {
@@ -195,7 +195,7 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "How many Treebinds are not synced?",
+      "title": "Not synced",
       "description": "The Treebinds whose Synced is False or Unknown: a step fails, or the sync is still to come, as after a start of the sync pod.",
       "datasource": {
         "type": "prometheus",
@@ -203,8 +203,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 16,
+        "w": 4,
+        "x": 8,
         "y": 1
       },
       "fieldConfig": {
@@ -260,7 +260,7 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "How many have not synced for five intervals?",
+      "title": "Late",
       "description": "What the alert TreebindNotInSync alerts on: not seen in sync for five intervals of the agent, and at least 10 minutes.",
       "datasource": {
         "type": "prometheus",
@@ -268,9 +268,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 0,
-        "y": 5
+        "w": 4,
+        "x": 12,
+        "y": 1
       },
       "fieldConfig": {
         "defaults": {
@@ -325,7 +325,7 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "How many conflicts wait for a person?",
+      "title": "Conflicts",
       "description": "The Treebinds whose Conflict is True: a conflict that the policy could not resolve, which waits for a person.",
       "datasource": {
         "type": "prometheus",
@@ -333,9 +333,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 8,
-        "y": 5
+        "w": 4,
+        "x": 16,
+        "y": 1
       },
       "fieldConfig": {
         "defaults": {
@@ -390,7 +390,7 @@
     {
       "id": 7,
       "type": "stat",
-      "title": "How many volumes are low on room?",
+      "title": "Low on room",
       "description": "The Treebinds whose VolumeRoomLow is True: less than 10% of the claim is free.",
       "datasource": {
         "type": "prometheus",
@@ -398,9 +398,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 16,
-        "y": 5
+        "w": 4,
+        "x": 20,
+        "y": 1
       },
       "fieldConfig": {
         "defaults": {
@@ -455,7 +455,7 @@
     {
       "id": 8,
       "type": "table",
-      "title": "Which Treebinds need attention, and why?",
+      "title": "What is wrong, and why",
       "description": "Every condition that says something is wrong, with its reason. The page agent-status.md says what each reason means and what to do.",
       "datasource": {
         "type": "prometheus",
@@ -465,13 +465,26 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 9
+        "y": 5
       },
       "fieldConfig": {
         "defaults": {
           "unit": "none"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true,
@@ -525,7 +538,7 @@
     {
       "id": 9,
       "type": "table",
-      "title": "Which Treebinds have changes that are held back?",
+      "title": "Changes that are held back",
       "description": "Changed files that are left out of the commits, commits that wait in a pull request, and a failed commit or push. The operator has no metric that counts the files that wait to be committed.",
       "datasource": {
         "type": "prometheus",
@@ -535,13 +548,26 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 9
+        "y": 5
       },
       "fieldConfig": {
         "defaults": {
           "unit": "none"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true,
@@ -595,12 +621,12 @@
     {
       "id": 10,
       "type": "row",
-      "title": "What does each condition say, by reason?",
+      "title": "Conditions by reason",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 14
       },
       "collapsed": false,
       "panels": []
@@ -608,7 +634,7 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "How many Treebinds are ready, and why not?",
+      "title": "Ready",
       "description": "Whether the sync pod is ready and no step waits for a person. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -618,7 +644,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 19
+        "y": 15
       },
       "fieldConfig": {
         "defaults": {
@@ -636,7 +662,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -666,7 +738,7 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "How many Treebinds are synced, and why not?",
+      "title": "Synced",
       "description": "Whether the volume and the repository are in step. The reason of False is the step that failed. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -676,7 +748,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 19
+        "y": 15
       },
       "fieldConfig": {
         "defaults": {
@@ -694,7 +766,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -724,7 +842,7 @@
     {
       "id": 13,
       "type": "timeseries",
-      "title": "How many Treebinds have a conflict, and of what kind?",
+      "title": "Conflict",
       "description": "True is a conflict that waits for a person. ConflictResolved is one that the policy resolved. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -734,7 +852,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 26
+        "y": 22
       },
       "fieldConfig": {
         "defaults": {
@@ -752,7 +870,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -782,7 +946,7 @@
     {
       "id": 14,
       "type": "timeseries",
-      "title": "How many Treebinds leave changed files out, and why?",
+      "title": "FilesLeftOut",
       "description": "True is a changed file that the agent does not commit, such as one with a secret or one that is too large. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -792,7 +956,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 26
+        "y": 22
       },
       "fieldConfig": {
         "defaults": {
@@ -810,7 +974,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -840,7 +1050,7 @@
     {
       "id": 15,
       "type": "timeseries",
-      "title": "How many claims can hold a checkout, and why can others not?",
+      "title": "VolumeReady",
       "description": "False is a claim that the operator refuses, or a volume that failed a check of the sync agent. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -850,7 +1060,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 33
+        "y": 29
       },
       "fieldConfig": {
         "defaults": {
@@ -868,7 +1078,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -898,7 +1154,7 @@
     {
       "id": 16,
       "type": "timeseries",
-      "title": "How many sync agents reach their Git host, and why do others not?",
+      "title": "GitHostReachable",
       "description": "False is a probe of the sync agent that got no connection. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -908,7 +1164,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 33
+        "y": 29
       },
       "fieldConfig": {
         "defaults": {
@@ -926,7 +1182,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -956,7 +1258,7 @@
     {
       "id": 17,
       "type": "timeseries",
-      "title": "How has the number of claims that are low on room changed?",
+      "title": "VolumeRoomLow",
       "description": "True is less than 10% of the claim free. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -966,7 +1268,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 40
+        "y": 36
       },
       "fieldConfig": {
         "defaults": {
@@ -984,7 +1286,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -1014,7 +1362,7 @@
     {
       "id": 18,
       "type": "timeseries",
-      "title": "How many Treebinds does the budget of the Git host slow down?",
+      "title": "PullsDelayed",
       "description": "True is an agent that waits longer than spec.sync.interval, for the budget of polls of its Git host. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -1024,7 +1372,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 40
+        "y": 36
       },
       "fieldConfig": {
         "defaults": {
@@ -1042,7 +1390,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -1072,7 +1466,7 @@
     {
       "id": 19,
       "type": "timeseries",
-      "title": "How many sync agents can the operator not read?",
+      "title": "AgentUnreachable",
       "description": "True is a report that the operator has not read for 3 minutes. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -1082,7 +1476,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 47
+        "y": 43
       },
       "fieldConfig": {
         "defaults": {
@@ -1100,7 +1494,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -1130,7 +1570,7 @@
     {
       "id": 20,
       "type": "timeseries",
-      "title": "How many specs does the operator support?",
+      "title": "SpecSupported",
       "description": "False is a spec that asks for what this release does not do. The number of Treebinds by status and reason.",
       "datasource": {
         "type": "prometheus",
@@ -1140,7 +1580,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 47
+        "y": 43
       },
       "fieldConfig": {
         "defaults": {
@@ -1158,7 +1598,53 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -1188,12 +1674,12 @@
     {
       "id": 21,
       "type": "row",
-      "title": "How long since the last sync, and how often does each agent pull?",
+      "title": "Last sync and pull interval",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 54
+        "y": 50
       },
       "collapsed": false,
       "panels": []
@@ -1201,7 +1687,7 @@
     {
       "id": 22,
       "type": "timeseries",
-      "title": "How long ago was each Treebind last seen in sync?",
+      "title": "Time since last seen in sync",
       "description": "Since the operator last read a report that said InSync or PullRequestOpen. It grows while a sync fails, is pending or cannot be read, and is what to alert on.",
       "datasource": {
         "type": "prometheus",
@@ -1211,7 +1697,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 55
+        "y": 51
       },
       "fieldConfig": {
         "defaults": {
@@ -1254,7 +1740,7 @@
     {
       "id": 23,
       "type": "timeseries",
-      "title": "How long ago did the synced commit of each Treebind change?",
+      "title": "Time since the synced commit changed",
       "description": "Since status.lastSyncTime. A Treebind with nothing to sync keeps its commit for days and is well.",
       "datasource": {
         "type": "prometheus",
@@ -1264,7 +1750,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 55
+        "y": 51
       },
       "fieldConfig": {
         "defaults": {
@@ -1307,7 +1793,7 @@
     {
       "id": 24,
       "type": "timeseries",
-      "title": "How often does each agent pull now?",
+      "title": "Pull interval",
       "description": "spec.sync.interval, or the longer floor that the agent holds for the budget of its Git host.",
       "datasource": {
         "type": "prometheus",
@@ -1317,7 +1803,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 63
+        "y": 59
       },
       "fieldConfig": {
         "defaults": {
@@ -1360,7 +1846,7 @@
     {
       "id": 25,
       "type": "timeseries",
-      "title": "How much longer than spec.sync.interval does each slowed agent wait?",
+      "title": "Extra wait for the budget of the Git host",
       "description": "The floor of the budget of the Git host, less spec.sync.interval. Empty while no agent is slowed.",
       "datasource": {
         "type": "prometheus",
@@ -1370,7 +1856,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 63
+        "y": 59
       },
       "fieldConfig": {
         "defaults": {
@@ -1413,12 +1899,12 @@
     {
       "id": 26,
       "type": "row",
-      "title": "How full are the volumes?",
+      "title": "Volumes",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 71
+        "y": 67
       },
       "collapsed": false,
       "panels": []
@@ -1426,7 +1912,7 @@
     {
       "id": 27,
       "type": "timeseries",
-      "title": "How full is each volume?",
+      "title": "Volume used",
       "description": "The used share of the file system of the claim, for a user who is not root. VolumeRoomLow is True above 90%.",
       "datasource": {
         "type": "prometheus",
@@ -1436,7 +1922,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 72
+        "y": 68
       },
       "fieldConfig": {
         "defaults": {
@@ -1499,7 +1985,7 @@
     {
       "id": 28,
       "type": "timeseries",
-      "title": "How much room is free on each volume?",
+      "title": "Volume free",
       "description": "What is free of the file system of the claim for a user who is not root. The sync stops when 4 MiB are left.",
       "datasource": {
         "type": "prometheus",
@@ -1509,7 +1995,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 72
+        "y": 68
       },
       "fieldConfig": {
         "defaults": {
@@ -1552,7 +2038,7 @@
     {
       "id": 29,
       "type": "timeseries",
-      "title": "How large is the history in each Git directory?",
+      "title": "Size of the Git directory",
       "description": "The size of the objects of the Git directory of the sync agent, which only grows.",
       "datasource": {
         "type": "prometheus",
@@ -1562,7 +2048,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 72
+        "y": 68
       },
       "fieldConfig": {
         "defaults": {
@@ -1605,12 +2091,12 @@
     {
       "id": 30,
       "type": "row",
-      "title": "What changed, and what did the webhook of the Git host send?",
+      "title": "Changes and webhook",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 80
+        "y": 76
       },
       "collapsed": false,
       "panels": []
@@ -1618,7 +2104,7 @@
     {
       "id": 31,
       "type": "timeseries",
-      "title": "How often has each outcome been reached?",
+      "title": "Changes of a condition",
       "description": "The changes of a condition to a status and reason since the operator began to lead, one for each event. A step that keeps failing is one change.",
       "datasource": {
         "type": "prometheus",
@@ -1628,7 +2114,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 81
+        "y": 77
       },
       "fieldConfig": {
         "defaults": {
@@ -1672,7 +2158,7 @@
     {
       "id": 32,
       "type": "timeseries",
-      "title": "Which conflicts did the policy resolve?",
+      "title": "Conflicts that the policy resolved",
       "description": "The conflicts of each Treebind that the policy resolved since the operator began to lead. The Conflict check of the report says where the version that lost is.",
       "datasource": {
         "type": "prometheus",
@@ -1682,7 +2168,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 81
+        "y": 77
       },
       "fieldConfig": {
         "defaults": {
@@ -1726,7 +2212,7 @@
     {
       "id": 33,
       "type": "timeseries",
-      "title": "What became of the webhook deliveries?",
+      "title": "Webhook deliveries by result",
       "description": "The deliveries of the webhook of the Git host that the receiver answered, a second, by result, over every replica. They name no Treebind, so the namespace does not select them.",
       "datasource": {
         "type": "prometheus",
@@ -1736,7 +2222,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 81
+        "y": 77
       },
       "fieldConfig": {
         "defaults": {

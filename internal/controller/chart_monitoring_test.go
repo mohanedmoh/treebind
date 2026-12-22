@@ -28,7 +28,10 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
+
+	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
 )
 
 // The chart ships the alert rules of docs/metrics-and-events.md and a Grafana dashboard, both off by default. The rules are
@@ -199,6 +202,16 @@ type dashboardPanel struct {
 		Defaults struct {
 			Unit string `json:"unit"`
 		} `json:"defaults"`
+		Overrides []struct {
+			Matcher struct {
+				ID      string `json:"id"`
+				Options any    `json:"options"`
+			} `json:"matcher"`
+			Properties []struct {
+				ID    string `json:"id"`
+				Value any    `json:"value"`
+			} `json:"properties"`
+		} `json:"overrides"`
 	} `json:"fieldConfig"`
 	Targets []struct {
 		Expr         string               `json:"expr"`
@@ -444,6 +457,44 @@ func TestTheDashboardShowsEveryMetricAndEveryConditionByReason(t *testing.T) {
 		if !slices.Contains(expressions, want) {
 			t.Errorf("no panel shows the condition %s by reason: %s", condition, want)
 		}
+	}
+}
+
+// The colors that Grafana hands out go by the order of the series, which draws a sync that failed in green. The panel of a condition
+// says the color of each status, and only the status that is the good one is green.
+func TestTheDashboardDrawsOnlyTheGoodStatusOfAConditionInGreen(t *testing.T) {
+	goodIsFalse := []string{
+		treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionFilesLeftOut, treebindv1alpha1.ConditionVolumeRoomLow,
+		treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionPullsDelayed,
+	}
+	checked := 0
+	for _, panel := range queryPanels(t) {
+		if panel.Type != "timeseries" || !slices.Contains(knownValues()[labelCondition], panel.Title) {
+			continue
+		}
+		checked++
+		good := string(metav1.ConditionTrue)
+		if slices.Contains(goodIsFalse, panel.Title) {
+			good = string(metav1.ConditionFalse)
+		}
+		colors := map[any]any{}
+		for _, override := range panel.FieldConfig.Overrides {
+			for _, property := range override.Properties {
+				if color, ok := property.Value.(map[string]any); ok && property.ID == "color" && override.Matcher.ID == "byRegexp" {
+					colors[override.Matcher.Options] = color["fixedColor"]
+				}
+			}
+		}
+		for _, status := range []metav1.ConditionStatus{metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionUnknown} {
+			// Between slashes, as Grafana reads a pattern: without them it is one of the whole name, and matches none.
+			color := colors["/^"+string(status)+" /"]
+			if color == nil || (color == "green") != (string(status) == good) {
+				t.Errorf("the panel %s draws the status %s in the color %v", panel.Title, status, color)
+			}
+		}
+	}
+	if want := len(knownValues()[labelCondition]); checked != want {
+		t.Errorf("%d panels have the name of a condition, want %d, one for each", checked, want)
 	}
 }
 

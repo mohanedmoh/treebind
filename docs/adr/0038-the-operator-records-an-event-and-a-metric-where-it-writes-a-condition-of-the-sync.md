@@ -4,6 +4,8 @@
 - Date: 2026-11-22
 - Issue: #47
 - Extends: [0004](0004-treebind-status-conditions.md), [0032](0032-the-operator-may-do-what-it-does-and-can-be-limited-to-namespaces.md), [0037](0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md)
+- Superseded in part by: [0095](0095-the-chart-ships-the-alert-rules-and-a-dashboard-off-by-default.md), which ships the rules that this
+  decision left out of the chart
 
 ## Context
 
