@@ -154,7 +154,7 @@ type hooked struct {
 func startHooked(t *testing.T, interval time.Duration, puller *owingPuller, run hook.Func) *hooked {
 	t.Helper()
 	puller.fakePuller = newFakePuller()
-	h := &hooked{puller: puller, clock: newGatedWall(), log: &hookLog{}, dir: "/work/dashboards"}
+	h := &hooked{puller: puller, clock: newGatedWall(), log: &hookLog{}, dir: workTreeOfTheTests}
 	h.running = start(t, func(o *Options) {
 		withRepository(cloned)(o)
 		o.Hooks = &hook.Set{}
@@ -272,8 +272,7 @@ func TestAnAfterPullHookThatFailsIsTriedAgainAfterAWaitThatGrows(t *testing.T) {
 		h.pull(t, failedPull(pull.ReasonBlocked, "a file is in the way"))
 	}
 
-	var waits []time.Duration
-	before := first
+	waits, before := make([]time.Duration, 0, len(h.ranAt)), first
 	for _, at := range h.ranAt[1:] {
 		waits, before = append(waits, at-before), at
 	}

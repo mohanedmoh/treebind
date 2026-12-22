@@ -5,6 +5,8 @@
 - Issue: #46
 - Extends: [0020](0020-the-agent-pulls-by-fast-forward-and-never-writes-over-a-local-edit.md), whose pull is the one that the first point follows
 - Extends: [0031](0031-the-agent-commits-the-files-that-have-settled-as-literal-paths-in-one-commit-by-one-author.md), whose commit is the one that the second point precedes
+- Extended by: [0093](0093-what-the-hooks-of-a-pull-are-owed-is-a-ref-and-is-tried-again-on-a-schedule-of-its-own.md), which keeps what the hooks of
+  `AfterPull` are owed across a restart, tries a run that failed again without waiting for a pull, and tells the files that changed
 
 ## Context
 

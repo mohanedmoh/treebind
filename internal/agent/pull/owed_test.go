@@ -37,7 +37,7 @@ const notThere = "1111111111111111111111111111111111111111"
 func owing(o *Options) { o.OweHooks = true }
 
 // wantOwed fails the test unless a run is owed, from and to the commits and of exactly the files.
-func (w *world) wantOwed(t *testing.T, from, to string, files ...string) Owed {
+func (w *world) wantOwed(t *testing.T, from, to string, files ...string) {
 	t.Helper()
 	got, isOwed, err := w.puller.Owed(context.Background())
 	if err != nil || !isOwed {
@@ -47,7 +47,6 @@ func (w *world) wantOwed(t *testing.T, from, to string, files ...string) Owed {
 	if got.From != from || got.To != to || !slices.Equal(got.Changed, files) {
 		t.Errorf("owed %+v, want it from %q to %q with the files %v", got, from, to, files)
 	}
-	return got
 }
 
 // wantNothingOwed fails the test if a run is owed, or if the ref of one is left when none is.
@@ -272,7 +271,7 @@ func TestAPullOfADirectoryOwesTheNamesInTheSyncedDirectory(t *testing.T) {
 	w := newDirectoryWorld(t, subPath)
 	w.puller = puller(t, w.f, w.l, owing, func(o *Options) { o.Path = dirPath })
 	before := w.head()
-	w.f.Publish(branchMain, map[string]string{fileOutside: "changed\n"})
+	w.f.Publish(branchMain, map[string]string{fileOutside: edited})
 	if _, err := w.pull(t); err != nil {
 		t.Fatal(err)
 	}
