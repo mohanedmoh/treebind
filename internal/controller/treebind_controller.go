@@ -239,6 +239,7 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// The driver of the volume is read for status.volume alone, with the optional role (volume_driver.go).
 	changed = setVolumeStatus(&treebind.Status, claim, r.readDriver(ctx, claim)) || changed
 	changed = dropLocalChangesOfPull(treebind) || changed
+	changed = dropHookFailed(treebind) || changed
 	var ready metav1.Condition
 	switch {
 	case refused != nil:
@@ -466,10 +467,10 @@ func specSupportedCondition(fields []string, generation int64) metav1.Condition 
 // addAwaitingReportConditions adds the conditions that the status poller owns, as
 // Unknown, when they are absent, and reports whether it added one. A condition
 // that is there is never touched, whatever its status, because the status poller
-// wrote it.
+// wrote it. HookFailed is one of a Treebind that asks for a call after a pull only.
 func addAwaitingReportConditions(treebind *treebindv1alpha1.Treebind) bool {
 	added := false
-	for _, conditionType := range []string{
+	conditionTypes := []string{
 		treebindv1alpha1.ConditionSynced,
 		treebindv1alpha1.ConditionConflict,
 		treebindv1alpha1.ConditionFilesLeftOut,
@@ -477,7 +478,11 @@ func addAwaitingReportConditions(treebind *treebindv1alpha1.Treebind) bool {
 		treebindv1alpha1.ConditionVolumeRoomLow,
 		treebindv1alpha1.ConditionPullsDelayed,
 		treebindv1alpha1.ConditionAgentUnreachable,
-	} {
+	}
+	if postPullOf(treebind) != nil {
+		conditionTypes = append(conditionTypes, treebindv1alpha1.ConditionHookFailed)
+	}
+	for _, conditionType := range conditionTypes {
 		if meta.FindStatusCondition(treebind.Status.Conditions, conditionType) != nil {
 			continue
 		}

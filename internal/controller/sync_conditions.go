@@ -250,6 +250,8 @@ func WaitsForRepository(reason string, direction treebindv1alpha1.SyncDirection)
 // of the volume, for status.volume.fsType, and an empty one leaves that as it is (docs/adr/0066).
 type syncStatus struct {
 	synced, conflict, filesLeftOut, gitHostReachable, volumeRoomLow, pullsDelayed *metav1.Condition
+	// hookFailed is nil too for a Treebind with no call after a pull.
+	hookFailed *metav1.Condition
 	// volume is what the report of the current template says of the claim, and effectiveInterval how often the agent pulls
 	// (0 for a report that says no floor), for the metrics. said says that this poll says them: a poll that says the sync is
 	// Unknown says that they are not known, and a poll that says nothing leaves the metrics.
@@ -304,15 +306,15 @@ func syncStatusOf(
 	generation := treebind.Generation
 	switch {
 	case unreachable == metav1.ConditionTrue, unreadFor >= statusUnreachableAfter:
-		return unknownSyncStatus(treebindv1alpha1.ReasonAgentUnreachable, agentUnreachableMessage, generation)
+		return unknownSyncStatus(treebind, treebindv1alpha1.ReasonAgentUnreachable, agentUnreachableMessage)
 	case unreachable == metav1.ConditionUnknown || report == nil:
 		return syncStatus{}
 	case report.TemplateHash == "" || report.TemplateHash != templateHash:
 		// An empty hash of the spec, which no caller passes, matches no report rather than the reports that have none.
 		if sidecarMode(treebind) {
-			return unknownSyncStatus(treebindv1alpha1.ReasonAgentOutdated, sidecarOutdatedMessage, generation)
+			return unknownSyncStatus(treebind, treebindv1alpha1.ReasonAgentOutdated, sidecarOutdatedMessage)
 		}
-		return unknownSyncStatus(treebindv1alpha1.ReasonAgentOutdated, agentOutdatedMessage, generation)
+		return unknownSyncStatus(treebind, treebindv1alpha1.ReasonAgentOutdated, agentOutdatedMessage)
 	}
 
 	result := syncStatus{fsType: fsTypeOfStatus(report.FSType)}
@@ -339,6 +341,10 @@ func syncStatusOf(
 	}
 	delayed := pullsDelayedConditionOf(report, syncInterval(treebind), generation)
 	result.pullsDelayed = &delayed
+	if postPullOf(treebind) != nil {
+		failed := hookFailedConditionOf(report, generation)
+		result.hookFailed = &failed
+	}
 	return result
 }
 
@@ -350,7 +356,7 @@ func syncStatusOf(
 func (s syncStatus) apply(st *treebindv1alpha1.TreebindStatus) bool {
 	changed := false
 	for _, condition := range []*metav1.Condition{s.synced, s.conflict, s.filesLeftOut, s.gitHostReachable, s.volumeRoomLow,
-		s.pullsDelayed} {
+		s.pullsDelayed, s.hookFailed} {
 		if condition != nil {
 			changed = meta.SetStatusCondition(&st.Conditions, *condition) || changed
 		}
@@ -437,11 +443,11 @@ func fsTypeOfStatus(reported string) string {
 	return reported
 }
 
-// unknownSyncStatus is the conditions Unknown with the reason, and no agreement.
-func unknownSyncStatus(reason, message string, generation int64) syncStatus {
+// unknownSyncStatus is the conditions of the Treebind Unknown with the reason, and no agreement.
+func unknownSyncStatus(treebind *treebindv1alpha1.Treebind, reason, message string) syncStatus {
 	synced := metav1.Condition{
 		Type: treebindv1alpha1.ConditionSynced, Status: metav1.ConditionUnknown,
-		Reason: reason, Message: message, ObservedGeneration: generation,
+		Reason: reason, Message: message, ObservedGeneration: treebind.Generation,
 	}
 	conflict := synced
 	conflict.Type = treebindv1alpha1.ConditionConflict
@@ -453,8 +459,14 @@ func unknownSyncStatus(reason, message string, generation int64) syncStatus {
 	room.Type = treebindv1alpha1.ConditionVolumeRoomLow
 	delayed := synced
 	delayed.Type = treebindv1alpha1.ConditionPullsDelayed
-	return syncStatus{synced: &synced, conflict: &conflict, filesLeftOut: &leftOut, gitHostReachable: &reachable, volumeRoomLow: &room,
+	unknown := syncStatus{synced: &synced, conflict: &conflict, filesLeftOut: &leftOut, gitHostReachable: &reachable, volumeRoomLow: &room,
 		pullsDelayed: &delayed, said: true}
+	if postPullOf(treebind) != nil {
+		failed := synced
+		failed.Type = treebindv1alpha1.ConditionHookFailed
+		unknown.hookFailed = &failed
+	}
+	return unknown
 }
 
 // wholeSeconds is the time as the status keeps it. metav1.Time is written in whole seconds, so a time with a fraction

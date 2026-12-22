@@ -28,7 +28,6 @@ import (
 	"testing"
 
 	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
-	"github.com/treebind/treebind/internal/agent/notify"
 	"github.com/treebind/treebind/internal/agent/preflight"
 )
 
@@ -53,6 +52,12 @@ var operatorReasons = []struct{ name, spelling string }{
 	{"PullRequestOpen", treebindv1alpha1.ReasonPullRequestOpen},
 	{"GitHostBudget", treebindv1alpha1.ReasonGitHostBudget},
 	{"WithinBudget", treebindv1alpha1.ReasonWithinBudget},
+	{"HookSucceeded", treebindv1alpha1.ReasonHookSucceeded},
+	{"HookUnreachable", treebindv1alpha1.ReasonHookUnreachable},
+	{"HookTimedOut", treebindv1alpha1.ReasonHookTimedOut},
+	{"HookUnauthorized", treebindv1alpha1.ReasonHookUnauthorized},
+	{"HookRefused", treebindv1alpha1.ReasonHookRefused},
+	{"HookNotRun", treebindv1alpha1.ReasonHookNotRun},
 }
 
 // agentReasonsOfNoFailure are the reasons that the agent has and that Synced does not take as the reason of a step that
@@ -177,12 +182,9 @@ func TestEveryReasonOfTheAgentIsNamedByTheAPIWithTheSameSpelling(t *testing.T) {
 	for reason := range proxyUnreachableSentences {
 		known[reason] = true
 	}
-	// The reasons of the call after a pull are the ones of a field of the report, and of no check, so Synced never has one
-	// (docs/adr/0094).
-	for _, reason := range []string{
-		notify.ReasonSucceeded, notify.ReasonUnreachable, notify.ReasonTimedOut, notify.ReasonUnauthorized, notify.ReasonRefused,
-		notify.ReasonNotRun,
-	} {
+	// The reasons of the call after a pull are the ones of HookFailed, which a test of its own holds to the spelling of the API.
+	known[treebindv1alpha1.ReasonHookSucceeded] = true
+	for reason := range hookFailedSentences {
 		known[reason] = true
 	}
 	for reason, constants := range agent {

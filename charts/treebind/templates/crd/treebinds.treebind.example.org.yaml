@@ -1407,7 +1407,8 @@ spec:
 
                   SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict,
                   FilesLeftOut, GitHostReachable, VolumeRoomLow and PullsDelayed are set by the status poller from the sync agent's
-                  reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller
+                  reports, and are Unknown until the first report arrives. So is HookFailed, which only
+                  a Treebind with spec.hooks.postPull has. AgentUnreachable is set by the status poller
                   and says whether the operator can read the agent's report. It does not
                   change Ready.
                 items:

@@ -968,7 +968,8 @@ type TreebindStatus struct {
 	//
 	// SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict,
 	// FilesLeftOut, GitHostReachable, VolumeRoomLow and PullsDelayed are set by the status poller from the sync agent's
-	// reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller
+	// reports, and are Unknown until the first report arrives. So is HookFailed, which only
+	// a Treebind with spec.hooks.postPull has. AgentUnreachable is set by the status poller
 	// and says whether the operator can read the agent's report. It does not
 	// change Ready.
 	// +listType=map
@@ -1213,7 +1214,8 @@ const (
 	// leaves files out for a reason that the operator does not know. The condition
 	// is True. For GitHostReachable it means that the agent found that the Git host
 	// cannot be reached, for a cause that the operator does not know, and the
-	// condition is False.
+	// condition is False. For HookFailed it means that the call failed for such a cause,
+	// and the condition is True.
 	ReasonOtherReason = "OtherReason"
 	// ReasonNoFilesLeftOut means that no changed file is left out, which is also so
 	// for a Treebind that only pulls and commits none. The condition is False.
@@ -1244,6 +1246,37 @@ const (
 	// between two pulls: True when it does, False when it does not, and Unknown while the
 	// operator cannot tell. It changes neither Synced nor Ready (docs/adr/0091).
 	ConditionPullsDelayed = "PullsDelayed"
+
+	// ConditionHookFailed is the type of the condition that says whether the call of
+	// spec.hooks.postPull after a pull fails: True with the cause while the application has
+	// not been told of files that a pull changed, False when it has been, and Unknown while
+	// the operator cannot tell. Only a Treebind with spec.hooks.postPull has it. Its message
+	// holds nothing that the application answered: the log of the sync pod does. It changes
+	// neither Synced nor Ready (docs/adr/0094).
+	ConditionHookFailed = "HookFailed"
+
+	// ReasonHookSucceeded means that the last call after a pull was answered with a 2xx
+	// status, or that no pull has changed a file that the application is told of. The
+	// condition is False.
+	ReasonHookSucceeded = "HookSucceeded"
+	// ReasonHookUnreachable means that the Service gave no answer in HTTP: its name does not
+	// resolve, nothing listens on the port, or the connection was closed. The condition is
+	// True, as it is with the reasons that follow.
+	ReasonHookUnreachable = "HookUnreachable"
+	// ReasonHookTimedOut means that the application did not answer within
+	// spec.hooks.postPull.timeout.
+	ReasonHookTimedOut = "HookTimedOut"
+	// ReasonHookUnauthorized means that the application answered with 401 or 403, or that the
+	// call was not made because the Secret of spec.hooks.postPull.auth is not there, has no
+	// such key, or holds what cannot be sent.
+	ReasonHookUnauthorized = "HookUnauthorized"
+	// ReasonHookRefused means that the application answered with any other status that is not
+	// 2xx.
+	ReasonHookRefused = "HookRefused"
+	// ReasonHookNotRun means that the sync agent could not make the call: it could not read
+	// or write on the volume what the application is to be told, or could not check that it
+	// is still the only writer.
+	ReasonHookNotRun = "HookNotRun"
 
 	// ReasonGitHostBudget means that the floor under the pull interval, which the operator
 	// gives for the budget of the Git host, is above spec.sync.interval. The condition is
