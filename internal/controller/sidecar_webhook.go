@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -46,6 +47,10 @@ type SidecarInjector struct {
 	Reconciler *TreebindReconciler
 	// Decoder reads the pod from the request.
 	Decoder admission.Decoder
+	// PathKey, when set, is the key that the webhook's path has to hold: the webhook is then registered at
+	// SidecarWebhookPath+"/{key}" and answers only the request whose key segment matches it. Nil keeps the earlier behaviour
+	// (registered at SidecarWebhookPath, answering every caller), which the tests that do not set it still exercise.
+	PathKey func() string
 }
 
 // sidecarDeclinedAnnotation is the annotation that says on a pod why it has no sidecar.
@@ -55,10 +60,17 @@ var sidecarDeclinedAnnotation = treebindv1alpha1.GroupVersion.Group + "/sidecar-
 const SidecarWebhookPath = "/mutate-pods"
 
 // SetupWithManager registers the webhook with the webhook server of the manager. Every replica of the operator serves it, and
-// not only the leader: a pod is made whichever replica holds the lease.
+// not only the leader: a pod is made whichever replica holds the lease. With PathKey set, it is registered at a path that holds
+// a key instead of the bare SidecarWebhookPath, so that a caller has to know the key to reach it.
 func (i *SidecarInjector) SetupWithManager(mgr ctrl.Manager) {
 	i.Decoder = admission.NewDecoder(mgr.GetScheme())
-	mgr.GetWebhookServer().Register(SidecarWebhookPath, &admission.Webhook{Handler: i})
+	var handler http.Handler = &admission.Webhook{Handler: i}
+	pattern := SidecarWebhookPath
+	if i.PathKey != nil {
+		handler = &keyedHandler{key: i.PathKey, inner: handler}
+		pattern = SidecarWebhookPath + "/{key}"
+	}
+	mgr.GetWebhookServer().Register(pattern, handler)
 }
 
 // Handle answers an admission request for a pod. It never denies one: the application must start whatever is wrong with its
