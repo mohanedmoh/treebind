@@ -15,7 +15,7 @@ seconds by default. The first pull of each is spread over the interval by a hash
 together, but the number of requests is not bounded: a thousand Treebinds that pull every 30 seconds are 2,000 polls a minute on
 one host. Git hosts limit what one client may ask. GitHub recommends at most 15 Git read operations a second for one repository,
 and GitLab.com allows 600 Git operations over SSH a minute for one user, project and command. A host that is asked too often
-refuses the requests of every Treebind that uses it, and the threat model lists this as the risk R-19.
+refuses the requests of every Treebind that uses it (R-19).
 
 The agents have no connection to each other, and none to the Kubernetes API (NFR-16). Only the operator sees every Treebind of
 the cluster.

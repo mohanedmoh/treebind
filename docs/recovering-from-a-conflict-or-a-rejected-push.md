@@ -175,7 +175,8 @@ start. A host key that the known hosts do not have is a reason of its own, `Host
 
 ### What the agent does by itself
 
-- **It asks again.** After `PushRejected` and `NonFastForward` it tries the push again after the interval, give or take a fifth. After
+- **It asks again.** After `PushRejected` and `NonFastForward` it tries the push again after the interval, give or take a fifth (the
+  interval, here and below, is the floor of [the budget of the Git host](pull.md#a-budget-for-each-git-host) where that is longer). After
   `PushFailed`, `AuthenticationFailed`, `HostKeyMismatch`, `HostKeyUnknown` and `CertificateNotTrusted` it waits longer each time,
   up to ten minutes. A pull that fails for `FetchFailed`, `AuthenticationFailed`, `HostKeyMismatch`, `HostKeyUnknown` or
   `CertificateNotTrusted` waits the same way
