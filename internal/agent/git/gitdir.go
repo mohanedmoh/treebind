@@ -68,7 +68,10 @@ var gitDirEntries = map[string]kind{
 	"HEAD": kindFile, "config": kindFile, "index": kindFile, "FETCH_HEAD": kindFile, "ORIG_HEAD": kindFile,
 	"COMMIT_EDITMSG": kindFile, "MERGE_HEAD": kindFile, "MERGE_MSG": kindFile, "MERGE_MODE": kindFile, "AUTO_MERGE": kindFile,
 	"SQUASH_MSG": kindFile,
-	"objects":    kindDir, "refs": kindDir, "logs": kindDir,
+	// MERGE_LABELS is the names that a merge with a conflict gave its sides, which Git 2.98 writes. Only "git checkout -m",
+	// which the agent does not run, reads it.
+	"MERGE_LABELS": kindFile,
+	"objects":      kindDir, "refs": kindDir, "logs": kindDir,
 	"hooks": kindEmptyDir, "info": kindEmptyDir,
 }
 

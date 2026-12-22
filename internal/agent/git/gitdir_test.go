@@ -515,7 +515,7 @@ func TestVerifyGitDirIsNotFooledByAnEntryThatAnotherCommandRemoves(t *testing.T)
 
 func TestVerifyGitDirAcceptsWhatAMergeLeavesBehind(t *testing.T) {
 	r := agentRepo(t)
-	for _, name := range []string{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE", "SQUASH_MSG", "ORIG_HEAD"} {
+	for _, name := range []string{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_LABELS", "AUTO_MERGE", "SQUASH_MSG", "ORIG_HEAD"} {
 		writeInGitDir(t, r, name, "x\n")
 	}
 
