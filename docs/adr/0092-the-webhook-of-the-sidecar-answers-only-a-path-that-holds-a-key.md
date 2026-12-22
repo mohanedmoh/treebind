@@ -50,12 +50,16 @@ since nothing but the configuration tells a replica what the key is.
 - **An upgrade that brings this has a short window with no sidecar.** The release that ships it is the one upgrade where the manifest *stops*
   declaring `path`: whoever owns that field from the install that still set it (Helm, on a kind cluster) removes it then, and the replicas of the
   old release that are still running answer `404` to the new, keyed path until they roll. A pod made in that window gets no agent, and the
-  Treebind says `PodsWithoutSidecar` until the next one. A release note says so. A rollback to the release before this one puts `path:
-  /mutate-pods` back in the manifest and heals the same way.
+  Treebind says `PodsWithoutSidecar` until the next one. A release note says so.
+- **A rollback does not heal itself.** The release before this one puts `path: /mutate-pods` back in the manifest, but has no issuer that
+  manages it: a replica of *this* release, still running in the window the rollout keeps one Ready before replacing the next, can write a
+  key back into that bare path before it is replaced. The old release never matches a keyed path, so the webhook then answers nothing
+  until the path is set back by hand, or the operator is scaled to 0 before the rollback starts.
 - **A GitOps tool that sets `path` itself** makes the operator write a new key at every sync that notices the change, which is a key that rotates
   constantly and a webhook that is as open as before this ADR. The chart's template is the one place `path` is set from now on, and it sets none.
-- **An install with its own certificate** (`--webhook-cert-path`) has no issuer and so no loop to keep a key in. It stays as open as before this
-  ADR unless that install also runs the issuer's path-keeping loop on its own.
+- **An install with its own certificate** (`--webhook-cert-path`, which `cmd/operator/main.go` refuses together with the issuer's own
+  certificate) has no issuer and so no loop to keep a key in, and the manifests set no path for it to find either: such an install has to
+  set `path: /mutate-pods` on its own copy of the configuration. Before this ADR the shipped manifest did that for it; now it does not.
 - **Anyone who can read the configuration, or an audit log at `Request` level or higher, reads the key.** By default that is `cluster-admin` and
   `system:kube-controller-manager` (W-3 already covers who can change the configuration). `failurePolicy: Ignore` means a `404` never reaches the
   log of whoever created the pod.

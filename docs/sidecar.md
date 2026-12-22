@@ -278,7 +278,21 @@ kubectl patch mutatingwebhookconfiguration treebind-sidecar --type=json \
 
 The next round of every replica writes a new one. Upgrading to the release that brings this (from one where the manifest still set the path itself) has a short
 window where the replicas that have not rolled yet answer with no agent, since they still serve the path the old manifest set: a pod made in that window has no
-agent, and the Treebind says `PodsWithoutSidecar` until it is made again. Rolling back puts the old, keyless path back and heals the same way.
+agent, and the Treebind says `PodsWithoutSidecar` until it is made again.
+
+Rolling back does **not** heal itself the way the upgrade does. The release before this one has no issuer that manages the path: if its
+manifest sets `path: /mutate-pods` while a replica of this release is still running (the chart's rollout keeps one Ready before it
+replaces the next), that replica's next round can write a key back before it is replaced. The old release never matches a keyed path, so
+every call then gets `404` until the path is set back by hand:
+
+```sh
+kubectl patch mutatingwebhookconfiguration treebind-sidecar --type=json \
+  -p '[{"op":"add","path":"/webhooks/0/clientConfig/service/path","value":"/mutate-pods"}]'
+```
+
+Scaling the operator to 0 before the rollback avoids the window. An install that supplies its own certificate (`--webhook-cert-path`) has
+no issuer either, and the manifests set no path for it to find: such an install has to add `path: /mutate-pods` to its own copy of the
+configuration, since it no longer comes from the chart or the kustomize component.
 
 ## What it costs
 
