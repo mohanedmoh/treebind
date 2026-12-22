@@ -59,6 +59,8 @@ const (
 	caBundleMountPath = "/etc/treebind/ca"
 	signingMountPath  = "/etc/treebind/signing"
 	webhookMountPath  = "/etc/treebind/webhook"
+	// hookMountPath is where the credential of the call after a pull is.
+	hookMountPath = "/etc/treebind/hook"
 	// The allowed signers that the commits of an update are verified against, when the Treebind names them (docs/adr/0076).
 	verifyMountPath = "/etc/treebind/verify"
 	// The OpenPGP public keys that a commit signed with OpenPGP is verified against (docs/adr/0077), in a directory of their
@@ -78,6 +80,7 @@ const (
 	caBundleVolumeName   = "ca-bundle"
 	signingVolumeName    = "signing-key"
 	webhookVolumeName    = "webhook-secret"
+	hookVolumeName       = "hook-credentials"
 	verifyVolumeName     = "verify-signers"
 	verifyKeysVolumeName = "verify-keys"
 	// tmpVolumeName is the volume of the temporary files of a pod that signs its commits or verifies the ones that it pulls
@@ -518,6 +521,11 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 		mounts = append(mounts, corev1.VolumeMount{Name: webhookVolumeName, MountPath: webhookMountPath, ReadOnly: true})
 	}
 
+	if volume := postPullVolume(postPullOf(treebind)); volume != nil {
+		volumes = append(volumes, *volume)
+		mounts = append(mounts, corev1.VolumeMount{Name: hookVolumeName, MountPath: hookMountPath, ReadOnly: true})
+	}
+
 	if ref := caBundleRef(treebind); ref != nil {
 		// Never with a subPath, so that the kubelet updates the file when the ConfigMap changes.
 		volumes = append(volumes, corev1.Volume{
@@ -622,6 +630,11 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 			corev1.EnvVar{Name: agentconfig.EnvWebhookProvider, Value: string(webhook.Provider)},
 			corev1.EnvVar{Name: agentconfig.EnvWebhookSecretFile, Value: path.Join(webhookMountPath, webhook.SecretRef.Key)})
 	}
+	postPull, err := postPullEnv(postPullOf(treebind))
+	if err != nil {
+		return agentPieces{}, err
+	}
+	env = append(env, postPull...)
 	if ref := caBundleRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCABundleFile, Value: path.Join(caBundleMountPath, ref.Key)})
 	}

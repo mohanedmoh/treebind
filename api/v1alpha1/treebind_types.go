@@ -564,6 +564,162 @@ type PathsSpec struct {
 	Exclude []string `json:"exclude,omitempty"`
 }
 
+// HooksSpec is what the agent does around the steps of the sync.
+type HooksSpec struct {
+	// postPull makes the agent call the application after a pull that changed files on the volume, so that it reads them again.
+	// +optional
+	PostPull *PostPullHookSpec `json:"postPull,omitempty"`
+}
+
+// HookMethod is the method of the request that a hook makes.
+// +kubebuilder:validation:Enum=POST;PUT
+type HookMethod string
+
+const (
+	// HookMethodPost sends the request with POST.
+	HookMethodPost HookMethod = "POST"
+	// HookMethodPut sends the request with PUT.
+	HookMethodPut HookMethod = "PUT"
+)
+
+// HookPayload is what the body of the request of a hook is.
+// +kubebuilder:validation:Enum=None;ChangedPaths
+type HookPayload string
+
+const (
+	// HookPayloadNone sends no body.
+	HookPayloadNone HookPayload = "None"
+	// HookPayloadChangedPaths sends a JSON object with the name of the Treebind, the commit and the files that changed.
+	HookPayloadChangedPaths HookPayload = "ChangedPaths"
+)
+
+// PostPullHookSpec is a plain HTTP request to a Service of the namespace of the Treebind (docs/adr/0094). The agent makes it after
+// a pull that changed files on the volume, the first checkout included, and between two pulls, so that no file changes while the
+// application reads them. A 2xx answer is a success. Anything else is tried again after 10 seconds, then after longer waits up to 5
+// minutes, until it goes well, also by an agent that has started again meanwhile: the HookFailed condition says why, and neither
+// Synced nor Ready changes. The application can be called more than once for the same files. One request reaches one pod of the
+// Service.
+type PostPullHookSpec struct {
+	// service is the Service that is called, which has to be in the namespace of the Treebind.
+	// +required
+	Service HookServiceSpec `json:"service"`
+
+	// path is what is asked of the Service: a path that begins with a slash, with a query if it needs one. A '%' starts an escape
+	// of two hexadecimal digits. Do not put a credential in it: everyone who can read the Treebind reads it.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="self.matches('^/[!-\"$-~]*$')",message="path must begin with a slash and be of printable ASCII characters, with no space and no '#'"
+	// +kubebuilder:validation:XValidation:rule="!self.matches('%($|[^0-9A-Fa-f]|[0-9A-Fa-f]($|[^0-9A-Fa-f]))')",message="path must have two hexadecimal digits after each '%'"
+	Path string `json:"path"`
+
+	// method is the method of the request, POST or PUT.
+	// +optional
+	// +kubebuilder:default=POST
+	Method HookMethod `json:"method,omitempty"`
+
+	// headers are added to the request. A header with a credential belongs in auth, which takes it from a Secret.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=16
+	Headers []HookHeader `json:"headers,omitempty"`
+
+	// auth is what the agent authenticates with. The request is plain HTTP, so the credential crosses the network of the cluster in
+	// the clear: use one that can do no more than the reload needs.
+	// +optional
+	Auth *HookAuthSpec `json:"auth,omitempty"`
+
+	// paths are patterns, written as those of spec.paths, of the files whose change is a call. A pull that changed none of them
+	// makes none. Every change is a call when the list is empty.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.map(p, size(p)).sum() <= 16384",message="the patterns of a list must have at most 16384 characters in all"
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=512
+	// +kubebuilder:validation:items:XValidation:rule="!self.startsWith('/') && !('..' in self.split('/'))",message="patterns must be relative and must not contain '..'"
+	// +kubebuilder:validation:items:XValidation:rule="!self.startsWith('!')",message="patterns must not start with '!': there is no negation; write '\\!' for a name that starts with '!'"
+	// +kubebuilder:validation:items:XValidation:rule="!self.matches(r'\\x00')",message="patterns must not contain a NUL"
+	// +kubebuilder:validation:items:XValidation:rule="!self.matches(r'(^|/)\\.?/|(^|/)\\.$')",message="patterns must not have an empty or '.' segment"
+	// +kubebuilder:validation:items:XValidation:rule="self.matches(r'^(?:(?:\\*\\*|\\*?(?:(?:\\\\[^/]|\\[(?:[!^](?:\\]|\\\\[^/]|[^\\\\\\[\\]/])|\\]|\\\\[^/]|[^\\\\\\[\\]/!^])(?:\\\\[^/]|[^\\\\\\[\\]/])*\\]|[^\\\\\\[*/])\\*?)*)(?:/|$))+$')",message="patterns must close each '[' within its segment, must have no '[' or '/' in a class and no '\\' at the end or before a '/', and may have '**' only as a whole segment"
+	Paths []string `json:"paths,omitempty"`
+
+	// payload is None for a request with no body, or ChangedPaths for a JSON object with treebind, the namespace and the name of the
+	// Treebind; commit, the commit of the repository that the files are of; and changedPaths, the files that changed as far as paths
+	// matches them, or null when every file may have changed.
+	// +optional
+	// +kubebuilder:default=None
+	Payload HookPayload `json:"payload,omitempty"`
+
+	// timeout is how long a call may take, from 1s to 50s. No pull and no commit is made meanwhile.
+	// +optional
+	// +kubebuilder:default="10s"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s') && duration(self) <= duration('50s')",message="timeout must be from 1s to 50s"
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+}
+
+// HookServiceSpec names a port of a Service of the namespace of the Treebind. It is not an address, so that a Treebind cannot make the
+// sync pod send a credential to a host of its choice.
+type HookServiceSpec struct {
+	// name is the name of the Service.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// port is the number of the port of the Service.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port"`
+}
+
+// HookHeader is a header of the request of a hook.
+type HookHeader struct {
+	// name is the name of the header. The credential has a field of its own, and Host, Content-Length, Transfer-Encoding and the
+	// headers that begin with Treebind- are the agent's.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:XValidation:rule="self.matches(\"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$\")",message="name must be the name of an HTTP header"
+	// +kubebuilder:validation:XValidation:rule="!(self.lowerAscii() in ['authorization', 'host', 'content-length', 'transfer-encoding']) && !self.lowerAscii().startsWith('treebind-')",message="name must not be Authorization (use auth), Host, Content-Length, Transfer-Encoding or begin with Treebind-"
+	Name string `json:"name"`
+
+	// value is the value of the header, of printable ASCII characters.
+	// +required
+	// +kubebuilder:validation:MaxLength=1024
+	// +kubebuilder:validation:XValidation:rule="self.matches('^[ -~]*$')",message="value must be of printable ASCII characters"
+	Value string `json:"value"`
+}
+
+// HookAuthSpec is the credential of a hook, one of the two. The operator mounts the Secret in the container of the agent, which reads
+// it at each call, so that a Secret that is changed is used at the next one; the operator never reads it. The Secret does not have to
+// be there for the Treebind to sync: until it is, no call is made and HookFailed says HookUnauthorized.
+// +kubebuilder:validation:XValidation:rule="has(self.bearerTokenSecretRef) != has(self.basicSecretRef)",message="auth needs bearerTokenSecretRef or basicSecretRef, and not both"
+type HookAuthSpec struct {
+	// bearerTokenSecretRef points to the Secret key that holds a token, which is sent as Authorization: Bearer. A line break at the
+	// end of the value is not part of it.
+	// +optional
+	BearerTokenSecretRef *KeySelector `json:"bearerTokenSecretRef,omitempty"`
+
+	// basicSecretRef names a Secret with the keys username and password, as one of the type kubernetes.io/basic-auth has, which
+	// are sent as Authorization: Basic.
+	// +optional
+	BasicSecretRef *HookSecretRef `json:"basicSecretRef,omitempty"`
+}
+
+// HookSecretRef names a Secret of the namespace of the Treebind.
+type HookSecretRef struct {
+	// name is the name of the Secret.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+}
+
 // PlacementSpec says where the sync pod runs.
 type PlacementSpec struct {
 	// mode is standalone to run the sync pod on its own, or sidecar to run the
@@ -752,6 +908,10 @@ type TreebindSpec struct {
 	// paths limits which files are synced.
 	// +optional
 	Paths *PathsSpec `json:"paths,omitempty"`
+
+	// hooks is what the agent does around the steps of the sync, as calling the application after a pull.
+	// +optional
+	Hooks *HooksSpec `json:"hooks,omitempty"`
 
 	// placement says where the sync pod runs. It is defaulted as a whole so a
 	// Treebind without it reads back as standalone.
