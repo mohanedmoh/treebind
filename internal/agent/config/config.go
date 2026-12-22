@@ -424,7 +424,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	if installationErr != nil {
 		err = errors.Join(fmt.Errorf("%s %w", EnvGitHubAppInstallationID, installationErr), err)
 	}
-	postPull, postPullErr := readPostPull(get, getenv, config.Namespace, config.Name)
+	postPull, postPullErr := readPostPull(get, config.Namespace, config.Name)
 	config.PostPull = postPull
 	err = errors.Join(err, postPullErr)
 	err = errors.Join(err, config.checkGitHubApp(get(EnvGitHubAppID) != "", get(EnvGitHubAppInstallationID) != ""), config.checkWebhook())
@@ -479,7 +479,7 @@ const DefaultHookTimeout = 10 * time.Second
 
 // readPostPull reads the call after a pull, and returns nil when there is none. What the call itself refuses, package notify says. The
 // CRD says the same of the spec.
-func readPostPull(get, getenv func(string) string, namespace, name string) (*notify.Options, error) {
+func readPostPull(get func(string) string, namespace, name string) (*notify.Options, error) {
 	service := get(EnvHookService)
 	if service == "" {
 		for _, env := range []string{EnvHookPort, EnvHookPath, EnvHookMethod, EnvHookHeaders, EnvHookTokenFile, EnvHookUsernameFile,
@@ -512,8 +512,7 @@ func readPostPull(get, getenv func(string) string, namespace, name string) (*not
 	if options.Paths, err = readPatterns(EnvHookPaths, get(EnvHookPaths)); err != nil {
 		problems = append(problems, err)
 	}
-	// Not trimmed: a space at the end of a value is the Treebind's.
-	if raw := getenv(EnvHookHeaders); raw != "" {
+	if raw := get(EnvHookHeaders); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &options.Headers); err != nil {
 			problems = append(problems, fmt.Errorf("%s must be a JSON array of objects with a name and a value: %w", EnvHookHeaders, err))
 		}

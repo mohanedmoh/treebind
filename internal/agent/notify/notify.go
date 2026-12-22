@@ -209,7 +209,7 @@ func New(o Options) (*Caller, error) {
 	}
 	host := net.JoinHostPort(o.Service+"."+o.Namespace+".svc", strconv.Itoa(o.Port))
 	address, err := url.Parse("http://" + host + o.Path)
-	if err != nil || address.Host != host || address.User != nil {
+	if err != nil {
 		return nil, fmt.Errorf("the path of the hook, %q, is not one of an address", o.Path)
 	}
 	path, _, _ := strings.Cut(o.Path, "?")

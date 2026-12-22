@@ -134,9 +134,9 @@ func (p *owingPuller) Owed(context.Context) (pull.Owed, bool, error) {
 	if p.owedErr != nil || p.owed == nil {
 		return pull.Owed{}, false, p.owedErr
 	}
-	owed := *p.owed
-	owed.Commit = owed.To
-	return owed, true, nil
+	run := *p.owed
+	run.Commit = run.To
+	return run, true, nil
 }
 
 func (p *owingPuller) Waiting() bool { return p.stillOwed() }
@@ -155,6 +155,12 @@ func (p *owingPuller) Told(context.Context) error {
 		p.owed = nil
 	}
 	return p.toldErr
+}
+
+func (p *owingPuller) changesNothing(nothing bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.nothing = nothing
 }
 
 func (p *owingPuller) stillOwed() bool {
@@ -417,6 +423,14 @@ func TestTheFailureOfAnAfterPullHookIsReportedUntilARunGoesWell(t *testing.T) {
 		t.Error("the run that went well waited for a pull")
 	}
 
+	// A pull that changed no file has nothing to say, and leaves the commit that the hooks were last told of.
+	h.puller.changesNothing(true)
+	h.pull(t, advanced(otherCommit, testCommit))
+	if got := hookReport(t, h.running); !strings.HasSuffix(got.Message, "up to the commit "+otherCommit[:12]) {
+		t.Errorf("hook = %+v after a pull that changed no file, want it as before", got)
+	}
+	h.puller.changesNothing(false)
+
 	// A failure that comes back is a new one, and is in the log again. One that stays the same is there once.
 	up.Store(false)
 	h.pull(t, advanced(otherCommit, testCommit))
@@ -504,6 +518,17 @@ func TestAnAfterPullHookThatRanWellIsNotRunAgainWhenItCannotBeForgotten(t *testi
 	}
 }
 
+// The report is read by the operator, which takes one of a bounded size.
+func TestTheMessageOfAnAfterPullHookIsCut(t *testing.T) {
+	h := startHooked(t, time.Minute, &owingPuller{owed: &pull.Owed{To: testCommit}}, func(context.Context, hook.Event) error {
+		return errors.New(strings.Repeat("a", 2*maxMessage))
+	})
+	h.turn(t)
+	if got := hookReport(t, h.running); got.Outcome != outcomeFailed || len(got.Message) != maxMessage+len("...") {
+		t.Errorf("hook = %s with a message of %d bytes, want it failed with one of %d", got.Outcome, len(got.Message), maxMessage+len("..."))
+	}
+}
+
 // A run that came to nothing, because what was owed was taken back, is no failure any more.
 func TestAFailureOfAnAfterPullHookEndsWhenNothingIsOwed(t *testing.T) {
 	h := startHooked(t, time.Minute, &owingPuller{owed: &pull.Owed{To: testCommit}}, fails)
@@ -577,12 +602,17 @@ func TestTheApplicationIsCalledAfterAPull(t *testing.T) {
 	}
 
 	// A change of a file that is not one of the hook's is no call, and nothing is owed after it.
-	third := f.Publish(testBranch, map[string]string{jsonB: "changed\n"})
+	third := f.Publish(testBranch, map[string]string{jsonB: "changed as well\n"})
 	clock.passUntil(t, "a pull that is no call", gate, func() bool {
 		return strings.HasSuffix(hookReport(t, r).Message, third[:12])
 	})
 	if n := len(calls); n != 0 {
 		t.Errorf("the application was called %d times for a file that is not one of the hook's", n)
+	}
+	for line, want := range map[string]int{"called the application after a pull": 2, "the application was not called after a pull": 1} {
+		if got := strings.Count(r.logs.String(), line); got != want {
+			t.Errorf("the log says %d times that %s, want %d", got, line, want)
+		}
 	}
 }
 
@@ -729,7 +759,7 @@ func TestAnAgentThatCannotReadWhatIsOwedPullsAndTellsOfEveryFile(t *testing.T) {
 	r, log := telling(t, f, clock, runsWell)
 
 	gate := clock.passUntil(t, "a run of the hook", clock.wait(t), func() bool { return len(log.told()) > 0 })
-	if got, want := log.told(), (hook.Event{Point: hook.AfterPull, Dir: where.WorkTree, To: tip}); !reflect.DeepEqual(got, []hook.Event{want}) {
+	if got, want := log.told(), (hook.Event{Point: hook.AfterPull, Dir: where.WorkTree, To: tip, Commit: tip}); !reflect.DeepEqual(got, []hook.Event{want}) {
 		t.Errorf("the hook was told %+v, want %+v", got, want)
 	}
 	clock.passUntil(t, "a pull", gate, func() bool { got, _ := pullCheck(t, r); return got.Outcome == outcomePassed })

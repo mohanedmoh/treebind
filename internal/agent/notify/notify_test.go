@@ -40,6 +40,9 @@ const (
 
 	flowsFile = "flows.json"
 	otherFile = "a.txt"
+
+	network  = "tcp"
+	closedIt = "closed the connection"
 )
 
 // request is what the application saw of one call.
@@ -47,6 +50,8 @@ type request struct {
 	method, uri, host, body string
 	length                  int64
 	header                  http.Header
+	// last says that the connection ends with the request.
+	last bool
 }
 
 // application is a server that stands for the application behind the Service, and keeps what it was asked.
@@ -65,7 +70,7 @@ func serve(t *testing.T, answer http.HandlerFunc) *application {
 		body, _ := io.ReadAll(r.Body)
 		a.mu.Lock()
 		a.requests = append(a.requests, request{
-			method: r.Method, uri: r.RequestURI, host: r.Host, body: string(body), length: r.ContentLength, header: r.Header.Clone(),
+			method: r.Method, uri: r.RequestURI, host: r.Host, body: string(body), length: r.ContentLength, header: r.Header.Clone(), last: r.Close,
 		})
 		a.mu.Unlock()
 		if answer != nil {
@@ -168,7 +173,10 @@ func TestTheCallIsOneRequestToTheServiceOfTheNamespace(t *testing.T) {
 			t.Errorf("the header %s is %q, want %q", name, values, want)
 		}
 	}
-	for _, name := range []string{"Authorization", "Content-Type"} {
+	if !got.last {
+		t.Error("the connection is kept after the call, and nothing makes a second one on it")
+	}
+	for _, name := range []string{"Authorization", "Content-Type", "Accept-Encoding"} {
 		if values, there := got.header[name]; there {
 			t.Errorf("the request has the header %s %q, want none", name, values)
 		}
@@ -234,6 +242,7 @@ func TestCredentialsThatCannotBeUsedSendNothing(t *testing.T) {
 		"no Secret":                    func(o *Options) { o.TokenFile = missing },
 		"an empty token":               func(o *Options) { o.TokenFile = file(t, "\n") },
 		"a token of two lines":         func(o *Options) { o.TokenFile = file(t, token+"\nmore") },
+		"a token with a space":         func(o *Options) { o.TokenFile = file(t, "Bearer "+token) },
 		"a token that is a binary":     func(o *Options) { o.TokenFile = file(t, token+"\x00") },
 		"a token that is a large file": func(o *Options) { o.TokenFile = file(t, strings.Repeat("a", maxSecret+1)) },
 		"no user":                      func(o *Options) { o.UsernameFile, o.PasswordFile = missing, file(t, token) },
@@ -259,7 +268,7 @@ func TestCredentialsThatCannotBeUsedSendNothing(t *testing.T) {
 func TestTheStatusOfTheAnswerDecides(t *testing.T) {
 	for status, reason := range map[int]string{
 		200: "", 202: "", 204: "", 299: "",
-		301: ReasonRefused, 307: ReasonRefused, 400: ReasonRefused, 404: ReasonRefused, 405: ReasonRefused, 500: ReasonRefused, 503: ReasonRefused,
+		300: ReasonRefused, 301: ReasonRefused, 307: ReasonRefused, 399: ReasonRefused, 400: ReasonRefused, 404: ReasonRefused, 405: ReasonRefused, 500: ReasonRefused, 503: ReasonRefused,
 		401: ReasonUnauthorized, 403: ReasonUnauthorized,
 	} {
 		t.Run(http.StatusText(status)+" "+reason, func(t *testing.T) {
@@ -280,10 +289,37 @@ func TestTheStatusOfTheAnswerDecides(t *testing.T) {
 				}
 				return
 			}
-			if failed := failure(t, err, reason); strings.Contains(failed.Message, "elsewhere") {
+			failed := failure(t, err, reason)
+			if strings.Contains(failed.Message, "elsewhere") {
 				t.Errorf("the message has what the application said: %s", failed.Message)
 			}
+			if got, want := strings.Contains(failed.Message, "redirects are not followed"), status < 400; got != want {
+				t.Errorf("the message says that redirects are not followed = %t, want %t: %s", got, want, failed.Message)
+			}
 		})
+	}
+}
+
+// The query of the path is where somebody may have put a key, and the message is in the status of the Treebind.
+func TestTheMessageOfARefusalSaysWhatToLookAt(t *testing.T) {
+	for name, test := range map[string]struct {
+		set  func(*Options)
+		says string
+	}{
+		"no credentials": {func(*Options) {}, "the hook has no credentials"},
+		"a token":        {func(o *Options) { o.TokenFile = file(t, token) }, "check the credentials"},
+		"a user":         {func(o *Options) { o.UsernameFile, o.PasswordFile = file(t, "admin"), file(t, token) }, "check the credentials"},
+	} {
+		a := serve(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
+		o := options(a)
+		o.Path = "/reload?key=of-the-query"
+		test.set(&o)
+		_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
+		failed := failure(t, err, ReasonUnauthorized)
+		if !strings.HasPrefix(failed.Message, "POST /reload of node-red.home.svc:1880 was answered with 403 Forbidden: ") ||
+			!strings.Contains(failed.Message, test.says) || strings.Contains(failed.Message, "of-the-query") {
+			t.Errorf("%s: got the message %q, want the call without its query, and %q", name, failed.Message, test.says)
+		}
 	}
 }
 
@@ -321,6 +357,11 @@ func TestAnApplicationThatIsNotThereIsUnreachable(t *testing.T) {
 			return ours, nil
 		}
 	}
+	reset := func(context.Context, string, string) (net.Conn, error) {
+		ours, theirs := net.Pipe()
+		go func() { _, _ = theirs.Read(make([]byte, 4096)) }()
+		return resetConn{ours}, nil
+	}
 	failing := func(err error) func(context.Context, string, string) (net.Conn, error) {
 		return func(context.Context, string, string) (net.Conn, error) { return nil, err }
 	}
@@ -329,15 +370,19 @@ func TestAnApplicationThatIsNotThereIsUnreachable(t *testing.T) {
 		says string
 	}{
 		"nothing listens": {
-			dial: failing(&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}),
+			dial: failing(&net.OpError{Op: "dial", Net: network, Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}),
 			says: "connection refused",
 		},
 		"no such Service": {
-			dial: failing(&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "node-red.home.svc", IsNotFound: true}}),
+			dial: failing(&net.OpError{Op: "dial", Net: network, Err: &net.DNSError{Err: "no such host", Name: "node-red.home.svc", IsNotFound: true}}),
 			says: "does not resolve",
 		},
-		"closes the connection": {dial: raw(""), says: "closed the connection"},
+		"closes the connection": {dial: raw(""), says: closedIt},
 		"speaks no HTTP":        {dial: raw("SSH-2.0-secret words\r\n"), says: "not HTTP"},
+		"breaks the connection": {dial: reset, says: closedIt},
+		"has headers with no end": {
+			dial: raw("HTTP/1.1 200 OK\r\nX: " + strings.Repeat("a", 2*maxHeader) + "\r\n\r\n"), says: closedIt,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := options(nil)
@@ -348,6 +393,27 @@ func TestAnApplicationThatIsNotThereIsUnreachable(t *testing.T) {
 				t.Errorf("got the message %q, want one that says %q and nothing that the other side sent", failed.Message, test.says)
 			}
 		})
+	}
+}
+
+// resetConn is a connection that the other side breaks after the request.
+type resetConn struct{ net.Conn }
+
+func (resetConn) Read([]byte) (int, error) {
+	return 0, &net.OpError{Op: "read", Net: network, Err: os.NewSyscallError("read", syscall.ECONNRESET)}
+}
+
+func TestAnAnswerIsNotCutInTheMiddleOfALetter(t *testing.T) {
+	a := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		// The credential makes the caller read more than it keeps, so that the cut is its own.
+		_, _ = io.WriteString(w, "x"+strings.Repeat("é", maxAnswer))
+	})
+	o := options(a)
+	o.TokenFile = file(t, token)
+	_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
+	if got, want := failure(t, err, ReasonRefused).Answer, "x"+strings.Repeat("é", (maxAnswer-1)/2); got != want {
+		t.Errorf("got an answer of %d bytes that ends with %q, want %d and a whole letter", len(got), got[len(got)-2:], len(want))
 	}
 }
 
@@ -498,9 +564,28 @@ func TestTheTypeOfThePayloadCanBeSaid(t *testing.T) {
 	}
 }
 
+func TestTheNameOfTheClientCanBeSaid(t *testing.T) {
+	a := serve(t, nil)
+	o := options(a)
+	o.Headers = []Header{{Name: "user-agent", Value: "gitops"}}
+	if _, err := caller(t, o).Call(t.Context(), Change{Commit: commit}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.seen()[0].header.Values("User-Agent"); !slices.Equal(got, []string{"gitops"}) {
+		t.Errorf("got the clients %q, want the one that was asked for", got)
+	}
+}
+
 func TestAHookThatCannotBeRightIsRefused(t *testing.T) {
 	if _, err := New(options(nil)); err != nil {
 		t.Fatalf("a hook that is right is refused: %v", err)
+	}
+	for _, timeout := range []time.Duration{MinTimeout, MaxTimeout} {
+		o := options(nil)
+		o.Timeout = timeout
+		if _, err := New(o); err != nil {
+			t.Errorf("a timeout of %s is refused: %v", timeout, err)
+		}
 	}
 	for name, set := range map[string]func(*Options){
 		"no Treebind":                 func(o *Options) { o.Name = "" },
@@ -520,6 +605,7 @@ func TestAHookThatCannotBeRightIsRefused(t *testing.T) {
 		"a path with a bad escape":    func(o *Options) { o.Path = "/%zz" },
 		"another method":              func(o *Options) { o.Method = http.MethodDelete },
 		"no time":                     func(o *Options) { o.Timeout = 0 },
+		"too little time":             func(o *Options) { o.Timeout = MinTimeout - 1 },
 		"too much time":               func(o *Options) { o.Timeout = MaxTimeout + time.Second },
 		"a header with no name":       func(o *Options) { o.Headers = []Header{{Value: "x"}} },
 		"a header with a colon":       func(o *Options) { o.Headers = []Header{{Name: "X:", Value: "x"}} },
@@ -529,6 +615,7 @@ func TestAHookThatCannotBeRightIsRefused(t *testing.T) {
 		"the length in a header":      func(o *Options) { o.Headers = []Header{{Name: "Content-Length", Value: "1"}} },
 		"the encoding in a header":    func(o *Options) { o.Headers = []Header{{Name: "Transfer-Encoding", Value: "chunked"}} },
 		"a header of the agent":       func(o *Options) { o.Headers = []Header{{Name: "treebind-commit", Value: "x"}} },
+		"a header with the prefix":    func(o *Options) { o.Headers = []Header{{Name: "Treebind-", Value: "x"}} },
 		"a token and a user":          func(o *Options) { o.TokenFile, o.UsernameFile, o.PasswordFile = "/a", "/b", "/c" },
 		"a user and no password":      func(o *Options) { o.UsernameFile = "/b" },
 		"a password and no user":      func(o *Options) { o.PasswordFile = "/b" },
