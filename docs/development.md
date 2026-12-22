@@ -343,6 +343,11 @@ printed by `hack/quickstart-version.sh`, and the release workflow refuses a tag 
 
 When a change to the code changes what a page shows, such as the message of a condition, change the page in the same pull request.
 
+The Treebinds that the pages show are checked without a cluster too. `internal/controller/docs_yaml_test.go`, which `make test`
+runs, creates each one of the README files and of `docs/`, except the decision records, with a server-side dry run against the CRD,
+so a field that the CRD does not have, or a value that it refuses, fails the test. A block that shows only a part of a Treebind
+begins at `spec:`, and is checked inside the smallest Treebind that the CRD takes.
+
 ## The upgrade
 
 `make test-upgrade` upgrades the newest release to the checkout on a kind cluster that it creates and deletes, which is how a user
