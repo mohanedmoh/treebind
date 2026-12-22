@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -50,6 +51,31 @@ type failingReader struct{ client.Reader }
 
 func (failingReader) Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error {
 	return errors.New("the API server is down")
+}
+
+// unservedNamespaceReader answers every read the way a multi-namespace cache answers one for a namespace it was not told to
+// watch, which names neither a Treebind nor a reason a caller should be told.
+type unservedNamespaceReader struct{ client.Reader }
+
+func (unservedNamespaceReader) Get(_ context.Context, key client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+	return fmt.Errorf("unable to get: %v because of unknown namespace for the cache", key)
+}
+
+func TestANamespaceTheCacheDoesNotServeIsAnsweredLikeNoSuchTreebind(t *testing.T) {
+	injector := &SidecarInjector{
+		Reader: unservedNamespaceReader{}, Reconciler: testInjector(t).Reconciler, Decoder: admission.NewDecoder(testScheme),
+	}
+	request := podRequest(t, appPod())
+
+	response := injector.Handle(t.Context(), request)
+
+	if !response.Allowed {
+		t.Fatalf("the pod was denied: %+v", response.Result)
+	}
+	want := fmt.Sprintf("there is no Treebind named %q in the namespace %q", testTreebindName, appNamespace)
+	if len(response.Warnings) != 1 || !strings.Contains(response.Warnings[0], want) {
+		t.Errorf("warnings = %q, want one that says %q, not the cache's own wording", response.Warnings, want)
+	}
 }
 
 func testInjector(t *testing.T, objects ...client.Object) *SidecarInjector {

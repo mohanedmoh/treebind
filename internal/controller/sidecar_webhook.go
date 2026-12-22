@@ -123,7 +123,9 @@ func (i *SidecarInjector) Handle(ctx context.Context, request admission.Request)
 func (i *SidecarInjector) plan(ctx context.Context, pod *corev1.Pod, namespace, name string) (podChange, string, error) {
 	treebind := &treebindv1alpha1.Treebind{}
 	switch err := i.Reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, treebind); {
-	case apierrors.IsNotFound(err):
+	// A namespace the operator was not told to watch reads the same as a Treebind that is not there: a caller is told neither
+	// which namespaces the operator watches nor the cache's own wording for the difference.
+	case apierrors.IsNotFound(err), err != nil && strings.Contains(err.Error(), "unknown namespace for the cache"):
 		return podChange{}, fmt.Sprintf("there is no Treebind named %q in the namespace %q", name, namespace), nil
 	case err != nil:
 		return podChange{}, "", fmt.Errorf("the Treebind %q could not be read: %w", name, err)
