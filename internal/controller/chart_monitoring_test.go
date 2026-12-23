@@ -465,7 +465,7 @@ func TestTheDashboardShowsEveryMetricAndEveryConditionByReason(t *testing.T) {
 func TestTheDashboardDrawsOnlyTheGoodStatusOfAConditionInGreen(t *testing.T) {
 	goodIsFalse := []string{
 		treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionFilesLeftOut, treebindv1alpha1.ConditionVolumeRoomLow,
-		treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionPullsDelayed,
+		treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionPullsDelayed, treebindv1alpha1.ConditionHookFailed,
 	}
 	checked := 0
 	for _, panel := range queryPanels(t) {

@@ -498,7 +498,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "treebind_status_condition{namespace=~\"$namespace\", condition=~\"Ready|Synced\", status!=\"True\"} or treebind_status_condition{namespace=~\"$namespace\", condition=~\"VolumeReady|GitHostReachable\", status=\"False\"} or treebind_status_condition{namespace=~\"$namespace\", condition=~\"Conflict|FilesLeftOut|VolumeRoomLow|AgentUnreachable\", status=\"True\"}",
+          "expr": "treebind_status_condition{namespace=~\"$namespace\", condition=~\"Ready|Synced\", status!=\"True\"} or treebind_status_condition{namespace=~\"$namespace\", condition=~\"VolumeReady|GitHostReachable\", status=\"False\"} or treebind_status_condition{namespace=~\"$namespace\", condition=~\"Conflict|FilesLeftOut|VolumeRoomLow|AgentUnreachable|HookFailed\", status=\"True\"}",
           "refId": "A",
           "editorMode": "code",
           "instant": true,
@@ -1672,6 +1672,110 @@
       ]
     },
     {
+      "id": 34,
+      "type": "timeseries",
+      "title": "HookFailed",
+      "description": "True is an application that has not been told of files that a pull changed, because the call of spec.hooks.postPull fails. Only a Treebind with such a call has the condition. The number of Treebinds by status and reason.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 50
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 30,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^True /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^False /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Unknown /"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "shades",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (status, reason) (treebind_status_condition{namespace=~\"$namespace\", condition=\"HookFailed\"})",
+          "refId": "A",
+          "editorMode": "code",
+          "legendFormat": "{{status}} {{reason}}",
+          "range": true
+        }
+      ]
+    },
+    {
       "id": 21,
       "type": "row",
       "title": "Last sync and pull interval",
@@ -1679,7 +1783,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 50
+        "y": 57
       },
       "collapsed": false,
       "panels": []
@@ -1697,7 +1801,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 51
+        "y": 58
       },
       "fieldConfig": {
         "defaults": {
@@ -1750,7 +1854,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 51
+        "y": 58
       },
       "fieldConfig": {
         "defaults": {
@@ -1803,7 +1907,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 59
+        "y": 66
       },
       "fieldConfig": {
         "defaults": {
@@ -1856,7 +1960,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 59
+        "y": 66
       },
       "fieldConfig": {
         "defaults": {
@@ -1904,7 +2008,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 67
+        "y": 74
       },
       "collapsed": false,
       "panels": []
@@ -1922,7 +2026,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 68
+        "y": 75
       },
       "fieldConfig": {
         "defaults": {
@@ -1995,7 +2099,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 68
+        "y": 75
       },
       "fieldConfig": {
         "defaults": {
@@ -2048,7 +2152,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 68
+        "y": 75
       },
       "fieldConfig": {
         "defaults": {
@@ -2096,7 +2200,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 76
+        "y": 83
       },
       "collapsed": false,
       "panels": []
@@ -2114,7 +2218,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 77
+        "y": 84
       },
       "fieldConfig": {
         "defaults": {
@@ -2168,7 +2272,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 77
+        "y": 84
       },
       "fieldConfig": {
         "defaults": {
@@ -2222,7 +2326,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 77
+        "y": 84
       },
       "fieldConfig": {
         "defaults": {
