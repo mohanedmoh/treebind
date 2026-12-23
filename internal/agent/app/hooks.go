@@ -108,7 +108,7 @@ func (a *agent) addPostPull() error {
 		a.Hooks = &hook.Set{}
 	}
 	return a.Hooks.Add(hook.AfterPull, postPullHook, func(ctx context.Context, event hook.Event) error {
-		answer, err := caller.Call(ctx, notify.Change{Commit: event.Commit, Paths: event.Changed})
+		answer, err := caller.Call(ctx, notify.Change{Commit: event.Commit, Paths: event.Changed, IgnoreCase: event.IgnoreCase})
 		switch {
 		case err != nil:
 			return err
@@ -138,12 +138,10 @@ func (l *pulls) tell(ctx context.Context) {
 		if told == nil && l.p.hook != nil && l.p.hook.Outcome == string(preflight.Passed) {
 			return
 		}
-		message := "nothing is waiting to be passed on to the application"
-		if told != nil {
-			message = "what the pulls changed has been passed on to the application"
-			if told.Commit != "" {
-				message += ", up to the commit " + told.Commit[:min(len(told.Commit), 12)]
-			}
+		// Not that the application was told, because a hook with patterns may have had no reason to call it.
+		message := "nothing that a pull changed is waiting for the application"
+		if told != nil && told.Commit != "" {
+			message += ", up to the commit " + told.Commit[:min(len(told.Commit), 12)]
 		}
 		l.sayHook(status.Hook{Check: status.Check{Outcome: string(preflight.Passed), Reason: notify.ReasonSucceeded, Message: message}})
 		return
@@ -203,6 +201,7 @@ func (l *pulls) tellOwed(ctx context.Context) (*pull.Owed, error) {
 		}
 		event := hook.Event{
 			Point: hook.AfterPull, Dir: l.options.Layout.WorkTree, From: owed.From, To: owed.To, Commit: owed.Commit, Changed: owed.Changed,
+			IgnoreCase: l.options.Git.IgnoreCase,
 		}
 		if err := l.a.Hooks.Run(ctx, event); err != nil {
 			return nil, err

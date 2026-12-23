@@ -1137,6 +1137,18 @@ func TestFromEnvTakesTheHookAfterAPull(t *testing.T) {
 	}
 }
 
+// A setting of the call without the Service is one that would be passed over in silence.
+func TestFromEnvRefusesEachSettingOfAHookWithNoService(t *testing.T) {
+	for _, env := range []string{EnvHookPort, EnvHookPath, EnvHookMethod, EnvHookHeaders, EnvHookTokenFile, EnvHookUsernameFile, EnvHookPasswordFile,
+		EnvHookPaths, EnvHookPayload, EnvHookTimeout} {
+		settings := complete()
+		settings[env] = "x"
+		if _, err := fromMap(settings); err == nil || !strings.Contains(err.Error(), EnvHookService+" is not set, and "+env+" is") {
+			t.Errorf("%s alone: got %v, want an error that names it", env, err)
+		}
+	}
+}
+
 func TestFromEnvRefusesAHookThatCannotBeRight(t *testing.T) {
 	for name, test := range map[string]struct {
 		changes map[string]string
@@ -1151,6 +1163,10 @@ func TestFromEnvRefusesAHookThatCannotBeRight(t *testing.T) {
 		"a time that is too long": {map[string]string{EnvHookTimeout: "2m"}, anyHookSetting},
 		"another payload":         {map[string]string{EnvHookPayload: "Everything"}, EnvHookPayload + " must be"},
 		"headers that are none":   {map[string]string{EnvHookHeaders: `{"a":"b"}`}, EnvHookHeaders + " must be a JSON array"},
+		"a header with a typo":    {map[string]string{EnvHookHeaders: `[{"name":"X","valeu":"y"}]`}, EnvHookHeaders + " must be a JSON array"},
+		"headers and more":        {map[string]string{EnvHookHeaders: `[] []`}, EnvHookHeaders + " must be a JSON array"},
+		"a relative user":         {map[string]string{EnvHookUsernameFile: "a", EnvHookPasswordFile: "/b"}, EnvHookUsernameFile + " must be an absolute path"},
+		"a relative password":     {map[string]string{EnvHookUsernameFile: "/a", EnvHookPasswordFile: "b"}, EnvHookPasswordFile + " must be an absolute path"},
 		"a header of the agent":   {map[string]string{EnvHookHeaders: `[{"name":"Treebind-Name","value":"x"}]`}, anyHookSetting},
 		"patterns that are none":  {map[string]string{EnvHookPaths: `["/a"]`}, EnvHookPaths + " has a pattern"},
 		"a relative token":        {map[string]string{EnvHookTokenFile: "token"}, EnvHookTokenFile + " must be an absolute path"},

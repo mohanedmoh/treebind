@@ -386,6 +386,19 @@ func TestARunNamesTheCommitOfTheGitHost(t *testing.T) {
 			t.Errorf("commit = %s, want %s", got, tip)
 		}
 	})
+	t.Run("and not one that was fetched and is not applied", func(t *testing.T) {
+		w := newWorld(t, subPath, owing)
+		tip := w.f.Publish(branchMain, map[string]string{fileA: aChanged})
+		w.pulled(t)
+		gittest.Write(t, w.l, fileB, mine)
+		later := w.f.Publish(branchMain, map[string]string{fileB: "of the host\n"})
+		if _, err := w.pull(t); err == nil {
+			t.Fatal("the pull wrote over an edit of the application")
+		}
+		if got := commitOf(t, w); got != tip {
+			t.Errorf("commit = %s, want %s, which the files are of, and not %s", got, tip, later)
+		}
+	})
 	t.Run("of a directory", func(t *testing.T) {
 		w := newDirectoryWorld(t, subPath)
 		w.puller = puller(t, w.f, w.l, owing, func(o *Options) { o.Path = dirPath })

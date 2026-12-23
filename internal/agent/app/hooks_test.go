@@ -42,6 +42,7 @@ import (
 	"github.com/treebind/treebind/internal/agent/lock"
 	"github.com/treebind/treebind/internal/agent/notify"
 	"github.com/treebind/treebind/internal/agent/owed"
+	"github.com/treebind/treebind/internal/agent/preflight"
 	"github.com/treebind/treebind/internal/agent/pull"
 	"github.com/treebind/treebind/internal/agent/scan"
 	"github.com/treebind/treebind/internal/agent/status"
@@ -141,7 +142,7 @@ func (p *owingPuller) Owed(context.Context) (pull.Owed, bool, error) {
 
 // onTheHost is the commit on the Git host that the commit of the checkout stands for, which is another one for a Treebind that syncs one
 // directory of the repository.
-func onTheHost(commit string) string { return "aa" + commit[2:] }
+func onTheHost(id string) string { return "aa" + id[2:] }
 
 func (p *owingPuller) Waiting() bool { return p.stillOwed() }
 
@@ -548,7 +549,8 @@ func TestAFailureOfAnAfterPullHookEndsWhenNothingIsOwed(t *testing.T) {
 }
 
 // The whole of the call: the settings of the agent, a real repository, and an application that is down at first. The application is asked
-// once for the files of the first checkout, and until it answers well, and what it says is in the report and not in the message.
+// once for the files of the first checkout, and until it answers well, and what it says is in the report and the log and not in the
+// message. The volume takes names that differ only in case for one, and so do the patterns of the call, as those of spec.paths do.
 func TestTheApplicationIsCalledAfterAPull(t *testing.T) {
 	f := gittest.New(t)
 	first := f.Publish(testBranch, map[string]string{jsonA: "a\n", jsonB: "b\n"})
@@ -565,11 +567,16 @@ func TestTheApplicationIsCalledAfterAPull(t *testing.T) {
 	}))
 	defer application.Close()
 	clock := newGatedWall()
+	resolvConf := filepath.Join(gittest.TempDir(t), "resolv.conf")
 	r := start(t, func(o *Options) {
 		onTheClaim(f, clock)(o)
+		probedAs(preflight.Probe{Case: preflight.CaseFolds, ExecutableBit: preflight.Yes, OtherClientsEvents: preflight.CoverageComplete})(o)
+		if err := os.WriteFile(resolvConf, []byte("search "+o.Config.Namespace+".svc.cluster.example\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		o.Config.PostPull = &notify.Options{
 			Namespace: o.Config.Namespace, Name: o.Config.Name, Service: "grafana", Port: 3000, Path: "/reload", Timeout: 10 * time.Second,
-			ChangedPaths: true, Paths: []string{jsonA},
+			ChangedPaths: true, Paths: []string{strings.ToUpper(jsonA)}, ResolvConf: resolvConf,
 			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return new(net.Dialer).DialContext(ctx, network, application.Listener.Addr().String())
 			},
@@ -597,6 +604,9 @@ func TestTheApplicationIsCalledAfterAPull(t *testing.T) {
 	if got.Reason != notify.ReasonRefused || got.Answer != "starting" || !strings.Contains(got.Message, "503") || strings.Contains(got.Message, "starting") {
 		t.Errorf("hook = %+v, want it refused with 503, and the answer apart from the message", got)
 	}
+	if !strings.Contains(r.logs.String(), "answer=starting") {
+		t.Errorf("the log does not have what the application answered: %s", r.logs.String())
+	}
 
 	status503.Store(false)
 	gate = clock.passUntil(t, "the next try", gate, func() bool { return len(calls) > 0 })
@@ -613,10 +623,21 @@ func TestTheApplicationIsCalledAfterAPull(t *testing.T) {
 	if n := len(calls); n != 0 {
 		t.Errorf("the application was called %d times for a file that is not one of the hook's", n)
 	}
+	if got := hookReport(t, r); !strings.HasPrefix(got.Message, "nothing that a pull changed is waiting for the application") {
+		t.Errorf("the report says %q, and the application was not told", got.Message)
+	}
 	for line, want := range map[string]int{"called the application after a pull": 2, "the application was not called after a pull": 1} {
 		if got := strings.Count(r.logs.String(), line); got != want {
 			t.Errorf("the log says %d times that %s, want %d", got, line, want)
 		}
+	}
+}
+
+// A call that takes too long is said to have timed out by the call itself, and not cut off by the time of all the hooks, which says nothing of
+// the application.
+func TestTheLongestCallEndsBeforeTheTimeOfTheHooks(t *testing.T) {
+	if notify.MaxTimeout > hook.Timeout-5*time.Second {
+		t.Errorf("a call may take %s, and all the hooks together %s", notify.MaxTimeout, hook.Timeout)
 	}
 }
 

@@ -28,37 +28,47 @@ dot, follows no redirect and uses no proxy. A Treebind can use the Secrets of it
 send one of them out of the cluster. A Service can still lead elsewhere when whoever may create one makes it so (an `ExternalName`, or
 endpoints of their own), which is a right of its own.
 
+**The name is looked up in the domain of the cluster and nowhere else.** The resolver of a pod goes through the search domains of its node too, and a
+domain there that has a wildcard answers for a Service that is not in the namespace, so a name that is misspelt would send the credential to
+that host. The agent takes the domain of the cluster from `<namespace>.svc.<domain>`, the first search domain that the kubelet gives a pod, and asks for
+`<service>.<namespace>.svc.<domain>.` with the dot that ends a full name. A pod without that search domain, as one with a `dnsConfig` in place of
+the cluster's, makes no call, and the message says why.
+
 **Any 2xx is success, and everything else is a failure,** with one of these reasons:
 
 | Reason | When |
 | :-- | :-- |
-| `HookSucceeded` | The last call was answered with 2xx, or none was owed |
-| `HookUnreachable` | The name does not resolve, nothing listens, or what came back is not HTTP |
+| `HookSucceeded` | The last call was answered with 2xx, or there was none to make |
+| `HookUnreachable` | The name does not resolve or the DNS does not answer, nothing listens, or what came back is not HTTP |
 | `HookTimedOut` | No answer within the timeout, 10 seconds unless the Treebind says otherwise and at most 50 |
 | `HookUnauthorized` | The answer was 401 or 403, or the Secret is not there or cannot be used, and nothing was sent |
 | `HookRefused` | Any other answer |
-| `HookNotRun` | The agent could not come to the call: what is owed cannot be read, or the writer lock cannot be checked |
+| `HookNotRun` | The agent could not come to the call, as when what is owed cannot be read or written, or the writer lock cannot be checked |
 
 **The credential is read from its file at each call,** a bearer token or a user and a password, so a Secret that is changed is used without a
-restart. A Secret that is not there fails the call and not the sync. A header of the Treebind's own cannot be `Authorization`, so that a token
-is not written into the spec.
+restart. A Secret that is not there fails the call and not the sync. A header of the Treebind's own cannot be `Authorization`, whose value belongs in
+the Secret. Whether another header holds a credential, the agent cannot tell.
 
 **The request says what it is about in headers**: `Treebind-Commit`, the commit on the Git host that the files are of, and `Treebind-Name`. It
 has no body unless the Treebind asks for the names of the files that changed, because Home Assistant takes a body as arguments of the
 call. The list is `null`, for every file, when the files are not known, are more than 1,000, or have a name that JSON cannot hold, and when
 the application was called for a commit before this one and did not answer well.
-With patterns, a change of other files is no call.
+With patterns, a change of other files is no call. They ignore case on a volume that does, as those of `spec.paths` do.
 
 **How it went is a field of the report, `hook`, and not a check.** An operator of an earlier release makes `Synced` `False` from every check that
 failed, and a sync that did its work is not to look broken because an application is restarting. The Pull check no longer says it.
 
 **What the application answers is kept apart from the message.** It is text that somebody else wrote. At most 1 KiB of its printable characters
-goes into the log and the field `answer` of the report, for a person who looks for the cause. An answer that holds the credential of the
-call, as a page made for finding faults may, is left out. The operator does not put it into the status.
+goes into the log and the field `answer` of the report, for a person who looks for the cause. Nothing is kept of an answer that went well, which is
+not read at all. An answer that holds the credential of the call, as a page made for finding faults may, is left out, and so is one that
+holds eight characters in a row of it: a page can cut it, or write it with the escapes of JSON, HTML or a URL. A shorter piece is kept, and so is
+a credential that the page encodes, as base64 does. The operator does not put any of it into the status.
 
 ## Consequences
 
 - A call holds the loop for as long as its timeout. An application that is down costs that once every five minutes.
+- The connection is closed when the status of a success has come. An application that ties its work to the connection, and answers before it is
+  done, sees it close.
 - The token goes over the network of the cluster in the clear, because the call is plain HTTP.
 - One request reaches one pod of the Service.
 - An application that saves its old version between the pull and the call puts it back, and the agent commits it like any edit. The call makes

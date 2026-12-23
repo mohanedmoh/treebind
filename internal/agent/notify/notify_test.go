@@ -20,10 +20,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,6 +40,11 @@ import (
 const (
 	commit = "0123456789abcdef0123456789abcdef01234567"
 	token  = "not-a-real-token"
+	// serviceAddress is the address of the Service of the options in the domain of the cluster that testdata/resolv.conf has.
+	serviceAddress = "node-red.home.svc.cluster.example.:1880"
+	// clusterLocal is the domain that most clusters have.
+	clusterLocal = "cluster.local"
+	dialOp       = "dial"
 
 	flowsFile = "flows.json"
 	otherFile = "a.txt"
@@ -97,7 +105,10 @@ func (a *application) seen() []request {
 
 // options is a hook of the Service node-red, to be changed by a test.
 func options(a *application) Options {
-	o := Options{Namespace: "home", Name: "flows", Service: "node-red", Port: 1880, Path: "/flows", Timeout: 10 * time.Second}
+	o := Options{
+		Namespace: "home", Name: "flows", Service: "node-red", Port: 1880, Path: "/flows", Timeout: 10 * time.Second,
+		ResolvConf: filepath.Join("testdata", "resolv.conf"),
+	}
 	if a != nil {
 		o.Dial = a.dial
 	}
@@ -181,7 +192,7 @@ func TestTheCallIsOneRequestToTheServiceOfTheNamespace(t *testing.T) {
 			t.Errorf("the request has the header %s %q, want none", name, values)
 		}
 	}
-	if !slices.Equal(a.dialled, []string{"node-red.home.svc:1880"}) {
+	if !slices.Equal(a.dialled, []string{serviceAddress}) {
 		t.Errorf("the agent connected to %q, want the Service alone", a.dialled)
 	}
 }
@@ -265,6 +276,20 @@ func TestCredentialsThatCannotBeUsedSendNothing(t *testing.T) {
 	}
 }
 
+// Where a redirect leads to is not read, so one that leads nowhere is a refusal like any other.
+func TestARedirectThatCannotBeReadIsARefusal(t *testing.T) {
+	for _, location := range []string{"", "http://[bad/login", "/%zz", "http://node-red:port/"} {
+		a := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+		})
+		answer, err := caller(t, options(a)).Call(t.Context(), Change{Commit: commit})
+		if failed := failure(t, err, ReasonRefused); !answer.Called || !strings.Contains(failed.Message, "302") {
+			t.Errorf("Location %q: got the answer %+v and the message %q, want a call that was answered with 302", location, answer, failed.Message)
+		}
+	}
+}
+
 func TestTheStatusOfTheAnswerDecides(t *testing.T) {
 	for status, reason := range map[int]string{
 		200: "", 202: "", 204: "", 299: "",
@@ -344,6 +369,50 @@ func TestAnApplicationThatDoesNotAnswerIsGivenUp(t *testing.T) {
 	}
 }
 
+func TestAConnectionThatIsNotMadeInTimeIsATimeout(t *testing.T) {
+	o := options(nil)
+	o.Dial = func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: dialOp, Net: network, Err: os.ErrDeadlineExceeded}
+	}
+	_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
+	_ = failure(t, err, ReasonTimedOut)
+}
+
+// A DNS that does not answer takes longer than most calls may, so the time is over before the lookup says why.
+func TestALookupThatIsNotAnsweredIsNotTheApplicationsFault(t *testing.T) {
+	for name, test := range map[string]struct {
+		found  bool
+		reason string
+	}{"the lookup goes on": {false, ReasonUnreachable}, "the name was found": {true, ReasonTimedOut}} {
+		o := options(nil)
+		o.Dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			trace := httptrace.ContextClientTrace(ctx)
+			trace.DNSStart(httptrace.DNSStartInfo{})
+			if test.found {
+				trace.DNSDone(httptrace.DNSDoneInfo{})
+			}
+			if !test.found {
+				trace.DNSDone(httptrace.DNSDoneInfo{Err: context.DeadlineExceeded})
+			}
+			return nil, context.DeadlineExceeded
+		}
+		_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
+		if failed := failure(t, err, test.reason); strings.Contains(failed.Message, "DNS") == test.found {
+			t.Errorf("%s: got the message %q", name, failed.Message)
+		}
+	}
+}
+
+// What only a test gives has the value that the agent runs with.
+func TestTheCallUsesTheNetworkOfThePod(t *testing.T) {
+	o := options(nil)
+	o.ResolvConf = ""
+	c := caller(t, o)
+	if c.o.ResolvConf != "/etc/resolv.conf" || c.o.Dial == nil {
+		t.Errorf("the domain is read from %q, and a way to connect is there = %t", c.o.ResolvConf, c.o.Dial != nil)
+	}
+}
+
 func TestAnApplicationThatIsNotThereIsUnreachable(t *testing.T) {
 	// raw answers a connection with the bytes, and closes it.
 	raw := func(answer string) func(context.Context, string, string) (net.Conn, error) {
@@ -370,12 +439,16 @@ func TestAnApplicationThatIsNotThereIsUnreachable(t *testing.T) {
 		says string
 	}{
 		"nothing listens": {
-			dial: failing(&net.OpError{Op: "dial", Net: network, Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}),
+			dial: failing(&net.OpError{Op: dialOp, Net: network, Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}),
 			says: "connection refused",
 		},
 		"no such Service": {
-			dial: failing(&net.OpError{Op: "dial", Net: network, Err: &net.DNSError{Err: "no such host", Name: "node-red.home.svc", IsNotFound: true}}),
-			says: "does not resolve",
+			dial: failing(&net.OpError{Op: dialOp, Net: network, Err: &net.DNSError{Err: "no such host", Name: "node-red.home.svc", IsNotFound: true}}),
+			says: "check that the namespace home has the Service node-red",
+		},
+		"the DNS does not answer": {
+			dial: failing(&net.OpError{Op: dialOp, Net: "tcp", Err: &net.DNSError{Err: "i/o timeout", Name: "node-red.home.svc", IsTimeout: true, IsTemporary: true}}),
+			says: "the DNS of the cluster did not answer",
 		},
 		"closes the connection": {dial: raw(""), says: closedIt},
 		"speaks no HTTP":        {dial: raw("SSH-2.0-secret words\r\n"), says: "not HTTP"},
@@ -442,21 +515,57 @@ func TestWhatTheApplicationAnswersIsCutAndCleaned(t *testing.T) {
 }
 
 func TestAnAnswerThatWasGivenIsNotWaitedForToItsEnd(t *testing.T) {
-	for _, status := range []int{http.StatusOK, http.StatusBadGateway} {
-		a := serve(t, func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(status)
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-		})
-		c := caller(t, options(a))
-		c.timeout = 100 * time.Millisecond
-		_, err := c.Call(t.Context(), Change{Commit: commit})
-		if status == http.StatusOK && err != nil {
-			t.Errorf("a call that was answered with 200 failed: %v", err)
+	a := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/refused" {
+			w.WriteHeader(http.StatusBadGateway)
 		}
-		if status != http.StatusOK {
-			_ = failure(t, err, ReasonRefused)
+		_, _ = io.WriteString(w, "starting")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	c := caller(t, options(a))
+	begin := time.Now()
+	if _, err := c.Call(t.Context(), Change{Commit: commit}); err != nil {
+		t.Errorf("a call that was answered with 200 failed: %v", err)
+	}
+	if took := time.Since(begin); took > c.timeout/2 {
+		t.Errorf("a call that was answered with 200 took %s, want it to end with the status", took)
+	}
+
+	o := options(a)
+	o.Path = "/refused"
+	c = caller(t, o)
+	c.timeout = 100 * time.Millisecond
+	_, err := c.Call(t.Context(), Change{Commit: commit})
+	if failed := failure(t, err, ReasonRefused); failed.Answer != "starting" {
+		t.Errorf("got the answer %q, want what came of it before the time was over", failed.Answer)
+	}
+}
+
+// The connection of an answer that changes the protocol is the caller's, and no context ends it any more.
+func TestAnAnswerThatChangesTheProtocolIsARefusal(t *testing.T) {
+	o := options(nil)
+	o.Dial = func(context.Context, string, string) (net.Conn, error) {
+		ours, theirs := net.Pipe()
+		t.Cleanup(func() { _ = theirs.Close() })
+		go func() {
+			_, _ = theirs.Read(make([]byte, 4096))
+			_, _ = io.WriteString(theirs, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")
+		}()
+		return ours, nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if failed := failure(t, err, ReasonRefused); !strings.Contains(failed.Message, "101") {
+			t.Errorf("got the message %q, want it to say 101", failed.Message)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call has not returned")
 	}
 }
 
@@ -484,6 +593,151 @@ func TestAnAnswerThatHoldsTheCredentialIsLeftOut(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// An application may write the credential in another way than it got it, or a part of it, and what is kept is cut.
+func TestAnAnswerThatHoldsAPieceOfTheCredentialIsLeftOut(t *testing.T) {
+	const (
+		long = "NOT-REAL/0123456789+abcdefghijklmnopqrstuvwxyz=="
+		// signs is one that a generator of passwords makes, and alphabet one that a person does.
+		signs    = "a!b&c<d>e%f^g&h*"
+		alphabet = "пароль-не-настоящий"
+		short    = "s3cr"
+	)
+	inJSON := func(sent string) string {
+		said, _ := json.Marshal(map[string]string{"sent": sent})
+		return string(said)
+	}
+	for name, test := range map[string]struct {
+		secret string
+		say    func(sent string) string
+	}{
+		"across the cut, after spaces": {long, func(sent string) string { return "<html>\n" + strings.Repeat(" ", maxAnswer-20) + sent }},
+		"with zero bytes in it":        {long, func(sent string) string { return strings.Join(strings.Split(sent, ""), "\x00") }},
+		"without its end":              {long, func(sent string) string { return sent[:len(sent)/2] + "…" }},
+		"without its start":            {long, func(sent string) string { return "…" + sent[len(sent)/2:] }},
+		"with the escapes of JSON":     {long, func(sent string) string { return strings.ReplaceAll(sent, "/", `\/`) }},
+		"with the escapes of a URL":    {long, url.QueryEscape},
+		"in capitals":                  {token, strings.ToUpper},
+		"a short one in pieces":        {short, func(sent string) string { return strings.Join(strings.Split(sent, ""), "-") }},
+		"in lines":                     {long, func(sent string) string { return sent[:len(sent)-10] + "\n  " + sent[len(sent)-10:] }},
+		// These have few letters and digits in a row, or none of ASCII.
+		"signs, in a URL":             {signs, url.QueryEscape},
+		"signs, in JSON":              {signs, inJSON},
+		"signs, in HTML":              {signs, html.EscapeString},
+		"signs, in a program":         {signs, strings.NewReplacer("&", `\x26`, "<", `\x3c`, ">", `\x3e`).Replace},
+		"one that looks like escapes": {"p%41q%42r%43", func(sent string) string { return sent }},
+		"signs, without its end":      {signs, func(sent string) string { return sent[:len(sent)-2] }},
+		"another alphabet":            {alphabet, func(string) string { return strings.Join(strings.Split(alphabet, ""), "\x00") }},
+		"another alphabet, in a URL":  {alphabet, func(string) string { return url.QueryEscape(alphabet) }},
+		"another alphabet, cut":       {alphabet, func(string) string { return alphabet[:len(alphabet)-2] }},
+		"eight characters of it":      {long, func(sent string) string { return "it ends with " + sent[len(sent)-8:] }},
+		"a short one across the cut":  {short, func(string) string { return strings.Repeat(" ", maxAnswer-12) + `\u0073\u0033\u0063\u0072` }},
+		"a short one":                 {short, func(sent string) string { return "no user has " + sent }},
+		"one of punctuation":          {"!?!", func(sent string) string { return "no user has " + sent }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, test.say(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
+			})
+			o := options(a)
+			if test.secret == alphabet {
+				// A token is of ASCII, and a password need not be.
+				o.UsernameFile, o.PasswordFile = file(t, "admin"), file(t, test.secret)
+			} else {
+				o.TokenFile = file(t, test.secret)
+			}
+			_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
+			if failed := failure(t, err, ReasonRefused); failed.Answer != answerLeftOut {
+				t.Errorf("got the answer %q, want %q", failed.Answer, answerLeftOut)
+			}
+		})
+	}
+}
+
+func TestAnAnswerThatHoldsNothingOfTheCredentialIsKept(t *testing.T) {
+	// The last is seven characters of it, which is what a sentence can have by chance.
+	for _, said := range []string{"the token is not a real one", "100% wrong & \\u12 no", "it ends with uvwxyz="} {
+		a := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, said)
+		})
+		o := options(a)
+		o.TokenFile = file(t, "NOT-REAL/0123456789+abcdefghijklmnopqrstuvwxyz==")
+		_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
+		if failed := failure(t, err, ReasonUnauthorized); failed.Answer != said {
+			t.Errorf("got the answer %q, want what the application said, %q", failed.Answer, said)
+		}
+	}
+}
+
+// A name that does not end with a dot is looked up in every search domain, those of the node too, and one of them can answer for a
+// Service that is not there.
+func TestTheServiceIsLookedUpInTheDomainOfTheClusterAlone(t *testing.T) {
+	for name, test := range map[string]struct{ resolv, want string }{
+		"a pod":                        {"nameserver 10.0.0.10\nsearch home.svc.cluster.local svc.cluster.local cluster.local corp.example\n", clusterLocal},
+		"another domain":               {"search home.svc.k8s.corp.example svc.k8s.corp.example corp.example", "k8s.corp.example"},
+		"the domain of the node first": {"search corp.example home.svc.cluster.local", clusterLocal},
+		"a node in a domain svc":       {"search svc.corp.example corp.example", ""},
+		"tabs, a comment and a dot":    {"# search home.svc.wrong\nsearch\thome.svc.cluster.local.\t# more\n", clusterLocal},
+		"the last line counts":         {"search home.svc.old\nsearch home.svc.new\n", "new"},
+		"capitals":                     {"search HOME.SVC.Cluster.Local", clusterLocal},
+		"only the domains of a node":   {"search corp.example\nnameserver 192.0.2.1\n", ""},
+		"another namespace":            {"search other.svc.cluster.local", ""},
+		"no domain after svc":          {"search home.svc. svc.", ""},
+		"nothing":                      {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := serve(t, nil)
+			o := options(a)
+			o.ResolvConf = file(t, test.resolv)
+			_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
+			if test.want == "" {
+				if failed := failure(t, err, ReasonUnreachable); !strings.Contains(failed.Message, "the domain of the cluster") || len(a.dialled) != 0 {
+					t.Errorf("got the message %q and the connections %q, want none, because the domain is not known", failed.Message, a.dialled)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"node-red.home.svc." + test.want + ".:1880"}; !slices.Equal(a.dialled, want) {
+				t.Errorf("connected to %q, want %q", a.dialled, want)
+			}
+			if got := a.seen()[0].host; got != "node-red.home.svc:1880" {
+				t.Errorf("the host of the request is %q, want the name that people write", got)
+			}
+		})
+	}
+	o := options(nil)
+	o.ResolvConf = filepath.Join(t.TempDir(), "none")
+	_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
+	_ = failure(t, err, ReasonUnreachable)
+}
+
+// On a volume that takes names that differ only in case for one, spec.paths does too.
+func TestAPatternOfTheHookIgnoresCaseWhereTheVolumeDoes(t *testing.T) {
+	for _, ignored := range []bool{false, true} {
+		a := serve(t, nil)
+		o := options(a)
+		o.Paths = []string{flowsFile}
+		answer, err := caller(t, o).Call(t.Context(), Change{Commit: commit, Paths: []string{"Flows.JSON"}, IgnoreCase: ignored})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer.Called != ignored {
+			t.Errorf("called = %t on a volume that ignores case = %t", answer.Called, ignored)
+		}
+	}
+}
+
+func TestThePathOfTheHookIsSaidToBeASCII(t *testing.T) {
+	o := options(nil)
+	o.Path = "/é"
+	if _, err := New(o); err == nil || !strings.Contains(err.Error(), "ASCII") {
+		t.Errorf("got %v, want an error that says ASCII", err)
 	}
 }
 

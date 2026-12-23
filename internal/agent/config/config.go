@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"net/http"
@@ -513,7 +514,7 @@ func readPostPull(get func(string) string, namespace, name string) (*notify.Opti
 		problems = append(problems, err)
 	}
 	if raw := get(EnvHookHeaders); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &options.Headers); err != nil {
+		if err := unmarshalStrict(raw, &options.Headers); err != nil {
 			problems = append(problems, fmt.Errorf("%s must be a JSON array of objects with a name and a value: %w", EnvHookHeaders, err))
 		}
 	}
@@ -533,6 +534,19 @@ func readPostPull(get func(string) string, namespace, name string) (*notify.Opti
 		return nil, errors.Join(problems...)
 	}
 	return &options, nil
+}
+
+// unmarshalStrict reads one JSON value, and refuses a field that the value does not have, which would be passed over in silence.
+func unmarshalStrict(raw string, value any) error {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("there is more after it")
+	}
+	return nil
 }
 
 // checkGitHubApp says what is wrong with the settings of a GitHub App, when there are any: the three are set together, the key is

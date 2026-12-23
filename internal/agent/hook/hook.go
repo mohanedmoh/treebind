@@ -78,6 +78,9 @@ type Event struct {
 	// when every file may have changed since the application read it: they are too many or not known, or a run for another commit failed.
 	// While a run is owed, what the application itself changed and the agent committed is among them. A hook is given a copy.
 	Changed []string
+	// IgnoreCase is true, at AfterPull, on a volume that takes names that differ only in case for one, for a hook that has patterns: those of
+	// the Treebind ignore case there.
+	IgnoreCase bool
 	// Paths are, at BeforeCommit, the files that settled and that the commit that follows may take, relative to Dir and with slashes,
 	// as Git writes them. The commit still leaves out the files that hold a secret, are too large, or are a database in use. A hook
 	// is given a copy.

@@ -9,6 +9,7 @@
 - Extended by: [0058](0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md), which adds `reachability` to the report
 - Extended by: [0066](0066-status-volume-gets-the-type-of-the-file-system-from-the-sync-agents-mount-table.md), which adds `fsType` to the report
 - Extended by: [0090](0090-synced-waits-four-intervals-for-a-step-that-heals-itself.md), which adds `since` to a check of the report
+- Extended by: [0094](0094-the-agent-calls-a-service-of-the-namespace-after-a-pull.md), which adds `hook` to the report
 
 ## Context
 
