@@ -2,11 +2,11 @@
 # Upgrades the Helm chart from the newest release to the checkout on a kind cluster, as a user does with
 # `helm upgrade --reuse-values`, and proves that a Treebind that was syncing keeps syncing and that nothing is lost: the
 # risk that a change to the CRD or to the behaviour of the operator or the agent breaks the objects that a cluster has
-# stored (R-15). It installs the release from oci://ghcr.io/mohanedmoh/charts/treebind, applies a Treebind that syncs in
-# both directions against the ssh remote of hack/dev-ssh.sh, and records what the upgrade must keep: the uid of the Treebind
-# and of its claim, its spec, the sync pod, the files of the volume and the tip of the remote. It then builds the operator and
-# the agent image from the checkout with ko into the nodes of the cluster, upgrades to the chart of the checkout with those
-# images, and checks that
+# stored (R-15). It installs the published chart of the release, from where that release is (hack/published-chart.sh),
+# applies a Treebind that syncs in both directions against the ssh remote of hack/dev-ssh.sh, and records what the upgrade must
+# keep: the uid of the Treebind and of its claim, its spec, the sync pod, the files of the volume and the tip of the remote. It
+# then builds the operator and the agent image from the checkout with ko into the nodes of the cluster, upgrades to the chart of
+# the checkout with those images, and checks that
 #   - the Treebind was not recreated and its spec has every field that it had, with the same value (a field that the new
 #     CRD defaults may be added), the claim was not recreated, and the values of the release are still there;
 #   - the CRD of the cluster is the CRD of the checkout, and serves every version that objects are stored in;
@@ -27,7 +27,7 @@
 # The cluster has to be fresh: no Treebind CRD and no namespace treebind-system, so that the release that this installs is
 # the only one. Environment:
 #   FROM_VERSION  the chart version to upgrade from, without a leading v; the newest published release when unset, which is
-#                 read from the tags of the chart in GHCR (no token needed)
+#                 read from the tags of the chart in GHCR (no token needed). Its address follows from the version
 #   RESYNC_BOUND  seconds that the Treebind has to be Synced and Ready again within after the upgrade, 600 when unset
 #   PULLERS       how many Treebinds that only pull are made beside it, 7 when unset, so that the upgrade replaces 8 sync pods
 #   MAX_UNAVAILABLE  the chart value agent.maxUnavailable that the upgrade sets, 2 when unset: 8 sync pods are replaced in 4
@@ -54,11 +54,9 @@ MAX_UNAVAILABLE="${MAX_UNAVAILABLE:-2}"
 source "$root/hack/pinned-helm.sh"
 # shellcheck source=hack/kind-images.sh
 source "$root/hack/kind-images.sh"
+# shellcheck source=hack/published-chart.sh
+source "$root/hack/published-chart.sh"
 
-PUBLISHED_CHART=oci://ghcr.io/mohanedmoh/charts/treebind
-REGISTRY_CHART=mohanedmoh/charts/treebind
-# The versions that release.yml accepts for a tag, without the v (as for hack/quickstart-version.sh).
-SEMVER='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[0-9]+)?$'
 RELEASE=treebind
 NAMESPACE=treebind-system
 CRD=treebinds.treebind.example.org
@@ -96,18 +94,6 @@ wait_for() {
     [ "$SECONDS" -lt "$deadline" ] || fail "gave up after ${limit}s waiting for $what"
     sleep 2
   done
-}
-
-# The newest published release of the chart: the tags of its package in GHCR, which the registry lists to anyone with the
-# anonymous token that it hands out. Tags that are not versions (the signatures, `artifacthub.io`) are left out, and the
-# order is the one of semantic versions, in which 0.1.0-rc.1 comes before 0.1.0 and -alpha.9 before -alpha.10. Prints nothing
-# when the tags cannot be read.
-latest_release() {
-  local token tags
-  token="$(curl -fsS --retry 3 --max-time 30 "https://ghcr.io/token?scope=repository:$REGISTRY_CHART:pull" | jq -r '.token // empty')" || return 0
-  [ -n "$token" ] || return 0
-  tags="$(curl -fsS --retry 3 --max-time 30 -H "Authorization: Bearer $token" "https://ghcr.io/v2/$REGISTRY_CHART/tags/list?n=1000" | jq -r '.tags[]?')" || return 0
-  printf '%s\n' "$tags" | grep -E "$SEMVER" | sed 's/-/~/' | sort -V | tail -n 1 | sed 's/~/-/' || true
 }
 
 # What the kubectl, the Helm and hack/dev-ssh.sh say they did on a failure: the state of the release and of the Treebind,
@@ -371,12 +357,14 @@ export KUBECONFIG="$scratch/kubeconfig"
 step "choosing the release to upgrade from"
 if [ -z "$FROM_VERSION" ]; then
   FROM_VERSION="$(latest_release)"
-  # Not a release that this names itself: it would go stale, and the test would pass against an old one without a word.
-  [ -n "$FROM_VERSION" ] || fail "could not read the tags of $PUBLISHED_CHART: set FROM_VERSION to the release to upgrade from"
+  # No release that this names itself then: it would go stale, and the test would pass against an old one without a word.
+  [ -n "$FROM_VERSION" ] ||
+    fail "could not read the tags of the chart in ghcr.io/$CHART_REPOSITORY: set FROM_VERSION to the release to upgrade from"
 fi
 [[ "$FROM_VERSION" =~ $SEMVER ]] ||
   fail "FROM_VERSION is '$FROM_VERSION', which is not the version of a release: MAJOR.MINOR.PATCH, optionally with -alpha.N, -beta.N or -rc.N, without a leading v"
-echo "upgrading from $FROM_VERSION to the checkout"
+PUBLISHED_CHART="$(published_chart "$FROM_VERSION")"
+echo "upgrading from $FROM_VERSION of $PUBLISHED_CHART to the checkout"
 
 step "checking that the cluster is fresh"
 if "$KUBECTL" get crd "$CRD" >/dev/null 2>&1 || "$KUBECTL" get namespace "$NAMESPACE" >/dev/null 2>&1; then

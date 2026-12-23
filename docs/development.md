@@ -342,7 +342,7 @@ the script as well.
 
 The pages install the published chart, and a pull request is not a release. So the script builds the operator and the agent image
 from the checkout with ko into the cluster, as `make test-chart` does, and puts a `helm` first on the PATH of the blocks that runs the
-pinned Helm with the same arguments, except that in `helm install` the chart has to be `oci://ghcr.io/mohanedmoh/charts/treebind`
+pinned Helm with the same arguments, except that in `helm install` the chart has to be `oci://ghcr.io/treebind/charts/treebind`
 with the version that the page names, which it replaces with `charts/treebind` and `--set` for the two images. Nothing else of any
 command changes. `make test-quickstart RELEASED=1` runs the pages exactly as they are written, against the published chart and
 images, which is how a release is checked ([releasing](releasing.md#release-checklist)). The version that the page installs is
@@ -382,7 +382,7 @@ Kubernetes version. It needs what `make test-chart` needs, and `curl` and `jq`, 
 of which the kind cluster, the two image builds and the wait for the new sync pods to be `Synced` are most. The 7 Treebinds that only pull add
 about a minute; `PULLERS=0 MAX_UNAVAILABLE=1` runs it with the one Treebind alone.
 
-It installs the release from `oci://ghcr.io/mohanedmoh/charts/treebind`, with one value of its own, and a Treebind that syncs in both
+It installs the published chart of the release, with one value of its own, and a Treebind that syncs in both
 directions against the ssh remote of `make dev-ssh`, with files on the volume and on the remote, and 7 more that only pull from it
 (`PULLERS`). It records the uid of the Treebinds and of the claim, the spec, the sync pods and the tip of the remote, builds the operator
 and the agent image from the checkout with ko into the cluster, and runs `helm upgrade --reuse-values` with the chart of the checkout,
@@ -406,9 +406,12 @@ is not ready or is ending. After that:
   remote, the sampler never counted more than 2 sync pods being replaced at once, and the operator recorded `SyncPodReplacementStarted`
   for each of the 8 Treebinds and `SyncPodReplacementLate` for none. The log prints when the count changed.
 
-The release is read from the tags of the chart in GHCR, which needs no token. Set `FROM_VERSION` to upgrade from another one, for example
-`make test-upgrade FROM_VERSION=0.0.1-alpha.5`. A failure prints the state of the cluster, takes away what the test put there and keeps the
-cluster, as `make test-chart` does; `make cleanup-test-e2e` deletes it.
+The release is read from the tags of `ghcr.io/treebind/charts/treebind`, which needs no token. The releases up to `0.1.0-beta.1` are
+under the owner that the repository had before, so the script takes the address from the version, and while nothing is published under
+`treebind` yet, the newest release is `0.1.0-beta.1` (`hack/published-chart.sh`, which `hack/test-published-chart.sh` tests). Set
+`FROM_VERSION` to upgrade from another one, for example `make test-upgrade FROM_VERSION=0.0.1-alpha.5`. A failure prints the state
+of the cluster, takes away what the test put there and keeps the cluster, as `make test-chart` does; `make cleanup-test-e2e`
+deletes it.
 
 A change that this test turns red is a change that a cluster feels when it upgrades. Fix the change, or, when the break is meant (the API
 is `v1alpha1`), write what to do in the upgrade notes of the release and adapt the test in the same pull request.

@@ -89,7 +89,7 @@ spec:
         name: manager
         env:
         - name: AGENT_IMAGE
-          value: ghcr.io/mohanedmoh/treebind-agent:latest
+          value: ghcr.io/treebind/treebind-agent:latest
         # true gives every sync pod the passwd file of the user it runs as, so that it runs
         # under any user ID that the platform gives it. Changing it replaces every sync pod
         # once (docs/pod-security.md#any-user-id).

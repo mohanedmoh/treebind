@@ -3,7 +3,7 @@
 # Artifact Hub looks for the metadata of a repository that is hosted in a registry. The file carries the ID that Artifact
 # Hub gave the repository, and with it the listing of the chart is a verified publisher.
 #
-# Usage: hack/push-artifacthub-repo.sh REPOSITORY    (for example ghcr.io/mohanedmoh/charts/treebind)
+# Usage: hack/push-artifacthub-repo.sh REPOSITORY    (for example ghcr.io/treebind/charts/treebind)
 #
 # The push is of the same file every time, so it can be repeated. oras has to be logged in to the registry with a
 # credential that may write the package. Environment: ORAS is the oras to run, `oras` when unset, and ORAS_FLAGS are flags
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
-  echo "usage: $0 REPOSITORY (for example ghcr.io/mohanedmoh/charts/treebind)" >&2
+  echo "usage: $0 REPOSITORY (for example ghcr.io/treebind/charts/treebind)" >&2
   exit 2
 fi
 repository="$1"

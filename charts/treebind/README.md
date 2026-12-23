@@ -14,11 +14,11 @@ The chart and both images are published by a release, and signed. Install a rele
 no leading `v`, the images have):
 
 ```sh
-helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+helm install treebind oci://ghcr.io/treebind/charts/treebind --version <version> \
   --namespace treebind-system --create-namespace
 ```
 
-By default the images are `ghcr.io/mohanedmoh/treebind-operator` and `ghcr.io/mohanedmoh/treebind-agent`, tagged `v<version>`.
+By default the images are `ghcr.io/treebind/treebind-operator` and `ghcr.io/treebind/treebind-agent`, tagged `v<version>`.
 Pin a digest by putting it in the repository value (`manager.image.repository=<name>@sha256:...`). How to check the signatures
 of the chart and the images is in
 [releasing.md](https://github.com/treebind/treebind/blob/main/docs/releasing.md#verify-a-release). The
@@ -44,8 +44,8 @@ From a checkout, which has no published images, build them into your cluster and
 
 | Value | Default | What it does |
 | :-- | :-- | :-- |
-| `manager.image.repository`, `manager.image.tag` | `ghcr.io/mohanedmoh/treebind-operator`, `v` and the chart's `appVersion` | The operator image. |
-| `agent.image.repository`, `agent.image.tag` | `ghcr.io/mohanedmoh/treebind-agent`, `v` and the chart's `appVersion` | The image that the operator makes the sync pods from. |
+| `manager.image.repository`, `manager.image.tag` | `ghcr.io/treebind/treebind-operator`, `v` and the chart's `appVersion` | The operator image. |
+| `agent.image.repository`, `agent.image.tag` | `ghcr.io/treebind/treebind-agent`, `v` and the chart's `appVersion` | The image that the operator makes the sync pods from. |
 | `agent.arbitraryUserID` | `false` | Run the sync pods under any user ID that the platform gives them, such as OpenShift's. Turning it on or off replaces every sync pod once; with it on, `kubectl drain` needs `--delete-emptydir-data`, and the agent image has to be of this release or newer, also with `helm upgrade --reuse-values` ([pod-security.md](https://github.com/treebind/treebind/blob/main/docs/pod-security.md#any-user-id)). |
 | `agent.githubAppHosts` | `[]` | The hosts of GitHub Enterprise Server that a Treebind may use a [GitHub App](https://github.com/treebind/treebind/blob/main/docs/credentials.md#a-github-app) with, as fully qualified host names (three labels or more) with their port when it is not 443, or `*` for any host and any route. github.com and the hosts under ghe.com are always allowed. |
 | `agent.maxUnavailable` | `1` | The most sync pods that the operator replaces at a time for a change that no Treebind's spec made, such as the new agent image of an upgrade. The next ones are replaced when those are ready, or when one is not ready after 5 minutes and its sync interval, at most 10 minutes of it. A change of a Treebind's spec replaces its sync pod at once ([upgrading the operator](https://github.com/treebind/treebind/blob/main/docs/agent-status.md#upgrading-the-operator)). |

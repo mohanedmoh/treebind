@@ -51,8 +51,9 @@ suite of that release, so both come from one tag.
 
 1. **Choose a release** on the [releases page](https://github.com/treebind/treebind/releases), one newer than 0.0.1-alpha.6:
    that release and the ones before it have no `VolumeReady` condition, and a run against one of them stops at
-   `volume/volume-ready` and says so. If your cluster runs a newer one already, that is the release. Put it in `VERSION`, without
-   its `v`:
+   `volume/volume-ready` and says so. If your cluster runs a newer one already, that is the release. The chart of a release up to
+   `0.1.0-beta.1` is at `oci://ghcr.io/mohanedmoh/charts/treebind`, so give that address in step 2 for one of those. Put the
+   release in `VERSION`, without its `v`:
 
 <!-- tested: choose-the-release -->
 ```sh
@@ -65,7 +66,7 @@ VERSION=x.y.z
 
 <!-- tested: install-the-release -->
 ```sh
-helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version "$VERSION" \
+helm install treebind oci://ghcr.io/treebind/charts/treebind --version "$VERSION" \
   --namespace treebind-system --create-namespace --wait
 ```
 

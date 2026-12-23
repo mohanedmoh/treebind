@@ -388,6 +388,17 @@ carries no version of the operator, so an upgrade replaces a sync pod only when 
 agent image, so every sync pod is replaced once at an upgrade. A release changes the template itself only on purpose, and
 its notes say so: a test holds the templates of a few Treebinds byte for byte.
 
+**A new address after `0.1.0-beta.1`.** The chart and the images of the releases up to `0.1.0-beta.1` are at `ghcr.io/mohanedmoh`,
+where they stay, and those of the later releases are at `ghcr.io/treebind`. Do not give `helm upgrade` the flag `--reuse-values`
+at the upgrade from one of the first to one of the later ones: it keeps the `values.yaml` of the chart before, so the operator is
+given the old address with the new version, where there is no image. Its new pod cannot pull, the pods before run on, and Helm
+calls the upgrade done unless it has `--wait`. With the webhook of the [sidecar](sidecar.md) on, a pod made then gets no agent,
+because the new chart takes away the path that the pods before answer. Give `--reset-then-reuse-values` instead, which keeps the
+values that you set, takes the others from the new chart, and also mends such an upgrade. Or set `manager.image.repository` to
+`ghcr.io/treebind/treebind-operator` and `agent.image.repository` to `ghcr.io/treebind/treebind-agent`. A repository that you
+set yourself, such as a mirror or a pinned digest, stays as it is with either flag, so change it too. To change a value of a
+release up to `0.1.0-beta.1` without upgrading it, name the chart `oci://ghcr.io/mohanedmoh/charts/treebind`.
+
 **A few at a time.** A change that the spec of a Treebind did not make, such as the new agent image of an upgrade or a new
 setting of the operator, replaces at most 1 sync pod at a time, or the number that `agent.maxUnavailable` of the chart sets
 (`--agent-max-unavailable`, or `AGENT_MAX_UNAVAILABLE`, of the operator). The next one is replaced when the new pod is ready,
@@ -479,7 +490,7 @@ the release to a file, remove or correct in it what the message names, and upgra
 
 ```sh
 helm get values treebind --namespace treebind-system -o yaml > treebind-release-values.yaml
-helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+helm upgrade treebind oci://ghcr.io/treebind/charts/treebind --version <version> \
   --namespace treebind-system --reset-values -f treebind-release-values.yaml
 ```
 

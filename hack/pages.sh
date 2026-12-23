@@ -23,7 +23,7 @@ source "$root/hack/pinned-helm.sh"
 
 QUICKSTART=docs/quickstart.md
 
-PUBLISHED_CHART=oci://ghcr.io/mohanedmoh/charts/treebind
+PUBLISHED_CHART=oci://ghcr.io/treebind/charts/treebind
 NAMESPACE=treebind-system
 CRD=treebinds.treebind.example.org
 # The namespaces that the pages make.
@@ -261,8 +261,8 @@ fresh_cluster() {
   ln -s "$(command -v "$KUBECTL")" "$shim/kubectl"
   if [ "$RELEASED" = 1 ]; then
     step "running the pages against the published release $VERSION"
-    OPERATOR_IMAGE="ghcr.io/mohanedmoh/treebind-operator:v$VERSION"
-    AGENT_IMAGE="ghcr.io/mohanedmoh/treebind-agent:v$VERSION"
+    OPERATOR_IMAGE="ghcr.io/treebind/treebind-operator:v$VERSION"
+    AGENT_IMAGE="ghcr.io/treebind/treebind-agent:v$VERSION"
     ln -s "$HELM" "$shim/helm"
   else
     load_images "$CLUSTER"

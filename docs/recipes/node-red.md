@@ -4,8 +4,7 @@ The flows of a [Node-RED](https://nodered.org/) live in a repository. When someo
 commit. A push to the branch is in the running Node-RED within the interval of the Treebind, with no restart: the agent pulls the file, and then
 asks Node-RED to read it again with [the call after a pull](../reload-hook.md). The credentials of the flows stay on the volume.
 
-> **New in the release after `v0.1.0-beta.1`.** `spec.hooks` is not in `v0.1.0-beta.1` or any release before it. Until the next release is
-> out, the one that the quickstart installs refuses the Treebind of this page.
+> **New in `v0.1.0-beta.2`.** An earlier release refuses a Treebind with `spec.hooks`.
 
 Node-RED can also keep its flows in Git by itself, with its [Projects](https://nodered.org/docs/user-guide/projects/): people commit, pull and
 push by hand in the editor, and Node-RED holds the key of the repository. Use one or the other: a project has its flow file in another place.

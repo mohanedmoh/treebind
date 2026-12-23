@@ -143,7 +143,7 @@ default:
 
 ```sh
 # the chart, at a version that has the value rbac.helpers.aggregate
-helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+helm upgrade treebind oci://ghcr.io/treebind/charts/treebind --version <version> \
   --namespace treebind-system --reuse-values --set rbac.helpers.enabled=true --set rbac.helpers.aggregate=true
 ```
 
@@ -174,7 +174,7 @@ you can limit it to the namespaces you name. `<version>` is the version of the r
 [the quickstart](quickstart.md#1-install-the-operator):
 
 ```sh
-helm install treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+helm install treebind oci://ghcr.io/treebind/charts/treebind --version <version> \
   --namespace treebind-system --create-namespace \
   --set rbac.namespaced=true \
   --set 'rbac.namespaces={apps,tools}'
@@ -237,7 +237,7 @@ It is off by default:
 
 ```sh
 # the chart, at the version that is installed (the APP VERSION of helm list --namespace treebind-system)
-helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+helm upgrade treebind oci://ghcr.io/treebind/charts/treebind --version <version> \
   --namespace treebind-system --reuse-values --set rbac.volumeRead.enabled=true
 ```
 
@@ -271,7 +271,7 @@ authorities of them all. The certificate is not kept in a Secret, and the role s
 
 ```sh
 # the chart
-helm upgrade treebind oci://ghcr.io/mohanedmoh/charts/treebind --version <version> \
+helm upgrade treebind oci://ghcr.io/treebind/charts/treebind --version <version> \
   --namespace treebind-system --reuse-values --set webhook.enabled=true
 ```
 

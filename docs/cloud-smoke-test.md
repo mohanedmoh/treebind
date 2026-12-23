@@ -39,7 +39,7 @@ The pages for the three clouds are [EKS](cloud-smoke-test-eks.md), [AKS](cloud-s
   `Partial` and cannot be `Supported` ([several clients](conformance.md#several-clients-on-readwritemany)). To see how a block volume
   and its zone behave, put the nodes in two zones or more: the report asks how many.
 - **Nodes that can pull images from `ghcr.io` and Docker Hub, and reach Alpine's package servers.** The operator and the agent
-  images come from `ghcr.io/mohanedmoh`. The suite's pods use `alpine:3.22` and `busybox:1.37.0` from Docker Hub, and the pod of the
+  images come from `ghcr.io/treebind`. The suite's pods use `alpine:3.22` and `busybox:1.37.0` from Docker Hub, and the pod of the
   ssh remote installs OpenSSH and Git from the Alpine repositories when it starts ([what the suite
   needs](conformance.md#what-it-needs)). A cluster of private nodes without a way out cannot run it.
 - **Namespaces that take the pods of the suite.** The sync pods and the operator are written for the `restricted` Pod Security level

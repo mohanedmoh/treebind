@@ -4,8 +4,7 @@ The alerting and recording rules of a [Prometheus](https://prometheus.io/) live 
 Prometheus within the interval of the Treebind, with no restart: the agent pulls the files, and then asks Prometheus to read them again
 with [the call after a pull](../reload-hook.md). A rule that does not parse leaves the old rules running, and the Treebind says so.
 
-> **New in the release after `v0.1.0-beta.1`.** `spec.hooks` is not in `v0.1.0-beta.1` or any release before it. Until the next release is
-> out, the one that the quickstart installs refuses the Treebind of this page.
+> **New in `v0.1.0-beta.2`.** An earlier release refuses a Treebind with `spec.hooks`.
 
 This is for a Prometheus that reads its rules from files. If yours is run by the Prometheus Operator, keep `PrometheusRule` objects in Git
 and let your GitOps tool apply them: the operator writes the files itself. [What else does this](#what-else-does-this) names other ways.
