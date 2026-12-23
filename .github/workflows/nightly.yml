@@ -1,8 +1,8 @@
 name: Nightly
 
-# Runs the end-to-end suite, the install of the Helm chart, the upgrade from the newest release and the quickstart against
-# every Kubernetes version in the support window (1.35 to 1.37), and the end-to-end suite on arm64 too, every night at
-# 03:17 UTC, and on demand from the Actions tab with "Run workflow". A scheduled run starts without the owner's
+# Runs the end-to-end suite, the install of the Helm chart, the upgrade from the newest release and the quickstart against every
+# Kubernetes version in the support window (1.35 to 1.37), the end-to-end suite on arm64 and the recipes on the newest version, every night
+# at 03:17 UTC, and on demand from the Actions tab with "Run workflow". A scheduled run starts without the owner's
 # approval, unlike the runs of CI: it runs what is on main and writes nothing but an issue, when it
 # fails (the job report). Scheduled runs happen on the default branch only.
 on:
@@ -143,11 +143,20 @@ jobs:
       node-image: ${{ matrix.node-image }}
       quickstart: true
 
+  # The commands of the recipes, each with the application that it is for, on the newest version: what they show is the application's.
+  recipes:
+    name: recipes
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      recipes: true
+
   # A red nightly becomes an issue. One open issue is kept up to date instead
   # of a new one every night.
   report:
     name: report failure
-    needs: [e2e, e2e-arm64, e2e-failures, chart-install, upgrade, quickstart]
+    needs: [e2e, e2e-arm64, e2e-failures, chart-install, upgrade, quickstart, recipes]
     if: failure()
     runs-on: ubuntu-latest
     permissions:

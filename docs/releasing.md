@@ -42,7 +42,8 @@ patch and say so in the notes of the bad release.
 7. Run the quickstart and the worked examples against what was published:
    `make test-quickstart RELEASED=1` makes a kind cluster, runs every command of
    the pages as they are written, with the published chart and images, and
-   deletes the cluster. Then, on a clean kind cluster, install once from
+   deletes the cluster. `make test-recipes RELEASED=1` does the same with the
+   recipes. Then, on a clean kind cluster, install once from
    `install.yaml`, which the quickstart does not use, and check that the operator
    rolls out and names the agent image of the release:
    ```sh

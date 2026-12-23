@@ -58,7 +58,8 @@ within a minute or two, and the next call uses it. The operator never reads it.
 
 ## Calls that some applications have
 
-These are from the documentation of each application, and have not been tried with Treebind:
+These are from the documentation of each application. Prometheus has a [recipe](recipes/prometheus-rules.md) whose commands are tested. The others have
+not been tried with Treebind:
 
 | Application | `path` | Also needed |
 | :-- | :-- | :-- |
