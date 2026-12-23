@@ -827,6 +827,9 @@ var _ = Describe("Manager", Ordered, func() {
 
 	Context("Host budget", hostBudget)
 
+	// The call of the application after a pull needs the agent image, which its own BeforeAll gives the operator (test/e2e/reload_hook_test.go).
+	Context("Reload hook", reloadHook)
+
 	// The specs that cause a failure come after it, because they need the agent image too, and carry the label failure, so that
 	// make test-e2e leaves them out and make test-e2e-failures runs only them (test/e2e/setup_test.go).
 	Context("Failure injection", Label(failureLabel), failureInjection)

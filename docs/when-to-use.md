@@ -38,8 +38,10 @@ Before you point Treebind at a real directory:
   `secrets.yaml` is not one of those names, and a plain password is not recognised.
 - **Leave databases out.** Treebind holds back a [SQLite](https://www.sqlite.org/) database
   [only while it is in use](local-changes.md#sqlite-databases), and a pull writes one without looking whether it is.
-- **Plan for a reload.** Treebind writes what changed in Git, and does not reload or restart your application. An
-  application may not see the new files until you do, and if it saves its old version over them, Treebind commits that.
+- **Plan for a reload.** An application may not see the files that a pull changed until it is told to read them again.
+  Treebind can [make one HTTP call to it](reload-hook.md) after such a pull, and does not restart it. If the application
+  saves its old version over the new files first, Treebind commits that, or, with `direction: pull`, holds back the next update of
+  that file.
 - **Start from an empty repository** when the directory has files already, unless the branch holds exactly those files
   ([the checkout](checkout.md#what-it-does)).
 

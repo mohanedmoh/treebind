@@ -52,6 +52,9 @@ namespace and mount its claims.**
   the namespace, the Git token of another Treebind too, and the agent gives its value as a password to the host of
   `repository.url`, which the same person writes. Any value of one line without spaces, up to 16 KiB, goes that way: a
   password, an API key, the token of a service account.
+- **A Secret can be sent to a Service of the namespace, and a request made there.** `hooks.postPull` names a Service and a Secret of the
+  namespace, and the sync pod sends a POST or a PUT with that credential to a path that the writer chooses. A Service can lead out of the
+  namespace, and a NetworkPolicy sees the sync pod and not the writer ([threat model](threat-model.md#the-call-after-a-pull-1-3-and-5), H-1 and H-7).
 - **The key of a GitHub App can be used.** `auth.githubApp.privateKeySecretRef` may name any key of any Secret of the namespace.
   The agent signs a JWT with it, which GitHub trades for a token of any installation of the App, with every permission that the
   installation was granted and on every repository of it. The JWT goes only to GitHub's own hosts, and to the hosts that the
