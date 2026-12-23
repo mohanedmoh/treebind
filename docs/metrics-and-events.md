@@ -167,8 +167,9 @@ namespace of the Treebind from `exported_namespace` in the expressions below.
 
 ## Alerts
 
-The project ships no rule, because how long a sync may wait before a person is called is for each site to say. These are
-the expressions to start from.
+How long a sync may wait before a person is called is for each site to say. These are the expressions to start from. The
+chart can install the alerts of the `PrometheusRule` below, with waiting times of your own
+([the alert rules and the dashboard of the chart](#the-alert-rules-and-the-dashboard-of-the-chart)).
 
 **No sync has succeeded for several intervals.** The time that the operator last saw the Treebind in sync, against five of
 the intervals that its agent pulls at, and never less than 10 minutes, because the operator reads a report every 30 seconds,
@@ -205,7 +206,8 @@ treebind_status_condition{condition="GitHostReachable", status="False"} == 1
 sum by (namespace, name) (increase(treebind_sync_outcome_changes_total{condition="Conflict", reason="ConflictResolved"}[1d]))
 ```
 
-A `PrometheusRule` for the Prometheus Operator, to adapt:
+A `PrometheusRule` for the Prometheus Operator. The chart installs these alerts with `prometheus.rules.enabled`; without
+the chart, copy it and adapt it:
 
 <!-- tested: prometheus-rule -->
 ```yaml
@@ -243,6 +245,40 @@ spec:
 
 The page for what to do is [recovering from a conflict or a rejected push](recovering-from-a-conflict-or-a-rejected-push.md).
 
+## The alert rules and the dashboard of the chart
+
+The Helm chart ships the alerts above and a Grafana dashboard. Both are off by default. These values switch them on:
+
+<!-- tested: monitoring-values -->
+```yaml
+prometheus:
+  enabled: true                      # the ServiceMonitor, so that Prometheus scrapes the operator
+  rules:
+    enabled: true                    # the three alerts of the PrometheusRule above
+    labels:
+      release: kube-prometheus-stack # what the ruleSelector of your Prometheus matches
+    alertLabels:
+      team: platform                 # on every alert, for Alertmanager to route by
+    for:
+      TreebindNeedsAPerson: 30m      # how long this alert waits before it fires
+grafana:
+  dashboard:
+    enabled: true                    # the dashboard, in a ConfigMap
+```
+
+- **The rules** are a `PrometheusRule`, which needs the CRDs of the Prometheus Operator, as the ServiceMonitor does. An
+  upgrade of the chart brings the alerts of its release. `prometheus.rules.for` takes a waiting time for each alert by its
+  name, and `0s` is none. `TreebindNotInSync` already waits five intervals, at least 10 minutes, so a time set for it comes on
+  top. `prometheus.rules.alertLabels` wins over a label of the rule, such as `severity`.
+- **The dashboard** is `dashboards/treebind.json` of the chart, in a ConfigMap in the namespace of the release with the
+  label `grafana_dashboard: "1"`, which the dashboard sidecar of the Grafana chart looks for. The sidecar has to watch that
+  namespace. To put the dashboard in a folder, give the ConfigMap the annotation that your sidecar reads it from, such as
+  `grafana.dashboard.annotations: {grafana_folder: Treebind}`. Without the sidecar, import the file into Grafana by hand. It
+  asks for the data source and the namespaces of the Treebinds. At the top it shows what needs attention, below it each
+  condition by reason, the age of the last sync, the pull intervals, the volumes, the changes and the webhook.
+- **The metrics have no count of the files that wait to be committed**, so the dashboard shows the Treebinds whose changes
+  are held back by their conditions and reasons.
+
 ## What is not there
 
 - **Metrics of the sync agent itself**: how long a pull, a scan or a push takes, how many files a commit has, how old the writer
@@ -251,4 +287,3 @@ The page for what to do is [recovering from a conflict or a rejected push](recov
   refused at every interval, is one change.
 - **Events for `Ready`, `SpecSupported` and `AgentUnreachable`.** `Ready` follows `Synced`, and the operator that loses the
   agent for 3 minutes says so in an event of `Synced`. Their state is in `treebind_status_condition`.
-- **A rule in the chart.** The expressions above are for your own rules.

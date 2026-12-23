@@ -1,0 +1,39 @@
+{{- $rules := .Values.prometheus.rules | default dict }}
+{{- if $rules.enabled }}
+{{- /* The rules are a file of the chart that Helm does not render, so that the {{ }} of Prometheus stay as they are. */}}
+{{- $groups := (.Files.Get "rules/treebind.yaml" | fromYaml).groups }}
+{{- range $group := $groups }}
+{{- range $rule := $group.rules }}
+{{- /* A waiting time that the values do not set, or set to "", is the one of the file. */}}
+{{- with index ($rules.for | default dict) $rule.alert }}
+{{- $_ := set $rule "for" . }}
+{{- end }}
+{{- with $rules.alertLabels }}
+{{- $_ := set $rule "labels" (merge (deepCopy .) $rule.labels) }}
+{{- end }}
+{{- end }}
+{{- end }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "treebind.name" . }}
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    control-plane: controller-manager
+    {{- with $rules.labels }}
+    {{- with omit . "app.kubernetes.io/managed-by" "app.kubernetes.io/name" "helm.sh/chart" "app.kubernetes.io/instance" "control-plane" }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- end }}
+  {{- with $rules.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  name: {{ include "treebind.resourceName" (dict "suffix" "prometheus-rule" "context" $) }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  groups:
+  {{- toYaml $groups | nindent 2 }}
+{{- end }}

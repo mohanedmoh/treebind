@@ -559,7 +559,8 @@ time() - treebind_in_sync_last_seen_timestamp_seconds
 It fires for a step that keeps failing, for a sync that stays pending, as with a second agent on the claim, for an agent that the
 operator cannot read and for a sync pod that does not run, and not for a Treebind that has nothing to sync.
 [Metrics and events](metrics-and-events.md#alerts) has the metrics, the other alerts (a conflict that waits, a push that the host
-refused) and a `PrometheusRule` to adapt, and says how a new leader of the operator takes the time after a failover.
+refused) and a `PrometheusRule`, which the chart can install, and says how a new leader of the operator takes the time after
+a failover.
 
 Without Prometheus, the conditions say it. `Synced` is not `True` for as long as a step fails, and the time of its last change of
 status is when it began:

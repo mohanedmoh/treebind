@@ -170,8 +170,9 @@ func knownValues() map[string][]string {
 	reasons = append(reasons, slices.Collect(maps.Keys(unreachableSentences))...)
 	reasons = append(reasons, treebindv1alpha1.ReasonProxyRefused, treebindv1alpha1.ReasonFileTooLarge,
 		treebindv1alpha1.ReasonRoomLow, treebindv1alpha1.ReasonRoomEnough,
-		treebindv1alpha1.ReasonGitHostBudget, treebindv1alpha1.ReasonWithinBudget)
+		treebindv1alpha1.ReasonGitHostBudget, treebindv1alpha1.ReasonWithinBudget, treebindv1alpha1.ReasonPullRequestOpen)
 	return map[string][]string{
+		labelResult: webhookResults,
 		labelCondition: {
 			treebindv1alpha1.ConditionReady, treebindv1alpha1.ConditionSpecSupported, treebindv1alpha1.ConditionSynced,
 			treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionAgentUnreachable,
@@ -237,8 +238,17 @@ func checkExpression(t reporter, where, expression string, exported map[string]e
 			if !slices.Contains(family.labels, label) {
 				t.Errorf("%s: %s has no label %s", where, match[1], label)
 			}
-			if known, fixed := values[label]; fixed && (operator == "=" || operator == "!=") && !slices.Contains(known, value) {
-				t.Errorf("%s: %s is no value that the label %s takes", where, value, label)
+			// The values that the dashboard selects with a regular expression are names between bars.
+			selected := []string{value}
+			if operator == "=~" || operator == "!~" {
+				selected = strings.Split(value, "|")
+			}
+			if known, fixed := values[label]; fixed {
+				for _, one := range selected {
+					if !slices.Contains(known, one) {
+						t.Errorf("%s: %s is no value that the label %s takes", where, one, label)
+					}
+				}
 			}
 		}
 	}
@@ -300,6 +310,8 @@ func TestCheckExpressionFindsWhatFindsNothing(t *testing.T) {
 		{"a condition that does not exist", `treebind_status_condition{condition="Pushed"} == 1`},
 		{"a status spelled as Prometheus would not", `treebind_status_condition{status="true"} == 1`},
 		{"a reason that does not exist", `treebind_status_condition{reason="PushRefused"} == 1`},
+		{"a reason that does not exist among others", `treebind_status_condition{reason=~"InSync|PushRefused"} == 1`},
+		{"a result that the receiver does not have", `treebind_webhook_deliveries_total{result="lost"}`},
 		{"a grouping by a label that is not there", `sum by (namespace, pod_name) (treebind_sync_interval_seconds)`},
 		{"no metric at all", `up == 0`},
 	} {
