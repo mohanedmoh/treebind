@@ -40,7 +40,7 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
 | `Synced` to `True` | `Normal` | `InSync`, or `PullRequestOpen` while the commits wait in a [pull request](pull-requests.md) |
 | `Synced` to `False`, or to another reason while `False` | `Warning` | The reason of the step that failed: `PushRejected`, `FetchFailed`, `TooManyDeletions` and the others of [the table](recovering-from-a-conflict-or-a-rejected-push.md#which-section-deals-with-a-reason), or `SyncFailed`. `FetchFailed`, `PushFailed` and, for a Treebind that syncs in both directions, `NonFastForward` and `Blocked` come only once the step has failed with them for four intervals ([`Synced`](agent-status.md#synced)), so a step that puts itself right before then makes no event |
 | `Synced` to `Unknown` because the operator has not read the report for 3 minutes | `Warning` | `AgentUnreachable` |
-| `Synced` to `Unknown` for another reason | `Normal` | `SyncPending`, as after every start of the sync pod, or `AgentOutdated`, while the sync pod is replaced |
+| `Synced` to `Unknown` for another reason | `Normal` | `SyncPending`, as after every start of the sync pod, `AgentOutdated`, while the sync pod is replaced, or `Suspended`, when the Treebind is [suspended](agent-status.md#a-suspended-treebind) |
 | `Conflict` to `True`: a conflict that was not resolved | `Warning` | The reason of the update that could not be made: `Blocked`, `TooManyDeletions`, `TooManyCommits`, `CaseCollision`, `Refused`, `InsufficientSpace` or `PullFailed` |
 | `Conflict` to `False` with `ConflictResolved`: the policy resolved a conflict | `Normal` | `ConflictResolved` |
 | `Conflict` from `True` or `ConflictResolved` to `NoConflict` | `Normal` | `NoConflict` |
@@ -69,6 +69,8 @@ LAST SEEN   TYPE      REASON         OBJECT         MESSAGE
   do: the host that answers from the start is no news.
 - **No event when `VolumeReady` turns `Unknown`**, which every start of the sync pod makes it do. A claim that is refused while
   its sync pod is kept, as at an upgrade, is the `Warning` of `VolumeReady` to `False`.
+- **No event at the moment that a pause ends.** `Synced` then goes from `Suspended` to `AwaitingAgentReport`, and the first report of the
+  new sync pod is the event, as after every start.
 - **No event for a newer commit alone.** A busy Treebind agrees at a new commit at almost every poll, which
   `status.lastSyncedCommit` and the metric `treebind_last_synced_commit_timestamp_seconds` say.
 - **The events are of the `events.k8s.io` API**, from the reporting controller `treebind-operator`, and their action is the
@@ -133,11 +135,11 @@ kill $FORWARD
 | `treebind_sync_interval_seconds` | gauge | `namespace`, `name` | `spec.sync.interval`, in seconds |
 | `treebind_sync_effective_interval_seconds` | gauge | `namespace`, `name` | How often the sync agent pulls now, in seconds: the longer of `spec.sync.interval` and the floor under it that the agent says it holds for the [budget of the Git host](pull.md#a-budget-for-each-git-host). It has no series until the agent says a floor, and none while its sync is not known or for an agent of an earlier release, which says none |
 | `treebind_last_synced_commit_timestamp_seconds` | gauge | `namespace`, `name` | `status.lastSyncTime`: when the volume and the repository came to agree at `status.lastSyncedCommit`. It moves only when the commit changes, and is absent until there is one |
-| `treebind_in_sync_last_seen_timestamp_seconds` | gauge | `namespace`, `name` | When the operator last read a report that said `InSync` or `PullRequestOpen`. It stops while the sync fails, is pending, or cannot be read, and while the sync pod does not run. A pull request that waits for a person is no failure, so it does not stop it, and neither does a failure that the sync puts right by itself before it has lasted four intervals ([`Synced`](agent-status.md#synced)) |
+| `treebind_in_sync_last_seen_timestamp_seconds` | gauge | `namespace`, `name` | When the operator last read a report that said `InSync` or `PullRequestOpen`. It stops while the sync fails, is pending, or cannot be read, and while the sync pod does not run. A pull request that waits for a person is no failure, so it does not stop it, and neither does a failure that the sync puts right by itself before it has lasted four intervals ([`Synced`](agent-status.md#synced)). A [suspended](agent-status.md#a-suspended-treebind) Treebind has no series, and the time starts again when the pause ends |
 | `treebind_volume_size_bytes` | gauge | `namespace`, `name` | The size of the file system of the claim, in bytes, as the sync agent measured it at its last pull. It has no series for a file system that says no size, or while the agent is not known |
 | `treebind_volume_free_bytes` | gauge | `namespace`, `name` | What is free of it for a user who is not root, in bytes. [`VolumeRoomLow`](agent-status.md#volumeroomlow) is `True` when it is less than 10% of the size |
 | `treebind_git_directory_bytes` | gauge | `namespace`, `name` | The size of the objects of the Git directory of the sync agent, in bytes: the history, which only grows. It has no series until the agent has read it, and none for a file system that says no size, as for the other two |
-| `treebind_webhook_deliveries_total` | counter | `result` | The deliveries of the webhook of a Git host that the receiver of the operator answered (`spec.repository.webhook`, [ADR 0088](adr/0088-the-operator-receives-the-webhook-of-the-git-host-and-limits-what-it-forwards.md)), by `result`: `accepted` (the agent took a push or a ping), `ignored` (an event that starts nothing), `refused` (a method that is not POST, no signature, a body that is too large or cannot be read, or a signature that the agent said is not right), `limited` (a Treebind or the receiver had its share), `unknown` (a path that names no Treebind that takes a webhook), `failed` (no agent took it). Every replica that serves the receiver counts its own, and the series have no Treebind in a label, which a caller chooses the path of |
+| `treebind_webhook_deliveries_total` | counter | `result` | The deliveries of the webhook of a Git host that the receiver of the operator answered (`spec.repository.webhook`, [ADR 0088](adr/0088-the-operator-receives-the-webhook-of-the-git-host-and-limits-what-it-forwards.md)), by `result`: `accepted` (the agent took a push or a ping), `ignored` (an event that starts nothing, or a delivery for a [suspended](agent-status.md#a-suspended-treebind) Treebind), `refused` (a method that is not POST, no signature, a body that is too large or cannot be read, or a signature that the agent said is not right), `limited` (a Treebind or the receiver had its share), `unknown` (a path that names no Treebind that takes a webhook), `failed` (no agent took it). Every replica that serves the receiver counts its own, and the series have no Treebind in a label, which a caller chooses the path of |
 
 `namespace` and `name` are those of the Treebind. The times are in seconds since the epoch. A few things to know:
 
@@ -189,6 +191,10 @@ It fires for a sync that fails, for one that is pending, as with a second agent 
 cannot read, and for a sync pod that does not run. It does not fire for a Treebind with nothing to sync. For `FetchFailed`,
 `PushFailed`, and in both directions `NonFastForward` and `Blocked`, the time stops only once the step has failed for four
 intervals, so the alert comes that much later.
+
+A [suspended](agent-status.md#a-suspended-treebind) Treebind starts none of the alerts of this page. For a pause that somebody forgot, alert on
+`treebind_status_condition{condition="Ready", reason=~"Suspending|Suspended"} == 1` with a `for` of as long as a pause may take. It also tells
+of one that stays at `Suspending`, as with a sync pod on a node that does not answer.
 
 <!-- tested: promql-others -->
 ```promql

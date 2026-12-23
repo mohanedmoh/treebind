@@ -171,7 +171,7 @@ func knownValues() map[string][]string {
 	reasons = append(reasons, treebindv1alpha1.ReasonProxyRefused, treebindv1alpha1.ReasonFileTooLarge,
 		treebindv1alpha1.ReasonRoomLow, treebindv1alpha1.ReasonRoomEnough,
 		treebindv1alpha1.ReasonGitHostBudget, treebindv1alpha1.ReasonWithinBudget, treebindv1alpha1.ReasonPullRequestOpen,
-		treebindv1alpha1.ReasonHookSucceeded)
+		treebindv1alpha1.ReasonHookSucceeded, treebindv1alpha1.ReasonSuspending, treebindv1alpha1.ReasonSuspended)
 	reasons = append(reasons, slices.Collect(maps.Keys(hookFailedSentences))...)
 	return map[string][]string{
 		labelResult: webhookResults,

@@ -166,6 +166,14 @@ again, and `Ready` says `PodsWithoutSidecar` for those that carry the label. Fro
 runs again; take the label off your pod templates, because the agents of pods that exist keep running until the pods are made again, and share the lock of the claim
 with the sync pod.
 
+## Pausing the sync
+
+`spec.suspend: true` is refused with `mode: sidecar`. The agent is a container of the pods of the application, and the operator cannot
+take it out of a pod that runs. To free the claim, scale the application to no pod: its agents end with it.
+
+Changing the mode to `standalone` and setting `suspend: true` at once is taken, and does not stop the agents of the pods that exist either.
+`Ready` says `Suspending` and names those pods until they are made again.
+
 ## What you see
 
 `kubectl get treebind` shows `Ready`, `Synced` and `Conflict` as always. The report that they come from is the one of the agent that

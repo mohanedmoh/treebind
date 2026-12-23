@@ -63,8 +63,9 @@ Validation rules:
 - sync.pullRequest.branch must not be the branch that the checkout follows, differ from it only in case, or be in the directory of it or have it in its own: a volume that folds case takes them for one ref, and Git has one for a name and not for a directory of the same name (`!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || !has(self.repository.branch) || (self.sync.pullRequest.branch.lowerAscii() != self.repository.branch.lowerAscii() && !self.sync.pullRequest.branch.lowerAscii().startsWith(self.repository.branch.lowerAscii() + '/') && !self.repository.branch.lowerAscii().startsWith(self.sync.pullRequest.branch.lowerAscii() + '/'))`)
 - sync.pullRequest.branch needs repository.branch: the pull request is into the followed branch, which the branch of the agent's own must not be (`!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || size(self.sync.pullRequest.branch) == 0 || (has(self.repository.branch) && size(self.repository.branch) > 0)`)
 - sync.pullRequest with no branch sends the commits to treebind/\<namespace\>/\<name\>, so repository.branch must not be treebind or in it: set sync.pullRequest.branch (`!has(self.sync.pullRequest) || (has(self.sync.pullRequest.branch) && size(self.sync.pullRequest.branch) > 0) || !has(self.repository.branch) || (self.repository.branch.lowerAscii() != 'treebind' && !self.repository.branch.lowerAscii().startsWith('treebind/'))`)
+- suspend must not be true with placement.mode sidecar: the agent is a container of the application's own pods, which the operator cannot take out; scale the application to no pod instead (`!has(self.suspend) || !self.suspend || !has(self.placement) || !has(self.placement.mode) || self.placement.mode != 'sidecar'`)
 
-Fields: [`agent`](#specagent), [`commit`](#speccommit), [`hooks`](#spechooks), [`paths`](#specpaths), [`placement`](#specplacement), [`repository`](#specrepository), [`sync`](#specsync), [`target`](#spectarget).
+Fields: [`agent`](#specagent), [`commit`](#speccommit), [`hooks`](#spechooks), [`paths`](#specpaths), [`placement`](#specplacement), [`repository`](#specrepository), [`suspend`](#specsuspend), [`sync`](#specsync), [`target`](#spectarget).
 
 ### `spec.agent`
 
@@ -944,6 +945,12 @@ key is the key inside the Secret or ConfigMap that holds the value.
 Type `string`, required, from 1 to 253 characters.
 
 name is the name of the Secret or ConfigMap.
+
+### `spec.suspend`
+
+Type `boolean`, optional.
+
+suspend stops the sync while it is true. The operator stops the sync pod and keeps everything else, so that nothing of this Treebind uses the claim: Ready is False with the reason Suspending while the pod stops, and with Suspended once it is gone. When it is taken off, the pod starts again and goes on as after any restart. With sync.direction bidirectional, what the application changed meanwhile is committed then, and a file that changed on both sides follows sync.conflictPolicy. It cannot be true with placement.mode sidecar.
 
 ### `spec.sync`
 

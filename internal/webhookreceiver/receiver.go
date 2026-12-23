@@ -69,7 +69,8 @@ const (
 const (
 	// ResultAccepted is a delivery that the agent took: a push that asked for a pull, or the ping of a host.
 	ResultAccepted = "accepted"
-	// ResultIgnored is a delivery of an event that starts nothing, such as the push of a tag in GitLab.
+	// ResultIgnored is a delivery of an event that starts nothing, such as the push of a tag in GitLab, or one for a Treebind that
+	// is suspended.
 	ResultIgnored = "ignored"
 	// ResultRefused is a delivery that has no signature, has a body that is too large, or has a signature that the agent says is not
 	// right.

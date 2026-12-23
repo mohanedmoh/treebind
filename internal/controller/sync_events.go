@@ -64,7 +64,7 @@ func syncEventsOf(before, after []metav1.Condition) []syncEvent {
 			continue
 		}
 		was := meta.FindStatusCondition(before, conditionType)
-		if was != nil && was.Status == now.Status && was.Reason == now.Reason {
+		if was != nil && was.Status == now.Status && was.Reason == now.Reason || endsAPause(was, now) {
 			continue
 		}
 		if conditionType == treebindv1alpha1.ConditionConflict && !conflictChangeIsNews(was, now) {

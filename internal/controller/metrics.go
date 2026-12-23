@@ -150,8 +150,8 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 		webhookDeliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: metricWebhookDeliveries,
 			Help: "The deliveries of the webhook of a Git host that the receiver of the operator answered, by the result: accepted by " +
-				"the agent, ignored for an event that starts nothing, refused, limited, unknown for a path that names no Treebind that " +
-				"takes a webhook, and failed.",
+				"the agent, ignored for an event that starts nothing or a Treebind that is suspended, refused, limited, unknown for a path " +
+				"that names no Treebind that takes a webhook, and failed.",
 		}, []string{labelResult}),
 		conditions: map[conditionKey]statusReason{},
 		inSync:     map[types.NamespacedName]seenInSync{},
@@ -238,6 +238,9 @@ func (m *Metrics) recordOutcomeChange(treebind *treebindv1alpha1.Treebind, chang
 // Synced True, which the poller before it wrote from a report that said InSync, and otherwise the time Synced last
 // changed its status, which is no earlier than the last time it was in sync. So the time never says that a Treebind was
 // in sync later than it was, and a leader that starts with a Treebind that has not synced for a day says so.
+//
+// A suspended Treebind has no such time, so that an alert on how old it is stays quiet, and it begins again at the end of
+// the pause, when the poller makes Synced Unknown anew (endPause).
 func (m *Metrics) recordSync(treebind *treebindv1alpha1.Treebind, polled *metav1.Condition, now time.Time) {
 	if m == nil {
 		return
@@ -254,6 +257,11 @@ func (m *Metrics) recordSync(treebind *treebindv1alpha1.Treebind, polled *metav1
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if suspended(treebind) {
+		m.inSyncSeen.DeleteLabelValues(name.Namespace, name.Name)
+		delete(m.inSync, name)
+		return
+	}
 	seen, known := m.inSync[name]
 	known = known && seen.uid == treebind.UID
 	switch {

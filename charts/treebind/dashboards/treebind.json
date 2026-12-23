@@ -131,7 +131,7 @@
       "id": 3,
       "type": "stat",
       "title": "Not ready",
-      "description": "The Treebinds whose Ready is False or Unknown.",
+      "description": "The Treebinds whose Ready is False or Unknown, but for the ones that are suspended.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -184,7 +184,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "count(treebind_status_condition{namespace=~\"$namespace\", condition=\"Ready\", status!=\"True\"}) or vector(0)",
+          "expr": "count(treebind_status_condition{namespace=~\"$namespace\", condition=\"Ready\", status!=\"True\", reason!=\"Suspended\"}) or vector(0)",
           "refId": "A",
           "editorMode": "code",
           "instant": true,
@@ -196,7 +196,7 @@
       "id": 4,
       "type": "stat",
       "title": "Not synced",
-      "description": "The Treebinds whose Synced is False or Unknown: a step fails, or the sync is still to come, as after a start of the sync pod.",
+      "description": "The Treebinds whose Synced is False or Unknown: a step fails, or the sync is still to come, as after a start of the sync pod. One that is suspended is not counted.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -249,7 +249,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "count(treebind_status_condition{namespace=~\"$namespace\", condition=\"Synced\", status!=\"True\"}) or vector(0)",
+          "expr": "count(treebind_status_condition{namespace=~\"$namespace\", condition=\"Synced\", status!=\"True\", reason!=\"Suspended\"}) or vector(0)",
           "refId": "A",
           "editorMode": "code",
           "instant": true,
@@ -268,7 +268,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
+        "w": 3,
         "x": 12,
         "y": 1
       },
@@ -333,8 +333,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 16,
+        "w": 3,
+        "x": 15,
         "y": 1
       },
       "fieldConfig": {
@@ -398,8 +398,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 20,
+        "w": 3,
+        "x": 18,
         "y": 1
       },
       "fieldConfig": {
@@ -453,10 +453,71 @@
       ]
     },
     {
+      "id": 35,
+      "type": "stat",
+      "title": "Suspended",
+      "description": "The Treebinds with spec.suspend whose sync pod is gone. Somebody paused them, so they are not counted as not ready or not synced.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count(treebind_status_condition{namespace=~\"$namespace\", condition=\"Ready\", reason=\"Suspended\"}) or vector(0)",
+          "refId": "A",
+          "editorMode": "code",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
       "id": 8,
       "type": "table",
       "title": "What is wrong, and why",
-      "description": "Every condition that says something is wrong, with its reason. The page agent-status.md says what each reason means and what to do.",
+      "description": "Every condition that says something is wrong, with its reason. A Treebind that is suspended is not here once its sync pod is gone. The page agent-status.md says what each reason means and what to do.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -498,7 +559,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "treebind_status_condition{namespace=~\"$namespace\", condition=~\"Ready|Synced\", status!=\"True\"} or treebind_status_condition{namespace=~\"$namespace\", condition=~\"VolumeReady|GitHostReachable\", status=\"False\"} or treebind_status_condition{namespace=~\"$namespace\", condition=~\"Conflict|FilesLeftOut|VolumeRoomLow|AgentUnreachable|HookFailed\", status=\"True\"}",
+          "expr": "treebind_status_condition{namespace=~\"$namespace\", condition=~\"Ready|Synced\", status!=\"True\", reason!=\"Suspended\"} or treebind_status_condition{namespace=~\"$namespace\", condition=~\"VolumeReady|GitHostReachable\", status=\"False\"} or treebind_status_condition{namespace=~\"$namespace\", condition=~\"Conflict|FilesLeftOut|VolumeRoomLow|AgentUnreachable|HookFailed\", status=\"True\"}",
           "refId": "A",
           "editorMode": "code",
           "instant": true,
@@ -707,6 +768,21 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
           }
         ]
       },
@@ -808,6 +884,21 @@
                 "value": {
                   "mode": "shades",
                   "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
                 }
               }
             ]
@@ -915,6 +1006,21 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1016,6 +1122,21 @@
                 "value": {
                   "mode": "shades",
                   "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
                 }
               }
             ]
@@ -1123,6 +1244,21 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1224,6 +1360,21 @@
                 "value": {
                   "mode": "shades",
                   "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
                 }
               }
             ]
@@ -1331,6 +1482,21 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1435,6 +1601,21 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1536,6 +1717,21 @@
                 "value": {
                   "mode": "shades",
                   "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
                 }
               }
             ]
@@ -1744,6 +1940,21 @@
                 "value": {
                   "mode": "shades",
                   "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ Suspended$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
                 }
               }
             ]
