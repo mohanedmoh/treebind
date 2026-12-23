@@ -1,7 +1,7 @@
 # Network policies and service meshes
 
 A cluster that lets every pod talk to every other pod needs nothing from this page. In a namespace with a default-deny
-NetworkPolicy, or in a service mesh that does not let a call through, a Treebind needs the three connections below allowed,
+NetworkPolicy, or in a service mesh that does not let a call through, a Treebind needs the connections below allowed,
 and when one is not, the conditions say which. The examples are plain manifests that the owner of the namespace applies, with the
 Git host and the namespaces of your cluster put in. The chart installs none of them ([why](#why-the-chart-installs-none-of-these)).
 
@@ -12,6 +12,7 @@ Git host and the namespaces of your cluster put in. The chart installs none of t
 | The sync pod | The cluster's DNS | 53, UDP and TCP | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `HostNotResolved` |
 | The sync pod | The Git host | 22 for ssh, 443 for https and for ssh over 443 | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `ConnectionTimedOut` |
 | The sync pod | The proxy of `spec.agent.network.httpsProxy`, instead of the Git host | The proxy's port | `Synced` is `False` with `FetchFailed`, and `GitHostReachable` is `False` with `ConnectionTimedOut`, in a message that says the proxy ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)) |
+| The sync pod | The pods of the application, for a Treebind with `spec.hooks.postPull` | The port that the application listens on | `HookFailed` is `True` with `HookTimedOut`. The sync goes on ([the policy](#the-application-that-the-hook-calls)) |
 | The operator | The sync pod | 8080, TCP | `AgentUnreachable` is `Unknown` with `PollFailing`, and `True` with `ConnectionFailed` after 3 minutes of failed polls |
 | The operator | The pods of the application, for a Treebind with `spec.placement.mode: sidecar` | 18080, TCP | As above ([the sidecar](sidecar.md#the-network)) |
 
@@ -177,6 +178,38 @@ in place of the second rule of `sync-agent-egress`:
     ports:
     - {port: 2222, protocol: TCP}
 ```
+
+### The application that the hook calls
+
+A Treebind with [`spec.hooks.postPull`](reload-hook.md) calls a Service of its namespace after a pull. Policies add up, so the rule can be a policy
+of its own next to `sync-agent-egress`, for the sync pod of the one Treebind:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sync-agent-to-application
+  namespace: home
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: treebind
+      app.kubernetes.io/component: sync-agent
+      app.kubernetes.io/instance: home-assistant   # the name of the Treebind
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: home-assistant                      # the labels of the application's pods
+    ports:
+    - {port: 8123, protocol: TCP}                  # the port of the pods
+```
+
+The policy names the pods and the port that they listen on, the `targetPort` of the Service, and not the Service. The lookup of the name
+needs the rule for [DNS](#dns), and `HookFailed` says `HookUnreachable` without it. A policy for the ingress of the application has to let the sync
+pod in as well, by the same three labels. With `spec.placement.mode: sidecar` the call comes from a pod of the application, which has none of
+these labels.
 
 ### What the sync pod says when it is blocked
 

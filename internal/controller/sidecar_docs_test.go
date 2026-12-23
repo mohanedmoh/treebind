@@ -150,6 +150,11 @@ func TestTheTestsThatTheThreatsOfTheSidecarCiteExist(t *testing.T) {
 	checkTheTestsThatTheThreatModelCites(t, "### A pod that asks for the agent, and the webhook (7)", "### A caller of the receiver (8)", 8)
 }
 
+// The same for the rows of the call after a pull.
+func TestTheTestsThatTheThreatsOfTheCallAfterAPullCiteExist(t *testing.T) {
+	checkTheTestsThatTheThreatModelCites(t, "### The call after a pull (1, 3 and 5)", "### A pod that asks for the agent, and the webhook (7)", 11)
+}
+
 // The same for the rows of the receiver of the webhook of the Git host.
 func TestTheTestsThatTheThreatsOfTheReceiverCiteExist(t *testing.T) {
 	checkTheTestsThatTheThreatModelCites(t, "### A caller of the receiver (8)", "### The supply chain (6)", 12)

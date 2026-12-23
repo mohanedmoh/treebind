@@ -93,6 +93,7 @@ nav:
       - What happens at start: checkout.md
       - Pulling changes from Git: pull.md
       - Pull at once with a webhook: webhook.md
+      - Tell your app to reload after a pull: reload-hook.md
       - Turning your app's edits into commits: local-changes.md
       - When both sides change a file: conflicts.md
       - Stopping endless commit loops: echo-loops.md

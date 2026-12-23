@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net"
@@ -803,6 +804,21 @@ func TestThePayloadNamesTheFilesOfTheHook(t *testing.T) {
 				t.Errorf("got the payload %.200s, want the files %.200s", got.body, want)
 			}
 		})
+	}
+}
+
+// The guide says how many names a payload has and how much is kept of an answer.
+func TestTheReloadGuideSaysWhatIsCut(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "reload-hook.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("more than %d,%03d names", maxPaths/1000, maxPaths%1000), fmt.Sprintf("the first %d KiB of the answer", maxAnswer>>10),
+	} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("docs/reload-hook.md does not say %q", want)
+		}
 	}
 }
 

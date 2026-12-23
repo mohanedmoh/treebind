@@ -663,6 +663,18 @@ func TestTheLongestCallEndsBeforeTheTimeOfTheHooks(t *testing.T) {
 	}
 }
 
+// The guide says how long the agent waits before it calls again.
+func TestTheReloadGuideSaysHowLongTheAgentWaits(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "reload-hook.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("the agent waits %d seconds, then twice as long\n  each time, up to %d minutes", int(hookRetry.Seconds()), int(hookRetryMax.Minutes()))
+	if !strings.Contains(string(page), want) {
+		t.Errorf("docs/reload-hook.md does not say %q", want)
+	}
+}
+
 // Settings that the call refuses stop the agent, which says why, and are not a hook that never runs.
 func TestAnAgentWithAHookThatCannotBeRightDoesNotStart(t *testing.T) {
 	r := start(t, func(o *Options) { o.Config.PostPull = &notify.Options{Service: "a.b"} })
