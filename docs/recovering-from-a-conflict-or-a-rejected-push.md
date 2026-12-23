@@ -48,7 +48,7 @@ AgentUnreachable	False	ReportReceived	The operator read the sync agent's report
 ```
 
 The second command prints the full id of that commit, a tab and the time. `kubectl describe treebind <name>` shows the same
-conditions, and below them the events of the Treebind, one for each change of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed`, with its time and the
+conditions, and below them the events of the Treebind, one for each change of `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow`, `PullsDelayed` and `HookFailed`, with its time and the
 reason of the condition, and of the type `Warning` for a failure. To list them alone:
 
 <!-- tested: read-the-events -->

@@ -18,7 +18,7 @@ Git host and the namespaces of your cluster put in. The chart installs none of t
 A blocked connection of the sync pod stops the sync, and the operator still reads the agent's report, which says what failed. A
 Treebind that has synced before stays `Ready` while `Synced` is `False` with `FetchFailed`, and one that has never passed its first pull is
 `Ready` `False` with `SyncPodNotReady` ([the status](agent-status.md#ready)). A blocked connection of the operator stops only the reading:
-the sync goes on, and `Ready` does not change, but after the 3 minutes `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed` are `Unknown` with the reason
+the sync goes on, and `Ready` does not change, but after the 3 minutes `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow`, `PullsDelayed` and `HookFailed` are `Unknown` with the reason
 `AgentUnreachable`, because the operator no longer knows ([the condition](agent-status.md#what-the-condition-says)). So a blocked Git
 host is seen in `Synced` and `GitHostReachable`, and a blocked operator in `AgentUnreachable`.
 

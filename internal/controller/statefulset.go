@@ -521,11 +521,6 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 		mounts = append(mounts, corev1.VolumeMount{Name: webhookVolumeName, MountPath: webhookMountPath, ReadOnly: true})
 	}
 
-	if volume := postPullVolume(postPullOf(treebind)); volume != nil {
-		volumes = append(volumes, *volume)
-		mounts = append(mounts, corev1.VolumeMount{Name: hookVolumeName, MountPath: hookMountPath, ReadOnly: true})
-	}
-
 	if ref := caBundleRef(treebind); ref != nil {
 		// Never with a subPath, so that the kubelet updates the file when the ConfigMap changes.
 		volumes = append(volumes, corev1.Volume{
@@ -630,11 +625,6 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 			corev1.EnvVar{Name: agentconfig.EnvWebhookProvider, Value: string(webhook.Provider)},
 			corev1.EnvVar{Name: agentconfig.EnvWebhookSecretFile, Value: path.Join(webhookMountPath, webhook.SecretRef.Key)})
 	}
-	postPull, err := postPullEnv(postPullOf(treebind))
-	if err != nil {
-		return agentPieces{}, err
-	}
-	env = append(env, postPull...)
 	if ref := caBundleRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCABundleFile, Value: path.Join(caBundleMountPath, ref.Key)})
 	}
@@ -649,7 +639,7 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 		corev1.EnvVar{Name: agentconfig.EnvStatusKeysFile, Value: path.Join(statusKeysMountPath, statusKeysFile)},
 		corev1.EnvVar{Name: agentconfig.EnvPullFloorFile, Value: path.Join(statusKeysMountPath, pace.Key)},
 	)
-	return agentPieces{mountPath: mountPath, volumes: volumes, mounts: mounts, env: env}, nil
+	return withPostPull(agentPieces{mountPath: mountPath, volumes: volumes, mounts: mounts, env: env}, postPullOf(treebind))
 }
 
 // podTemplateWithoutHash returns the pod template that the spec and the settings of the operator say, without the variable

@@ -46,6 +46,7 @@ import (
 	treebindv1alpha1 "github.com/treebind/treebind/api/v1alpha1"
 	"github.com/treebind/treebind/internal/agent/app"
 	agentconfig "github.com/treebind/treebind/internal/agent/config"
+	"github.com/treebind/treebind/internal/agent/preflight"
 	"github.com/treebind/treebind/internal/agent/status"
 	"github.com/treebind/treebind/internal/statusclient"
 )
@@ -438,7 +439,7 @@ var _ = Describe("The status poller", func() {
 			meta.SetStatusCondition(&resource.Status.Conditions, condition)
 		}
 		Expect(k8sClient.Status().Update(ctx, resource)).To(Succeed())
-		// AgentUnreachable, Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow and PullsDelayed are the poller's.
+		// AgentUnreachable, Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow, PullsDelayed and HookFailed are the poller's.
 		others := func(conditions []metav1.Condition) []metav1.Condition {
 			var kept []metav1.Condition
 			for _, condition := range conditions {
@@ -446,7 +447,7 @@ var _ = Describe("The status poller", func() {
 				case treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionSynced,
 					treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionFilesLeftOut,
 					treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow,
-					treebindv1alpha1.ConditionPullsDelayed:
+					treebindv1alpha1.ConditionPullsDelayed, treebindv1alpha1.ConditionHookFailed:
 				default:
 					kept = append(kept, condition)
 				}
@@ -1034,6 +1035,61 @@ var _ = Describe("The status poller", func() {
 				"Normal GitHostBudget PullsDelayed",
 				"Normal WithinBudget PullsDelayed",
 			}))
+		})
+
+		It("says in HookFailed how the call after a pull went, for as long as the spec asks for one", func() {
+			resource := get()
+			resource.Spec.Hooks = &treebindv1alpha1.HooksSpec{PostPull: postPull()}
+			Expect(k8sClient.Update(ctx, resource)).To(Succeed())
+			called := func(outcome preflight.Outcome, reason string) {
+				report := currentReport(get(), commitOne)
+				report.Hook = hookSaid(outcome, reason)
+				agents.answer(report)
+				poll()
+			}
+			failed := func() *metav1.Condition {
+				return meta.FindStatusCondition(get().Status.Conditions, treebindv1alpha1.ConditionHookFailed)
+			}
+			exported := func() []string {
+				var found []string
+				for labels := range gatheredSeries(registry, metricCondition) {
+					if strings.Contains(labels, treebindv1alpha1.ConditionHookFailed) {
+						found = append(found, labels)
+					}
+				}
+				return found
+			}
+
+			called(preflight.Failed, treebindv1alpha1.ReasonHookRefused)
+			Expect(failed()).To(And(HaveField("Status", metav1.ConditionTrue), HaveField("Reason", treebindv1alpha1.ReasonHookRefused)))
+			Expect(exported()).To(ConsistOf(ContainSubstring(treebindv1alpha1.ReasonHookRefused)))
+			called(preflight.Passed, treebindv1alpha1.ReasonHookSucceeded)
+			Expect(failed()).To(And(HaveField("Status", metav1.ConditionFalse), HaveField("Reason", treebindv1alpha1.ReasonHookSucceeded)))
+			Expect(recorder.summaries()).To(Equal([]string{
+				recordedInSync,
+				"Warning HookRefused HookFailed",
+				"Normal HookSucceeded HookFailed",
+			}))
+
+			resource = get()
+			resource.Spec.Hooks = nil
+			Expect(k8sClient.Update(ctx, resource)).To(Succeed())
+			_, err := (&TreebindReconciler{
+				Client: k8sClient, Scheme: k8sClient.Scheme(), AgentImage: testImage,
+				StatusIssuer: testIssuer, StatusSubject: testSubject, StatusKeys: newTestPublisher(),
+			}).Reconcile(ctx, reconcile.Request{NamespacedName: name})
+			Expect(err).NotTo(HaveOccurred())
+			// envtest has no garbage collector to remove what the Treebind owns.
+			DeferCleanup(func() {
+				owned := metav1.ObjectMeta{Name: name.Name + "-sync", Namespace: namespace}
+				Expect(k8sClient.Delete(ctx, &appsv1.StatefulSet{ObjectMeta: owned})).To(Succeed())
+				Expect(k8sClient.Delete(ctx, &corev1.Service{ObjectMeta: owned})).To(Succeed())
+			})
+			Expect(failed()).To(BeNil())
+			agents.answer(currentReport(get(), commitOne))
+			poll()
+			Expect(failed()).To(BeNil())
+			Expect(exported()).To(BeEmpty())
 		})
 
 		It("records the event of a change that lost a conflict with the poll that writes it", func() {

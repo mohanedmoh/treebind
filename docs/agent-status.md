@@ -11,7 +11,7 @@ service account. The decisions behind this are in
 Whether the operator can read the report is the condition `AgentUnreachable`. It is
 about the operator's view of the agent, not about the sync, so it never changes
 `Ready`: the sync can work while the operator cannot read it. What the report says of
-the sync is in the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed` and in
+the sync is in the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow`, `PullsDelayed` and `HookFailed` and in
 `status.lastSyncedCommit`
 and `status.lastSyncTime`, which [a section of their own](#what-synced-and-conflict-say)
 describes.
@@ -43,12 +43,12 @@ seconds.
 
 ## What `Synced` and `Conflict` say
 
-From the same report the operator writes six more conditions and two fields of the status, in the same write as
-`AgentUnreachable` and only when something changed. `kubectl describe treebind <name>` shows them, and `kubectl get treebind`
+From the same report the operator writes six more conditions, a seventh for a Treebind that
+[calls its application](#hookfailed), and two fields of the status, in the same write as `AgentUnreachable` and only when something changed. `kubectl describe treebind <name>` shows them, and `kubectl get treebind`
 shows `Ready`, `Synced` and `Conflict`. The decisions behind them are in
 [ADR 0037](adr/0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md).
-Changes of `Synced`, `Conflict`, [`FilesLeftOut`](#filesleftout), [`GitHostReachable`](#githostreachable), [`VolumeRoomLow`](#volumeroomlow) and
-[`PullsDelayed`](#pullsdelayed) are also events on the
+Changes of `Synced`, `Conflict`, [`FilesLeftOut`](#filesleftout), [`GitHostReachable`](#githostreachable), [`VolumeRoomLow`](#volumeroomlow),
+[`PullsDelayed`](#pullsdelayed) and [`HookFailed`](#hookfailed) are also events on the
 Treebind, and every condition is a metric:
 [metrics and events](metrics-and-events.md). [The quickstart](quickstart.md#7-read-the-outcome-in-kubectl-describe) shows them on
 a Treebind that syncs, and [an example](examples/dashboards-edited-in-the-application.md) after a conflict that the policy resolved.
@@ -217,6 +217,31 @@ The condition says what the agent holds, which reaches it a minute or two after 
 makes no event when it turns `Unknown`, or turns `False` from `Unknown`. The metric
 [`treebind_sync_effective_interval_seconds`](metrics-and-events.md#metrics) has the interval that the agent pulls at.
 
+### HookFailed
+
+Whether the call of `spec.hooks.postPull`, which tells the application that a pull changed its files, fails. Only a Treebind with
+`spec.hooks.postPull` has the condition. It changes neither `Synced` nor `Ready`: the files are on the volume, and the
+application may go on with the ones that it read before
+([ADR 0094](adr/0094-the-agent-calls-a-service-of-the-namespace-after-a-pull.md)).
+
+| Status | Reason | Means | What to check |
+| :-- | :-- | :-- | :-- |
+| `True` | `HookUnreachable` | The Service gave no answer in HTTP: its name does not resolve, the DNS does not answer, nothing listens on the port, or the connection was closed | The name and the port in `spec.hooks.postPull.service`, whether the Service has endpoints, and whether the application is up |
+| `True` | `HookTimedOut` | No answer within `spec.hooks.postPull.timeout` | A [network policy](network-policies.md) that drops the connection, or an application that takes longer, which needs a longer timeout |
+| `True` | `HookUnauthorized` | The application answered 401 or 403, or the Secret is not there, has no such key or holds what cannot be sent, and nothing was sent | The Secret of `spec.hooks.postPull.auth`. A Secret that is made or changed later is used at the next call, a minute or two after |
+| `True` | `HookRefused` | The application answered with another status that is not 2xx | The path and the method, and the files: an application answers so when it cannot read them. No redirect is followed |
+| `True` | `HookNotRun` | The agent could not make the call: it could not read or write on the volume what the application is to be told, or could not check that it is the only writer | `Synced` and `VolumeRoomLow` |
+| `True` | `OtherReason` | The agent is of another release and gives a cause that the operator does not know | The log of the sync pod |
+| `False` | `HookSucceeded` | The last call was answered with a 2xx status, or no pull has changed a file for it | Nothing |
+| `Unknown` | `SyncPending` | The agent has not come to it since it started | `Synced` |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+
+The agent makes a call that failed again after 10 seconds, and then after a wait that doubles to 5 minutes, until one goes
+well, also after the sync pod was replaced. A pull that changes files makes it at once. The message is a fixed sentence for
+the reason: what the application answered is in the field `hook` of [the report](#what-the-report-holds) and in the log of the
+sync pod, because everyone who can read the Treebind reads its conditions. Like `FilesLeftOut`, it makes no event when it turns
+`Unknown`, or turns `False` from `Unknown`.
+
 ### VolumeReady
 
 Whether the volume can hold a checkout safely. The operator writes it in the same pass as `Ready`, from the claim, which it
@@ -360,7 +385,7 @@ While a Treebind waits, its sync pod runs on with the agent image and the settin
 
 - `Ready` stays `True`, and its message says that a change of the operator's own waits to replace the sync pod, and how
   many are replaced at a time.
-- `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed` go on saying what the pod reports, and not `AgentOutdated`: the
+- `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow`, `PullsDelayed` and `HookFailed` go on saying what the pod reports, and not `AgentOutdated`: the
   template that it runs is of the current spec. The annotation `treebind.example.org/template-generation` of the
   StatefulSet `<name>-sync` names the generation of the Treebind whose spec its template is of. At the upgrade from a
   release older than 0.0.1-alpha.6, whose templates are others, the operator cannot tell that, and a Treebind that waits
@@ -388,7 +413,7 @@ The rest of this section is about the upgrades to the releases that changed the 
 Every sync pod is replaced once when the operator is upgraded to the release that writes these conditions. The pod template
 gains the variable `TREEBIND_TEMPLATE_HASH`, the hash of the rest of the template, which the agent reports so that the operator
 can tell a report of the current spec from one of the spec before. While a pod is replaced `Ready` says `SyncPodNotReady`, and
-`Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
+`Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow`, `PullsDelayed` and `HookFailed` turn `Unknown` until the new pod has pulled: with `AgentOutdated` while the operator reads the old pod,
 and with `SyncPending` once it reads the new one. After that no pod is replaced for a change that the agent does not see, such as
 writing out `mountPath: /work`, which is the default.
 
@@ -654,7 +679,10 @@ It is absent from an agent of an earlier release, and from a pod that is given n
 changed files that are left out of the commits, by reason ([`FilesLeftOut`](#filesleftout)), and `reachability` is a check
 named `Reachability` that says whether the Git host answered, with what the probe found and the host and the address it tried,
 and `since` when it failed, as a check has ([`GitHostReachable`](#githostreachable)). It is a field of its own and not one of
-the checks, because it is no step of the sync: an operator of an earlier release would take it for a step that failed. `probe`
+the checks, because it is no step of the sync: an operator of an earlier release would take it for a step that failed. `hook` is
+such a field too, named `Hook`: how the last call of `spec.hooks.postPull` went, with the commit up to which the application has been
+told, and in `answer` at most 1 KiB of what it answered to a call that failed ([`HookFailed`](#hookfailed)). It is absent for a Treebind
+that makes no call, and until the agent has come to it. `probe`
 is what the agent measured of the volume at its start: `symlinks`, `executableBit`, `case`, `ownEvents` and `otherClientsEvents`
 ([what the agent measures](storage-support.md#what-the-agent-measures)); it is absent until the volume checks have passed, and
 the operator does not read it. `volume` is what the agent measured of the claim
@@ -678,5 +706,5 @@ system says no size, and from an agent of an earlier release:
 
 A check that cannot be tried because one before it failed, or that waits, is `Skipped`, with the reason
 `NotChecked` and the check that failed in the message. The operator shows what the checks say of the
-sync as the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow` and `PullsDelayed` ([above](#what-synced-and-conflict-say)). The checks themselves,
+sync as the conditions `Synced`, `Conflict`, `FilesLeftOut`, `GitHostReachable`, `VolumeRoomLow`, `PullsDelayed` and `HookFailed` ([above](#what-synced-and-conflict-say)). The checks themselves,
 with their messages, which name files and quote the Git host, are in the report and in the agent's log.

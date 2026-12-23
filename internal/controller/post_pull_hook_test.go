@@ -86,7 +86,7 @@ func TestTheAgentIsToldWhatToCallAfterAPull(t *testing.T) {
 		t.Fatalf("the agent refuses the environment of its own pod: %v", err)
 	}
 	want := &notify.Options{
-		Namespace: testNamespace, Name: testTreebindName, Service: testHookService, Port: 1880, Path: hook.Path, Method: "PUT",
+		Namespace: testNamespace, Name: testTreebindName, Service: testHookService, Port: 1880, Path: hook.Path, Method: string(treebindv1alpha1.HookMethodPut),
 		Headers: []notify.Header{
 			{Name: "Node-RED-Deployment-Type", Value: "reload"}, {Name: "X-$$", Value: ` "$(TREEBIND_NAME)" <$$> `}, {Name: "X-Empty"},
 		},
@@ -191,13 +191,21 @@ func TestTheSecretOfTheHookIsMountedForTheAgentOnly(t *testing.T) {
 
 // What the API server takes and the agent refuses is a sync pod that exits at every start.
 var _ = Describe("spec.hooks.postPull", func() {
-	// taken says whether the API server takes a Treebind whose hook has the value at the place, and what it makes of it.
-	taken := func(value any, place ...string) (*treebindv1alpha1.Treebind, error) {
+	// inPlace is the path of a field of the hook in a Treebind.
+	inPlace := func(place string) []string { return strings.Split("spec.hooks.postPull."+place, ".") }
+	encoded := func() map[string]any {
 		GinkgoHelper()
-		object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(treebindWithHook(postPull()))
+		treebind := treebindWithHook(postPull())
+		treebind.Namespace = metav1.NamespaceDefault
+		object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(treebind)
 		Expect(err).NotTo(HaveOccurred())
-		object["metadata"] = map[string]any{"name": "post-pull", "namespace": "default"}
-		Expect(unstructured.SetNestedField(object, value, append([]string{"spec", "hooks", "postPull"}, place...)...)).To(Succeed())
+		return object
+	}
+	// taken says whether the API server takes a Treebind whose hook has the value at the place, and what it makes of it.
+	taken := func(value any, place string) (*treebindv1alpha1.Treebind, error) {
+		GinkgoHelper()
+		object := encoded()
+		Expect(unstructured.SetNestedField(object, value, inPlace(place)...)).To(Succeed())
 		sent := &unstructured.Unstructured{Object: object}
 		sent.SetGroupVersionKind(treebindv1alpha1.GroupVersion.WithKind("Treebind"))
 		if err := k8sClient.Create(context.Background(), sent, client.DryRunAll); err != nil {
@@ -221,20 +229,20 @@ var _ = Describe("spec.hooks.postPull", func() {
 	})
 
 	It("takes exactly what the agent takes", func() {
-		header := func(name, value string) []any { return []any{map[string]any{"name": name, "value": value}} }
+		header := func(name, value string) []any { return []any{map[string]any{fieldName: name, "value": value}} }
 		label := strings.Repeat("a", 63)
 		for _, test := range []struct {
-			place         []string
+			place         string
 			good, refused []any
 		}{
 			{
-				place:   []string{"service", "name"},
+				place:   "service.name",
 				good:    []any{testHookService, "a", "0", "1a", label},
 				refused: []any{"", "Node", "a.b", "a-", "-a", label + "a", "a_b", "a/b", "a:80", "a\n", "é", "$(TREEBIND_NAME)", "169.254.169.254"},
 			},
-			{place: []string{"service", "port"}, good: []any{int64(1), int64(65535)}, refused: []any{int64(0), int64(-1), int64(65536)}},
+			{place: "service.port", good: []any{int64(1), int64(65535)}, refused: []any{int64(0), int64(-1), int64(65536)}},
 			{
-				place: []string{"path"},
+				place: "path",
 				good: []any{
 					"/", "//", "//example.com/a", "/a?b=c&d=%20", "/@example.com", "/a/../b", "/$(TREEBIND_NAME)", "/$$", "/%24", `/"a"`, "/[a]", "/a|b^c`d{e}",
 					"/a:b@c", `/\`, "/?", "/%C3%A9", "/" + strings.Repeat("a", 2047), "/~", "/!",
@@ -243,9 +251,9 @@ var _ = Describe("spec.hooks.postPull", func() {
 					"", "a", " /a", "/a ", "/a b", "/a#b", "/é", "/a\n", "/a\tb", "http://example.com/", "/%", "/%2", "/%zz", "/a%2", "/%%20", "/%2x", "/\x7f", "?a",
 				},
 			},
-			{place: []string{"method"}, good: []any{"POST", "PUT"}, refused: []any{"GET", "post", "DELETE", "CONNECT", "POST "}},
+			{place: "method", good: []any{"POST", "PUT"}, refused: []any{"GET", "post", "DELETE", "CONNECT", "POST "}},
 			{
-				place: []string{"headers"},
+				place: "headers",
 				good: []any{
 					[]any{}, header("A", ""), header("X-Reload", "a b"), header("!#$%&'*+.^_`|~-", "~ !"), header("Treebin", "a"), header("Hosts", "a"),
 					header("Cookie", "$(TREEBIND_NAME) $$"), header("Content-Type", `text/plain; a="b"`), header("Treebind", "a"),
@@ -257,33 +265,33 @@ var _ = Describe("spec.hooks.postPull", func() {
 				},
 			},
 			{
-				place: []string{"paths"},
+				place: "paths",
 				good:  []any{[]any{}, []any{"flows.json"}, []any{"**/*.json", `a\!b`}},
 				// The rules are those of spec.paths, whose test holds each of them to the agent.
-				refused: []any{[]any{""}, []any{"/a"}, []any{"../a"}, []any{"!a"}, []any{"a//b"}, []any{"[a"}, []any{"a**"}, []any{"a\x00"}},
+				refused: []any{[]any{""}, []any{"/a"}, []any{"../a"}, []any{"!a"}, []any{pathsEmptySegment}, []any{"[a"}, []any{"a**"}, []any{"a\x00"}},
 			},
-			{place: []string{"payload"}, good: []any{"None", "ChangedPaths"}, refused: []any{"none", "changedPaths", "JSON"}},
+			{place: "payload", good: []any{"None", "ChangedPaths"}, refused: []any{"NONE", "changedPaths", "JSON"}},
 			{
-				place:   []string{"timeout"},
+				place:   "timeout",
 				good:    []any{"1s", "50s", "1000ms", "0.5m"},
 				refused: []any{"0s", "999ms", "50.001s", "1m", "-1s", "1h"},
 			},
 		} {
 			for _, value := range test.good {
-				treebind, err := taken(value, test.place...)
+				treebind, err := taken(value, test.place)
 				Expect(err).NotTo(HaveOccurred(), "%v: %q", test.place, value)
 				_, err = hookOfTheAgent(treebind)
 				Expect(err).NotTo(HaveOccurred(), "%v: %q is taken by the API server and refused by the agent", test.place, value)
 			}
 			for _, value := range test.refused {
-				_, err := taken(value, test.place...)
+				_, err := taken(value, test.place)
 				Expect(err).To(HaveOccurred(), "%v: %q", test.place, value)
 			}
 		}
 	})
 
 	It("takes a credential of one kind", func() {
-		token, user := map[string]any{"name": "a", "key": "b"}, map[string]any{"name": "a"}
+		token, user := map[string]any{fieldName: "a", "key": "b"}, map[string]any{fieldName: "a"}
 		for _, good := range []map[string]any{{"bearerTokenSecretRef": token}, {"basicSecretRef": user}} {
 			_, err := taken(good, "auth")
 			Expect(err).NotTo(HaveOccurred(), "%v", good)
@@ -295,11 +303,9 @@ var _ = Describe("spec.hooks.postPull", func() {
 	})
 
 	It("needs a Service, its port and a path", func() {
-		for _, missing := range [][]string{{"service"}, {"service", "name"}, {"service", "port"}, {"path"}} {
-			object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(treebindWithHook(postPull()))
-			Expect(err).NotTo(HaveOccurred())
-			object["metadata"] = map[string]any{"name": "post-pull", "namespace": "default"}
-			unstructured.RemoveNestedField(object, append([]string{"spec", "hooks", "postPull"}, missing...)...)
+		for _, missing := range []string{"service", "service.name", "service.port", "path"} {
+			object := encoded()
+			unstructured.RemoveNestedField(object, inPlace(missing)...)
 			sent := &unstructured.Unstructured{Object: object}
 			sent.SetGroupVersionKind(treebindv1alpha1.GroupVersion.WithKind("Treebind"))
 			Expect(k8sClient.Create(context.Background(), sent, client.DryRunAll)).To(MatchError(ContainSubstring("Required value")), "%v", missing)

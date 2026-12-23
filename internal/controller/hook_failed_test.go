@@ -46,11 +46,9 @@ func hookSaid(outcome preflight.Outcome, reason string) *status.Hook {
 	}
 }
 
-func hookedTreebind(current treebindv1alpha1.TreebindStatus) *treebindv1alpha1.Treebind {
-	treebind := syncTreebind(bidirectional, current)
-	treebind.Spec.Hooks = &treebindv1alpha1.HooksSpec{PostPull: &treebindv1alpha1.PostPullHookSpec{
-		Service: treebindv1alpha1.HookServiceSpec{Name: "node-red", Port: 1880}, Path: "/flows",
-	}}
+func hookedTreebind() *treebindv1alpha1.Treebind {
+	treebind := syncTreebind(bidirectional, treebindv1alpha1.TreebindStatus{})
+	treebind.Spec.Hooks = &treebindv1alpha1.HooksSpec{PostPull: postPull()}
 	return treebind
 }
 
@@ -135,16 +133,16 @@ func TestOnlyATreebindWithACallHasHookFailed(t *testing.T) {
 	if got := of(syncTreebind(bidirectional, none), report, yes); got != nil {
 		t.Errorf("a Treebind with no call whose agent cannot be reached has %+v", got)
 	}
-	if got := of(hookedTreebind(none), report, no); got == nil || got.Status != metav1.ConditionTrue || got.ObservedGeneration != syncGeneration {
+	if got := of(hookedTreebind(), report, no); got == nil || got.Status != metav1.ConditionTrue || got.ObservedGeneration != syncGeneration {
 		t.Errorf("HookFailed = %+v, want True of generation %d", got, syncGeneration)
 	}
-	if got := of(hookedTreebind(none), report, yes); got == nil || got.Status != metav1.ConditionUnknown ||
+	if got := of(hookedTreebind(), report, yes); got == nil || got.Status != metav1.ConditionUnknown ||
 		got.Reason != treebindv1alpha1.ReasonAgentUnreachable {
 		t.Errorf("HookFailed = %+v, want Unknown AgentUnreachable", got)
 	}
 	outdated := *report
 	outdated.TemplateHash = hashOfBefore
-	if got := of(hookedTreebind(none), &outdated, no); got == nil || got.Status != metav1.ConditionUnknown ||
+	if got := of(hookedTreebind(), &outdated, no); got == nil || got.Status != metav1.ConditionUnknown ||
 		got.Reason != treebindv1alpha1.ReasonAgentOutdated {
 		t.Errorf("HookFailed = %+v, want Unknown AgentOutdated", got)
 	}
@@ -154,7 +152,7 @@ func TestOnlyATreebindWithACallHasHookFailed(t *testing.T) {
 func TestACallThatFailedLeavesSynced(t *testing.T) {
 	report := syncReport(bidirectional, commitOne)
 	report.Hook = hookSaid(preflight.Failed, notify.ReasonRefused)
-	if got := syncStatusOf(hookedTreebind(treebindv1alpha1.TreebindStatus{}), report, no, 0, hashOfSpec).synced; got == nil ||
+	if got := syncStatusOf(hookedTreebind(), report, no, 0, hashOfSpec).synced; got == nil ||
 		got.Status != metav1.ConditionTrue || got.Reason != treebindv1alpha1.ReasonInSync {
 		t.Errorf("Synced = %+v, want True InSync", got)
 	}
@@ -162,7 +160,7 @@ func TestACallThatFailedLeavesSynced(t *testing.T) {
 
 // The reconcile adds the condition with the call and takes it away with it, and leaves what the poller wrote.
 func TestTheReconcileKeepsHookFailedForACallOnly(t *testing.T) {
-	treebind := hookedTreebind(treebindv1alpha1.TreebindStatus{})
+	treebind := hookedTreebind()
 	if !addAwaitingReportConditions(treebind) || dropHookFailed(treebind) {
 		t.Error("the condition was not added, or was dropped, for a Treebind with a call")
 	}

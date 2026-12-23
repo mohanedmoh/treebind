@@ -146,6 +146,21 @@ func goldenTreebinds() map[string]struct {
 	asksForPullRequests := asApp.DeepCopy()
 	asksForPullRequests.Spec.Sync.PullRequest = &treebindv1alpha1.PullRequestSpec{}
 
+	// The call after a pull puts its settings, and the Secret when it has one, into the pod of a Treebind that asks for it, and nothing into
+	// any other (docs/adr/0094).
+	calls := smallest()
+	calls.Spec.Hooks = &treebindv1alpha1.HooksSpec{PostPull: &treebindv1alpha1.PostPullHookSpec{
+		Service: treebindv1alpha1.HookServiceSpec{Name: "node-red", Port: 1880}, Path: "/reload-flows",
+	}}
+	callsWithEverything := smallest()
+	callsWithEverything.Spec.Hooks = &treebindv1alpha1.HooksSpec{PostPull: &treebindv1alpha1.PostPullHookSpec{
+		Service: treebindv1alpha1.HookServiceSpec{Name: "home-assistant", Port: 8123}, Path: "/api/services/automation/reload?a=$1",
+		Method: treebindv1alpha1.HookMethodPut, Headers: []treebindv1alpha1.HookHeader{{Name: "X-Reason", Value: "sync $(NAME)"}},
+		Auth:    &treebindv1alpha1.HookAuthSpec{BearerTokenSecretRef: &treebindv1alpha1.KeySelector{Name: "home-assistant", Key: "api-token"}},
+		Paths:   []string{"automations.yaml", "packages/**"},
+		Payload: "ChangedPaths", Timeout: &metav1.Duration{Duration: 30 * time.Second},
+	}}
+
 	anyUserID := settings
 	anyUserID.ArbitraryUserID = true
 	return map[string]struct {
@@ -160,6 +175,8 @@ func goldenTreebinds() map[string]struct {
 		"a Treebind that verifies the signatures of SSH and OpenPGP":     {signedByEither, settings},
 		"a Treebind that authenticates as a GitHub App":                  {asApp, settings},
 		"a Treebind that makes pull requests":                            {asksForPullRequests, settings},
+		"a Treebind that calls its application":                          {calls, settings},
+		"a Treebind that calls its application with every setting":       {callsWithEverything, settings},
 	}
 }
 
