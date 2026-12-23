@@ -47,6 +47,7 @@ import (
 	"github.com/treebind/treebind/internal/agent/diskspace"
 	"github.com/treebind/treebind/internal/agent/git"
 	"github.com/treebind/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/owed"
 	"github.com/treebind/treebind/internal/agent/subtree"
 )
 
@@ -237,6 +238,10 @@ type Options struct {
 
 	// Free says what the volume has free, which is asked before a fetch, an update and a resolution. diskspace.Of when nil.
 	Free diskspace.Probe
+
+	// OweHooks says that the agent has hooks that are told of the files that a pull changed, so that an update leaves a run owed
+	// until they have been (Puller.Owed, docs/adr/0093).
+	OweHooks bool
 
 	// Uncompared says that the checkout was opened without having been compared with the repository, because the branch was not
 	// fetched for want of room (checkout.Result.Uncompared). A tip that shares no history with the checkout is then refused, as the
@@ -710,6 +715,7 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 	if err := ctx.Err(); err != nil {
 		return Result{}, p.fail(ReasonPullFailed, "the update was not applied, because the agent was told to stop: %v", err)
 	}
+	owes, notKept := p.owe(from)
 	// The journal says that the files of the update may be half written from here on, so that a start that finds
 	// it knows to put them back (docs/adr/0028). An update that cannot be recorded is not applied.
 	if err := p.writeJournal(from, to); err != nil {
@@ -736,14 +742,21 @@ func (p *Puller) apply(ctx context.Context, from, to string, how move) (Result, 
 			// Git refused before it wrote a file. Any other failure may have left some written, and the journal stays
 			// for the repair to put them back, which the agent runs at once (Puller.Recover) and the next pull begins with.
 			_ = p.removeJournal()
+			if owes {
+				// Nothing changed, and an update that is refused at every interval is not to leave a run from an older commit. One that
+				// stays is of no harm: it is forgotten when the hooks are next to be told and no file differs.
+				_ = owed.Clear(p.o.Layout.StateDir)
+			}
 		} else {
 			failure.Cut = true
 		}
 		return Result{}, failure
 	}
 	var warnings []string
-	if uncounted != "" {
-		warnings = append(warnings, uncounted)
+	for _, warning := range []string{uncounted, notKept} {
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
 	}
 	if err := p.removeJournal(); err != nil {
 		warnings = append(warnings, fmt.Sprintf("the journal of the update cannot be removed from %s: %v", p.o.Layout.StateDir, err))

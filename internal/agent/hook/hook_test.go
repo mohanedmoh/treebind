@@ -115,6 +115,25 @@ func TestAHookCannotChangeWhatTheNextHookIsGiven(t *testing.T) {
 	}
 }
 
+func TestAHookCannotChangeTheChangedFilesThatTheNextHookIsGiven(t *testing.T) {
+	var set Set
+	var seen []string
+	_ = set.Add(AfterPull, "first", func(_ context.Context, event Event) error {
+		event.Changed[0] = "another"
+		return nil
+	})
+	_ = set.Add(AfterPull, "second", func(_ context.Context, event Event) error {
+		seen = event.Changed
+		return nil
+	})
+
+	_ = set.Run(t.Context(), Event{Point: AfterPull, Changed: []string{changed}})
+
+	if !slices.Equal(seen, []string{changed}) {
+		t.Errorf("the second hook was given %v, want the files as the loop made them", seen)
+	}
+}
+
 func TestAHookThatPanicsFailsAndDoesNotTakeTheAgentDown(t *testing.T) {
 	var set Set
 	_ = set.Add(AfterPull, "import", func(context.Context, Event) error { panic("not an error") })

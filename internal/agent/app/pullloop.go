@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/treebind/treebind/internal/agent/breaker"
-	"github.com/treebind/treebind/internal/agent/checkout"
 	"github.com/treebind/treebind/internal/agent/commitmsg"
 	"github.com/treebind/treebind/internal/agent/config"
 	"github.com/treebind/treebind/internal/agent/diskspace"
@@ -111,6 +110,7 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 		FoldsCase: done.options.FoldsCase, CaseUnknown: done.options.CaseUnknown,
 		// A start that had no room to fetch leaves it to the first pull that fetches to compare the checkout with the repository.
 		Uncompared: done.made.Uncompared,
+		OweHooks:   a.Hooks.Has(hook.AfterPull),
 		// The lock is checked immediately before an update is written. The cap on deletions is the
 		// Treebind's when it says, and the pull's own when it does not, and the recovery ref is the pull's
 		// own (docs/adr/0026, docs/adr/0027).
@@ -131,10 +131,6 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 		options.Gate = gate
 	}
 	l := &pulls{a: a, p: p, options: options}
-	if a.Hooks.Has(hook.AfterPull) && (done.made.Outcome == checkout.Cloned || done.made.Outcome == checkout.Adopted) {
-		// The files of a checkout that was made now are files that the hooks have not been told of.
-		l.missed = &hook.Event{Point: hook.AfterPull, Dir: options.Layout.WorkTree, To: done.made.Commit}
-	}
 	if a.Config.SyncDirection == config.DirectionBidirectional {
 		p.conflict = notTried(CheckConflict, conflictNotResolved)
 	}
@@ -162,6 +158,10 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 			l.resolved = s.pushSoon
 			l.agreedAt = s.nothingWaits
 		}
+	}
+	if a.Hooks.Has(hook.AfterPull) {
+		loop.Errand, loop.ErrandAt = l.tell, l.errandAt
+		l.tellAt = firstTellAt(options.Layout, a.loopNow())
 	}
 	if nudge != nil {
 		loop.Nudge, loop.NudgeFloor = nudge, a.NudgeFloor
@@ -196,12 +196,13 @@ type pulls struct {
 	resolved func()
 	// agreedAt, when it is set, is called after a pull that saw the checkout and the branch agree.
 	agreedAt func()
-	// missed is what the hooks of AfterPull are owed: the first checkout, when it cloned or adopted the files, and what they were
-	// told when one of them failed, until they have run well. It is nil when none is owed, and is not kept across a restart. The
-	// hooks run again after the next pull that goes well, whatever it finds.
-	missed *hook.Event
-	// missedSaid is what the log said of the last failure of the hooks, so that a hook that fails at every pull is not said again.
-	missedSaid string
+	// tellAt is when the hooks of AfterPull are to be told next of what they are owed, and is zero when nothing is known to be owed.
+	tellAt time.Time
+	// tellFailures is how many times in a row they could not be, and hookNote what the Pull check and the log say of the last.
+	tellFailures int
+	hookNote     string
+	// told is the commit that the hooks ran well for when that could not be forgotten, and is empty otherwise.
+	told string
 	// maintainer packs the objects of the Git directory, and is made at the first pull that passed, and again after an hour
 	// when it could not be made. No maintenance is looked for before maintainAfter.
 	maintainer    Maintainer
@@ -220,12 +221,8 @@ func (l *pulls) once(ctx context.Context) bool {
 		l.p.pulling = notTried(CheckPull, "running: the result of the first pull is here when it ends")
 		l.a.publish(l.p)
 	}
-	if l.puller == nil {
-		made, err := l.a.NewPuller(l.options)
-		if err != nil {
-			return l.report(ctx, pull.Result{}, fmt.Errorf("the pull cannot be set up: %w", err))
-		}
-		l.puller = made
+	if err := l.setUp(); err != nil {
+		return l.report(ctx, pull.Result{}, err)
 	}
 	// A Git command that was stopped in the middle of a write leaves a lock file that fails every command after
 	// it. The writer lock is held and no command runs, so what is there is stale (docs/adr/0028).
@@ -250,8 +247,13 @@ func (l *pulls) once(ctx context.Context) bool {
 		tidied = tempNote(clearTempObjects(ctx, l.options.Layout.GitDir, l.a.fence))
 	}
 	failed := l.report(ctx, result, err, clearedNote(cleared), tidied, l.recovered(ctx, err))
-	if ctx.Err() == nil {
-		l.addNote(l.afterPull(ctx, result, err))
+	if l.a.Hooks.Has(hook.AfterPull) && ctx.Err() == nil {
+		if (err == nil && (result.Outcome == pull.Advanced || result.Outcome == pull.Resolved)) || l.waiting() {
+			l.tell(ctx)
+		}
+		if ctx.Err() == nil {
+			l.addNote(l.hookNote)
+		}
 	}
 	note := l.maintenanceNote
 	if err == nil || notRunForRoom(err) {
@@ -263,38 +265,17 @@ func (l *pulls) once(ctx context.Context) bool {
 	return failed
 }
 
-// afterPull runs the hooks of AfterPull after a pull that moved the checkout, and after the first pull that goes well when they are
-// owed a run, with the commits that were missed: the first checkout, or a run in which a hook failed. It returns the note for the
-// Pull check that says what failed, or an empty one when the hooks ran well or there are none. A pull that failed runs none, and
-// one that found nothing to move runs none that is not owed.
-func (l *pulls) afterPull(ctx context.Context, result pull.Result, err error) string {
-	if err != nil || !l.a.Hooks.Has(hook.AfterPull) {
-		return ""
+// setUp makes the puller, at the first turn that needs it and again when it could not be made.
+func (l *pulls) setUp() error {
+	if l.puller != nil {
+		return nil
 	}
-	event := hook.Event{Point: hook.AfterPull, Dir: l.options.Layout.WorkTree, From: result.From, To: result.To}
-	moved := result.Outcome == pull.Advanced || result.Outcome == pull.Resolved
-	switch {
-	case l.missed != nil && moved:
-		event.From = l.missed.From
-	case l.missed != nil:
-		event = *l.missed
-	case !moved:
-		return ""
+	made, err := l.a.NewPuller(l.options)
+	if err != nil {
+		return fmt.Errorf("the pull cannot be set up: %w", err)
 	}
-	l.a.working()
-	if failure := l.a.Hooks.Run(ctx, event); failure != nil {
-		if ctx.Err() != nil {
-			return ""
-		}
-		l.missed = &event
-		if said := failure.Error(); said != l.missedSaid {
-			l.missedSaid = said
-			l.a.Logger.Warn("a hook of the loop failed", "point", string(event.Point), "error", said)
-		}
-		return failure.Error() + "; the hooks run again after the next pull"
-	}
-	l.missed, l.missedSaid = nil, ""
-	return ""
+	l.puller = made
+	return nil
 }
 
 // addNote puts a note at the end of the message of the Pull check, which the report already holds, and publishes it. The log has

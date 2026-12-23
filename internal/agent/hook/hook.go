@@ -19,9 +19,10 @@ limitations under the License.
 // it, and the points do nothing. An adapter is code of the agent, added to a Set where the agent starts. It is not code that a
 // Treebind or the application can name, because the loop runs in a container that holds the credential of the Git host.
 //
-// What a hook is given is a hint about what to do and not a ledger of what was done: the agent keeps nothing of it across a restart
-// or a stop, so a hook is written to be run again for what it has done before, and to be able to read the whole of Dir. What is in
-// Dir is what the application wrote, and a hook that opens a path in it does not follow a link that the application put there.
+// What a hook is given is a hint about what to do and not a ledger of what was done. A run of AfterPull that is owed is kept across a
+// restart and a stop (docs/adr/0093), and one that was cut off, or that a hook after it failed, is made again, so a hook is written to
+// be run again for what it has done before, and to be able to read the whole of Dir. What is in Dir is what the application wrote,
+// and a hook that opens a path in it does not follow a link that the application put there.
 package hook
 
 import (
@@ -36,12 +37,12 @@ import (
 type Point string
 
 const (
-	// AfterPull is after a pull that moved the checkout to another commit or resolved a conflict, and after the first checkout of a
-	// volume that cloned or adopted the files of the branch, which is a run with no From. The files are in the work tree when the
-	// hooks run, and the Pull check has been published. A hook that fails does not undo the pull: it is said in the message of the
-	// Pull check, and the hooks run again after the next pull that goes well, whatever it finds, with the commit that they missed
-	// as From; they run again for the hooks that ran well before it, too. A restart or a stop of the agent forgets a run that is
-	// owed.
+	// AfterPull is after a pull that changed a file of the work tree, and after the first checkout of a volume that cloned or adopted
+	// the files of the branch, which is a run with no From. A pull that moved the checkout to a commit with the same files runs
+	// none. The files are in the work tree when the hooks run, and the Pull check has been published. A hook that fails does not undo
+	// the pull: it is said in the message of the Pull check, and all the hooks of the point run again, after a wait that grows from 10
+	// seconds to 5 minutes and at once after a pull that changed a file, with the commit that they missed as From. They run again too when
+	// that change was taken back meanwhile. A run that is owed is made at the next start of the agent when a stop or a restart comes first.
 	AfterPull Point = "AfterPull"
 	// BeforeCommit is before the commit step commits the files that have settled, after the lock files of a Git command that was
 	// stopped have been cleared. A hook that fails stops the commit: the Commit check says so with the reason CommitFailed, and the
@@ -66,8 +67,13 @@ type Event struct {
 	Point Point
 	// Dir is the directory that the Treebind syncs, on the claim.
 	Dir string
-	// From and To are, at AfterPull, the commits that the checkout moved between: From is empty when the checkout had no commit.
+	// From and To are, at AfterPull, the commits that the checkout moved between since the hooks last ran well: From is empty when the
+	// checkout had no commit, or when nothing says which it was.
 	From, To string
+	// Changed are, at AfterPull, the files that differ between From and To, added, changed or removed, as Paths are written. It is nil
+	// when every file may have changed since the application read it: they are too many or not known, or a run for another commit failed.
+	// While a run is owed, what the application itself changed and the agent committed is among them. A hook is given a copy.
+	Changed []string
 	// Paths are, at BeforeCommit, the files that settled and that the commit that follows may take, relative to Dir and with slashes,
 	// as Git writes them. The commit still leaves out the files that hold a secret, are too large, or are a database in use. A hook
 	// is given a copy.
@@ -153,7 +159,7 @@ func (s *Set) Run(ctx context.Context, event Event) error {
 			return &Error{Point: event.Point, Name: h.name, Err: fmt.Errorf("not started: %w", err)}
 		}
 		given := event
-		given.Paths = slices.Clone(event.Paths)
+		given.Paths, given.Changed = slices.Clone(event.Paths), slices.Clone(event.Changed)
 		if err := call(ctx, h.run, given); err != nil {
 			return &Error{Point: event.Point, Name: h.name, Err: err}
 		}

@@ -1000,9 +1000,10 @@ func (a *agent) checkoutOptions() (checkout.Options, error) {
 		verification.TempDir = config.SigningTempDir
 	}
 	return checkout.Options{
-		Layout: where,
-		URL:    a.Config.RepoURL,
-		Branch: a.Config.RepoBranch,
+		Layout:   where,
+		OweHooks: a.Hooks.Has(hook.AfterPull),
+		URL:      a.Config.RepoURL,
+		Branch:   a.Config.RepoBranch,
 		// The directory of the repository that is the synced directory, or none for the whole repository (docs/adr/0036).
 		Path: a.Config.RepoPath,
 		// The Runners of the checkout, the pulls and the scans are all made from these options, and each command

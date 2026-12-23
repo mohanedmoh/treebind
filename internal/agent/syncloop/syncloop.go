@@ -43,6 +43,10 @@ limitations under the License.
 // A loop that is given a Floor waits no less than it between two pulls, give or take the jitter: it is how the operator holds the
 // agents of many Treebinds to a budget of one Git host (docs/adr/0091). The floor is read again while the loop waits, at least
 // every Recheck, so that a floor that falls is not waited out.
+//
+// A loop that is given an Errand has one more kind of turn, whose time the caller says: it is for what a pull left to be done, as
+// telling the application of it, that is tried again on a schedule of its own (docs/adr/0093). It is in the loop, and so never beside
+// a pull that writes files.
 package syncloop
 
 import (
@@ -152,6 +156,13 @@ type Options struct {
 	// Recheck is the longest single wait while there is a Floor. DefaultRecheck when it is zero.
 	Recheck time.Duration
 
+	// Errand, when it is set, is a turn of the loop for something that a pull left to be done and that is tried again sooner than the
+	// next pull, and ErrandAt is when it is due, or the zero time when there is nothing to do. ErrandAt is called at each wake of the
+	// loop, so it has to be cheap, and after each turn, so that a pull or an errand can set the next. It is a time on the Clock, which
+	// has to be a WallClock.
+	Errand   func(ctx context.Context)
+	ErrandAt func() time.Time
+
 	// Beat is called before each wait with how long the wait is, so that whatever watches the loop knows
 	// how long it is until the loop is heard from again (docs/adr/0030). It is called again, with a new
 	// length, when an event ends a wait sooner and the loop waits for the rest. It can be nil. The turns
@@ -186,10 +197,13 @@ func Run(ctx context.Context, o Options) error {
 	if o.Recheck <= 0 {
 		o.Recheck = DefaultRecheck
 	}
+	if o.Errand != nil && o.ErrandAt == nil {
+		return errors.New("syncloop: there is no time for the errand")
+	}
 	if o.Scan != nil {
 		return runWithScans(ctx, o)
 	}
-	if o.Nudge != nil || o.Floor != nil {
+	if o.Nudge != nil || o.Floor != nil || o.Errand != nil {
 		return runTimed(ctx, o)
 	}
 
@@ -219,18 +233,18 @@ func Run(ctx context.Context, o Options) error {
 	}
 }
 
-// runTimed is Run for a loop that has no scans and has a Nudge or a Floor: each wait is until a time that may change while the
-// loop waits, because a signal brings it forward or the floor moves it.
+// runTimed is Run for a loop that has no scans and has a Nudge, a Floor or an Errand: each wait is until a time that may change while
+// the loop waits, because a signal brings it forward or the floor moves it, or is until the errand.
 func runTimed(ctx context.Context, o Options) error {
 	clock, ok := o.Clock.(WallClock)
 	if !ok {
-		return errors.New("syncloop: a loop with a nudge or a floor needs a clock that has Now")
+		return errors.New("syncloop: a loop with a nudge, a floor or an errand needs a clock that has Now")
 	}
 	pulls := &schedule{o: &o, start: clock.Now()}
 	nudge := o.Nudge
 	for {
 		now := clock.Now()
-		wait := o.capped(max(pulls.due().Sub(now), 0))
+		wait := o.capped(max(earliest(pulls.due(), o.errandAt()).Sub(now), 0))
 		o.Beat(wait)
 		select {
 		case <-ctx.Done():
@@ -248,16 +262,68 @@ func runTimed(ctx context.Context, o Options) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		// The wait was a part of the wait for the pull, or the floor rose while it passed.
-		if clock.Now().Before(pulls.due()) {
+		// No turn is due when the wait was a part of the wait for the pull, or the floor rose while it passed.
+		switch turnAt(clock.Now(), pulls.due(), o.errandAt(), time.Time{}) {
+		case pullTurn:
+			failed := o.Pull(ctx)
+			if ctx.Err() != nil {
+				return nil
+			}
+			pulls.ran(clock.Now(), failed)
+		case errandTurn:
+			o.Errand(ctx)
+			if ctx.Err() != nil {
+				return nil
+			}
+		}
+	}
+}
+
+// turn is a kind of turn of the loop.
+type turn int
+
+const (
+	noTurn turn = iota
+	pullTurn
+	errandTurn
+	scanTurn
+)
+
+// turnAt is the turn that is to be taken at now: of the ones that are due the one that was due first, so that none waits for ever
+// behind another, and of the ones that are due together the pull, which may bring what the others are about, then the errand, then the
+// scan. The zero time is a turn that is not due.
+func turnAt(now, pullAt, errandAt, scanAt time.Time) turn {
+	taken, takenAt := noTurn, time.Time{}
+	for _, candidate := range []struct {
+		turn turn
+		at   time.Time
+	}{{pullTurn, pullAt}, {errandTurn, errandAt}, {scanTurn, scanAt}} {
+		if candidate.at.IsZero() || candidate.at.After(now) {
 			continue
 		}
-		failed := o.Pull(ctx)
-		if ctx.Err() != nil {
-			return nil
+		if taken == noTurn || candidate.at.Before(takenAt) {
+			taken, takenAt = candidate.turn, candidate.at
 		}
-		pulls.ran(clock.Now(), failed)
 	}
+	return taken
+}
+
+// errandAt is when the errand is due, and the zero time when there is none.
+func (o *Options) errandAt() time.Time {
+	if o.Errand == nil {
+		return time.Time{}
+	}
+	return o.ErrandAt()
+}
+
+// earliest is the earlier of the time at and those of the others that are not zero.
+func earliest(at time.Time, others ...time.Time) time.Time {
+	for _, other := range others {
+		if !other.IsZero() && other.Before(at) {
+			at = other
+		}
+	}
+	return at
 }
 
 // capped is a wait that is no longer than the loop may go without reading the floor again.
@@ -383,7 +449,7 @@ func Phase(namespace, name string, interval time.Duration) time.Duration {
 }
 
 // runWithScans is Run for a loop that has scans. Each kind of turn has the time it is due, and the loop
-// waits for the earlier of the two, or for an event, which may make the scan due sooner.
+// waits for the earliest of them, or for an event, which may make the scan due sooner.
 func runWithScans(ctx context.Context, o Options) error {
 	clock, ok := o.Clock.(WallClock)
 	if !ok {
@@ -426,11 +492,7 @@ func runWithScans(ctx context.Context, o Options) error {
 				pending = false
 			}
 		}
-		due := pulls.due()
-		if scanAt.Before(due) {
-			due = scanAt
-		}
-		wait := o.capped(max(due.Sub(now), 0))
+		wait := o.capped(max(earliest(pulls.due(), o.errandAt(), scanAt).Sub(now), 0))
 		o.Beat(wait)
 		select {
 		case <-ctx.Done():
@@ -466,16 +528,19 @@ func runWithScans(ctx context.Context, o Options) error {
 		}
 
 		now = clock.Now()
-		pullAt := pulls.due()
-		pullDue, scanDue := !pullAt.After(now), !scanAt.After(now)
-		switch {
-		case pullDue && (!scanDue || !scanAt.Before(pullAt)):
+		switch turnAt(now, pulls.due(), o.errandAt(), scanAt) {
+		case pullTurn:
 			failed := o.Pull(ctx)
 			if ctx.Err() != nil {
 				return nil
 			}
 			pulls.ran(clock.Now(), failed)
-		case scanDue:
+		case errandTurn:
+			o.Errand(ctx)
+			if ctx.Err() != nil {
+				return nil
+			}
+		case scanTurn:
 			started := now
 			next := o.Scan(ctx, started)
 			if ctx.Err() != nil {

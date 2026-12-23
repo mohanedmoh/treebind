@@ -33,6 +33,7 @@ import (
 
 	"github.com/treebind/treebind/internal/agent/checkout"
 	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/owed"
 )
 
 // repair puts right what a pull that was cut off left, before the next one begins (docs/adr/0028). It reads first, and
@@ -136,6 +137,11 @@ func (p *Puller) resetIndex(ctx context.Context, head string, state indexStatus)
 // recoverUpdate deals with the journal of an update that was begun. Whatever it finds, it removes the journal, unless
 // something could not be done that the next pull is to try again.
 func (p *Puller) recoverUpdate(ctx context.Context, head string, j journal, problem error) (string, *Error) {
+	if problem == nil && p.o.OweHooks {
+		// The files of the update, or some, were on the volume while no agent ran, and an application that started in that time read
+		// them. When this cannot be kept, the hooks are told of what differs, as after any other update.
+		_ = owed.Try(p.o.Layout.StateDir, j.To)
+	}
 	switch {
 	case problem != nil:
 		note := fmt.Sprintf("a journal of an update was found that cannot be used, and was ignored: %v", problem)
