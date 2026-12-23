@@ -444,6 +444,28 @@ func TestTheFailureOfAnAfterPullHookIsReportedUntilARunGoesWell(t *testing.T) {
 	}
 }
 
+// Who mends the line that the application complained of pushes, and reads the log again for the next one. The status and the message are the
+// same then, and only the answer says what is wrong.
+func TestTheLogSaysTheAnswerOfAnApplicationThatRefusesAgainForAnotherCause(t *testing.T) {
+	var wrong atomic.Int32
+	wrong.Store(7)
+	h := startHooked(t, time.Minute, &owingPuller{}, func(context.Context, hook.Event) error {
+		return &notify.Error{Reason: notify.ReasonRefused, Message: "answered with 500", Answer: fmt.Sprintf("line %d is wrong", wrong.Load())}
+	})
+	h.turn(t)
+	h.pull(t, advanced(testCommit, otherCommit))
+	h.pull(t, upToDate(otherCommit))
+
+	wrong.Store(9)
+	h.pull(t, advanced(otherCommit, testCommit))
+
+	for _, answer := range []string{"line 7 is wrong", "line 9 is wrong"} {
+		if n := strings.Count(h.logs.String(), answer); n != 1 {
+			t.Errorf("the log says %q %d times, want once", answer, n)
+		}
+	}
+}
+
 // How a pull went does not say whether the checkout moved: what is owed does. It is asked when nothing is due, so that a run that waits
 // for an application that is down is not made at each pull.
 func TestARunThatAPullThatFailedLeftIsMadeAfterIt(t *testing.T) {

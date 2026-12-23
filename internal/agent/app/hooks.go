@@ -124,7 +124,7 @@ func (a *agent) addPostPull() error {
 // tell runs the hooks of AfterPull when they are owed a run, and is called after a pull that moved the checkout or left a run that is
 // owed, at the start, and as a turn of the loop when the wait after a run that failed is over. It is a turn, and not a goroutine, so that
 // no hook runs while a pull writes files. How it went is a field of the report of its own, and in the log once for as long as a failure
-// stays the same.
+// and what the application answers stay the same.
 func (l *pulls) tell(ctx context.Context) {
 	l.a.working()
 	l.tellAt = time.Time{}
@@ -152,7 +152,7 @@ func (l *pulls) tell(ctx context.Context) {
 	if refused, ok := errors.AsType[*notify.Error](failure); ok {
 		said.Reason, said.Message, said.Answer = refused.Reason, refused.Message, refused.Answer
 	}
-	if text := said.Reason + said.Message; text != l.toldFailure {
+	if text := said.Reason + said.Message + said.Answer; text != l.toldFailure {
 		l.toldFailure = text
 		l.a.Logger.Warn("a hook of the loop failed", "point", string(hook.AfterPull), "reason", said.Reason, "error", failure.Error(),
 			"answer", said.Answer)
