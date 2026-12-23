@@ -58,13 +58,13 @@ within a minute or two, and the next call uses it. The operator never reads it.
 
 ## Calls that some applications have
 
-These are from the documentation of each application. Prometheus has a [recipe](recipes/prometheus-rules.md) whose commands are tested. The others have
-not been tried with Treebind:
+These are from the documentation of each application. [Prometheus](recipes/prometheus-rules.md) and [Node-RED](recipes/node-red.md) have a recipe
+whose commands are tested. The others have not been tried with Treebind:
 
 | Application | `path` | Also needed |
 | :-- | :-- | :-- |
 | [Home Assistant](https://www.home-assistant.io/integrations/homeassistant/) | `/api/services/homeassistant/reload_all` | A long-lived access token of an administrator as `bearerTokenSecretRef`: another user gets a 401. It reloads the YAML that can be reloaded without a restart. Leave `payload` out, because the body is the data of the action |
-| [Node-RED](https://nodered.org/docs/api/admin/methods/post/flows/) | `/flows` | The header `Node-RED-Deployment-Type` with the value `reload`, which reads the flows from the disk and restarts all nodes. When `adminAuth` is set, a token of a user who may write flows. One from the login of Node-RED ends after 7 days, unless `sessionExpiryTime` says otherwise, and the call is `HookUnauthorized` from then on: give the hook a token of its own with [the function `tokens`](https://nodered.org/docs/user-guide/runtime/securing-node-red) of `adminAuth` |
+| [Node-RED](https://nodered.org/docs/api/admin/methods/post/flows/) | `/flows` | The header `Node-RED-Deployment-Type` with the value `reload`, which reads the flows from the disk and restarts all nodes. When `adminAuth` is set, a token of a user who may write flows. One from the login of Node-RED ends after 7 days, unless `sessionExpiryTime` says otherwise, and the call is `HookUnauthorized` from then on: give the hook a token of its own with [the function `tokens`](https://nodered.org/docs/user-guide/runtime/securing-node-red) of `adminAuth`. It answers a 204 for a file that is not valid JSON too, and then runs no flow, so `HookFailed` does not say it |
 | [Prometheus](https://prometheus.io/docs/prometheus/latest/management_api/) | `/-/reload` | Prometheus started with `--web.enable-lifecycle` |
 | [Grafana](https://grafana.com/docs/grafana/latest/developers/http_api/admin/) | `/api/admin/provisioning/alerting/reload`, and the same with `datasources`, `dashboards`, `plugins` or `access-control` | `basicSecretRef` with a Grafana server administrator, or in Grafana Enterprise a user with the permission `provisioning:reload`. The admin API takes no token of a service account |
 

@@ -84,6 +84,7 @@ nav:
           - One directory of a monorepo: examples/one-directory-of-a-monorepo.md
       - Recipes:
           - Prometheus rules from Git: recipes/prometheus-rules.md
+          - Node-RED flows: recipes/node-red.md
       - Delete a Treebind: deleting-a-treebind.md
   - Reference:
       - API reference: api-reference.md

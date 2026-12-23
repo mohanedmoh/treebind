@@ -64,6 +64,22 @@ recipe_prometheus_rules() {
   run "$page" clean-up
 }
 
+# Flows of Node-RED that people deploy in its editor and push to the branch: both ways, and the credentials that stay on the volume.
+recipe_node_red() {
+  local page="$1"
+  run "$page" make-the-repository
+  run "$page" make-the-secrets
+  run "$page" apply-the-manifest
+  run "$page" wait-until-ready
+  run "$page" say-hello from-git
+  run "$page" deploy-in-the-editor
+  run_until "$CHANGE_BOUND" "$page" see-the-commit the-commit
+  run "$page" push-a-change
+  run_until "$CHANGE_BOUND" "$page" say-hello from-git-again
+  run "$page" ask-for-the-credential the-credential
+  run "$page" clean-up
+}
+
 all=()
 for page in docs/recipes/*.md; do
   all+=("$(basename "$page" .md)")
