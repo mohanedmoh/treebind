@@ -152,6 +152,27 @@ recipe_node_red() {
   run "$page" clean-up
 }
 
+# The YAML files of a Home Assistant that has them already: they fill an empty repository, and then both ways. Home Assistant runs as root
+# and the agent does not, so each has to be able to replace what the other wrote.
+recipe_home_assistant() {
+  local page="$1"
+  run "$page" start-home-assistant
+  run "$page" make-the-token
+  run "$page" make-the-repository
+  run "$page" apply-the-treebind
+  run_until "$CHANGE_BOUND" "$page" see-the-files the-first-files
+  run "$page" make-an-automation
+  run_until "$CHANGE_BOUND" "$page" see-the-automation the-automation
+  run "$page" push-a-change
+  run_until "$CHANGE_BOUND" "$page" ask-for-the-automation the-new-name
+  run "$page" push-a-broken-file
+  run "$page" read-the-condition
+  run "$page" read-the-answer the-answer
+  run "$page" ask-for-the-automation the-new-name
+  run "$page" mend-the-file
+  run "$page" clean-up
+}
+
 all=()
 for page in docs/recipes/*.md; do
   all+=("$(basename "$page" .md)")

@@ -85,6 +85,7 @@ nav:
       - Recipes:
           - Prometheus rules from Git: recipes/prometheus-rules.md
           - Node-RED flows: recipes/node-red.md
+          - Home Assistant automations: recipes/home-assistant.md
       - Delete a Treebind: deleting-a-treebind.md
   - Reference:
       - API reference: api-reference.md
