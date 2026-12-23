@@ -364,8 +364,9 @@ A Treebind with `spec.placement.mode: sidecar` has no sync pod, and its `Ready` 
 
 #### A suspended Treebind
 
-With `spec.suspend: true` the operator stops the sync pod and keeps everything else, so that nothing of it uses the claim. `Ready`
-says when that is so ([ADR 0096](adr/0096-a-suspended-treebind-has-no-sync-pod-and-says-when-its-claim-is-free.md)):
+With `spec.suspend: true` the operator stops the sync pod and keeps everything else, so that nothing of it uses the claim, as
+[the guide to the pause](suspend.md) shows. `Ready` says when that is so
+([ADR 0096](adr/0096-a-suspended-treebind-has-no-sync-pod-and-says-when-its-claim-is-free.md)):
 
 | `Ready` | Reason | Means | What to do |
 | :-- | :-- | :-- | :-- |

@@ -21,6 +21,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -29,6 +30,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/treebind/treebind/test/utils"
 )
@@ -46,7 +48,8 @@ const failureLabel = "failure"
 const nodesLabel = "nodes"
 
 // longLabel is the Ginkgo label of the specs that take minutes because they wait: for the polls of several agents over a time that
-// is long enough to count them (host_budget_test.go). `make test-e2e` leaves them out, and `make test-e2e-long` runs only them
+// is long enough to count them (host_budget_test.go), and for a sync pod that stops and starts again and again
+// (suspend_test.go). `make test-e2e` leaves them out, and `make test-e2e-long` runs only them
 // (-ginkgo.label-filter=long), on a kind cluster of its own, so that CI runs them beside the others and not after them.
 const longLabel = "long"
 
@@ -176,6 +179,19 @@ func (t syncTarget) sync(g Gomega) treebindSyncState {
 		ready: values[0], synced: values[1], syncedReason: values[2], conflict: values[3], conflictReason: values[4],
 		lastSyncedCommit: values[5], lastSyncTime: values[6],
 	}
+}
+
+// conditions are the conditions of the Treebind, by their type, of one read of its status.
+func (t syncTarget) conditions(g Gomega) map[string]metav1.Condition {
+	output, err := utils.Run(exec.Command("kubectl", "get", "treebind", t.name, "-n", t.namespace, "-o", "jsonpath={.status.conditions}"))
+	g.Expect(err).NotTo(HaveOccurred(), "Failed to read the Treebind")
+	var list []metav1.Condition
+	g.Expect(json.Unmarshal([]byte(output), &list)).To(Succeed(), "the conditions are %q", output)
+	conditions := map[string]metav1.Condition{}
+	for _, condition := range list {
+		conditions[condition.Type] = condition
+	}
+	return conditions
 }
 
 // expectSyncedAtTip expects the status of the Treebind to say, in one read, that the volume and the repository agree at the tip of
