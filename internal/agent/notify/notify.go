@@ -585,10 +585,11 @@ var escape = regexp.MustCompile(`(?i)%([0-9a-f]{2})|\\u([0-9a-f]{4})|\\x([0-9a-f
 func unescaped(text string) string {
 	return html.UnescapeString(escape.ReplaceAllStringFunc(text, func(found string) string {
 		digits := strings.TrimLeft(found, `%\uUxX`)
-		code, _ := strconv.ParseUint(digits, 16, 16)
 		if len(digits) == 2 {
+			code, _ := strconv.ParseUint(digits, 16, 8)
 			return string([]byte{byte(code)})
 		}
+		code, _ := strconv.ParseUint(digits, 16, 16)
 		return string(rune(code))
 	}))
 }
