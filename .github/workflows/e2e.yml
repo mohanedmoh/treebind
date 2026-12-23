@@ -178,10 +178,10 @@ jobs:
           sudo modprobe -a nfsd nfsv4
           sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
 
-      # Three nodes on one machine need more inotify instances and watches than the runner gives: the kubelet and systemd of each
-      # node take some, and a node that runs out cannot start the containers of its pods.
-      - name: Give three nodes enough inotify instances
-        if: inputs.nodes
+      # Several nodes on one machine need more inotify instances and watches than the runner gives: the kubelet and systemd of each
+      # node take some, and a node that runs out cannot start the containers of its pods. A recipe makes a second cluster.
+      - name: Give several nodes enough inotify instances
+        if: inputs.nodes || inputs.recipes
         run: sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
 
       # The Makefile reuses a cluster that already exists, so creating it here

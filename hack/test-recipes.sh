@@ -173,6 +173,64 @@ recipe_home_assistant() {
   run "$page" clean-up
 }
 
+# Two clusters whose files agree through one branch, and stop when they do. The second cluster is made here, with the node image of the
+# first, and gets the operator with the step of the quickstart. finish deletes it, whatever happens.
+recipe_two_clusters() {
+  local page="$1" image commits
+  image="$("${KIND_EXPERIMENTAL_PROVIDER:-docker}" inspect "$CLUSTER-control-plane" --format '{{.Config.Image}}')"
+  step "making the second cluster"
+  west="$CLUSTER-west"
+  "$KIND" create cluster --name "$west" --image "$image" --wait 180s
+  "$KUBECTL" config rename-context "kind-$west" west
+  "$KUBECTL" config rename-context "kind-$CLUSTER" east
+  "$KUBECTL" config use-context west
+  [ "$VOLUMES" = kind ] || volumes_of_root
+  load_images "$west"
+  run "$QUICKSTART" install
+  check_images
+  "$KUBECTL" config use-context east
+
+  run "$page" give-the-key
+  run "$page" open-the-git-server
+  run "$page" make-the-repository
+  run "$page" apply-the-manifest
+  run "$page" wait-until-ready
+  run "$page" write-in-both
+  run_until "$CHANGE_BOUND" "$page" read-in-both both-files
+  run "$page" change-the-same-file
+  run_until "$CHANGE_BOUND" "$page" compare-the-file they-agree
+  run "$page" see-the-history the-authors
+
+  step "nothing goes on: no commit in three intervals"
+  commits="$(commits_of shared)"
+  sleep 30
+  [ "$(commits_of shared)" = "$commits" ] || fail "the clusters go on: $commits commits, and $(commits_of shared) after three intervals"
+  echo "$commits commits, before and after"
+  run "$page" clean-up
+}
+
+# commits_of REPOSITORY prints how many commits the branch main of a repository of the Git server has.
+commits_of() {
+  "$KUBECTL" -n git-server exec deploy/git-server -- su git -c "git -C /srv/git/$1.git rev-list --count main"
+}
+
+# The cluster that a recipe made beside the one of the script.
+west=
+finish() {
+  local status=$?
+  set +e
+  if [ -n "$west" ]; then
+    if [ "$status" -ne 0 ]; then
+      "$KUBECTL" --context west -n demo describe treebind
+      "$KUBECTL" --context west -n demo logs -l app.kubernetes.io/component=sync-agent --prefix --tail=60
+    fi
+    "$KUBECTL" config use-context east || "$KUBECTL" config use-context "kind-$CLUSTER"
+    "$KIND" delete cluster --name "$west"
+  fi
+  (exit "$status")
+  cleanup
+}
+
 all=()
 for page in docs/recipes/*.md; do
   all+=("$(basename "$page" .md)")
@@ -187,6 +245,7 @@ for recipe in "${recipes[@]}"; do
 done
 
 fresh_cluster
+trap finish EXIT
 [ "$VOLUMES" = kind ] || volumes_of_root
 run "$QUICKSTART" install
 check_images

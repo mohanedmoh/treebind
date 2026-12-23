@@ -367,6 +367,8 @@ user write to it. That is how most cloud disks behave. kind lets every user writ
 would pass there and fail for the people who follow it. `VOLUMES=kind` leaves the storage class as it is, which is what a reader with a kind
 cluster has: try a new recipe both ways when its application and the agent run as different users.
 
+The recipe `two-clusters` makes a second kind cluster, with the name of the first and `-west`, and deletes it at the end.
+
 A new recipe is a page, an entry in the navigation, and a function `recipe_<name>` in the script that runs its blocks in the order of the page.
 Name its images by digest.
 
