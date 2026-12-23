@@ -228,11 +228,11 @@ application may go on with the ones that it read before
 | :-- | :-- | :-- | :-- |
 | `True` | `HookUnreachable` | The Service gave no answer in HTTP: its name does not resolve, the DNS does not answer, nothing listens on the port, or the connection was closed | The name and the port in `spec.hooks.postPull.service`, whether the Service has endpoints, and whether the application is up |
 | `True` | `HookTimedOut` | No answer within `spec.hooks.postPull.timeout` | A [network policy](network-policies.md) that drops the connection, or an application that takes longer, which needs a longer timeout |
-| `True` | `HookUnauthorized` | The application answered 401 or 403, or the Secret is not there, has no such key or holds what cannot be sent, and nothing was sent | The Secret of `spec.hooks.postPull.auth`. A Secret that is made or changed later is used at the next call, a minute or two after |
+| `True` | `HookUnauthorized` | The application answered 401 or 403, or the Secret is not there, has no such key or holds what cannot be sent, and nothing was sent | The Secret of `spec.hooks.postPull.auth`. A Secret that is made or changed later reaches the agent within a minute or two, and is used at the next call |
 | `True` | `HookRefused` | The application answered with another status that is not 2xx | The path and the method, and the files: an application answers so when it cannot read them. No redirect is followed |
 | `True` | `HookNotRun` | The agent could not make the call: it could not read or write on the volume what the application is to be told, or could not check that it is the only writer | `Synced` and `VolumeRoomLow` |
 | `True` | `OtherReason` | The agent is of another release and gives a cause that the operator does not know | The log of the sync pod |
-| `False` | `HookSucceeded` | The last call was answered with a 2xx status, or no pull has changed a file for it | Nothing |
+| `False` | `HookSucceeded` | Nothing is waiting to be told: the last call was answered with a 2xx status, or no pull has changed a file for it since `spec.hooks.postPull` was set | Nothing. A wrong Service or Secret shows at the first pull that changes files |
 | `Unknown` | `SyncPending` | The agent has not come to it since it started | `Synced` |
 | `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
 
@@ -681,7 +681,7 @@ named `Reachability` that says whether the Git host answered, with what the prob
 and `since` when it failed, as a check has ([`GitHostReachable`](#githostreachable)). It is a field of its own and not one of
 the checks, because it is no step of the sync: an operator of an earlier release would take it for a step that failed. `hook` is
 such a field too, named `Hook`: how the last call of `spec.hooks.postPull` went, with the commit up to which the application has been
-told, and in `answer` at most 1 KiB of what it answered to a call that failed ([`HookFailed`](#hookfailed)). It is absent for a Treebind
+told when it went well, and in `answer` at most 1 KiB of what it answered to one that failed ([`HookFailed`](#hookfailed)). It is absent for a Treebind
 that makes no call, and until the agent has come to it. `probe`
 is what the agent measured of the volume at its start: `symlinks`, `executableBit`, `case`, `ownEvents` and `otherClientsEvents`
 ([what the agent measures](storage-support.md#what-the-agent-measures)); it is absent until the volume checks have passed, and

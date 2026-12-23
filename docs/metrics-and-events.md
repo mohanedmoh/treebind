@@ -204,7 +204,7 @@ treebind_status_condition{condition="AgentUnreachable", status="True"} == 1
 treebind_status_condition{condition="VolumeReady", status="False"} == 1
 # The sync agent cannot reach the Git host, and the reason says why (agent-status.md#githostreachable):
 treebind_status_condition{condition="GitHostReachable", status="False"} == 1
-# The application has not been told of files that a pull changed (agent-status.md#hookfailed). It is so for a while at each restart of it:
+# The application has not been told of files that a pull changed (agent-status.md#hookfailed). It is so for a while when a pull comes while the application restarts:
 treebind_status_condition{condition="HookFailed", status="True"} == 1
 # The conflicts that the policy resolved, in the last day:
 sum by (namespace, name) (increase(treebind_sync_outcome_changes_total{condition="Conflict", reason="ConflictResolved"}[1d]))

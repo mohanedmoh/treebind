@@ -577,6 +577,12 @@ spec:
                             - key
                             - name
                             type: object
+                            x-kubernetes-validations:
+                            - message: 'key must be a key of a Secret: letters, digits,
+                                ''-'', ''_'' and ''.'', and neither ''.'' nor a name
+                                that starts with ''..'''
+                              rule: self.key.matches('^[-._a-zA-Z0-9]+$') && self.key
+                                != '.' && !self.key.startsWith('..')
                         type: object
                         x-kubernetes-validations:
                         - message: auth needs bearerTokenSecretRef or basicSecretRef,

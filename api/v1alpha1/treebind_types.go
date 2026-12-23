@@ -697,12 +697,13 @@ type HookHeader struct {
 
 // HookAuthSpec is the credential of a hook, one of the two. The operator mounts the Secret in the container of the agent, which reads
 // it at each call, so that a Secret that is changed is used at the next one; the operator never reads it. The Secret does not have to
-// be there for the Treebind to sync: until it is, no call is made and HookFailed says HookUnauthorized.
+// be there for the Treebind to sync: until it is, a call that is due is not made, and HookFailed says HookUnauthorized.
 // +kubebuilder:validation:XValidation:rule="has(self.bearerTokenSecretRef) != has(self.basicSecretRef)",message="auth needs bearerTokenSecretRef or basicSecretRef, and not both"
 type HookAuthSpec struct {
 	// bearerTokenSecretRef points to the Secret key that holds a token, which is sent as Authorization: Bearer. A line break at the
 	// end of the value is not part of it.
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="self.key.matches('^[-._a-zA-Z0-9]+$') && self.key != '.' && !self.key.startsWith('..')",message="key must be a key of a Secret: letters, digits, '-', '_' and '.', and neither '.' nor a name that starts with '..'"
 	BearerTokenSecretRef *KeySelector `json:"bearerTokenSecretRef,omitempty"`
 
 	// basicSecretRef names a Secret with the keys username and password, as one of the type kubernetes.io/basic-auth has, which

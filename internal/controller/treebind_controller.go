@@ -139,7 +139,8 @@ const awaitingReportMessage = "No report from the sync agent has been received y
 // out of sync. It also reports in the SpecSupported condition which fields of the
 // spec are accepted but not implemented yet. It adds the Synced, Conflict and
 // AgentUnreachable conditions as Unknown the first time it sees a Treebind and
-// never changes them afterwards: the status poller owns them. It writes the status only when a
+// never changes them afterwards: the status poller owns them. It takes HookFailed away from one that asks for no call any
+// more (hook_failed.go). It writes the status only when a
 // condition, status.volume or the observed generation changed, so the status update it makes does
 // not trigger a reconcile that writes again.
 //

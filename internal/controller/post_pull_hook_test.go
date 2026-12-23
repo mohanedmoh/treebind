@@ -177,6 +177,19 @@ func TestTheSecretOfTheHookIsMountedForTheAgentOnly(t *testing.T) {
 			t.Errorf("%s: mounts = %+v, want %+v among them", name, container.VolumeMounts, mount)
 		}
 
+		// The container that writes the passwd entry is of the same image, and has no business with the credential.
+		beside, err := desiredStatefulSet(treebind, arbitraryUserIDSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		others := beside.Spec.Template.Spec.InitContainers
+		if len(others) != 1 {
+			t.Fatalf("%s: init containers = %+v, want the passwd one", name, others)
+		}
+		if slices.ContainsFunc(others[0].VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == volume.Name }) {
+			t.Errorf("%s: the container %s mounts the Secret of the call: %+v", name, others[0].Name, others[0].VolumeMounts)
+		}
+
 		treebind.Spec.Placement.Mode = treebindv1alpha1.PlacementModeSidecar
 		sidecar := mustDesiredSidecar(t, treebind, testAgent)
 		mount.Name = sidecarVolumePrefix + mount.Name
@@ -230,6 +243,7 @@ var _ = Describe("spec.hooks.postPull", func() {
 
 	It("takes exactly what the agent takes", func() {
 		header := func(name, value string) []any { return []any{map[string]any{fieldName: name, "value": value}} }
+		key := func(name string) map[string]any { return map[string]any{fieldName: testHookSecretName, fieldKey: name} }
 		label := strings.Repeat("a", 63)
 		for _, test := range []struct {
 			place         string
@@ -276,6 +290,15 @@ var _ = Describe("spec.hooks.postPull", func() {
 				good:    []any{"1s", "50s", "1000ms", "0.5m"},
 				refused: []any{"0s", "999ms", "50.001s", "1m", "-1s", "1h"},
 			},
+			{
+				// The key is the name of a file in the pod, so what is no key of a Secret is a path that the agent refuses.
+				place: "auth.bearerTokenSecretRef",
+				good:  []any{key("token"), key("a.b_c-D9"), key(".token"), key("-"), key(strings.Repeat("a", 253))},
+				refused: []any{
+					key(""), key(" "), key("\t"), key("\n"), key("\u00a0"), key("token "), key("token\n"), key("a/b"), key("/"), key("."), key(".."), key("..data"),
+					key("$(TREEBIND_HOOK_PATH)"), key("$$"), key("é"), key(strings.Repeat("a", 254)),
+				},
+			},
 		} {
 			for _, value := range test.good {
 				treebind, err := taken(value, test.place)
@@ -291,7 +314,7 @@ var _ = Describe("spec.hooks.postPull", func() {
 	})
 
 	It("takes a credential of one kind", func() {
-		token, user := map[string]any{fieldName: "a", "key": "b"}, map[string]any{fieldName: "a"}
+		token, user := map[string]any{fieldName: "a", fieldKey: "b"}, map[string]any{fieldName: "a"}
 		for _, good := range []map[string]any{{"bearerTokenSecretRef": token}, {"basicSecretRef": user}} {
 			_, err := taken(good, "auth")
 			Expect(err).NotTo(HaveOccurred(), "%v", good)

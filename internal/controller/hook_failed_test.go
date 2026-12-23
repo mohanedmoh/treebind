@@ -60,8 +60,9 @@ func TestHookFailedSaysHowTheCallWent(t *testing.T) {
 		sentence string
 	}{
 		"the agent has not come to it": {nil, metav1.ConditionUnknown, treebindv1alpha1.ReasonSyncPending, hookUnsaidMessage},
+		// The agent says so too when it has made no call, as after a start with nothing owed, so the sentence claims none.
 		"it went well": {hookSaid(preflight.Passed, notify.ReasonSucceeded), metav1.ConditionFalse, treebindv1alpha1.ReasonHookSucceeded,
-			hookSucceededMessage},
+			"No pull that changed files is waiting to be told to the application of spec.hooks.postPull"},
 		"it went well for an agent of another release": {hookSaid(preflight.Passed, "Told"), metav1.ConditionFalse,
 			treebindv1alpha1.ReasonHookSucceeded, hookSucceededMessage},
 		"no connection": {hookSaid(preflight.Failed, notify.ReasonUnreachable), metav1.ConditionTrue, treebindv1alpha1.ReasonHookUnreachable,
@@ -92,6 +93,9 @@ func TestHookFailedSaysHowTheCallWent(t *testing.T) {
 		}
 		if failed := test.status == metav1.ConditionTrue; failed != strings.Contains(got.Message, hookRetrySentence) {
 			t.Errorf("%s: the message is %q, want it to say that the call is made again: %t", name, got.Message, failed)
+		}
+		if failed := test.status == metav1.ConditionTrue; failed != strings.Contains(got.Message, readMoreSentence) {
+			t.Errorf("%s: the message is %q, want it to name the log: %t", name, got.Message, failed)
 		}
 	}
 }

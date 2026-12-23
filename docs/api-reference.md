@@ -480,6 +480,10 @@ Type `object`, optional.
 
 bearerTokenSecretRef points to the Secret key that holds a token, which is sent as Authorization: Bearer. A line break at the end of the value is not part of it.
 
+Validation rules:
+
+- key must be a key of a Secret: letters, digits, '-', '\_' and '.', and neither '.' nor a name that starts with '..' (`self.key.matches('^[-._a-zA-Z0-9]+$') && self.key != '.' && !self.key.startsWith('..')`)
+
 Fields: [`key`](#spechookspostpullauthbearertokensecretrefkey), [`name`](#spechookspostpullauthbearertokensecretrefname).
 
 ### `spec.hooks.postPull.auth.bearerTokenSecretRef.key`

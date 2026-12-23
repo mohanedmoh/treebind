@@ -27,7 +27,7 @@ import (
 
 const (
 	hookUnsaidMessage    = "The sync agent has not said how the call of spec.hooks.postPull went: it has not come to it since it started"
-	hookSucceededMessage = "The application of spec.hooks.postPull has been told of every pull that changed files for it"
+	hookSucceededMessage = "No pull that changed files is waiting to be told to the application of spec.hooks.postPull"
 	hookRetrySentence    = "The files are on the volume all the same, and the sync agent makes the call again until it goes well, " +
 		"after 5 minutes at the most"
 	otherHookSentence = "The call of spec.hooks.postPull failed for a cause that this release of the operator does not know"
