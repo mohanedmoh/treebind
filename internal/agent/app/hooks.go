@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/treebind/treebind/internal/agent/hook"
+	"github.com/treebind/treebind/internal/agent/layout"
 	"github.com/treebind/treebind/internal/agent/pull"
 	"github.com/treebind/treebind/internal/agent/syncloop"
 )
@@ -65,6 +66,15 @@ func hookWait(failures int) time.Duration {
 		}
 	}
 	return wait
+}
+
+// firstTellAt is when the hooks are due at the start of the loop. What the first checkout, or an agent before this one, left to be told is due
+// now, but for the files of an update that was cut off: the first pull puts them right, and looks at what is owed then.
+func firstTellAt(where layout.Layout, now time.Time) time.Time {
+	if cut, _ := pull.UpdateCutOff(where); cut {
+		return time.Time{}
+	}
+	return now
 }
 
 // errandAt is when the loop is to call tell, and the zero time when nothing is known to be owed.

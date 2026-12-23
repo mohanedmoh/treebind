@@ -445,7 +445,13 @@ func TestAnAfterPullHookRunsOnceItIsKeptThatItDoes(t *testing.T) {
 // The hooks ran well, and the volume does not let the agent forget that they were to. They are not run again for it, but for the next
 // change, and it is no failure of theirs.
 func TestAnAfterPullHookThatRanWellIsNotRunAgainWhenItCannotBeForgotten(t *testing.T) {
-	h := startHooked(t, 24*time.Hour, &owingPuller{toldErr: errors.New("a file that cannot be removed"), owed: &pull.Owed{To: testCommit}}, runsWell)
+	h := startHooked(t, 24*time.Hour, &owingPuller{toldErr: errors.New("a file that cannot be removed"), owed: &pull.Owed{To: testCommit}},
+		func(_ context.Context, event hook.Event) error {
+			if event.To == otherCommit {
+				return errHookBoom
+			}
+			return nil
+		})
 	// Far from the first pull, so that every turn is one of the hooks.
 	for range 6 {
 		h.turn(t)
@@ -666,6 +672,19 @@ exec '%s' "$@"
 
 	if got := log.told()[1]; got.To != tip || !slices.Equal(got.Changed, []string{jsonA}) || !gittest.Exists(once) {
 		t.Errorf("the hook was told %+v of %s, want the file that changed", got, where.WorkTree)
+	}
+}
+
+// The first pull is due at once then, and the hooks are not due before it.
+func TestTheHooksOfAStartAreDueAtOnceButForAnUpdateThatWasCutOff(t *testing.T) {
+	f := gittest.New(t)
+	now := time.Now()
+	if got := firstTellAt(f.Layout(subDir), now); !got.Equal(now) {
+		t.Errorf("the hooks are due at %v, want at %v", got, now)
+	}
+	where, _, _ := cutOffBeforeStart(t, f)
+	if got := firstTellAt(where, now); !got.IsZero() {
+		t.Errorf("the hooks are due at %v after an update that was cut off, want only after a pull", got)
 	}
 }
 

@@ -161,11 +161,7 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 	}
 	if a.Hooks.Has(hook.AfterPull) {
 		loop.Errand, loop.ErrandAt = l.tell, l.errandAt
-		// What the first checkout, or an agent before this one, left to be told is due now, but for the files of an update that was cut
-		// off: the first pull puts them right, and looks at what is owed then.
-		if cut, _ := pull.UpdateCutOff(options.Layout); !cut {
-			l.tellAt = a.loopNow()
-		}
+		l.tellAt = firstTellAt(options.Layout, a.loopNow())
 	}
 	if nudge != nil {
 		loop.Nudge, loop.NudgeFloor = nudge, a.NudgeFloor

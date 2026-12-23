@@ -26,12 +26,13 @@ three gaps for that.
 **What is owed is one small file, `hooks-owed`, in the state directory.** It is there while a run is owed, and says the commit that the checkout
 was at when the hooks were last up to date, and the commit that they were last tried for. A pull writes it immediately before it moves the
 checkout, behind the fence of the writer lock and before the journal of the update, unless it is there already: the hooks missed what came
-after the first commit, however many pulls followed. The first checkout of a volume writes it with no commit, before the branch is made. It is
+after the first commit, however many pulls followed. The first checkout of a volume writes it with no commit, before the branch is made, also
+over one that a checkout before it left: a person who starts again empties the Git directory, and this file is not in it. It is
 removed once every hook of the point ran well. It is written aside, synced and renamed, as the journal is.
 
 **What changed is the difference between the files of that commit and of the checkout,** asked when the hooks run. When there is none and the hooks were
-not tried yet, no hook runs and the file goes. That one comparison is the answer for a squashed pull request, for an update that was cut off and
-put back, and for a stop between the file and the update. After a conflict it has only the files that changed on the volume, with either policy.
+not tried yet, no hook runs and the file goes. That one comparison is the answer for a squashed pull request, for a change that was taken
+back before the hooks ran, and for a stop between the file and the update. After a conflict it has only the files that changed on the volume, with either policy.
 The names are in the event as `Changed`.
 
 **A run that was tried for another commit is about every file.** An application that answers with an error may have read the files all the same, and
@@ -39,6 +40,10 @@ files that are bad are a good reason for the error. When the change is then take
 application still has the bad files. So the agent writes the commit into the file before the first hook runs. Once the checkout has moved on
 after a try, the run is not forgotten without a hook that ran well, and `Changed` is nil, which says that every file may have changed. It is nil
 too when there are too many files to list, or nothing says where the run began.
+
+**An update that was cut off counts as tried.** Its files, or some of them, are on the volume for as long as no agent runs. An application that
+starts in that time, as after the loss of a node, reads them by itself, and when the change is taken back before the agent is there again,
+nothing differs from the start of the run.
 
 **The loop looks at the file and not at how the pull went.** It does so at the start, and after every pull while nothing is due. A Git that is killed after it moved
 the branch fails the pull, and the files are on the volume. While the journal of an update that was cut off is there, its files may be half

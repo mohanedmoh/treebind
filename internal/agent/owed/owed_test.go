@@ -163,6 +163,31 @@ func TestWhatIsNoFileInThePlaceOfTheRecordIsAnError(t *testing.T) {
 	}
 }
 
+// A first checkout is told of whole. What an earlier checkout on the claim was owed began at a commit of its own, and only the commit that
+// the hooks were run for still counts, since the application may have read files that are in neither.
+func TestARunFromNothingTakesThePlaceOfOneFromACommit(t *testing.T) {
+	for name, run := range map[string]Run{
+		"from a commit":            {From: first},
+		"tried":                    {From: first, Tried: second},
+		"about every file already": {From: first, Every: true, Tried: second},
+		"from nothing already":     {Tried: second},
+	} {
+		dir := t.TempDir()
+		if err := write(dir, run); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetAll(dir); err != nil {
+			t.Fatalf("%s: SetAll = %v", name, err)
+		}
+		want(t, dir, Run{Every: run.Every, Tried: run.Tried}, true)
+	}
+	dir := t.TempDir()
+	if err := SetAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	want(t, dir, Run{}, true)
+}
+
 // A run that cannot be kept is an error, and leaves nothing half written that the next start would read.
 func TestARunThatCannotBeWrittenIsAnError(t *testing.T) {
 	dir := t.TempDir()

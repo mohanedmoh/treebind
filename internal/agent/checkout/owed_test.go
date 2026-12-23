@@ -81,6 +81,23 @@ func TestAFirstCheckoutOwesTheHooksItsFilesAndOneThatIsOpenedAgainOwesNothing(t 
 	}
 }
 
+// A person emptied the Git directory and the synced directory to start again, and what the checkout that was there was owed is still in the
+// state directory.
+func TestAFirstCheckoutOwesItsFilesWhateverTheOneBeforeItWasOwed(t *testing.T) {
+	f := newFixture(t)
+	tip := f.publish(branchMain, tracked)
+	l := f.layout(subPath)
+	if _, err := owed.Set(l.StateDir, tip); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := openOwing(f, l); err != nil {
+		t.Fatal(err)
+	}
+
+	wantOwedEverything(t, l)
+}
+
 func TestAnAgentWithNoHooksOwesNothingForAFirstCheckout(t *testing.T) {
 	f := newFixture(t)
 	f.publish(branchMain, tracked)

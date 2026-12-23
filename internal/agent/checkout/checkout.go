@@ -680,7 +680,7 @@ func (c *checkout) owe() {
 	if !c.OweHooks {
 		return
 	}
-	if _, err := owed.Set(c.Layout.StateDir, ""); err != nil {
+	if err := owed.SetAll(c.Layout.StateDir); err != nil {
 		c.warning = strings.Trim(c.warning+"; the hooks are not told of the files of this checkout: "+err.Error(), "; ")
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -196,12 +197,15 @@ func TestThePullThatBringsTheFirstCommitOwesEveryFile(t *testing.T) {
 		t.Fatalf("checkout = %+v, %v, want one with no commit", made, err)
 	}
 	w.puller = puller(t, f, w.l, owing)
-	tip := f.Publish(branchMain, versionOne)
+	const inside = "panels/cpu.json"
+	files := maps.Clone(versionOne)
+	files[inside] = contentA
+	tip := f.Publish(branchMain, files)
 	if _, err := w.pull(t); err != nil {
 		t.Fatal(err)
 	}
 
-	w.wantOwed(t, "", tip, fileA, fileB)
+	w.wantOwed(t, "", tip, fileA, fileB, inside)
 }
 
 // Git wrote nothing, so there is nothing to tell, and a pull that is refused at every interval leaves nothing behind.
@@ -226,9 +230,9 @@ func TestAPullThatGitRefusedOwesNothingNewAndKeepsWhatWasOwed(t *testing.T) {
 	w.wantOwed(t, w.tip, second.To, fileA)
 }
 
-// The merge was killed, and may have written some of its files. Nothing is told of them until the update is put right, and then
-// the checkout is where it was.
-func TestAnUpdateThatWasCutOffOwesNothingOnceItIsPutRight(t *testing.T) {
+// The merge was killed, and may have written some of its files. Nothing is told of them until the update is put right. Then the checkout is
+// where it was, and the application may have started meanwhile and read what was there.
+func TestAnUpdateThatWasCutOffIsToldOnceItIsPutRight(t *testing.T) {
 	w := newWorld(t, subPath, owing)
 	w.f.Publish(branchMain, map[string]string{fileA: aChanged})
 	whole := w.puller
@@ -250,7 +254,40 @@ func TestAnUpdateThatWasCutOffOwesNothingOnceItIsPutRight(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w.wantNothingOwed(t)
+	if got, isOwed, err := w.puller.Owed(context.Background()); err != nil || !isOwed || got.From != w.tip || got.To != w.tip || got.Changed != nil {
+		t.Errorf("owed %+v, %t, %v, want a run about every file at %s", got, isOwed, err, w.tip)
+	}
+}
+
+// The files of an update that was cut off are on the claim for as long as no agent runs, and an application that starts in that time reads
+// them. When they are taken back before the next pull, nothing differs from the start of the run, and it still has them.
+func TestAChangeThatWasCutOffAndIsTakenBackIsOwed(t *testing.T) {
+	for name, stop := range map[string]func(t *testing.T) func(*Options){
+		"before it had finished": func(t *testing.T) func(*Options) {
+			return func(o *Options) { o.Git.Git, o.Git.Cgroup = gittest.KilledForMemoryAt(t, "merge", "", "") }
+		},
+		"after it had finished": func(t *testing.T) func(*Options) {
+			return func(o *Options) { o.Git.Git = killedAfter(t, "merge") }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, subPath, owing)
+			w.f.Publish(branchMain, map[string]string{fileA: aChanged})
+			whole := w.puller
+			w.puller = puller(t, w.f, w.l, owing, stop(t))
+			if _, err := w.pull(t); err == nil {
+				t.Fatal("the merge was not killed")
+			}
+			w.puller = whole
+			back := w.f.Publish(branchMain, map[string]string{fileA: contentA})
+
+			w.pulled(t)
+
+			if got, isOwed, err := w.puller.Owed(context.Background()); err != nil || !isOwed || got.To != back || got.Changed != nil {
+				t.Errorf("owed %+v, %t, %v, want a run about every file at %s", got, isOwed, err, back)
+			}
+		})
+	}
 }
 
 // What cannot be told apart is told as everything: the application reads its files once too often, and not once too few.

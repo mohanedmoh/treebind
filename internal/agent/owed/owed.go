@@ -128,9 +128,25 @@ func Set(stateDir, from string) (began bool, err error) {
 	return began, nil
 }
 
+// SetAll makes a run owed from nothing, for a first checkout, which writes every file. A run that is owed from a commit is one of a checkout
+// that was there before and is gone, and only the commit that it was tried for still says something of what the application read. The
+// caller holds the writer lock.
+func SetAll(stateDir string) error {
+	run, isOwed, err := Read(stateDir)
+	if err == nil && (!isOwed || run.From != "") {
+		run.From = ""
+		err = write(stateDir, run)
+	}
+	if err != nil {
+		return fmt.Errorf("%s cannot be kept: %w", Name, err)
+	}
+	return nil
+}
+
 // Try keeps that the hooks are about to be run for the commit. A run that was tried for another commit is about every file from now on: the
 // application may have read the files of that commit, and what differs between them and those of now is not what differs since From. It
-// is called before the first hook, so that a stop in the middle of a run does not lose it. The caller holds the writer lock.
+// is called before the first hook, so that a stop in the middle of a run does not lose it, and for an update that was cut off, whose files the
+// application may have read by itself. The caller holds the writer lock.
 func Try(stateDir, commit string) error {
 	run, isOwed, err := Read(stateDir)
 	if err == nil && isOwed && !run.Every && run.Tried != commit {
