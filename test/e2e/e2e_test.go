@@ -825,7 +825,9 @@ var _ = Describe("Manager", Ordered, func() {
 	// serves it, and its own BeforeAll gives the operator the agent image again (test/e2e/webhook_receiver_test.go).
 	Context("Webhook receiver", webhookReceiver)
 
-	Context("Host budget", hostBudget)
+	// The budget of a Git host counts the polls of the agents for minutes, so it carries the label long, and make test-e2e-long runs it
+	// (test/e2e/setup_test.go).
+	Context("Host budget", Label(longLabel), hostBudget)
 
 	// The call of the application after a pull needs the agent image, which its own BeforeAll gives the operator (test/e2e/reload_hook_test.go).
 	Context("Reload hook", reloadHook)

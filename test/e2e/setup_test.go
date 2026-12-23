@@ -35,7 +35,7 @@ import (
 
 // failureLabel is the Ginkgo label of the specs that cause a failure on purpose: they kill the agent, take the remote away or fill
 // a volume. They take longer than the others and need more of the cluster, so `make test-e2e` leaves them out
-// (-ginkgo.label-filter='!failure && !nodes') and `make test-e2e-failures` runs only them (-ginkgo.label-filter=failure), each on a
+// (-ginkgo.label-filter='!failure && !nodes && !long') and `make test-e2e-failures` runs only them (-ginkgo.label-filter=failure), each on a
 // kind cluster of its own. A spec or a Context that causes a failure is declared with Label(failureLabel).
 const failureLabel = "failure"
 
@@ -44,6 +44,11 @@ const failureLabel = "failure"
 // the writer lock (nodes_lock_test.go). `make test-e2e` and `make test-e2e-failures` leave them out, and `make test-e2e-nodes` runs
 // only them (-ginkgo.label-filter=nodes), on a kind cluster of three nodes of its own (hack/nodes/kind.yaml).
 const nodesLabel = "nodes"
+
+// longLabel is the Ginkgo label of the specs that take minutes because they wait: for the polls of several agents over a time that
+// is long enough to count them (host_budget_test.go). `make test-e2e` leaves them out, and `make test-e2e-long` runs only them
+// (-ginkgo.label-filter=long), on a kind cluster of its own, so that CI runs them beside the others and not after them.
+const longLabel = "long"
 
 // installAgentImage builds the sync agent image with ko into the cluster, sets it as AGENT_IMAGE on the deployment of the operator
 // and waits for the operator to roll out with it and for all of its pods to be ready. It needs the operator to be deployed, which

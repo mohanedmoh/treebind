@@ -155,6 +155,12 @@ nightly workflow runs both on each Kubernetes version of [the support window](ku
 and of the nightly run on amd64. Each job installs the kubectl of the version of its cluster when the one of the runner is more than
 one minor version away.
 
+The specs that wait for minutes carry the Ginkgo label `long`, such as the one that counts what the agents of a Git host ask it
+for. `make test-e2e` leaves them out, and `make test-e2e-long` runs only them, on a kind cluster that it creates and removes as
+`make test-e2e` does. CI runs them as the job `e2e-long`, beside the `e2e` job, and the nightly workflow on each Kubernetes version.
+Give the label to a new Context that takes more than about five minutes because it waits: the time that `make test-e2e` has is 30
+minutes, and every pull request waits for it.
+
 The specs that cause a failure on purpose carry the Ginkgo label `failure`, and those that need several nodes the label `nodes`
 ([below](#the-end-to-end-specs-on-three-nodes)). `make test-e2e` leaves both out, and `make test-e2e-failures` runs only the
 first, on a kind cluster that it creates and removes as `make test-e2e` does, with a timeout of an hour. They need more of the
@@ -505,9 +511,10 @@ The look is in `docs/assets/treebind.css` and the front page is `docs/index.md`.
 | `make api-docs` | Writes [the API reference](api-reference.md) from the CRD as it is in `config/crd/bases` ([below](#the-api-reference)) | Available |
 | `make docs-site` | Builds the documentation site into `site/` and fails on a broken link or a page that the menu lacks ([below](#the-documentation-site)) | Available |
 | `make docs-serve` | Shows the site on http://localhost:8000 and rebuilds it when a page changes | Available |
-| `make test-e2e` | End-to-end suite on a kind cluster, created if missing, without the specs that cause a failure or need several nodes | Available |
+| `make test-e2e` | End-to-end suite on a kind cluster, created if missing, without the specs that cause a failure, need several nodes or wait for minutes | Available |
 | `make test-e2e-failures` | Only the end-to-end specs that cause a failure (label `failure`), on a kind cluster, created if missing | Available |
 | `make test-e2e-nodes` | Only the end-to-end specs that need several nodes (label `nodes`), on a kind cluster of three nodes, created if missing ([above](#the-end-to-end-specs-on-three-nodes)) | Available |
+| `make test-e2e-long` | Only the end-to-end specs that wait for minutes (label `long`), on a kind cluster, created if missing | Available |
 | `make test-chart` | Installs the Helm chart on a kind cluster, created if missing and deleted after, and syncs a Treebind through it (`hack/test-chart.sh`) | Available |
 | `make test-quickstart` | Runs the commands of the quickstart and of the worked examples on a kind cluster, created if missing and deleted after, with the chart and images of the checkout, or of the release with `RELEASED=1` (`hack/test-quickstart.sh`) | Available |
 | `make test-recipes` | Runs the commands of the recipes, or of the ones in `RECIPES`, on a kind cluster, created if missing and deleted after (`hack/test-recipes.sh`, [above](#the-recipes)) | Available |
