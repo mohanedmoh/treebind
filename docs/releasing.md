@@ -60,7 +60,7 @@ patch and say so in the notes of the bad release.
    `main`, and that the quickstart installs this version (step 3 of the
    checklist).
 2. Runs lint, the tests and the end-to-end suite again on the tagged commit,
-   the suite on amd64 and on arm64.
+   the suite on amd64 and on arm64, and the specs that wait for minutes on amd64.
 3. Checks Chainguard's signature on the agent's base image, then builds the
    operator and agent images with [ko](https://ko.build) for
    `linux/amd64` and `linux/arm64`, and pushes them to

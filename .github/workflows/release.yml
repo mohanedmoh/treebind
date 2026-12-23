@@ -132,9 +132,19 @@ jobs:
     with:
       arch: arm64
 
+  # The specs that wait for minutes, which the two jobs above leave out (test/e2e/setup_test.go).
+  e2e-long:
+    name: e2e-long
+    needs: verify
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      long: true
+
   publish:
     name: publish
-    needs: [verify, test, e2e, e2e-arm64]
+    needs: [verify, test, e2e, e2e-arm64, e2e-long]
     runs-on: ubuntu-latest
     environment: release
     permissions:
