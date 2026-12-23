@@ -362,6 +362,11 @@ quickstart's, and `make test-recipes RECIPES="prometheus-rules"` those of the on
 the two scripts share is in `hack/pages.sh`. The images of the applications are large, so a recipe is not part of `make test-quickstart`: CI
 runs the recipes for a pull request that changes a recipe, the quickstart, whose first steps they need, or these scripts, and every night.
 
+The script changes the storage class of the cluster first, so that a new volume belongs to root and only the `fsGroup` of a pod lets another
+user write to it. That is how most cloud disks behave. kind lets every user write to a new volume, so a recipe with a missing `fsGroup`
+would pass there and fail for the people who follow it. `VOLUMES=kind` leaves the storage class as it is, which is what a reader with a kind
+cluster has: try a new recipe both ways when its application and the agent run as different users.
+
 A new recipe is a page, an entry in the navigation, and a function `recipe_<name>` in the script that runs its blocks in the order of the page.
 Name its images by digest.
 
