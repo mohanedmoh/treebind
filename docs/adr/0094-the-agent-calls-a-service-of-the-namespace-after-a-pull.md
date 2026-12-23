@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-22
 - Issue: #479
+- Extends: [0004](0004-treebind-status-conditions.md), with a condition for a Treebind that asks for the call
 - Extends: [0086](0086-the-loop-of-the-agent-has-two-named-points-for-code-that-is-not-its-own.md) and
   [0093](0093-what-the-hooks-of-a-pull-are-owed-is-kept-and-is-tried-again-on-a-schedule-of-its-own.md), with the first hook of
   `AfterPull`
@@ -63,6 +64,14 @@ goes into the log and the field `answer` of the report, for a person who looks f
 not read at all. An answer that holds the credential of the call, as a page made for finding faults may, is left out, and so is one that
 holds eight characters in a row of it: a page can cut it, or write it with the escapes of JSON, HTML or a URL. A shorter piece is kept, and so is
 a credential that the page encodes, as base64 does. The operator does not put any of it into the status.
+
+**The field is `spec.hooks.postPull`,** and the CRD refuses what the agent would refuse, so a setting that is wrong is said when it is applied and
+not by a sync pod that does not start. The operator puts the settings into the environment of the agent and mounts the Secret without reading it
+(NFR-21). A Treebind without the field keeps its pod template, so an upgrade replaces no sync pod for it.
+
+**The operator says how it went in a condition of its own, `HookFailed`,** with the reasons of the table, `OtherReason` for one that it does not
+know, an event and the metrics that every condition has. Only a Treebind with the field has it. It changes neither `Synced` nor `Ready`. Its message
+is a fixed sentence for the reason and holds nothing that the agent wrote or the application answered.
 
 ## Consequences
 

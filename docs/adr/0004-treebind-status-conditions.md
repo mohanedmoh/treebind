@@ -34,6 +34,8 @@
   `PullRequestClosed` for a Treebind that sends its commits to a pull request
 - Extended by: [0090](0090-synced-waits-four-intervals-for-a-step-that-heals-itself.md), which keeps `Synced` `True` for four sync intervals while a step
   fails with a reason that waits for the repository
+- Extended by: [0094](0094-the-agent-calls-a-service-of-the-namespace-after-a-pull.md), which gives a Treebind that calls its application after a pull the
+  condition `HookFailed`, written by the status poller
 
 ## Context
 

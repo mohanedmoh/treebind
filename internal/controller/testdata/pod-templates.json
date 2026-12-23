@@ -215,6 +215,423 @@
       }
     }
   },
+  "a Treebind that calls its application": {
+    "templateHash": "8b06e901c9ef74f2228d832698c7afb90aa347812f743d4f5cc464369dad2008",
+    "template": {
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/component": "sync-agent",
+          "app.kubernetes.io/instance": "wiki",
+          "app.kubernetes.io/managed-by": "treebind-operator",
+          "app.kubernetes.io/name": "treebind"
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "data",
+            "persistentVolumeClaim": {
+              "claimName": "wiki-data"
+            }
+          },
+          {
+            "name": "status-keys",
+            "configMap": {
+              "name": "wiki-sync-keys",
+              "items": [
+                {
+                  "key": "jwks.json",
+                  "path": "jwks.json"
+                },
+                {
+                  "key": "pull-floor",
+                  "path": "pull-floor"
+                }
+              ],
+              "optional": true
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "agent",
+            "image": "ghcr.io/mohanedmoh/treebind-agent:v0.0.1",
+            "ports": [
+              {
+                "name": "status",
+                "containerPort": 8080,
+                "protocol": "TCP"
+              }
+            ],
+            "env": [
+              {
+                "name": "TREEBIND_NAME",
+                "value": "wiki"
+              },
+              {
+                "name": "TREEBIND_NAMESPACE",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.namespace"
+                  }
+                }
+              },
+              {
+                "name": "TREEBIND_MOUNT_PATH",
+                "value": "/work"
+              },
+              {
+                "name": "TREEBIND_REPO_URL",
+                "value": "https://github.com/example/dashboards.git"
+              },
+              {
+                "name": "TREEBIND_REPO_BRANCH",
+                "value": "main"
+              },
+              {
+                "name": "TREEBIND_SYNC_DIRECTION",
+                "value": "bidirectional"
+              },
+              {
+                "name": "TREEBIND_POD_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              },
+              {
+                "name": "TREEBIND_STATUS_ADDR",
+                "value": ":8080"
+              },
+              {
+                "name": "TREEBIND_STATUS_ISSUER",
+                "value": "https://kubernetes.default.svc.cluster.local"
+              },
+              {
+                "name": "TREEBIND_STATUS_AUDIENCE",
+                "value": "treebind.example.org/docs/wiki"
+              },
+              {
+                "name": "TREEBIND_STATUS_SUBJECT",
+                "value": "system:serviceaccount:treebind-system:treebind-controller-manager"
+              },
+              {
+                "name": "TREEBIND_STATUS_KEYS_FILE",
+                "value": "/etc/treebind/status/jwks.json"
+              },
+              {
+                "name": "TREEBIND_PULL_FLOOR_FILE",
+                "value": "/etc/treebind/status/pull-floor"
+              },
+              {
+                "name": "TREEBIND_HOOK_SERVICE",
+                "value": "node-red"
+              },
+              {
+                "name": "TREEBIND_HOOK_PORT",
+                "value": "1880"
+              },
+              {
+                "name": "TREEBIND_HOOK_PATH",
+                "value": "/reload-flows"
+              },
+              {
+                "name": "TREEBIND_TEMPLATE_HASH",
+                "value": "4c508358e73e71eebe8900d6ac1b0be3dc52f97fc7d40adb405927ab20010613"
+              }
+            ],
+            "resources": {
+              "limits": {
+                "memory": "128Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "ephemeral-storage": "128Mi",
+                "memory": "32Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "data",
+                "mountPath": "/work"
+              },
+              {
+                "name": "status-keys",
+                "readOnly": true,
+                "mountPath": "/etc/treebind/status"
+              }
+            ],
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": "status"
+              },
+              "timeoutSeconds": 2,
+              "periodSeconds": 10,
+              "failureThreshold": 3
+            },
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/readyz",
+                "port": "status"
+              },
+              "timeoutSeconds": 2,
+              "periodSeconds": 10,
+              "failureThreshold": 3
+            },
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false
+            }
+          }
+        ],
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "fsGroupChangePolicy": "OnRootMismatch",
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    }
+  },
+  "a Treebind that calls its application with every setting": {
+    "templateHash": "f57cb609cbbd8a5d96f4ee4919f91a6e2d878dd5cff0d6d0c27ad20b162a3a52",
+    "template": {
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/component": "sync-agent",
+          "app.kubernetes.io/instance": "wiki",
+          "app.kubernetes.io/managed-by": "treebind-operator",
+          "app.kubernetes.io/name": "treebind"
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "data",
+            "persistentVolumeClaim": {
+              "claimName": "wiki-data"
+            }
+          },
+          {
+            "name": "status-keys",
+            "configMap": {
+              "name": "wiki-sync-keys",
+              "items": [
+                {
+                  "key": "jwks.json",
+                  "path": "jwks.json"
+                },
+                {
+                  "key": "pull-floor",
+                  "path": "pull-floor"
+                }
+              ],
+              "optional": true
+            }
+          },
+          {
+            "name": "hook-credentials",
+            "secret": {
+              "secretName": "home-assistant",
+              "items": [
+                {
+                  "key": "api-token",
+                  "path": "api-token"
+                }
+              ],
+              "defaultMode": 292,
+              "optional": true
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "agent",
+            "image": "ghcr.io/mohanedmoh/treebind-agent:v0.0.1",
+            "ports": [
+              {
+                "name": "status",
+                "containerPort": 8080,
+                "protocol": "TCP"
+              }
+            ],
+            "env": [
+              {
+                "name": "TREEBIND_NAME",
+                "value": "wiki"
+              },
+              {
+                "name": "TREEBIND_NAMESPACE",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.namespace"
+                  }
+                }
+              },
+              {
+                "name": "TREEBIND_MOUNT_PATH",
+                "value": "/work"
+              },
+              {
+                "name": "TREEBIND_REPO_URL",
+                "value": "https://github.com/example/dashboards.git"
+              },
+              {
+                "name": "TREEBIND_REPO_BRANCH",
+                "value": "main"
+              },
+              {
+                "name": "TREEBIND_SYNC_DIRECTION",
+                "value": "bidirectional"
+              },
+              {
+                "name": "TREEBIND_POD_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              },
+              {
+                "name": "TREEBIND_STATUS_ADDR",
+                "value": ":8080"
+              },
+              {
+                "name": "TREEBIND_STATUS_ISSUER",
+                "value": "https://kubernetes.default.svc.cluster.local"
+              },
+              {
+                "name": "TREEBIND_STATUS_AUDIENCE",
+                "value": "treebind.example.org/docs/wiki"
+              },
+              {
+                "name": "TREEBIND_STATUS_SUBJECT",
+                "value": "system:serviceaccount:treebind-system:treebind-controller-manager"
+              },
+              {
+                "name": "TREEBIND_STATUS_KEYS_FILE",
+                "value": "/etc/treebind/status/jwks.json"
+              },
+              {
+                "name": "TREEBIND_PULL_FLOOR_FILE",
+                "value": "/etc/treebind/status/pull-floor"
+              },
+              {
+                "name": "TREEBIND_HOOK_SERVICE",
+                "value": "home-assistant"
+              },
+              {
+                "name": "TREEBIND_HOOK_PORT",
+                "value": "8123"
+              },
+              {
+                "name": "TREEBIND_HOOK_PATH",
+                "value": "/api/services/automation/reload?a=$$1"
+              },
+              {
+                "name": "TREEBIND_HOOK_METHOD",
+                "value": "PUT"
+              },
+              {
+                "name": "TREEBIND_HOOK_HEADERS",
+                "value": "[{\"name\":\"X-Reason\",\"value\":\"sync \\u0024(NAME)\"}]"
+              },
+              {
+                "name": "TREEBIND_HOOK_TOKEN_FILE",
+                "value": "/etc/treebind/hook/api-token"
+              },
+              {
+                "name": "TREEBIND_HOOK_PATHS",
+                "value": "[\"automations.yaml\",\"packages/**\"]"
+              },
+              {
+                "name": "TREEBIND_HOOK_PAYLOAD",
+                "value": "ChangedPaths"
+              },
+              {
+                "name": "TREEBIND_HOOK_TIMEOUT",
+                "value": "30s"
+              },
+              {
+                "name": "TREEBIND_TEMPLATE_HASH",
+                "value": "b67223a752cc1c2c08f7b979a236d1dc88d417d71a00a80a8658d48ce473caf6"
+              }
+            ],
+            "resources": {
+              "limits": {
+                "memory": "128Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "ephemeral-storage": "128Mi",
+                "memory": "32Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "data",
+                "mountPath": "/work"
+              },
+              {
+                "name": "status-keys",
+                "readOnly": true,
+                "mountPath": "/etc/treebind/status"
+              },
+              {
+                "name": "hook-credentials",
+                "readOnly": true,
+                "mountPath": "/etc/treebind/hook"
+              }
+            ],
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": "status"
+              },
+              "timeoutSeconds": 2,
+              "periodSeconds": 10,
+              "failureThreshold": 3
+            },
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/readyz",
+                "port": "status"
+              },
+              "timeoutSeconds": 2,
+              "periodSeconds": 10,
+              "failureThreshold": 3
+            },
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false
+            }
+          }
+        ],
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "fsGroupChangePolicy": "OnRootMismatch",
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    }
+  },
   "a Treebind that makes pull requests": {
     "templateHash": "bf77830bbc943419256ec085a4ae488c19c79bf63ead98af47c230106401737a",
     "template": {

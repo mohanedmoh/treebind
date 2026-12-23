@@ -59,6 +59,8 @@ const (
 	caBundleMountPath = "/etc/treebind/ca"
 	signingMountPath  = "/etc/treebind/signing"
 	webhookMountPath  = "/etc/treebind/webhook"
+	// hookMountPath is where the credential of the call after a pull is.
+	hookMountPath = "/etc/treebind/hook"
 	// The allowed signers that the commits of an update are verified against, when the Treebind names them (docs/adr/0076).
 	verifyMountPath = "/etc/treebind/verify"
 	// The OpenPGP public keys that a commit signed with OpenPGP is verified against (docs/adr/0077), in a directory of their
@@ -78,6 +80,7 @@ const (
 	caBundleVolumeName   = "ca-bundle"
 	signingVolumeName    = "signing-key"
 	webhookVolumeName    = "webhook-secret"
+	hookVolumeName       = "hook-credentials"
 	verifyVolumeName     = "verify-signers"
 	verifyKeysVolumeName = "verify-keys"
 	// tmpVolumeName is the volume of the temporary files of a pod that signs its commits or verifies the ones that it pulls
@@ -636,7 +639,7 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 		corev1.EnvVar{Name: agentconfig.EnvStatusKeysFile, Value: path.Join(statusKeysMountPath, statusKeysFile)},
 		corev1.EnvVar{Name: agentconfig.EnvPullFloorFile, Value: path.Join(statusKeysMountPath, pace.Key)},
 	)
-	return agentPieces{mountPath: mountPath, volumes: volumes, mounts: mounts, env: env}, nil
+	return withPostPull(agentPieces{mountPath: mountPath, volumes: volumes, mounts: mounts, env: env}, postPullOf(treebind))
 }
 
 // podTemplateWithoutHash returns the pod template that the spec and the settings of the operator say, without the variable

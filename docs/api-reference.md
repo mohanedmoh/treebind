@@ -64,7 +64,7 @@ Validation rules:
 - sync.pullRequest.branch needs repository.branch: the pull request is into the followed branch, which the branch of the agent's own must not be (`!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || size(self.sync.pullRequest.branch) == 0 || (has(self.repository.branch) && size(self.repository.branch) > 0)`)
 - sync.pullRequest with no branch sends the commits to treebind/\<namespace\>/\<name\>, so repository.branch must not be treebind or in it: set sync.pullRequest.branch (`!has(self.sync.pullRequest) || (has(self.sync.pullRequest.branch) && size(self.sync.pullRequest.branch) > 0) || !has(self.repository.branch) || (self.repository.branch.lowerAscii() != 'treebind' && !self.repository.branch.lowerAscii().startsWith('treebind/'))`)
 
-Fields: [`agent`](#specagent), [`commit`](#speccommit), [`paths`](#specpaths), [`placement`](#specplacement), [`repository`](#specrepository), [`sync`](#specsync), [`target`](#spectarget).
+Fields: [`agent`](#specagent), [`commit`](#speccommit), [`hooks`](#spechooks), [`paths`](#specpaths), [`placement`](#specplacement), [`repository`](#specrepository), [`sync`](#specsync), [`target`](#spectarget).
 
 ### `spec.agent`
 
@@ -431,6 +431,171 @@ key is the key inside the Secret or ConfigMap that holds the value.
 Type `string`, required, from 1 to 253 characters.
 
 name is the name of the Secret or ConfigMap.
+
+### `spec.hooks`
+
+Type `object`, optional.
+
+hooks is what the agent does around the steps of the sync, as calling the application after a pull.
+
+Fields: [`postPull`](#spechookspostpull).
+
+### `spec.hooks.postPull`
+
+Type `object`, optional.
+
+postPull makes the agent call the application after a pull that changed files on the volume, so that it reads them again.
+
+Fields: [`auth`](#spechookspostpullauth), [`headers`](#spechookspostpullheaders), [`method`](#spechookspostpullmethod), [`path`](#spechookspostpullpath), [`paths`](#spechookspostpullpaths), [`payload`](#spechookspostpullpayload), [`service`](#spechookspostpullservice), [`timeout`](#spechookspostpulltimeout).
+
+### `spec.hooks.postPull.auth`
+
+Type `object`, optional.
+
+auth is what the agent authenticates with. The request is plain HTTP, so the credential crosses the network of the cluster in the clear: use one that can do no more than the reload needs.
+
+Validation rules:
+
+- auth needs bearerTokenSecretRef or basicSecretRef, and not both (`has(self.bearerTokenSecretRef) != has(self.basicSecretRef)`)
+
+Fields: [`basicSecretRef`](#spechookspostpullauthbasicsecretref), [`bearerTokenSecretRef`](#spechookspostpullauthbearertokensecretref).
+
+### `spec.hooks.postPull.auth.basicSecretRef`
+
+Type `object`, optional.
+
+basicSecretRef names a Secret with the keys username and password, as one of the type kubernetes.io/basic-auth has, which are sent as Authorization: Basic.
+
+Fields: [`name`](#spechookspostpullauthbasicsecretrefname).
+
+### `spec.hooks.postPull.auth.basicSecretRef.name`
+
+Type `string`, required, from 1 to 253 characters.
+
+name is the name of the Secret.
+
+### `spec.hooks.postPull.auth.bearerTokenSecretRef`
+
+Type `object`, optional.
+
+bearerTokenSecretRef points to the Secret key that holds a token, which is sent as Authorization: Bearer. A line break at the end of the value is not part of it.
+
+Validation rules:
+
+- key must be a key of a Secret: letters, digits, '-', '\_' and '.', and neither '.' nor a name that starts with '..' (`self.key.matches('^[-._a-zA-Z0-9]+$') && self.key != '.' && !self.key.startsWith('..')`)
+
+Fields: [`key`](#spechookspostpullauthbearertokensecretrefkey), [`name`](#spechookspostpullauthbearertokensecretrefname).
+
+### `spec.hooks.postPull.auth.bearerTokenSecretRef.key`
+
+Type `string`, required, from 1 to 253 characters.
+
+key is the key inside the Secret or ConfigMap that holds the value.
+
+### `spec.hooks.postPull.auth.bearerTokenSecretRef.name`
+
+Type `string`, required, from 1 to 253 characters.
+
+name is the name of the Secret or ConfigMap.
+
+### `spec.hooks.postPull.headers`
+
+Type `[]object`, optional, at most 16 items, list type `atomic`.
+
+headers are added to the request. A header with a credential belongs in auth, which takes it from a Secret.
+
+Each item: HookHeader is a header of the request of a hook.
+
+Fields of each item: [`name`](#spechookspostpullheadersname), [`value`](#spechookspostpullheadersvalue).
+
+### `spec.hooks.postPull.headers[].name`
+
+Type `string`, required, from 1 to 128 characters.
+
+name is the name of the header. The credential has a field of its own, and Host, Content-Length, Transfer-Encoding and the headers that begin with Treebind- are the agent's.
+
+Validation rules:
+
+- name must be the name of an HTTP header (`` self.matches("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$") ``)
+- name must not be Authorization (use auth), Host, Content-Length, Transfer-Encoding or begin with Treebind- (`!(self.lowerAscii() in ['authorization', 'host', 'content-length', 'transfer-encoding']) && !self.lowerAscii().startsWith('treebind-')`)
+
+### `spec.hooks.postPull.headers[].value`
+
+Type `string`, required, at most 1024 characters.
+
+value is the value of the header, of printable ASCII characters.
+
+Validation rules:
+
+- value must be of printable ASCII characters (`self.matches('^[ -~]*$')`)
+
+### `spec.hooks.postPull.method`
+
+Type `string`, optional, default `"POST"`, one of `"POST"`, `"PUT"`.
+
+method is the method of the request, POST or PUT.
+
+### `spec.hooks.postPull.path`
+
+Type `string`, required, from 1 to 2048 characters.
+
+path is what is asked of the Service: a path that begins with a slash, with a query if it needs one. A '%' starts an escape of two hexadecimal digits. Do not put a credential in it: everyone who can read the Treebind reads it.
+
+Validation rules:
+
+- path must begin with a slash and be of printable ASCII characters, with no space and no '#' (`self.matches('^/[!-"$-~]*$')`)
+- path must have two hexadecimal digits after each '%' (`!self.matches('%($|[^0-9A-Fa-f]|[0-9A-Fa-f]($|[^0-9A-Fa-f]))')`)
+
+### `spec.hooks.postPull.paths`
+
+Type `[]string`, optional, at most 64 items, list type `atomic`. Each item: from 1 to 512 characters.
+
+paths are patterns, written as those of spec.paths, of the files whose change is a call. A pull that changed none of them makes none. Every change is a call when the list is empty.
+
+Validation rules:
+
+- the patterns of a list must have at most 16384 characters in all (`self.map(p, size(p)).sum() <= 16384`)
+- Each item: patterns must be relative and must not contain '..' (`!self.startsWith('/') && !('..' in self.split('/'))`)
+- Each item: patterns must not start with '!': there is no negation; write '\\!' for a name that starts with '!' (`!self.startsWith('!')`)
+- Each item: patterns must not contain a NUL (`!self.matches(r'\x00')`)
+- Each item: patterns must not have an empty or '.' segment (`!self.matches(r'(^|/)\.?/|(^|/)\.$')`)
+- Each item: patterns must close each '\[' within its segment, must have no '\[' or '/' in a class and no '\\' at the end or before a '/', and may have '\*\*' only as a whole segment (`self.matches(r'^(?:(?:\*\*|\*?(?:(?:\\[^/]|\[(?:[!^](?:\]|\\[^/]|[^\\\[\]/])|\]|\\[^/]|[^\\\[\]/!^])(?:\\[^/]|[^\\\[\]/])*\]|[^\\\[*/])\*?)*)(?:/|$))+$')`)
+
+### `spec.hooks.postPull.payload`
+
+Type `string`, optional, default `"None"`, one of `"None"`, `"ChangedPaths"`.
+
+payload is None for a request with no body, or ChangedPaths for a JSON object with treebind, the namespace and the name of the Treebind; commit, the commit of the repository that the files are of; and changedPaths, the files that changed as far as paths matches them, or null when every file may have changed.
+
+### `spec.hooks.postPull.service`
+
+Type `object`, required.
+
+service is the Service that is called, which has to be in the namespace of the Treebind.
+
+Fields: [`name`](#spechookspostpullservicename), [`port`](#spechookspostpullserviceport).
+
+### `spec.hooks.postPull.service.name`
+
+Type `string`, required, from 1 to 63 characters, matches `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`.
+
+name is the name of the Service.
+
+### `spec.hooks.postPull.service.port`
+
+Type `integer`, required, format `int32`, from 1 to 65535.
+
+port is the number of the port of the Service.
+
+### `spec.hooks.postPull.timeout`
+
+Type `string`, optional, default `"10s"`, at most 32 characters.
+
+timeout is how long a call may take, from 1s to 50s. No pull and no commit is made meanwhile.
+
+Validation rules:
+
+- timeout must be from 1s to 50s (`duration(self) >= duration('1s') && duration(self) <= duration('50s')`)
 
 ### `spec.paths`
 
@@ -903,7 +1068,7 @@ Type `[]object`, optional, list type `map` keyed by `type`.
 
 conditions represent the current state of the Treebind resource. Each condition has a unique type. The status of each condition is one of True, False, or Unknown.
 
-SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow and PullsDelayed are set by the status poller from the sync agent's reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller and says whether the operator can read the agent's report. It does not change Ready.
+SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow and PullsDelayed are set by the status poller from the sync agent's reports, and are Unknown until the first report arrives. So is HookFailed, which only a Treebind with spec.hooks.postPull has. AgentUnreachable is set by the status poller and says whether the operator can read the agent's report. It does not change Ready.
 
 Each item: Condition contains details for one aspect of the current state of this API Resource.
 

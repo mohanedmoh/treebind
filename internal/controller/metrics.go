@@ -110,7 +110,7 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 		}, outcome),
 		outcomeChanges: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: metricOutcomeChanges,
-			Help: "Changes of the Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow, PullsDelayed and VolumeReady conditions of a Treebind " +
+			Help: "Changes of the Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow, PullsDelayed, HookFailed and VolumeReady conditions of a Treebind " +
 				"that the operator wrote, by the status and the reason that they changed to. Each is also an event on the Treebind.",
 		}, outcome),
 		interval: prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -220,7 +220,7 @@ func (m *Metrics) recordConditions(treebind *treebindv1alpha1.Treebind, conditio
 	}
 }
 
-// recordOutcomeChange counts a change of Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow or PullsDelayed, which is also an event.
+// recordOutcomeChange counts a change of Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow, PullsDelayed or HookFailed, which is also an event.
 func (m *Metrics) recordOutcomeChange(treebind *treebindv1alpha1.Treebind, change syncEvent) {
 	if m == nil {
 		return

@@ -170,7 +170,9 @@ func knownValues() map[string][]string {
 	reasons = append(reasons, slices.Collect(maps.Keys(unreachableSentences))...)
 	reasons = append(reasons, treebindv1alpha1.ReasonProxyRefused, treebindv1alpha1.ReasonFileTooLarge,
 		treebindv1alpha1.ReasonRoomLow, treebindv1alpha1.ReasonRoomEnough,
-		treebindv1alpha1.ReasonGitHostBudget, treebindv1alpha1.ReasonWithinBudget, treebindv1alpha1.ReasonPullRequestOpen)
+		treebindv1alpha1.ReasonGitHostBudget, treebindv1alpha1.ReasonWithinBudget, treebindv1alpha1.ReasonPullRequestOpen,
+		treebindv1alpha1.ReasonHookSucceeded)
+	reasons = append(reasons, slices.Collect(maps.Keys(hookFailedSentences))...)
 	return map[string][]string{
 		labelResult: webhookResults,
 		labelCondition: {
@@ -178,7 +180,7 @@ func knownValues() map[string][]string {
 			treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionAgentUnreachable,
 			treebindv1alpha1.ConditionFilesLeftOut, treebindv1alpha1.ConditionVolumeReady,
 			treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow,
-			treebindv1alpha1.ConditionPullsDelayed,
+			treebindv1alpha1.ConditionPullsDelayed, treebindv1alpha1.ConditionHookFailed,
 		},
 		labelStatus: {string(yes), string(no), string(unknown)},
 		labelReason: reasons,

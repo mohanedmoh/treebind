@@ -90,7 +90,7 @@ func TestThePollSaysTheIntervalThatTheAgentPullsAt(t *testing.T) {
 
 // While the operator cannot tell, it says Unknown of PullsDelayed for the same reason as of Synced.
 func TestPullsDelayedIsUnknownWithSynced(t *testing.T) {
-	polled := unknownSyncStatus(treebindv1alpha1.ReasonAgentOutdated, agentOutdatedMessage, 3)
+	polled := unknownSyncStatus(testTreebindWithGeneration(3), treebindv1alpha1.ReasonAgentOutdated, agentOutdatedMessage)
 	got := polled.pullsDelayed
 	if got == nil || got.Type != treebindv1alpha1.ConditionPullsDelayed || got.Status != metav1.ConditionUnknown ||
 		got.Reason != treebindv1alpha1.ReasonAgentOutdated || got.ObservedGeneration != 3 {

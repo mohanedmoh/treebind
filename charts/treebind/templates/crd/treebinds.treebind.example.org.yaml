@@ -530,6 +530,201 @@ spec:
                 x-kubernetes-validations:
                 - message: authorName and authorEmail must be set together
                   rule: has(self.authorName) == has(self.authorEmail)
+              hooks:
+                description: hooks is what the agent does around the steps of the
+                  sync, as calling the application after a pull.
+                properties:
+                  postPull:
+                    description: postPull makes the agent call the application after
+                      a pull that changed files on the volume, so that it reads them
+                      again.
+                    properties:
+                      auth:
+                        description: |-
+                          auth is what the agent authenticates with. The request is plain HTTP, so the credential crosses the network of the cluster in
+                          the clear: use one that can do no more than the reload needs.
+                        properties:
+                          basicSecretRef:
+                            description: |-
+                              basicSecretRef names a Secret with the keys username and password, as one of the type kubernetes.io/basic-auth has, which
+                              are sent as Authorization: Basic.
+                            properties:
+                              name:
+                                description: name is the name of the Secret.
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          bearerTokenSecretRef:
+                            description: |-
+                              bearerTokenSecretRef points to the Secret key that holds a token, which is sent as Authorization: Bearer. A line break at the
+                              end of the value is not part of it.
+                            properties:
+                              key:
+                                description: key is the key inside the Secret or ConfigMap
+                                  that holds the value.
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                              name:
+                                description: name is the name of the Secret or ConfigMap.
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                            required:
+                            - key
+                            - name
+                            type: object
+                            x-kubernetes-validations:
+                            - message: 'key must be a key of a Secret: letters, digits,
+                                ''-'', ''_'' and ''.'', and neither ''.'' nor a name
+                                that starts with ''..'''
+                              rule: self.key.matches('^[-._a-zA-Z0-9]+$') && self.key
+                                != '.' && !self.key.startsWith('..')
+                        type: object
+                        x-kubernetes-validations:
+                        - message: auth needs bearerTokenSecretRef or basicSecretRef,
+                            and not both
+                          rule: has(self.bearerTokenSecretRef) != has(self.basicSecretRef)
+                      headers:
+                        description: headers are added to the request. A header with
+                          a credential belongs in auth, which takes it from a Secret.
+                        items:
+                          description: HookHeader is a header of the request of a
+                            hook.
+                          properties:
+                            name:
+                              description: |-
+                                name is the name of the header. The credential has a field of its own, and Host, Content-Length, Transfer-Encoding and the
+                                headers that begin with Treebind- are the agent's.
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                              x-kubernetes-validations:
+                              - message: name must be the name of an HTTP header
+                                rule: self.matches("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+                              - message: name must not be Authorization (use auth),
+                                  Host, Content-Length, Transfer-Encoding or begin
+                                  with Treebind-
+                                rule: '!(self.lowerAscii() in [''authorization'',
+                                  ''host'', ''content-length'', ''transfer-encoding''])
+                                  && !self.lowerAscii().startsWith(''treebind-'')'
+                            value:
+                              description: value is the value of the header, of printable
+                                ASCII characters.
+                              maxLength: 1024
+                              type: string
+                              x-kubernetes-validations:
+                              - message: value must be of printable ASCII characters
+                                rule: self.matches('^[ -~]*$')
+                          required:
+                          - name
+                          - value
+                          type: object
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      method:
+                        default: POST
+                        description: method is the method of the request, POST or
+                          PUT.
+                        enum:
+                        - POST
+                        - PUT
+                        type: string
+                      path:
+                        description: |-
+                          path is what is asked of the Service: a path that begins with a slash, with a query if it needs one. A '%' starts an escape
+                          of two hexadecimal digits. Do not put a credential in it: everyone who can read the Treebind reads it.
+                        maxLength: 2048
+                        minLength: 1
+                        type: string
+                        x-kubernetes-validations:
+                        - message: path must begin with a slash and be of printable
+                            ASCII characters, with no space and no '#'
+                          rule: self.matches('^/[!-"$-~]*$')
+                        - message: path must have two hexadecimal digits after each
+                            '%'
+                          rule: '!self.matches(''%($|[^0-9A-Fa-f]|[0-9A-Fa-f]($|[^0-9A-Fa-f]))'')'
+                      paths:
+                        description: |-
+                          paths are patterns, written as those of spec.paths, of the files whose change is a call. A pull that changed none of them
+                          makes none. Every change is a call when the list is empty.
+                        items:
+                          maxLength: 512
+                          minLength: 1
+                          type: string
+                          x-kubernetes-validations:
+                          - message: patterns must be relative and must not contain
+                              '..'
+                            rule: '!self.startsWith(''/'') && !(''..'' in self.split(''/''))'
+                          - message: 'patterns must not start with ''!'': there is
+                              no negation; write ''\!'' for a name that starts with
+                              ''!'''
+                            rule: '!self.startsWith(''!'')'
+                          - message: patterns must not contain a NUL
+                            rule: '!self.matches(r''\x00'')'
+                          - message: patterns must not have an empty or '.' segment
+                            rule: '!self.matches(r''(^|/)\.?/|(^|/)\.$'')'
+                          - message: patterns must close each '[' within its segment,
+                              must have no '[' or '/' in a class and no '\' at the
+                              end or before a '/', and may have '**' only as a whole
+                              segment
+                            rule: self.matches(r'^(?:(?:\*\*|\*?(?:(?:\\[^/]|\[(?:[!^](?:\]|\\[^/]|[^\\\[\]/])|\]|\\[^/]|[^\\\[\]/!^])(?:\\[^/]|[^\\\[\]/])*\]|[^\\\[*/])\*?)*)(?:/|$))+$')
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: the patterns of a list must have at most 16384
+                            characters in all
+                          rule: self.map(p, size(p)).sum() <= 16384
+                      payload:
+                        default: None
+                        description: |-
+                          payload is None for a request with no body, or ChangedPaths for a JSON object with treebind, the namespace and the name of the
+                          Treebind; commit, the commit of the repository that the files are of; and changedPaths, the files that changed as far as paths
+                          matches them, or null when every file may have changed.
+                        enum:
+                        - None
+                        - ChangedPaths
+                        type: string
+                      service:
+                        description: service is the Service that is called, which
+                          has to be in the namespace of the Treebind.
+                        properties:
+                          name:
+                            description: name is the name of the Service.
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                          port:
+                            description: port is the number of the port of the Service.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        required:
+                        - name
+                        - port
+                        type: object
+                      timeout:
+                        default: 10s
+                        description: timeout is how long a call may take, from 1s
+                          to 50s. No pull and no commit is made meanwhile.
+                        maxLength: 32
+                        type: string
+                        x-kubernetes-validations:
+                        - message: timeout must be from 1s to 50s
+                          rule: duration(self) >= duration('1s') && duration(self)
+                            <= duration('50s')
+                    required:
+                    - path
+                    - service
+                    type: object
+                type: object
               paths:
                 description: paths limits which files are synced.
                 properties:
@@ -1218,7 +1413,8 @@ spec:
 
                   SpecSupported, Ready and VolumeReady are set by the reconciler. Synced, Conflict,
                   FilesLeftOut, GitHostReachable, VolumeRoomLow and PullsDelayed are set by the status poller from the sync agent's
-                  reports, and are Unknown until the first report arrives. AgentUnreachable is set by the status poller
+                  reports, and are Unknown until the first report arrives. So is HookFailed, which only
+                  a Treebind with spec.hooks.postPull has. AgentUnreachable is set by the status poller
                   and says whether the operator can read the agent's report. It does not
                   change Ready.
                 items:
