@@ -378,7 +378,8 @@ the Secret `git-deploy-key` and the ConfigMap `git-known-hosts`. Each removes wh
 - [One directory of a monorepo](examples/one-directory-of-a-monorepo.md): `spec.repository.path`, a commit that changes only
   that directory, and `spec.paths.exclude`.
 
-A recipe does the same with an application that you may run: [Prometheus rules from Git](recipes/prometheus-rules.md).
+The recipes do the same with applications that you may run: [Prometheus rules from Git](recipes/prometheus-rules.md) and
+[Node-RED flows](recipes/node-red.md).
 
 ## Using your own repository
 
