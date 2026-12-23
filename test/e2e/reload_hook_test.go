@@ -193,25 +193,12 @@ func hkAnswers(status string) {
 	Expect(err).NotTo(HaveOccurred(), "Failed to change what the application answers")
 }
 
-// hkConditions are the conditions of the Treebind, by their type.
-func hkConditions(g Gomega) map[string]metav1.Condition {
-	output, err := utils.Run(exec.Command("kubectl", "get", "treebind", hkName, "-n", hkNamespace, "-o", "jsonpath={.status.conditions}"))
-	g.Expect(err).NotTo(HaveOccurred(), "Failed to read the Treebind")
-	var list []metav1.Condition
-	g.Expect(json.Unmarshal([]byte(output), &list)).To(Succeed(), "the conditions are %q", output)
-	conditions := map[string]metav1.Condition{}
-	for _, condition := range list {
-		conditions[condition.Type] = condition
-	}
-	return conditions
-}
-
 // hkSays waits until the condition HookFailed has the status and the reason, with a sync that is not touched by it.
 func hkSays(status metav1.ConditionStatus, reason string) metav1.Condition {
 	GinkgoHelper()
 	var failed metav1.Condition
 	Eventually(func(g Gomega) {
-		conditions := hkConditions(g)
+		conditions := hk.conditions(g)
 		failed = conditions["HookFailed"]
 		g.Expect(failed.Status).To(Equal(status), "HookFailed is %+v", failed)
 		g.Expect(failed.Reason).To(Equal(reason), "HookFailed is %+v", failed)

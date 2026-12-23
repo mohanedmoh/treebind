@@ -614,6 +614,6 @@ where it began.
   policy leaves out are kept, under `refs/treebind/local/<number>`, or `refs/treebind/reconciled/<number>` after a pull with no
   conflict, which is [above](#where-each-policy-leaves-your-version).
 - **A way to make the agent try now.** There is no setting for it. Deleting its pod makes it try at once, as
-  [above](#my-change-has-not-reached-the-repository) says. To stop it for a while, set
-  [`spec.suspend`](agent-status.md#a-suspended-treebind).
+  [above](#my-change-has-not-reached-the-repository) says. To stop it for a while,
+  [pause it](suspend.md).
 - **Commands for a Treebind with `spec.repository.path`.** They were tried on a Treebind that syncs the whole repository.

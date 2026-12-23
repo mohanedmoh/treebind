@@ -107,6 +107,7 @@ nav:
       - Run the sync inside your app's pods: sidecar.md
   - Operate:
       - Read the sync status: agent-status.md
+      - Pause the sync of a volume: suspend.md
       - Fix a sync that stopped: recovering-from-a-conflict-or-a-rejected-push.md
       - When a node is drained or lost: node-loss-and-drain.md
       - Run more than one operator: operator-replicas.md

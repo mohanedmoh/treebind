@@ -832,6 +832,10 @@ var _ = Describe("Manager", Ordered, func() {
 	// The call of the application after a pull needs the agent image, which its own BeforeAll gives the operator (test/e2e/reload_hook_test.go).
 	Context("Reload hook", reloadHook)
 
+	// The pause of a Treebind (spec.suspend) needs the agent image as well, for the same reason (test/e2e/suspend_test.go). Its specs wait
+	// for sync pods that stop and start and for a writer lock to run out, so they carry the label long.
+	Context("Suspend", Label(longLabel), suspend)
+
 	// The specs that cause a failure come after it, because they need the agent image too, and carry the label failure, so that
 	// make test-e2e leaves them out and make test-e2e-failures runs only them (test/e2e/setup_test.go).
 	Context("Failure injection", Label(failureLabel), failureInjection)

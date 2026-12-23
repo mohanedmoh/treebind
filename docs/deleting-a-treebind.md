@@ -3,6 +3,8 @@
 Deleting a Treebind stops the sync and removes what Treebind created for it. It
 never deletes your volume or the data on it.
 
+To stop the sync for a while, [pause it](suspend.md) instead: the Treebind keeps its settings.
+
 ## What is removed
 
 - The sync StatefulSet, `<name>-sync`, and its pod.
