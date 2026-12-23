@@ -213,11 +213,24 @@ cleanup() {
   exit "$status"
 }
 
+# load_images CLUSTER builds the operator and the agent image of the checkout into a kind cluster, and does nothing when the pages are
+# run against the release.
+load_images() {
+  local platform
+  [ "$RELEASED" != 1 ] || return 0
+  step "building the operator and the agent image into the cluster $1"
+  platform="linux/$(go env GOARCH)"
+  OPERATOR_IMAGE="$(KO_DOCKER_REPO=kind.local KIND_CLUSTER_NAME="$1" "$KO" build --base-import-paths --platform="$platform" ./cmd/operator | tail -n 1)"
+  AGENT_IMAGE="$(KO_DOCKER_REPO=kind.local KIND_CLUSTER_NAME="$1" "$KO" build --base-import-paths --platform="$platform" ./cmd/agent | tail -n 1)"
+  [[ "$OPERATOR_IMAGE" == kind.local/* && "$AGENT_IMAGE" == kind.local/* ]] ||
+    fail "ko did not print the references of the images: '$OPERATOR_IMAGE' '$AGENT_IMAGE'"
+}
+
 # fresh_cluster checks that the cluster has nothing of Treebind, puts the images of the checkout into it, unless the pages are run
 # against the release, and makes the programs that the blocks find first on their PATH. What the pages make is taken away when the
 # script ends.
 fresh_cluster() {
-  local namespace platform
+  local namespace
   install_helm
   VERSION="$(hack/quickstart-version.sh)"
 
@@ -252,12 +265,7 @@ fresh_cluster() {
     AGENT_IMAGE="ghcr.io/mohanedmoh/treebind-agent:v$VERSION"
     ln -s "$HELM" "$shim/helm"
   else
-    step "building the operator and the agent image into the cluster"
-    platform="linux/$(go env GOARCH)"
-    OPERATOR_IMAGE="$(KO_DOCKER_REPO=kind.local KIND_CLUSTER_NAME="$CLUSTER" "$KO" build --base-import-paths --platform="$platform" ./cmd/operator | tail -n 1)"
-    AGENT_IMAGE="$(KO_DOCKER_REPO=kind.local KIND_CLUSTER_NAME="$CLUSTER" "$KO" build --base-import-paths --platform="$platform" ./cmd/agent | tail -n 1)"
-    [[ "$OPERATOR_IMAGE" == kind.local/* && "$AGENT_IMAGE" == kind.local/* ]] ||
-      fail "ko did not print the references of the images: '$OPERATOR_IMAGE' '$AGENT_IMAGE'"
+    load_images "$CLUSTER"
     # The helm of the blocks. It is written here, and reads what it replaces from the environment.
     export REAL_HELM="$HELM" PUBLISHED_CHART VERSION CHECKOUT_CHART="$root/charts/treebind" OPERATOR_IMAGE AGENT_IMAGE
     cat >"$shim/helm" <<'HELM'

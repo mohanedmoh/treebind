@@ -13,7 +13,7 @@ agent was tried against the loops below on real repositories, with Git 2.34.1 an
   of the application right after a pull.
 - **A commit that the agent pushed is not new when it is pulled.** The next pull says `UpToDate`.
 - **Two Treebinds that edit and resolve conflicts settle.** With any pair of the two conflict policies, and with edits, commits,
-  pushes and pulls in any order, they end at one tree and then do nothing.
+  pushes and pulls in any order, they end at one tree and then do nothing. [A recipe](recipes/two-clusters.md) sets that up for two clusters.
 
 ## What is a loop, and what the agent does
 

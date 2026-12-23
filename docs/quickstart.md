@@ -379,7 +379,8 @@ the Secret `git-deploy-key` and the ConfigMap `git-known-hosts`. Each removes wh
   that directory, and `spec.paths.exclude`.
 
 The recipes do the same with applications that you may run: [Prometheus rules from Git](recipes/prometheus-rules.md),
-[Node-RED flows](recipes/node-red.md) and [Home Assistant automations](recipes/home-assistant.md).
+[Node-RED flows](recipes/node-red.md) and [Home Assistant automations](recipes/home-assistant.md). One more keeps
+[the files of two clusters](recipes/two-clusters.md) in step.
 
 ## Using your own repository
 
