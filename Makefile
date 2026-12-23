@@ -137,14 +137,15 @@ setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
 			$(KIND) create cluster --name $(KIND_CLUSTER) $(if $(KIND_CONFIG),--config $(KIND_CONFIG)) ;; \
 	esac
 
-# The specs that cause a failure on purpose carry the Ginkgo label "failure", and the specs that need several nodes the label "nodes"
-# (test/e2e/setup_test.go). test-e2e leaves both out, test-e2e-failures runs only the first and test-e2e-nodes only the second, on a
-# cluster of three nodes (hack/nodes/kind.yaml). The failures take longer, so each target has its own timeout.
+# The specs that cause a failure on purpose carry the Ginkgo label "failure", the specs that need several nodes the label "nodes", and
+# the specs that wait for minutes the label "long" (test/e2e/setup_test.go). test-e2e leaves all three out, and test-e2e-failures,
+# test-e2e-nodes and test-e2e-long run only theirs, the nodes on a cluster of three (hack/nodes/kind.yaml). Each target has its own
+# timeout.
 E2E_GO_TEST = KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -v -ginkgo.v
 
 .PHONY: test-e2e
-test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests, but not the ones that cause a failure or need several nodes. Expected an isolated environment using Kind.
-	$(E2E_GO_TEST) -ginkgo.label-filter='!failure && !nodes' -timeout 30m
+test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests, but not the ones that cause a failure, need several nodes or wait for minutes. Expected an isolated environment using Kind.
+	$(E2E_GO_TEST) -ginkgo.label-filter='!failure && !nodes && !long' -timeout 30m
 	$(MAKE) cleanup-test-e2e
 
 .PHONY: test-e2e-failures
@@ -156,6 +157,11 @@ test-e2e-failures: setup-test-e2e manifests generate fmt vet ## Run only the e2e
 test-e2e-nodes: KIND_CONFIG = hack/nodes/kind.yaml
 test-e2e-nodes: setup-test-e2e manifests generate fmt vet ## Run only the e2e tests that need several nodes (label nodes), on a Kind cluster of three nodes that share a directory of the machine. Expected an isolated environment using Kind.
 	$(E2E_GO_TEST) -ginkgo.label-filter=nodes -timeout 30m
+	$(MAKE) cleanup-test-e2e
+
+.PHONY: test-e2e-long
+test-e2e-long: setup-test-e2e manifests generate fmt vet ## Run only the e2e tests that wait for minutes (label long). Expected an isolated environment using Kind.
+	$(E2E_GO_TEST) -ginkgo.label-filter=long -timeout 45m
 	$(MAKE) cleanup-test-e2e
 
 .PHONY: test-chart

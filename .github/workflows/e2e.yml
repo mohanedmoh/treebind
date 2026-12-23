@@ -16,7 +16,8 @@ name: e2e
 # well, the cluster has three nodes and the suite runs in ReadWriteMany against an NFS server in it (`make test-conformance-nfs`).
 # With nodes: true it runs the specs that need several nodes (the label nodes, `make test-e2e-nodes`) and not the others, on a
 # cluster of three nodes that share a directory of the runner (hack/nodes/kind.yaml): where the sync pod runs, and how it follows
-# the application to another node. With arch: arm64 it runs on GitHub's arm64 runner instead of the amd64 one, with the kind of
+# the application to another node. With long: true it runs the specs that wait for minutes (the label long, `make test-e2e-long`) and
+# not the others. With arch: arm64 it runs on GitHub's arm64 runner instead of the amd64 one, with the kind of
 # that architecture: the node images are multi-architecture indexes, and the operator and the agent are built for the architecture
 # of the machine, so the cluster, the operator and the agent are all arm64.
 on:
@@ -62,6 +63,10 @@ on:
         description: Run the specs that need several nodes (make test-e2e-nodes) and not the others, on three nodes
         type: boolean
         default: false
+      long:
+        description: Run the specs that wait for minutes (make test-e2e-long) and not the others
+        type: boolean
+        default: false
       arch:
         description: Architecture of the runner, and so of the cluster and the images, amd64 or arm64
         type: string
@@ -72,18 +77,18 @@ permissions:
 
 jobs:
   e2e:
-    name: ${{ inputs.quickstart && 'quickstart' || inputs.recipes && 'recipes' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || inputs.nodes && ' nodes' || '') }} (kubernetes ${{ inputs.kubernetes }}${{ inputs.arch != 'amd64' && format(', {0}', inputs.arch) || '' }})
+    name: ${{ inputs.quickstart && 'quickstart' || inputs.recipes && 'recipes' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || inputs.nodes && ' nodes' || inputs.long && ' long' || '') }} (kubernetes ${{ inputs.kubernetes }}${{ inputs.arch != 'amd64' && format(', {0}', inputs.arch) || '' }})
     # ubuntu-latest is Ubuntu 24.04 on amd64 today, and ubuntu-24.04-arm the same release on arm64, which GitHub gives a public
     # repository with the cores and the memory of the amd64 runner. The arm64 label names its release and does not follow
     # ubuntu-latest: when ubuntu-latest moves to a newer release, change it to the arm64 label of that release, so that both jobs
     # run on the same Ubuntu. An arch that is neither fails in the install of kind below.
     runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    # The suite has its own timeouts (30 minutes, and 60 for the failures); this one is for a job that hangs outside it. The
-    # install of the chart, the quickstart, the recipes and the upgrade have none of their own, and take a few minutes and about ten, so their
-    # limit is short. The conformance suite ends itself after 12 minutes (hack/test-conformance.sh), and after 20 on NFS
+    # The suite has its own timeouts (30 minutes, 45 for the long specs and 60 for the failures); this one is for a job that hangs
+    # outside it. The install of the chart, the quickstart, the recipes and the upgrade have none of their own, and take a few minutes
+    # and about ten, so their limit is short. The conformance suite ends itself after 12 minutes (hack/test-conformance.sh), and after 20 on NFS
     # (hack/test-conformance-nfs.sh), with its cleanup and its report, which is well inside the limit with the cluster and the images
     # that come before it.
-    timeout-minutes: ${{ inputs.nfs && 40 || (inputs.chart || inputs.quickstart || inputs.recipes || inputs.upgrade || inputs.conformance) && 30 || inputs.failures && 90 || 45 }}
+    timeout-minutes: ${{ inputs.nfs && 40 || (inputs.chart || inputs.quickstart || inputs.recipes || inputs.upgrade || inputs.conformance) && 30 || inputs.failures && 90 || inputs.long && 60 || 45 }}
     env:
       KIND_VERSION: v0.33.0
       KIND_SHA256_AMD64: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
@@ -199,7 +204,7 @@ jobs:
 
       - name: Run the end-to-end suite, the install of the chart, the quickstart, the recipes, the upgrade or the conformance suite
         env:
-          TARGET: ${{ inputs.quickstart && 'test-quickstart' || inputs.recipes && 'test-recipes' || inputs.upgrade && 'test-upgrade' || inputs.nfs && 'test-conformance-nfs' || inputs.conformance && 'test-conformance' || inputs.chart && 'test-chart' || inputs.failures && 'test-e2e-failures' || inputs.nodes && 'test-e2e-nodes' || 'test-e2e' }}
+          TARGET: ${{ inputs.quickstart && 'test-quickstart' || inputs.recipes && 'test-recipes' || inputs.upgrade && 'test-upgrade' || inputs.nfs && 'test-conformance-nfs' || inputs.conformance && 'test-conformance' || inputs.chart && 'test-chart' || inputs.failures && 'test-e2e-failures' || inputs.nodes && 'test-e2e-nodes' || inputs.long && 'test-e2e-long' || 'test-e2e' }}
         run: make "$TARGET"
 
       # The report is what the run is for, so it is kept whatever the result: a run that failed has the one that says why. The
@@ -228,7 +233,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.recipes && '-recipes' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}${{ inputs.nfs && '-nfs' || '' }}${{ inputs.nodes && '-nodes' || '' }}${{ inputs.arch != 'amd64' && format('-{0}', inputs.arch) || '' }}
+          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.recipes && '-recipes' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}${{ inputs.nfs && '-nfs' || '' }}${{ inputs.nodes && '-nodes' || '' }}${{ inputs.long && '-long' || '' }}${{ inputs.arch != 'amd64' && format('-{0}', inputs.arch) || '' }}
           path: kind-logs
           retention-days: 7
 
