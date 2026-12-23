@@ -198,7 +198,7 @@ roles and the use of deploy keys, [RBAC](rbac.md)).
 - **The placement `sidecar` and its webhook** were not in the review of December. W-1 to W-7 were written with the work of #114, from the code and its tests and one run on kind, and have not been reviewed by anyone else.
 - **The receiver of the webhook and its guide** were not in the review of December. D-1 to D-7 were written with the work of #61, from the code and its tests and one run on kind that sends a signed and a forged delivery. No real GitHub, GitLab or Gitea has called it, and nobody else has reviewed the rows.
 - **The call after a pull** was not in the review of December. H-1 to H-7 were written with the work of #479, from the code and its tests and one run on
-  kind that calls a small web server. No real application has been called, and nobody else has reviewed the rows.
+  kind that calls a small web server. The recipes call Prometheus, Node-RED and Home Assistant, on kind too. Nobody else has reviewed the rows.
 - **Network policies on a plugin other than kindnet**, and service meshes: the pages for them were not tried again.
 - **Helm**: the chart was read and its tests run; it was not installed for this review.
 - **A real cloud, another version of Kubernetes than 1.37, a FUSE or object store, NFS**: the review used envtest and kind.

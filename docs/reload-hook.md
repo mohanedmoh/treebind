@@ -58,8 +58,8 @@ within a minute or two, and the next call uses it. The operator never reads it.
 
 ## Calls that some applications have
 
-These are from the documentation of each application. [Prometheus](recipes/prometheus-rules.md) and [Node-RED](recipes/node-red.md) have a recipe
-whose commands are tested. The others have not been tried with Treebind:
+These are from the documentation of each application. [Home Assistant](recipes/home-assistant.md), [Node-RED](recipes/node-red.md)
+and [Prometheus](recipes/prometheus-rules.md) have a recipe whose commands are tested. Grafana has not been tried with Treebind:
 
 | Application | `path` | Also needed |
 | :-- | :-- | :-- |

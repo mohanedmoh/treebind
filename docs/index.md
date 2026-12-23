@@ -111,7 +111,7 @@ The [API reference](api-reference.md) lists every setting, with its type, its de
 
 | I want to... | Pages |
 | :-- | :-- |
-| Get started | [Quickstart](quickstart.md) · [Give Treebind access to Git](credentials.md) · [Reach Git from your cluster](restricted-networks.md) · [Examples](examples/dashboards-edited-in-the-application.md) · Recipes: [Prometheus rules](recipes/prometheus-rules.md), [Node-RED flows](recipes/node-red.md) |
+| Get started | [Quickstart](quickstart.md) · [Give Treebind access to Git](credentials.md) · [Reach Git from your cluster](restricted-networks.md) · [Examples](examples/dashboards-edited-in-the-application.md) · Recipes: [Prometheus rules](recipes/prometheus-rules.md), [Node-RED flows](recipes/node-red.md), [Home Assistant automations](recipes/home-assistant.md) |
 | Set it up | [API reference](api-reference.md) · [API versions and deprecation](api-versioning.md) |
 | Understand what it does | [Pulling changes from Git](pull.md) · [Pull at once with a webhook](webhook.md) · [Tell your app to reload after a pull](reload-hook.md) · [Turning your app's edits into commits](local-changes.md) · [When both sides change a file](conflicts.md) · [Run the sync inside your app's pods](sidecar.md) |
 | Fix a problem | [Fix a sync that stopped](recovering-from-a-conflict-or-a-rejected-push.md) · [Read the sync status](agent-status.md) · [Pause the sync of a volume](suspend.md) · [When a node is drained or lost](node-loss-and-drain.md) |

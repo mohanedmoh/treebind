@@ -124,6 +124,7 @@ Each recipe sets up an application that you may run, and is tested the same way.
 | :-- | :-- |
 | [Prometheus rules from Git](docs/recipes/prometheus-rules.md) | [The call after a pull](docs/reload-hook.md): a pushed rule is live with no restart, and a broken one is reported while the old rules run on |
 | [Node-RED flows](docs/recipes/node-red.md) | Both directions: a deploy in the editor is a commit, a push changes the running flow, and the credentials stay on the volume |
+| [Home Assistant automations](docs/recipes/home-assistant.md) | An application that has its files already: they fill an empty repository, an automation made in the UI is a commit, and a push is live with no restart |
 
 ## Status and limitations
 
