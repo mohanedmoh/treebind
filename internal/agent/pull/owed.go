@@ -31,6 +31,9 @@ type Owed struct {
 	From string
 	// To is the commit that the checkout is at.
 	To string
+	// Commit is the last commit of the branch on the Git host that the checkout holds, which for a directory of the repository is the
+	// commit that its snapshot is of. It is empty when it is not known.
+	Commit string
 	// Changed are the files that differ between the two, relative to the synced directory, as Git writes them. It is nil when every file
 	// may have changed since the application read it: there are too many to list, nothing says where the run begins, or the hooks were
 	// run for another commit since then, and one failed, so that the application may have read the files of that one.
@@ -70,9 +73,12 @@ func (p *Puller) Owed(ctx context.Context) (Owed, bool, error) {
 	if head == "" {
 		return Owed{}, false, p.Told(ctx)
 	}
-	all := Owed{From: run.From, To: head}
+	is := func(run Owed) (Owed, bool, error) {
+		run.To, run.Commit = head, p.onTheHost(ctx, head)
+		return run, true, nil
+	}
 	if run.Every || (run.Tried != "" && run.Tried != head) {
-		return all, true, nil
+		return is(Owed{From: run.From})
 	}
 	differ := []string{"diff-tree", "-r", "-z", "--no-renames", "--name-only", run.From, head}
 	if run.From == "" {
@@ -81,18 +87,17 @@ func (p *Puller) Owed(ctx context.Context) (Owed, bool, error) {
 	changed, err := p.names(ctx, differ...)
 	switch {
 	case errors.Is(err, git.ErrOutputLimit):
-		return all, true, nil
+		return is(Owed{From: run.From})
 	case err != nil:
 		// A commit that is gone is no reason to tell the hooks nothing for ever.
 		if known, looked := p.try(ctx, "rev-parse", "--verify", "--quiet", run.From+"^{commit}"); run.From == "" || looked != nil || known != "" {
 			return Owed{}, false, p.fail(ReasonPullFailed, "the files that the hooks are to be told of cannot be listed: %v", err)
 		}
-		return Owed{To: head}, true, nil
+		return is(Owed{})
 	case len(changed) == 0:
 		return Owed{}, false, p.Told(ctx)
 	}
-	all.Changed = changed
-	return all, true, nil
+	return is(Owed{From: run.From, Changed: changed})
 }
 
 // Telling keeps that the hooks are about to be run for the commit, so that a run that fails is not taken for one that was not made. The
@@ -102,6 +107,18 @@ func (p *Puller) Telling(commit string) error {
 		return p.fail(ReasonPullFailed, "the hooks were not run, because that they are cannot be kept: %v", err)
 	}
 	return nil
+}
+
+// onTheHost returns the last commit of the branch on the Git host that the checkout at head holds, and nothing when that is not known.
+// The checkout can be ahead of the host, with commits that are not sent, and the ref of the host's branch ahead of the checkout, when
+// what was fetched is not applied.
+func (p *Puller) onTheHost(ctx context.Context, head string) string {
+	base, err := p.try(ctx, "merge-base", head, remotePrefix+p.o.Branch)
+	if err != nil || base == "" || p.projector == nil {
+		return base
+	}
+	source, _, _ := p.projector.Source(ctx, base)
+	return source
 }
 
 // Told forgets the run that the hooks were owed, once they ran well.

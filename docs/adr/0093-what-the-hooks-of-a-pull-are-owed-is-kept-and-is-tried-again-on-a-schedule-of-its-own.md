@@ -7,6 +7,7 @@
   were kept in memory, came again only after a pull, and were told no files
 - Extends: [0024](0024-the-agent-pulls-on-a-schedule-that-spreads-the-load-and-waits-longer-while-the-repository-fails.md),
   whose loop has one more kind of turn
+- Extended by: [0094](0094-the-agent-calls-a-service-of-the-namespace-after-a-pull.md), which adds the first hook and a field of the report for it
 
 ## Context
 
@@ -67,7 +68,8 @@ An agent with no hook of `AfterPull`, which is every agent today, writes no file
 - While a run is owed, what the application itself changes and the agent commits counts as changed too. It costs at most one run.
 - After a run that failed, the next change is told as one of every file, also when the application was only down.
 - A hook that takes its whole minute at each try holds the loop for a minute in every six. Pulls, scans and commits go on in between.
-- What is owed is not in the status by itself. The message of the Pull check says a run that failed, at every pull until one goes well.
+- A run that failed is in the report until one goes well, also when no pull comes between. It was in the message of the Pull check before there
+  was a hook, and is a field of its own since [0094](0094-the-agent-calls-a-service-of-the-namespace-after-a-pull.md).
 
 ## Alternatives considered
 

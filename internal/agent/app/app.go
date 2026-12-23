@@ -270,6 +270,8 @@ type checked struct {
 	room *status.Volume
 	// localChanges is how the scans find the changes on the volume, or nil where there are none.
 	localChanges *status.LocalChanges
+	// hook is how the last run of the hooks after a pull went, or nil.
+	hook *status.Hook
 }
 
 // Run serves the status endpoint and checks the volume until ctx is done, and then
@@ -288,6 +290,10 @@ func Run(ctx context.Context, options Options) error {
 		a.floor = pace.Open(a.Config.PullFloorFile, func(err error) {
 			a.Logger.Warn("the floor under the pull interval cannot be read, so the last one that was read is kept", "error", err)
 		})
+	}
+
+	if err := a.addPostPull(); err != nil {
+		return err
 	}
 
 	listener := a.Listener
@@ -460,7 +466,7 @@ func (a *agent) report() status.Report {
 	if latest := a.checks.Load(); latest != nil {
 		report.CheckedAt, report.Checks, report.LastSynced = latest.at, latest.checks, latest.synced
 		report.LeftOut, report.Reachability, report.FSType = latest.leftOut, latest.reachability, latest.fsType
-		report.Volume, report.Probe, report.LocalChanges = latest.room, latest.probe, latest.localChanges
+		report.Volume, report.Probe, report.LocalChanges, report.Hook = latest.room, latest.probe, latest.localChanges, latest.hook
 	}
 	// Read now and not at the last publish, so that a floor that changes is in the report before the next pull, which a floor
 	// can put a long way off.
@@ -517,6 +523,9 @@ type progress struct {
 	// localChanges is the report's LocalChanges, which the scans make. It is nil until one is set up, and is replaced and
 	// never changed in place.
 	localChanges *status.LocalChanges
+	// hook is the report's Hook, which the turn that runs the hooks after a pull makes. It is nil until there was one, and is
+	// replaced and never changed in place.
+	hook *status.Hook
 }
 
 // prepare checks the volume, and once it is in order takes the writer lock, which is held
@@ -693,6 +702,15 @@ func (a *agent) publish(p *progress) {
 	}
 	if published.reachability != nil {
 		published.reachability.Since = failingSince(*published.reachability, before.reachability, published.at)
+	}
+	if p.hook != nil {
+		said := *p.hook
+		var last *status.Check
+		if before.hook != nil {
+			last = &before.hook.Check
+		}
+		said.Since = failingSince(said.Check, last, published.at)
+		published.hook = &said
 	}
 	a.checks.Store(published)
 }

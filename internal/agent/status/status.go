@@ -113,10 +113,26 @@ type Report struct {
 	// LocalChanges says how the agent finds the files that change on the volume, for a Treebind that syncs in both
 	// directions once it scans (docs/adr/0079). It is absent otherwise, and from an agent of an earlier release.
 	LocalChanges *LocalChanges `json:"localChanges,omitempty"`
+	// Hook says how the last run of the hooks that follow a pull went, as a check named CheckHook, for a Treebind that calls its
+	// application after a pull (docs/adr/0094). It is absent otherwise, until the agent has looked whether a run is owed, and from an
+	// agent of an earlier release. It is a field of its own and not one of Checks for the reason that Reachability is: a hook that
+	// fails is no failure of the sync.
+	Hook *Hook `json:"hook,omitempty"`
 	// PullFloorSeconds is the floor under the pull interval that the agent holds its pulls to, in seconds, as the operator
 	// gave it and as the agent reads it when the report is made: zero says that it has none. It is absent for an agent that
 	// is given no floor to read, such as one of an earlier release or one in a pod that does not mount it (docs/adr/0091).
 	PullFloorSeconds *int64 `json:"pullFloorSeconds,omitempty"`
+}
+
+// CheckHook is the name of the check of the report's Hook.
+const CheckHook = "Hook"
+
+// Hook is how the last run of the hooks that follow a pull went. It failed until a run goes well, and is tried again until then.
+type Hook struct {
+	Check
+	// Answer is what the application said when it refused the call, at most 1 KiB of printable characters. It is text that somebody
+	// else wrote, for a person who looks for the cause, and does not go into the status of the Treebind.
+	Answer string `json:"answer,omitempty"`
 }
 
 // Which writes of the volume the file events of the sync pod cover, the values of LocalChanges.FileEvents.

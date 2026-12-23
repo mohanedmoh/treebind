@@ -7,6 +7,8 @@
 - Extends: [0031](0031-the-agent-commits-the-files-that-have-settled-as-literal-paths-in-one-commit-by-one-author.md), whose commit is the one that the second point precedes
 - Extended by: [0093](0093-what-the-hooks-of-a-pull-are-owed-is-kept-and-is-tried-again-on-a-schedule-of-its-own.md), which keeps what the hooks of
   `AfterPull` are owed across a restart, tries a run that failed again without waiting for a pull, and tells the files that changed
+- Extended by: [0094](0094-the-agent-calls-a-service-of-the-namespace-after-a-pull.md), in which a Treebind may name an HTTP request, and still no
+  code
 
 ## Context
 

@@ -349,6 +349,67 @@ func TestAPullOfADirectoryOwesTheNamesInTheSyncedDirectory(t *testing.T) {
 	w.wantOwed(t, before, w.head(), fileA)
 }
 
+// The application is told the commit that its files are of as the Git host knows it: not a commit of its own files that is not sent, nor the
+// snapshot of a directory, which no other checkout has.
+func TestARunNamesTheCommitOfTheGitHost(t *testing.T) {
+	commitOf := func(t *testing.T, w *world) string {
+		t.Helper()
+		got, isOwed, err := w.puller.Owed(context.Background())
+		if err != nil || !isOwed {
+			t.Fatalf("Owed = %+v, %t, %v, want a run that is owed", got, isOwed, err)
+		}
+		return got.Commit
+	}
+	t.Run("the tip that was pulled", func(t *testing.T) {
+		w := newWorld(t, subPath, owing)
+		tip := w.f.Publish(branchMain, map[string]string{fileA: aChanged})
+		w.pulled(t)
+		if got := commitOf(t, w); got != tip {
+			t.Errorf("commit = %s, want %s", got, tip)
+		}
+	})
+	t.Run("under a commit of the application", func(t *testing.T) {
+		w := newWorld(t, subPath, resolving(FollowRemote), owing)
+		tip := w.f.Publish(branchMain, map[string]string{fileA: aChanged})
+		w.pulled(t)
+		w.local(t, map[string]string{fileB: mine})
+		if got := commitOf(t, w); got != tip {
+			t.Errorf("commit = %s, want %s and not the one that is not sent", got, tip)
+		}
+	})
+	t.Run("in the resolution of a conflict", func(t *testing.T) {
+		w := newWorld(t, subPath, resolving(FollowLocal), owing)
+		w.local(t, map[string]string{fileA: mine})
+		tip := w.f.Publish(branchMain, map[string]string{fileA: aChanged, fileC: contentC})
+		w.pulled(t)
+		if got := commitOf(t, w); got != tip {
+			t.Errorf("commit = %s, want %s", got, tip)
+		}
+	})
+	t.Run("and not one that was fetched and is not applied", func(t *testing.T) {
+		w := newWorld(t, subPath, owing)
+		tip := w.f.Publish(branchMain, map[string]string{fileA: aChanged})
+		w.pulled(t)
+		gittest.Write(t, w.l, fileB, mine)
+		later := w.f.Publish(branchMain, map[string]string{fileB: "of the host\n"})
+		if _, err := w.pull(t); err == nil {
+			t.Fatal("the pull wrote over an edit of the application")
+		}
+		if got := commitOf(t, w); got != tip {
+			t.Errorf("commit = %s, want %s, which the files are of, and not %s", got, tip, later)
+		}
+	})
+	t.Run("of a directory", func(t *testing.T) {
+		w := newDirectoryWorld(t, subPath)
+		w.puller = puller(t, w.f, w.l, owing, func(o *Options) { o.Path = dirPath })
+		tip := w.f.Publish(branchMain, map[string]string{dirPath + "/" + fileA: aChanged})
+		w.pulled(t)
+		if got := commitOf(t, w.world); got != tip {
+			t.Errorf("commit = %s, want %s, which has the directory", got, tip)
+		}
+	})
+}
+
 func TestAnAgentWithNoHooksKeepsNoRecord(t *testing.T) {
 	w := newWorld(t, subPath)
 	w.f.Publish(branchMain, map[string]string{fileA: aChanged})
