@@ -613,6 +613,7 @@ where it began.
 - **A side branch for the commits of a push that was refused.** Those commits wait on the branch of the checkout. The commits that a
   policy leaves out are kept, under `refs/treebind/local/<number>`, or `refs/treebind/reconciled/<number>` after a pull with no
   conflict, which is [above](#where-each-policy-leaves-your-version).
-- **A way to pause the agent, or to make it try now.** There is no setting for either. Deleting its pod makes it try at once, as
-  [above](#my-change-has-not-reached-the-repository) says.
+- **A way to make the agent try now.** There is no setting for it. Deleting its pod makes it try at once, as
+  [above](#my-change-has-not-reached-the-repository) says. To stop it for a while, set
+  [`spec.suspend`](agent-status.md#a-suspended-treebind).
 - **Commands for a Treebind with `spec.repository.path`.** They were tried on a Treebind that syncs the whole repository.

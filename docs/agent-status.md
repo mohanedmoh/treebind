@@ -27,6 +27,7 @@ kubectl get treebind <name> -o jsonpath='{.status.conditions[?(@.type=="AgentUnr
 | :-- | :-- | :-- | :-- |
 | `False` | `ReportReceived` | The operator read the report | Nothing |
 | `Unknown` | `AwaitingAgentReport` | The operator has not polled yet | Wait a minute |
+| `Unknown` | `Suspended` | The Treebind has [`spec.suspend`](#a-suspended-treebind), so the operator does not ask the agent | Nothing. It syncs again when `spec.suspend` is taken off |
 | `Unknown` | `PollFailing` | The polls have failed for less than 3 minutes | Wait: a pod that has just started, or a rollout, looks like this |
 | `Unknown` | `AgentNotRunning` | The name of the sync pod does not resolve | The pod does not exist yet, or has no address: `Ready` and `kubectl describe pod` say why (`SyncPodUnschedulable` for a pod that the scheduler cannot place, as after a drain of the node of a claim of local-path; an unbound claim). It is never `True`, but after 3 minutes `Synced` is `Unknown` if a report was read before |
 | `Unknown` | `TokenUnavailable` | The operator could not get a token for the agent | The operator's log. The operator needs permission to create a token of its own service account, which the Role `token-role` in its namespace gives it. With `--status-subject` naming another account, that Role has to name the account too |
@@ -74,6 +75,7 @@ fails and a poll that fails clear nothing.
 | `False` | The reason of the step that failed, as its check spells it: `FetchFailed`, `Blocked`, `TooManyDeletions`, `PushRejected` and the others of [the checks](#what-the-report-holds) | A step failed: at once for a reason that needs a person, and for one that the sync puts right by itself once the step has failed with it for four intervals ([below](#synced)). The message says which step, what the reason means, and at which commit the volume and the repository last agreed | The check of the same name in the report and the log of the sync pod, which say which file and what the Git host said. The page of the step says what to do: [the checkout](checkout.md), [pulling](pull.md), [local changes](local-changes.md). For a push that the host refused and for a conflict that was not resolved, [recovering from a conflict or a rejected push](recovering-from-a-conflict-or-a-rejected-push.md) starts from these conditions |
 | `False` | `SyncFailed` | A step failed with a reason that this release of the operator does not define, as an agent of another release can report | The log of the sync pod, and whether the operator and the agent image are of the same release |
 | `Unknown` | `AwaitingAgentReport` | The operator has not polled yet | Wait a minute |
+| `Unknown` | `Suspended` | The Treebind has [`spec.suspend`](#a-suspended-treebind), so the operator does not ask the agent | Nothing. It syncs again when `spec.suspend` is taken off |
 | `Unknown` | `SyncPending` | No step has failed, and the agent has not seen the volume and the repository agree since it started: the lock, the checkout, the first pull or the first push is still to come, as after every start of the sync pod | Wait: the first pull comes within one interval of the checkout |
 | `Unknown` | `AgentOutdated` | The report is of another pod template than the spec gives now, as while the sync pod is replaced after a change of the spec, or of an agent of the release before, which reports none. A change of only the pod affinity (`spec.placement.appSelector`) does not count: it changes nothing that the agent does, and neither does a template that waits for a new agent image ([upgrading the operator](#upgrading-the-operator)) | Wait for the new pod. If it lasts, `Ready` says whether the sync objects could not be updated (`ReconcileFailed`), and `kubectl describe pod` says why the new pod does not run |
 | `Unknown` | `AgentUnreachable` | The operator has not read a report for 3 minutes, whatever the reason, so it does not know what the sync does: `AgentUnreachable` is `True`, or it is `Unknown` because the sync pod does not run (`AgentNotRunning`) or the operator cannot make the call (`TokenUnavailable`, `KeysUnavailable`). For the second, the 3 minutes count only once a report has been read: a Treebind that was never read keeps `AwaitingAgentReport`. The next report puts it back | `AgentUnreachable` says why, and `Ready` says why the sync pod does not run |
@@ -138,7 +140,7 @@ Whether changed files are left out of the commits for a reason that your spec do
 | `True` | `OtherReason` | The agent is of another release than the operator and gives a reason that the operator does not know | The log of the sync pod |
 | `False` | `NoFilesLeftOut` | No changed file is left out, which is also the answer for a `pull` Treebind, which commits none | Nothing |
 | `Unknown` | `SyncPending` | The agent has not scanned the volume since it started | `Synced` |
-| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated`, `Suspended` | As for `Synced` | See `Synced` |
 
 With several kinds of file the reason is the first of the table, and the message counts each kind. The message names no
 file, because everyone who can read the Treebind reads it: the log of the sync pod does. Files that `spec.paths` or the
@@ -166,7 +168,7 @@ the sync got through ([ADR 0058](adr/0058-the-agent-probes-the-git-host-after-a-
 | `False` | `ProxyRefused` | Only for a Treebind with `spec.agent.network.httpsProxy`: the proxy answered the request to open a connection to the host with anything but success, or closed the connection with no answer | The proxy's own log and rules, and the log of the sync pod, which has the line that it answered ([reaching a Git host](restricted-networks.md#a-proxy-to-the-git-host)) |
 | `False` | `OtherReason` | The agent is of another release than the operator and found a cause that the operator does not know | The log of the sync pod |
 | `Unknown` | `SyncPending` | No call to the host has ended since the agent started, or the probe could not tell, or the agent is of a release that does not say | Wait for the first call, which comes with the checkout or the first pull |
-| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated`, `Suspended` | As for `Synced` | See `Synced` |
 
 For a Treebind with `spec.agent.network.httpsProxy` the probe asks the proxy for the host, so the four causes above are the
 proxy's, and the messages say "the proxy".
@@ -191,7 +193,7 @@ Whether the claim is filling up. It is the warning that comes before `Insufficie
 | `True` | `RoomLow` | Less than 10% of the file system of the claim is free, or it was and is not 12% free again. The sync stops when 4 MiB are left | [Make the claim larger or free room on it](git-directory.md#knowing-that-the-claim-is-filling-up). The metrics have the numbers, and say how much of the claim is the history of the Git directory |
 | `False` | `RoomEnough` | 12% or more of the claim is free, or it was and has not come below 10% | Nothing |
 | `Unknown` | `SyncPending` | The agent has not measured since it started, it is of a release that does not, or the file system of the claim does not say its size | Wait for the first pull. A network file system that says no size stays `Unknown`, and `InsufficientSpace` is what says that it is full |
-| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated`, `Suspended` | As for `Synced` | See `Synced` |
 
 The message is a fixed sentence and holds no number, so that the status is written when the condition changes and not at every
 poll: the numbers are the metrics `treebind_volume_size_bytes`, `treebind_volume_free_bytes` and `treebind_git_directory_bytes`
@@ -211,7 +213,7 @@ the volume later
 | `True` | `GitHostBudget` | The agent holds a floor above the interval, and the message says both times | Nothing is broken. For a shorter wait, raise the budget of the host, or lengthen the intervals of the Treebinds that use it |
 | `False` | `WithinBudget` | The agent pulls at `spec.sync.interval` | Nothing |
 | `Unknown` | `SyncPending` | The agent reports no floor, as one of an earlier release does, which the budget does not slow | The image of the agent |
-| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated`, `Suspended` | As for `Synced` | See `Synced` |
 
 The condition says what the agent holds, which reaches it a minute or two after the operator writes it. Like `FilesLeftOut`, it
 makes no event when it turns `Unknown`, or turns `False` from `Unknown`. The metric
@@ -234,7 +236,7 @@ application may go on with the ones that it read before
 | `True` | `OtherReason` | The agent is of another release and gives a cause that the operator does not know | The log of the sync pod |
 | `False` | `HookSucceeded` | Nothing is waiting to be told: the last call was answered with a 2xx status, or no pull has changed a file for it since `spec.hooks.postPull` was set | Nothing. A wrong Service or Secret shows at the first pull that changes files |
 | `Unknown` | `SyncPending` | The agent has not come to it since it started | `Synced` |
-| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced` | See `Synced` |
+| `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated`, `Suspended` | As for `Synced` | See `Synced` |
 
 The agent makes a call that failed again after 10 seconds, and then after a wait that doubles to 5 minutes, until one goes
 well, also after the sync pod was replaced. A pull that changes files makes it at once. The message is a fixed sentence for
@@ -261,8 +263,9 @@ reads at every pass, and from `Synced`, whose reason is the one of the check of 
 | `Unknown` | `SyncPending` | The agent has not got past its checks of the volume since it started, or it has and no later step has passed or failed yet | Wait, as for `Synced` |
 | `Unknown` | `SyncFailed` | A step failed with a reason that this release of the operator does not define, so it cannot tell whether the volume is the cause | The log of the sync pod |
 | `Unknown` | `AwaitingAgentReport`, `AgentUnreachable`, `AgentOutdated` | As for `Synced`. `AwaitingAgentReport` is also what a `Synced` of an earlier generation gives | See `Synced` |
+| `Unknown` | `Suspended` | The Treebind has [`spec.suspend`](#a-suspended-treebind). Nothing is said of the claim before the pause ends, so it can be taken away and made again meanwhile | Nothing |
 
-The claim comes first: a claim that is refused makes `VolumeReady` `False` whatever `Synced` says. A Treebind whose sync
+The claim comes first: a claim that is refused makes `VolumeReady` `False` whatever `Synced` says, unless the Treebind is suspended. A Treebind whose sync
 objects were made before its claim was refused, as one that synced before the upgrade to the release that refuses such a
 claim, keeps them: they are kept up to date, the message of `VolumeReady` says that they are kept, and an event warns. Delete
 the StatefulSet `<name>-sync` to stop that sync pod: the operator makes no new one while the claim is refused.
@@ -298,7 +301,7 @@ system of ext4, it prints:
 A claim that is refused is described too: `VolumeReady` says whether the claim is taken, and `status.volume` what it is.
 `status.volume` is absent while the claim is not there, and a read of the claim that fails leaves it as it was, while
 `VolumeReady` says `ClaimUnreadable`. Nothing watches the claim, so a bind or a resize shows at the next pass of the operator:
-within about 30 seconds while no sync pod is ready, and otherwise within about 5 minutes.
+within about 30 seconds while the sync pod is not ready, and otherwise, also during a pause, within about 5 minutes.
 
 `driver` is absent without the optional role, and while no driver is known: a claim that is not bound and names no class or the
 class `""`, a
@@ -359,6 +362,22 @@ A Treebind with `spec.placement.mode: sidecar` has no sync pod, and its `Ready` 
 `PodsWithoutSidecar` when one has no agent, which includes a pod that the webhook declined, `SyncPodNotReady` until an agent runs and one has synced, `NotSynced` for the reasons above, and
 `SyncPodReady`. `VolumeNotReady`, the reasons of a refusal and `ReconcileFailed` can take the place of these ([the sidecar](sidecar.md#what-you-see)).
 
+#### A suspended Treebind
+
+With `spec.suspend: true` the operator stops the sync pod and keeps everything else, so that nothing of it uses the claim. `Ready`
+says when that is so ([ADR 0096](adr/0096-a-suspended-treebind-has-no-sync-pod-and-says-when-its-claim-is-free.md)):
+
+| `Ready` | Reason | Means | What to do |
+| :-- | :-- | :-- | :-- |
+| `False` | `Suspending` | The sync pod is not gone yet, and can still write to the claim. Or the Treebind was in the mode [`sidecar`](sidecar.md#pausing-the-sync) before, and a pod of the application still has the agent. The message names the pods | Wait: the agent finishes the step that it is in. If it lasts, `kubectl describe pod <name>-sync-0` says why. A pod on a node that does not answer stays, because nobody knows whether it still writes ([node loss](node-loss-and-drain.md)). Restart the pods of the application that the message names |
+| `False` | `Suspended` | The sync pod is gone, and nothing of this Treebind uses the claim. The operator has asked the API server for the pods, and not its cache | Nothing. It syncs again when `spec.suspend` is taken off |
+
+Both come before anything that is wrong with the spec, the claim or the Service, which is said when the pause ends. `ReconcileFailed`
+comes before both: the operator could not stop the sync pod, or could not find out whether it is gone, so the claim may be in use. From the
+start of the pause `Synced`, `Conflict`, `VolumeReady` and the other conditions of this page are `Unknown` with `Suspended`, and when it ends
+the ones that come from the agent say `AwaitingAgentReport` until the first report, as for a new Treebind. `status.lastSyncedCommit` and
+`status.lastSyncTime` stay as they are.
+
 ### Upgrading the operator
 
 A sync pod is replaced when its pod template changes. The template is made from the spec of the Treebind, the agent image,
@@ -394,6 +413,8 @@ While a Treebind waits, its sync pod runs on with the agent image and the settin
   ready, which takes no sync away. A new Treebind gets its sync pod at once. None of them counts, but a change of the spec
   of a Treebind whose sync pod is being replaced for the operator's change goes on counting until the new pod is ready: it
   carries that change too.
+- A [suspended](#a-suspended-treebind) Treebind has no sync pod to replace. The upgrade leaves it alone, and its sync pod starts with
+  the new template when the pause ends, with no wait. One that is suspended while its sync pod is being replaced stops counting.
 
 A new issuer or service account of the operator's token (`--status-issuer`, `--status-subject`, or another name of the
 chart's service account) replaces every sync pod at once: an agent checks the token against the ones of its template, so a

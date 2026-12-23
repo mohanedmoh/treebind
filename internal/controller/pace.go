@@ -165,13 +165,13 @@ type paceGroup struct {
 }
 
 // demand is how often the Treebinds of each host ask it for the repository, in polls a minute, by namespace. A Treebind that
-// is being deleted, or whose address names no host, asks for nothing.
+// is being deleted or is suspended, or whose address names no host, asks for nothing.
 func demand(treebinds []treebindv1alpha1.Treebind) map[string]map[string][]float64 {
 	hosts := map[string]map[string][]float64{}
 	for i := range treebinds {
 		treebind := &treebinds[i]
 		host := gitHostOf(treebind.Spec.Repository.URL)
-		if host == "" || treebind.DeletionTimestamp != nil {
+		if host == "" || treebind.DeletionTimestamp != nil || suspended(treebind) {
 			continue
 		}
 		namespaces := hosts[host]

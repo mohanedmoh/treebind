@@ -205,6 +205,7 @@ the status says why. The second column is how the receiver counts it ([below](#w
 | `202` | `accepted` | A push that was signed. The agent asked for a pull | Nothing |
 | `200` | `accepted` | A `ping` that was signed. The secret is right | Nothing |
 | `204` | `ignored` | An event that starts no pull, or a delivery whose event the receiver does not take | Choose *push events* at the host |
+| `204` | `ignored` | The Treebind is [suspended](agent-status.md#a-suspended-treebind). The signature is not checked, because no agent runs that could, so a `ping` that gets it does not show that the secret is right | Nothing: the first pull after the pause gets what was pushed |
 | `400` | `refused` | The body could not be read, as when the caller broke the connection | Nothing: the poll covers it |
 | `401` | `refused` | No signature header, or a signature that is not right | Make the secret at the host and in the Secret the same, and check `provider` |
 | `404` | `unknown` | No Treebind of that name takes a webhook, or the path is not of the form `/v1/webhooks/<namespace>/<name>`, or the operator does not watch the namespace. The answer is the same for all of them | Check the path, and `spec.repository.webhook` of the Treebind |
@@ -253,7 +254,7 @@ No label names a Treebind or a namespace, since a caller could make any number o
 [metrics page](metrics-and-events.md#metrics) says.
 
 - `accepted`: the agent took it, a push or a ping.
-- `ignored`: an event that starts nothing.
+- `ignored`: an event that starts nothing, or a delivery for a Treebind that is suspended.
 - `refused`: a method, a missing signature, a body that could not be read or was too large, or a signature that the agent refused.
 - `limited`: the Treebind or the receiver had no delivery left, or the receiver was full.
 - `unknown`: a path that names no Treebind that takes a webhook.

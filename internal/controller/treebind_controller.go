@@ -114,7 +114,8 @@ func (r *TreebindReconciler) clock() time.Time {
 // What the operator may do is what its code does and no more (NFR-5): it reads Treebinds and writes their
 // status, and it creates and updates the StatefulSet and the Service that a Treebind owns, which the garbage
 // collector deletes with it. The finalizers verb is for the owner reference of what it creates, which sets
-// blockOwnerDeletion. It gets the sync pod by its name, to say why the pod is not ready. For a Treebind whose sync pod
+// blockOwnerDeletion. It gets the sync pod by its name, to say why the pod is not ready, or whether that of a suspended
+// Treebind is gone, for which it also lists the pods with the label of the Treebind (suspend.go). For a Treebind whose sync pod
 // has the affinity of appSelector it gets the sync pod, lists the pods that the affinity selects in the namespace, and
 // deletes the sync pod when the application has moved to another node (follow.go); it watches no pod. It gets the claim
 // of every Treebind by its name, for its access modes and status.volume (volume_ready.go). It gets a PersistentVolume
@@ -144,8 +145,8 @@ const awaitingReportMessage = "No report from the sync agent has been received y
 // condition, status.volume or the observed generation changed, so the status update it makes does
 // not trigger a reconcile that writes again.
 //
-// It writes VolumeReady from the claim, which it reads at every pass, and from Synced. A Treebind whose claim it refuses,
-// one that is not there, is of volumeMode Block, asks only for ReadOnlyMany or asks for ReadWriteOncePod, gets no sync
+// It writes VolumeReady from the claim, which it reads at every pass, and from Synced, and as Unknown during a pause. A
+// Treebind whose claim it refuses, one that is not there, is of volumeMode Block, asks only for ReadOnlyMany or asks for ReadWriteOncePod, gets no sync
 // objects, and Ready is False with VolumeNotReady; the sync objects that are there are kept, so that an upgrade does
 // not stop a sync that runs (docs/adr/0057). It describes the claim in status.volume in the same write, and a read of
 // the claim that fails leaves that as it was (docs/adr/0064). It names the driver of the volume there too, when it may
@@ -154,6 +155,10 @@ const awaitingReportMessage = "No report from the sync agent has been received y
 // A Treebind in sidecar mode gets none either: its agent is a container of the pods of the application, and the operator
 // stops a sync pod that an earlier mode made. Ready says whether such pods are there and run the container
 // (sidecar_pods.go), and the status poller reads the report of the one that holds the writer lock (sidecar_poll.go).
+//
+// A suspended Treebind has no sync pod, and the operator does nothing else with its sync objects: Ready is False with
+// Suspending until nothing of Treebind can write to the claim and with Suspended from then on, whatever else is wrong with its
+// spec or its claim (suspend.go). It is said to be free no longer before the pod is started again.
 //
 // A Treebind whose repository address has the scheme http gets no sync objects, because the agent refuses it at
 // start: Ready is False with the reason UnsupportedRepositoryScheme, and no error is returned, since only a change of
@@ -220,6 +225,9 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// The claim is read for every Treebind: the operator makes no sync objects for one that it refuses, but keeps the
 	// ones that are there (volume_ready.go).
 	claim := r.readClaim(ctx, treebind)
+	if err := r.takeBackSuspended(ctx, treebind); err != nil {
+		return ctrl.Result{}, err
+	}
 	objects := r.applySyncObjects(ctx, treebind, claim, refused != nil)
 	statefulSet, claimErr, ensureErr := objects.statefulSet, objects.claimErr, objects.ensureErr
 	r.followTheLine(req.NamespacedName, objects)
@@ -235,19 +243,13 @@ func (r *TreebindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	changed = addAwaitingReportConditions(treebind) || changed
 	synced := meta.FindStatusCondition(treebind.Status.Conditions, treebindv1alpha1.ConditionSynced)
-	volume := volumeReadyCondition(claim, objects.kept, synced, treebind.Generation)
+	volume := volumeReadyOf(treebind, claim, objects.kept, synced)
 	changed = meta.SetStatusCondition(&treebind.Status.Conditions, volume) || changed
 	// The driver of the volume is read for status.volume alone, with the optional role (volume_driver.go).
 	changed = setVolumeStatus(&treebind.Status, claim, r.readDriver(ctx, claim)) || changed
 	changed = dropLocalChangesOfPull(treebind) || changed
 	changed = dropHookFailed(treebind) || changed
-	var ready metav1.Condition
-	switch {
-	case refused != nil:
-		ready = *refused
-	default:
-		ready = r.readyOfSyncObjects(ctx, treebind, objects, synced, volume)
-	}
+	ready := r.readyOf(ctx, treebind, objects, refused, synced, volume)
 	changed = meta.SetStatusCondition(&treebind.Status.Conditions, ready) || changed
 
 	if treebind.Status.ObservedGeneration != treebind.Generation {
@@ -325,6 +327,8 @@ var syncPodNotReadyReasons = []string{
 	treebindv1alpha1.ReasonSyncPodNotReady, treebindv1alpha1.ReasonSyncPodUnschedulable,
 	treebindv1alpha1.ReasonSyncPodNodeNotReady, treebindv1alpha1.ReasonSyncPodOOMKilled,
 	treebindv1alpha1.ReasonVolumeNotReady,
+	// Nothing that the operator watches says when the last pod with the agent is gone (suspend.go).
+	treebindv1alpha1.ReasonSuspending,
 }
 
 // syncObjects is what a pass did with the sync objects of a Treebind: the StatefulSet as the API server last reported it,
@@ -339,6 +343,8 @@ type syncObjects struct {
 	// sidecar is what the pass found of the pods of the application, for a Treebind that runs its agent in them, and nil
 	// for one that does not (sidecar_pods.go).
 	sidecar *sidecarPods
+	// inUse says what of Treebind can still write to the claim of a suspended one, and is empty when nothing can (suspend.go).
+	inUse string
 }
 
 // applySyncObjects creates or updates the sync objects of the Treebind, unless skip says that it has none, or the claim is
@@ -347,10 +353,15 @@ func (r *TreebindReconciler) applySyncObjects(
 	ctx context.Context, treebind *treebindv1alpha1.Treebind, claim claimVerdict, skip bool,
 ) syncObjects {
 	var objects syncObjects
+	if suspended(treebind) {
+		objects.inUse, objects.ensureErr = r.pause(ctx, treebind)
+		return objects
+	}
 	if sidecarMode(treebind) {
 		// The sync pod is the application's own pod, which has the container. The operator makes none, and stops one
 		// that an earlier mode made.
-		if objects.ensureErr = r.stopSyncPod(ctx, treebind); objects.ensureErr != nil {
+		if objects.ensureErr = r.stopSyncPod(ctx, treebind,
+			"the Treebind runs its agent in the pods of the application"); objects.ensureErr != nil {
 			return objects
 		}
 		found, err := r.readSidecarPods(ctx, treebind)
@@ -370,6 +381,24 @@ func (r *TreebindReconciler) applySyncObjects(
 	}
 	objects.statefulSet, objects.replacement, objects.claimErr, objects.ensureErr = r.ensureSyncObjects(ctx, treebind, claim)
 	return objects
+}
+
+// readyOf is the Ready condition of a Treebind, from what the pass did with its sync objects, the refusal of its spec, which
+// is nil for none, Synced and VolumeReady. That it is suspended comes before what is wrong with its spec or its claim: it
+// says whether the claim is free, which is what the pause is for.
+func (r *TreebindReconciler) readyOf(
+	ctx context.Context, treebind *treebindv1alpha1.Treebind, objects syncObjects, refused, synced *metav1.Condition,
+	volume metav1.Condition,
+) metav1.Condition {
+	switch {
+	case suspended(treebind) && objects.ensureErr != nil:
+		return reconcileFailedCondition(objects.ensureErr, treebind.Generation)
+	case suspended(treebind):
+		return suspendedReadyCondition(objects.inUse, treebind.Generation)
+	case refused != nil:
+		return *refused
+	}
+	return r.readyOfSyncObjects(ctx, treebind, objects, synced, volume)
 }
 
 // readyOfSyncObjects is the Ready condition of a Treebind that has sync objects, from what the pass did with them, Synced
@@ -471,19 +500,10 @@ func specSupportedCondition(fields []string, generation int64) metav1.Condition 
 // wrote it. HookFailed is one of a Treebind that asks for a call after a pull only.
 func addAwaitingReportConditions(treebind *treebindv1alpha1.Treebind) bool {
 	added := false
-	conditionTypes := []string{
-		treebindv1alpha1.ConditionSynced,
-		treebindv1alpha1.ConditionConflict,
-		treebindv1alpha1.ConditionFilesLeftOut,
-		treebindv1alpha1.ConditionGitHostReachable,
-		treebindv1alpha1.ConditionVolumeRoomLow,
-		treebindv1alpha1.ConditionPullsDelayed,
-		treebindv1alpha1.ConditionAgentUnreachable,
-	}
-	if postPullOf(treebind) != nil {
-		conditionTypes = append(conditionTypes, treebindv1alpha1.ConditionHookFailed)
-	}
-	for _, conditionType := range conditionTypes {
+	for _, conditionType := range polledConditions {
+		if conditionType == treebindv1alpha1.ConditionHookFailed && postPullOf(treebind) == nil {
+			continue
+		}
 		if meta.FindStatusCondition(treebind.Status.Conditions, conditionType) != nil {
 			continue
 		}

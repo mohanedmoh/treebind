@@ -304,6 +304,7 @@ What the budget counts, and what it does not:
   still a burst, nor the calls of the host's REST API for pull requests and GitHub App tokens.
 - The first pull after a start comes within `spec.sync.interval`, and until a pull has not failed the tries grow from the
   interval too, so a new Treebind is not ready later because of the budget.
+- A [suspended](agent-status.md#a-suspended-treebind) Treebind is not counted, so its share goes to the others.
 - A [webhook](webhook.md) still makes an agent pull at once, but not sooner after its last pull than the floor. Many
   Treebinds that hear one push pull at the same moment.
 - A host is told apart by its name alone, so another name or an address of the same host has a budget of its own.

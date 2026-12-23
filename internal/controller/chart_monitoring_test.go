@@ -202,16 +202,7 @@ type dashboardPanel struct {
 		Defaults struct {
 			Unit string `json:"unit"`
 		} `json:"defaults"`
-		Overrides []struct {
-			Matcher struct {
-				ID      string `json:"id"`
-				Options any    `json:"options"`
-			} `json:"matcher"`
-			Properties []struct {
-				ID    string `json:"id"`
-				Value any    `json:"value"`
-			} `json:"properties"`
-		} `json:"overrides"`
+		Overrides []fieldOverride `json:"overrides"`
 	} `json:"fieldConfig"`
 	Targets []struct {
 		Expr         string               `json:"expr"`
@@ -228,6 +219,18 @@ type dashboardPanel struct {
 	} `json:"transformations"`
 	// Panels are those of a collapsed row, which this dashboard does not have: the tests would not see them.
 	Panels []dashboardPanel `json:"panels"`
+}
+
+// fieldOverride is what a panel changes for the series that the matcher selects. Grafana applies them in order, so a later one wins.
+type fieldOverride struct {
+	Matcher struct {
+		ID      string `json:"id"`
+		Options any    `json:"options"`
+	} `json:"matcher"`
+	Properties []struct {
+		ID    string `json:"id"`
+		Value any    `json:"value"`
+	} `json:"properties"`
 }
 
 type datasourceReference struct {
@@ -495,6 +498,44 @@ func TestTheDashboardDrawsOnlyTheGoodStatusOfAConditionInGreen(t *testing.T) {
 	}
 	if want := len(knownValues()[labelCondition]); checked != want {
 		t.Errorf("%d panels have the name of a condition, want %d, one for each", checked, want)
+	}
+}
+
+// A Treebind that someone suspended is not one that needs attention: it is counted by a panel of its own, which is never red, and
+// not by the panels of what is wrong. One whose sync pod does not go away is still counted there, as Suspending.
+func TestTheDashboardCountsASuspendedTreebindApart(t *testing.T) {
+	const suspendedPanel = "Suspended"
+	left := map[string]bool{"Not ready": false, "Not synced": false, "What is wrong, and why": false}
+	counted := false
+	for _, panel := range queryPanels(t) {
+		for _, target := range panel.Targets {
+			if _, ok := left[panel.Title]; ok {
+				// Of each metric that a sync that is not known can be in.
+				wanted := strings.Count(target.Expr, `status!="True"`)
+				left[panel.Title] = wanted > 0 &&
+					strings.Count(target.Expr, `status!="True", reason!="`+treebindv1alpha1.ReasonSuspended+`"`) == wanted
+			}
+		}
+		if panel.Title == suspendedPanel {
+			counted = strings.Contains(panel.Targets[0].Expr, `condition="Ready", reason="`+treebindv1alpha1.ReasonSuspended+`"`)
+		}
+		if !slices.Contains(knownValues()[labelCondition], panel.Title) || panel.Title == treebindv1alpha1.ConditionSpecSupported {
+			continue
+		}
+		neutral := slices.ContainsFunc(panel.FieldConfig.Overrides, func(override fieldOverride) bool {
+			return override.Matcher.Options == "/ "+treebindv1alpha1.ReasonSuspended+"$/"
+		})
+		if !neutral {
+			t.Errorf("the panel %s has no color of its own for a Treebind that is suspended", panel.Title)
+		}
+	}
+	for title, out := range left {
+		if !out {
+			t.Errorf("the panel %q counts a Treebind that is suspended", title)
+		}
+	}
+	if !counted {
+		t.Errorf("no panel %q counts the Treebinds that are suspended", suspendedPanel)
 	}
 }
 

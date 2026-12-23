@@ -889,6 +889,7 @@ type NetworkSpec struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || !has(self.repository.branch) || (self.sync.pullRequest.branch.lowerAscii() != self.repository.branch.lowerAscii() && !self.sync.pullRequest.branch.lowerAscii().startsWith(self.repository.branch.lowerAscii() + '/') && !self.repository.branch.lowerAscii().startsWith(self.sync.pullRequest.branch.lowerAscii() + '/'))",message="sync.pullRequest.branch must not be the branch that the checkout follows, differ from it only in case, or be in the directory of it or have it in its own: a volume that folds case takes them for one ref, and Git has one for a name and not for a directory of the same name"
 // +kubebuilder:validation:XValidation:rule="!has(self.sync.pullRequest) || !has(self.sync.pullRequest.branch) || size(self.sync.pullRequest.branch) == 0 || (has(self.repository.branch) && size(self.repository.branch) > 0)",message="sync.pullRequest.branch needs repository.branch: the pull request is into the followed branch, which the branch of the agent's own must not be"
 // +kubebuilder:validation:XValidation:rule="!has(self.sync.pullRequest) || (has(self.sync.pullRequest.branch) && size(self.sync.pullRequest.branch) > 0) || !has(self.repository.branch) || (self.repository.branch.lowerAscii() != 'treebind' && !self.repository.branch.lowerAscii().startsWith('treebind/'))",message="sync.pullRequest with no branch sends the commits to treebind/<namespace>/<name>, so repository.branch must not be treebind or in it: set sync.pullRequest.branch"
+// +kubebuilder:validation:XValidation:rule="!has(self.suspend) || !self.suspend || !has(self.placement) || !has(self.placement.mode) || self.placement.mode != 'sidecar'",message="suspend must not be true with placement.mode sidecar: the agent is a container of the application's own pods, which the operator cannot take out; scale the application to no pod instead"
 type TreebindSpec struct {
 	// repository is the Git repository to sync with.
 	// +required
@@ -923,6 +924,14 @@ type TreebindSpec struct {
 	// agent overrides how the sync pod is scheduled and run.
 	// +optional
 	Agent *AgentSpec `json:"agent,omitempty"`
+
+	// suspend stops the sync while it is true. The operator stops the sync pod and keeps everything else, so that nothing
+	// of this Treebind uses the claim: Ready is False with the reason Suspending while the pod stops, and with Suspended
+	// once it is gone. When it is taken off, the pod starts again and goes on as after any restart. With sync.direction
+	// bidirectional, what the application changed meanwhile is committed then, and a file that changed on both sides
+	// follows sync.conflictPolicy. It cannot be true with placement.mode sidecar.
+	// +optional
+	Suspend bool `json:"suspend,omitempty"`
 }
 
 // TreebindStatus defines the observed state of Treebind.
@@ -1085,6 +1094,15 @@ const (
 	// ReasonSyncPodNotReady means the sync StatefulSet has no ready pod, or, for a Treebind that runs its
 	// agent in the pods of the application, that the pods that have the sync container do not run it yet.
 	ReasonSyncPodNotReady = "SyncPodNotReady"
+	// ReasonSuspending means that spec.suspend is true and something of the Treebind can still write to the claim: the sync
+	// pod, which is not gone yet, or a pod of the application that got the agent when placement.mode was sidecar. The
+	// condition is False.
+	ReasonSuspending = "Suspending"
+	// ReasonSuspended means that spec.suspend is true. Ready is False with it once the sync pod is gone, and nothing of
+	// this Treebind uses the claim from then on. VolumeReady, Synced, Conflict and the other conditions that the operator
+	// makes from the claim or from the report of the sync agent are Unknown with it from the start of the pause: the agent
+	// is not asked, and the claim may be taken away and made again.
+	ReasonSuspended = "Suspended"
 	// ReasonNoAgentPod means spec.placement.mode is sidecar and no pod of the namespace that has the label of the
 	// Treebind is running, so there is no agent to sync. The message names the label.
 	ReasonNoAgentPod = "NoAgentPod"

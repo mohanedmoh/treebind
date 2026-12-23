@@ -189,12 +189,15 @@ func namedPods(names []string) string {
 	return fmt.Sprintf("%s and %d more", strings.Join(names[:namedPodsInAMessage], ", "), len(names)-namedPodsInAMessage)
 }
 
-// stopSyncPod scales the StatefulSet of the Treebind to no pod, when it has one: a Treebind that was changed to sidecar mode,
-// or that was in it while the mode did nothing and the operator made a sync pod for it. A sync pod that stays holds the writer
-// lock of the claim, and for a claim of ReadWriteOncePod the claim itself, so that the pods of the application could not
-// start. The StatefulSet and its Service stay, with no pod, and a change back to standalone puts the replica back
-// (ensureStatefulSet). It touches only a StatefulSet that the Treebind controls.
-func (r *TreebindReconciler) stopSyncPod(ctx context.Context, treebind *treebindv1alpha1.Treebind) error {
+// stopSyncPod scales the StatefulSet of the Treebind to no pod, when it has one, and says why in the log: a Treebind that was
+// changed to sidecar mode, or that was in it while the mode did nothing and the operator made a sync pod for it, or one that is
+// suspended (suspend.go). A sync pod that stays holds the writer lock of the claim, and for a claim of ReadWriteOncePod the
+// claim itself, so that the pods of the application could not start. The StatefulSet and its Service stay, with no pod, and the
+// end of either puts the replica back (ensureStatefulSet). It touches only a StatefulSet that the Treebind controls.
+//
+// A replacement for a change of the operator's own that the StatefulSet had under way is over with its pod, so its time is taken
+// away, which gives its place back to the others before that time is past (replacement.go).
+func (r *TreebindReconciler) stopSyncPod(ctx context.Context, treebind *treebindv1alpha1.Treebind, why string) error {
 	key := client.ObjectKey{Namespace: treebind.Namespace, Name: syncName(treebind)}
 	statefulSet := &appsv1.StatefulSet{}
 	if err := r.Get(ctx, key, statefulSet); err != nil {
@@ -207,9 +210,10 @@ func (r *TreebindReconciler) stopSyncPod(ctx context.Context, treebind *treebind
 		return nil
 	}
 	statefulSet.Spec.Replicas = new(int32(0))
+	delete(statefulSet.Annotations, replacingUntilAnnotation)
 	if err := r.Update(ctx, statefulSet); err != nil {
 		return fmt.Errorf("scale StatefulSet %s to no pod: %w", key, err)
 	}
-	logf.FromContext(ctx).Info("Stopped the sync pod: the Treebind runs its agent in the pods of the application", "statefulSet", key.Name)
+	logf.FromContext(ctx).Info("Stopped the sync pod: "+why, "statefulSet", key.Name)
 	return nil
 }

@@ -69,6 +69,14 @@ const (
 	statusPollConflictWait      = time.Second
 )
 
+// polledConditions are the conditions that the status poller owns. HookFailed is one of a Treebind that asks for a call after
+// a pull only.
+var polledConditions = []string{
+	treebindv1alpha1.ConditionSynced, treebindv1alpha1.ConditionConflict, treebindv1alpha1.ConditionFilesLeftOut,
+	treebindv1alpha1.ConditionGitHostReachable, treebindv1alpha1.ConditionVolumeRoomLow,
+	treebindv1alpha1.ConditionPullsDelayed, treebindv1alpha1.ConditionAgentUnreachable, treebindv1alpha1.ConditionHookFailed,
+}
+
 // AgentReader reads the report of the sync agent of a Treebind.
 type AgentReader interface {
 	Fetch(ctx context.Context, target statusclient.Target) (*status.Report, error)
@@ -198,7 +206,8 @@ func (r *StatusPollerReconciler) recovered(key types.NamespacedName) {
 // Reconcile polls the agent of one Treebind once, writes AgentUnreachable, what
 // the report says of the sync and the type of the file system if they changed, records an event for each change of
 // Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow, PullsDelayed and HookFailed, updates the metrics, and asks to be called again after the
-// time of the next poll.
+// time of the next poll. The agent of a suspended Treebind is not asked, and every condition of the poller is Unknown with
+// Suspended until the pause ends (suspend.go).
 func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
@@ -222,6 +231,20 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if treebind.Status.ObservedGeneration == 0 {
 		return ctrl.Result{RequeueAfter: statusPollNotReconciledWait}, nil
 	}
+	// The conditions as they were, for the events of what this poll changes. Setting a
+	// condition changes the slice in place.
+	before := slices.Clone(treebind.Status.Conditions)
+	key := client.ObjectKeyFromObject(treebind)
+	if suspended(treebind) {
+		// There is no agent to ask, or one that is stopping (suspend.go).
+		r.recovered(key)
+		unreachable, polled := suspendedStatus(treebind)
+		if retry, err := r.write(ctx, treebind, before, unreachable, polled, false); retry > 0 || err != nil {
+			return ctrl.Result{RequeueAfter: retry}, err
+		}
+		return ctrl.Result{RequeueAfter: jittered(statusPollInterval)}, nil
+	}
+	resumed := endPause(treebind, r.clock())
 	// The hash tells a report of the current spec from one of the spec before. It fails
 	// only when the template cannot be encoded as JSON, which no Treebind that the API
 	// server accepted makes it, and the reconcile of the spec fails on the same.
@@ -263,7 +286,6 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		specHash = r.expectedTemplateHash(ctx, treebind, report, specHash)
 	}
 
-	key := client.ObjectKeyFromObject(treebind)
 	var failingFor, unreadFor time.Duration
 	if outcome.failure != nil {
 		failingFor, unreadFor = r.failingFor(key, countsAsFailing(outcome), everReported(treebind))
@@ -271,29 +293,44 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		r.recovered(key)
 	}
 
-	// The conditions as they were, for the events of what this poll changes. Setting a
-	// condition changes the slice in place.
-	before := slices.Clone(treebind.Status.Conditions)
 	previous := meta.FindStatusCondition(treebind.Status.Conditions, treebindv1alpha1.ConditionAgentUnreachable)
 	condition := agentUnreachableCondition(treebind, outcome, previous, failingFor)
-	changed := meta.SetStatusCondition(&treebind.Status.Conditions, condition)
 	// What the poll says of the sync depends on the AgentUnreachable it makes, and goes
 	// into the same write, so that a conflict loses neither and no write shows one
 	// without the other.
 	polled := syncStatusOf(treebind, report, condition.Status, unreadFor, specHash)
+	if retry, err := r.write(ctx, treebind, before, condition, polled, resumed); retry > 0 || err != nil {
+		return ctrl.Result{RequeueAfter: retry}, err
+	}
+
+	if outcome.failure != nil {
+		return ctrl.Result{RequeueAfter: jittered(statusPollRetryInterval)}, nil
+	}
+	return ctrl.Result{RequeueAfter: jittered(statusPollInterval)}, nil
+}
+
+// write writes AgentUnreachable and what the poll says of the sync into the status, in one write and only when they change
+// it, or when changed says that the poll changed it already, and then records the events of the changes from the conditions
+// before the poll, and the metrics. retry is how soon to poll again because someone else wrote the status meanwhile, and 0
+// when the write went through.
+func (r *StatusPollerReconciler) write(
+	ctx context.Context, treebind *treebindv1alpha1.Treebind, before []metav1.Condition, unreachable metav1.Condition,
+	polled syncStatus, changed bool,
+) (retry time.Duration, err error) {
+	changed = meta.SetStatusCondition(&treebind.Status.Conditions, unreachable) || changed
 	changed = polled.apply(&treebind.Status) || changed
 	if changed {
 		if err := r.Status().Update(ctx, treebind); err != nil {
 			if apierrors.IsConflict(err) {
 				// The reconcile of the spec wrote the status meanwhile. The next poll starts
 				// from what it wrote.
-				return ctrl.Result{RequeueAfter: statusPollConflictWait}, nil
+				return statusPollConflictWait, nil
 			}
-			return ctrl.Result{}, fmt.Errorf("update status of Treebind %s: %w", req.NamespacedName, err)
+			return 0, fmt.Errorf("update status of Treebind %s: %w", client.ObjectKeyFromObject(treebind), err)
 		}
 		conditions := treebind.Status.Conditions
-		log.Info("Reported what the poll of the sync agent found",
-			"unreachable", condition.Status, "reason", condition.Reason,
+		logf.FromContext(ctx).Info("Reported what the poll of the sync agent found",
+			"unreachable", unreachable.Status, "reason", unreachable.Reason,
 			"synced", conditionSummary(conditions, treebindv1alpha1.ConditionSynced),
 			"conflict", conditionSummary(conditions, treebindv1alpha1.ConditionConflict),
 			"filesLeftOut", conditionSummary(conditions, treebindv1alpha1.ConditionFilesLeftOut),
@@ -306,11 +343,7 @@ func (r *StatusPollerReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	r.report(treebind, before, polled.synced)
 	r.Metrics.recordVolume(treebind, polled.volume, polled.said)
 	r.Metrics.recordEffectiveInterval(treebind, polled.effectiveInterval, polled.said)
-
-	if outcome.failure != nil {
-		return ctrl.Result{RequeueAfter: jittered(statusPollRetryInterval)}, nil
-	}
-	return ctrl.Result{RequeueAfter: jittered(statusPollInterval)}, nil
+	return 0, nil
 }
 
 // report records an event for each change of Synced, Conflict, FilesLeftOut, GitHostReachable, VolumeRoomLow, PullsDelayed and HookFailed that is news, from the conditions before the poll to the ones of

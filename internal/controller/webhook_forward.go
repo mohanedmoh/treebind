@@ -68,8 +68,16 @@ var _ webhookreceiver.Forwarder = (*WebhookForwarder)(nil)
 // delivery and the others wait. The answer is what the Git host is told: what the agent said, as far as the Git host is the one to
 // hear it, and a 502 or a 503 for what it is not.
 //
+// A suspended Treebind has no agent that takes it, and its first pull after the pause gets what the delivery told of, so the
+// delivery is dropped with a 204, as one of an event that starts nothing. An error would be worse: a Git host switches a
+// webhook off, or calls it failing, after errors that repeat. The signature is not checked, because only the agent has the
+// secret (docs/adr/0096).
+//
 // The delivery is over within webhookBudget. A pod that was not asked by then, or did not answer, is one that did not.
 func (f *WebhookForwarder) Forward(ctx context.Context, treebind *treebindv1alpha1.Treebind, delivery status.Delivery) webhookreceiver.Answer {
+	if suspended(treebind) {
+		return webhookreceiver.Answer{Status: http.StatusNoContent}
+	}
 	ctx, cancel := context.WithTimeout(ctx, webhookBudget)
 	defer cancel()
 	target := statusclient.Target{Namespace: treebind.Namespace, Name: treebind.Name, Audience: statusAudience(treebind)}

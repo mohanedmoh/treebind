@@ -1202,6 +1202,14 @@ spec:
                     host keys are always verified
                   rule: '!isURL(self.url) || url(self.url).getScheme() != ''ssh''
                     || (has(self.auth) && has(self.auth.sshKeySecretRef) && has(self.auth.knownHostsConfigMapRef))'
+              suspend:
+                description: |-
+                  suspend stops the sync while it is true. The operator stops the sync pod and keeps everything else, so that nothing
+                  of this Treebind uses the claim: Ready is False with the reason Suspending while the pod stops, and with Suspended
+                  once it is gone. When it is taken off, the pod starts again and goes on as after any restart. With sync.direction
+                  bidirectional, what the application changed meanwhile is committed then, and a file that changed on both sides
+                  follows sync.conflictPolicy. It cannot be true with placement.mode sidecar.
+                type: boolean
               sync:
                 description: sync controls the direction and timing of the sync.
                 properties:
@@ -1399,6 +1407,11 @@ spec:
               rule: '!has(self.sync.pullRequest) || (has(self.sync.pullRequest.branch)
                 && size(self.sync.pullRequest.branch) > 0) || !has(self.repository.branch)
                 || (self.repository.branch.lowerAscii() != ''treebind'' && !self.repository.branch.lowerAscii().startsWith(''treebind/''))'
+            - message: 'suspend must not be true with placement.mode sidecar: the
+                agent is a container of the application''s own pods, which the operator
+                cannot take out; scale the application to no pod instead'
+              rule: '!has(self.suspend) || !self.suspend || !has(self.placement) ||
+                !has(self.placement.mode) || self.placement.mode != ''sidecar'''
           status:
             description: status defines the observed state of Treebind
             properties:

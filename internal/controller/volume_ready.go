@@ -221,6 +221,15 @@ const (
 		"sync that runs; once they are gone, none is made"
 )
 
+// volumeReadyOf is the VolumeReady condition of the Treebind: volumeReadyCondition, or, while it is suspended, that nothing is
+// said of the volume.
+func volumeReadyOf(treebind *treebindv1alpha1.Treebind, claim claimVerdict, kept bool, synced *metav1.Condition) metav1.Condition {
+	if suspended(treebind) {
+		return suspendedVolumeCondition(treebind.Generation)
+	}
+	return volumeReadyCondition(claim, kept, synced, treebind.Generation)
+}
+
 // volumeReadyCondition is the VolumeReady condition of a Treebind of the generation, from the claim, whether its sync
 // objects are kept although the claim is refused, and Synced, which is nil while it is absent. The claim comes first:
 // a claim that is refused is False whatever Synced says, and one that could not be read is Unknown. Then Synced, of the
