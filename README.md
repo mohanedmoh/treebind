@@ -118,6 +118,12 @@ Each example is a complete, tested walk-through that starts where the quickstart
 | [A static site that Git deploys and nginx serves](docs/examples/a-static-site-served-by-nginx.md) | `direction: pull`, a read-only mount, and a push that is live within the interval |
 | [One directory of a monorepo](docs/examples/one-directory-of-a-monorepo.md) | `repository.path`, commits that change only that directory, and `paths.exclude` |
 
+Each recipe sets up an application that you may run, and is tested the same way.
+
+| Recipe | What it shows |
+| :-- | :-- |
+| [Prometheus rules from Git](docs/recipes/prometheus-rules.md) | [The call after a pull](docs/reload-hook.md): a pushed rule is live with no restart, and a broken one is reported while the old rules run on |
+
 ## Status and limitations
 
 Treebind is beta, and its releases are pre-releases. Keep your own backups of what is on a claim, and read this before you use it with anything that matters.

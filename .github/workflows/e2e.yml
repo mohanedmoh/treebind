@@ -9,6 +9,7 @@ name: e2e
 # on the cluster and syncs a Treebind through it (`make test-chart`). With
 # quickstart: true it runs no spec either: it runs the commands of the quickstart
 # and of the worked examples of docs/ as a reader does (`make test-quickstart`).
+# With recipes: true it runs the commands of the recipes of docs/ (`make test-recipes`).
 # With upgrade: true it installs the newest release, syncs a Treebind, upgrades to the
 # checkout and checks that nothing is lost (`make test-upgrade`). With conformance: true it installs the chart and runs the storage
 # conformance suite against the class that kind has, local-path (`make test-conformance`), and uploads its report. With nfs: true as
@@ -41,6 +42,10 @@ on:
         description: Run the commands of docs/quickstart.md and docs/examples/ (make test-quickstart) instead of the suite
         type: boolean
         default: false
+      recipes:
+        description: Run the commands of docs/recipes/ (make test-recipes) instead of the suite
+        type: boolean
+        default: false
       upgrade:
         description: Upgrade the newest release to the checkout with a Treebind that syncs (make test-upgrade) instead of running the suite
         type: boolean
@@ -67,18 +72,18 @@ permissions:
 
 jobs:
   e2e:
-    name: ${{ inputs.quickstart && 'quickstart' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || inputs.nodes && ' nodes' || '') }} (kubernetes ${{ inputs.kubernetes }}${{ inputs.arch != 'amd64' && format(', {0}', inputs.arch) || '' }})
+    name: ${{ inputs.quickstart && 'quickstart' || inputs.recipes && 'recipes' || inputs.upgrade && 'upgrade' || inputs.conformance && (inputs.nfs && 'conformance nfs' || 'conformance') || inputs.chart && 'chart install' || format('e2e{0}', inputs.failures && ' failures' || inputs.nodes && ' nodes' || '') }} (kubernetes ${{ inputs.kubernetes }}${{ inputs.arch != 'amd64' && format(', {0}', inputs.arch) || '' }})
     # ubuntu-latest is Ubuntu 24.04 on amd64 today, and ubuntu-24.04-arm the same release on arm64, which GitHub gives a public
     # repository with the cores and the memory of the amd64 runner. The arm64 label names its release and does not follow
     # ubuntu-latest: when ubuntu-latest moves to a newer release, change it to the arm64 label of that release, so that both jobs
     # run on the same Ubuntu. An arch that is neither fails in the install of kind below.
     runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     # The suite has its own timeouts (30 minutes, and 60 for the failures); this one is for a job that hangs outside it. The
-    # install of the chart, the quickstart and the upgrade have none of their own, and take a few minutes and about ten, so their
+    # install of the chart, the quickstart, the recipes and the upgrade have none of their own, and take a few minutes and about ten, so their
     # limit is short. The conformance suite ends itself after 12 minutes (hack/test-conformance.sh), and after 20 on NFS
     # (hack/test-conformance-nfs.sh), with its cleanup and its report, which is well inside the limit with the cluster and the images
     # that come before it.
-    timeout-minutes: ${{ inputs.nfs && 40 || (inputs.chart || inputs.quickstart || inputs.upgrade || inputs.conformance) && 30 || inputs.failures && 90 || 45 }}
+    timeout-minutes: ${{ inputs.nfs && 40 || (inputs.chart || inputs.quickstart || inputs.recipes || inputs.upgrade || inputs.conformance) && 30 || inputs.failures && 90 || 45 }}
     env:
       KIND_VERSION: v0.33.0
       KIND_SHA256_AMD64: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
@@ -192,9 +197,9 @@ jobs:
           source hack/retry.sh
           retry 3 env GOTOOLCHAIN=auto make ko
 
-      - name: Run the end-to-end suite, the install of the chart, the quickstart, the upgrade or the conformance suite
+      - name: Run the end-to-end suite, the install of the chart, the quickstart, the recipes, the upgrade or the conformance suite
         env:
-          TARGET: ${{ inputs.quickstart && 'test-quickstart' || inputs.upgrade && 'test-upgrade' || inputs.nfs && 'test-conformance-nfs' || inputs.conformance && 'test-conformance' || inputs.chart && 'test-chart' || inputs.failures && 'test-e2e-failures' || inputs.nodes && 'test-e2e-nodes' || 'test-e2e' }}
+          TARGET: ${{ inputs.quickstart && 'test-quickstart' || inputs.recipes && 'test-recipes' || inputs.upgrade && 'test-upgrade' || inputs.nfs && 'test-conformance-nfs' || inputs.conformance && 'test-conformance' || inputs.chart && 'test-chart' || inputs.failures && 'test-e2e-failures' || inputs.nodes && 'test-e2e-nodes' || 'test-e2e' }}
         run: make "$TARGET"
 
       # The report is what the run is for, so it is kept whatever the result: a run that failed has the one that says why. The
@@ -223,7 +228,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}${{ inputs.nfs && '-nfs' || '' }}${{ inputs.nodes && '-nodes' || '' }}${{ inputs.arch != 'amd64' && format('-{0}', inputs.arch) || '' }}
+          name: kind-logs-${{ inputs.kubernetes }}${{ inputs.failures && '-failures' || '' }}${{ inputs.chart && '-chart' || '' }}${{ inputs.quickstart && '-quickstart' || '' }}${{ inputs.recipes && '-recipes' || '' }}${{ inputs.upgrade && '-upgrade' || '' }}${{ inputs.conformance && '-conformance' || '' }}${{ inputs.nfs && '-nfs' || '' }}${{ inputs.nodes && '-nodes' || '' }}${{ inputs.arch != 'amd64' && format('-{0}', inputs.arch) || '' }}
           path: kind-logs
           retention-days: 7
 

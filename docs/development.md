@@ -348,6 +348,16 @@ runs, creates each one of the README files and of `docs/`, except the decision r
 so a field that the CRD does not have, or a value that it refuses, fails the test. A block that shows only a part of a Treebind
 begins at `spec:`, and is checked inside the smallest Treebind that the CRD takes.
 
+## The recipes
+
+A recipe in `docs/recipes/` sets up Treebind with an application that people run. `make test-recipes` runs their commands in the same way as the
+quickstart's, and `make test-recipes RECIPES="prometheus-rules"` those of the ones that you name. The script is `hack/test-recipes.sh`, and what
+the two scripts share is in `hack/pages.sh`. The images of the applications are large, so a recipe is not part of `make test-quickstart`: CI
+runs the recipes for a pull request that changes a recipe, the quickstart, whose first steps they need, or these scripts, and every night.
+
+A new recipe is a page, an entry in the navigation, and a function `recipe_<name>` in the script that runs its blocks in the order of the page.
+Name its images by digest.
+
 ## The upgrade
 
 `make test-upgrade` upgrades the newest release to the checkout on a kind cluster that it creates and deletes, which is how a user
@@ -500,6 +510,7 @@ The look is in `docs/assets/treebind.css` and the front page is `docs/index.md`.
 | `make test-e2e-nodes` | Only the end-to-end specs that need several nodes (label `nodes`), on a kind cluster of three nodes, created if missing ([above](#the-end-to-end-specs-on-three-nodes)) | Available |
 | `make test-chart` | Installs the Helm chart on a kind cluster, created if missing and deleted after, and syncs a Treebind through it (`hack/test-chart.sh`) | Available |
 | `make test-quickstart` | Runs the commands of the quickstart and of the worked examples on a kind cluster, created if missing and deleted after, with the chart and images of the checkout, or of the release with `RELEASED=1` (`hack/test-quickstart.sh`) | Available |
+| `make test-recipes` | Runs the commands of the recipes, or of the ones in `RECIPES`, on a kind cluster, created if missing and deleted after (`hack/test-recipes.sh`, [above](#the-recipes)) | Available |
 | `make test-upgrade` | Installs the newest release (or `FROM_VERSION`) on a kind cluster, created if missing and deleted after, syncs a Treebind, upgrades to the checkout and checks that nothing is lost (`hack/test-upgrade.sh`) | Available |
 | `make test-conformance` / `make test-conformance-nfs` | Runs the storage conformance suite on a kind cluster, created if missing and deleted after, against local-path or against an NFS server in the cluster ([above](#the-conformance-suite-on-kind)) | Available |
 | `make footprint` | Measures the CPU time and the memory of the sync agent and of the operator, idle and while they sync, without a cluster ([above](#the-footprint)) | Available |

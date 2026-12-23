@@ -82,6 +82,8 @@ nav:
           - Dashboards edited in the application: examples/dashboards-edited-in-the-application.md
           - A static site served by nginx: examples/a-static-site-served-by-nginx.md
           - One directory of a monorepo: examples/one-directory-of-a-monorepo.md
+      - Recipes:
+          - Prometheus rules from Git: recipes/prometheus-rules.md
       - Delete a Treebind: deleting-a-treebind.md
   - Reference:
       - API reference: api-reference.md

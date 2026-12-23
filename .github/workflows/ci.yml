@@ -31,7 +31,8 @@ jobs:
 
   # Decides whether the slow end-to-end suite is needed. A pull request that
   # touches only documentation and repository metadata skips it, unless it
-  # touches the pages whose commands the quickstart job runs. It also says
+  # touches the pages whose commands the quickstart job runs. The recipes run
+  # only when a recipe or a script that runs them is touched. It also says
   # whether a line of the Helm pin of release.yml changed, for the chart job.
   changes:
     name: changes
@@ -40,6 +41,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       quickstart: ${{ steps.filter.outputs.quickstart }}
+      recipes: ${{ steps.filter.outputs.recipes }}
       helm-pin: ${{ steps.filter.outputs.helm-pin }}
     steps:
       - name: Clone the code
@@ -60,6 +62,7 @@ jobs:
             {
               echo "code=true"
               echo "quickstart=true"
+              echo "recipes=false" # the nightly run has them
               echo "helm-pin=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
@@ -68,6 +71,11 @@ jobs:
             echo "helm-pin=true" >> "$GITHUB_OUTPUT"
           else
             echo "helm-pin=false" >> "$GITHUB_OUTPUT"
+          fi
+          if git diff --name-only "$BASE...$HEAD" | grep -qE '^(docs/(recipes/|quickstart\.md$)|hack/(pages|test-recipes)\.sh$)'; then
+            echo "recipes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "recipes=false" >> "$GITHUB_OUTPUT"
           fi
           if git diff --name-only "$BASE...$HEAD" \
             | grep -qvE '^(docs/|.*\.md$|LICENSE$|NOTICE$|\.github/(ISSUE_TEMPLATE/|CODEOWNERS$|pull_request_template\.md$))'; then
@@ -550,6 +558,19 @@ jobs:
     with:
       quickstart: true
 
+  # The commands of the recipes of docs/, each with the application that it is for, run in the same way (hack/test-recipes.sh,
+  # `make test-recipes`). Their images are large and their applications change apart from Treebind, so they run for a change to a recipe
+  # or to the scripts, and every night, and not for every change of the code.
+  recipes:
+    name: recipes
+    needs: changes
+    if: needs.changes.outputs.recipes == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      recipes: true
+
   # The newest release is installed on a kind cluster with a Treebind that syncs, and upgraded to the chart and the images of the
   # pull request the way a user upgrades, and nothing may be lost: the Treebind, its spec, the files on both sides and the sync
   # (hack/test-upgrade.sh, `make test-upgrade`). It is the check that a change to the CRD or to the behaviour of the operator or
@@ -615,7 +636,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [approve, changes, lint, vulncheck, unit, envtest, build, image, chart, docs-site, dco, pr-title, e2e, e2e-arm64, e2e-failures, e2e-nodes, chart-install, upgrade, quickstart, conformance, conformance-nfs]
+    needs: [approve, changes, lint, vulncheck, unit, envtest, build, image, chart, docs-site, dco, pr-title, e2e, e2e-arm64, e2e-failures, e2e-nodes, chart-install, upgrade, quickstart, recipes, conformance, conformance-nfs]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any needed job failed or was cancelled

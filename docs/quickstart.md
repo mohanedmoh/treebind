@@ -378,6 +378,8 @@ the Secret `git-deploy-key` and the ConfigMap `git-known-hosts`. Each removes wh
 - [One directory of a monorepo](examples/one-directory-of-a-monorepo.md): `spec.repository.path`, a commit that changes only
   that directory, and `spec.paths.exclude`.
 
+A recipe does the same with an application that you may run: [Prometheus rules from Git](recipes/prometheus-rules.md).
+
 ## Using your own repository
 
 Any Git host that takes an ssh key works. Use a deploy key, which has access to one repository and to nothing else. Skip
