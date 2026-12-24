@@ -80,6 +80,11 @@ func hashes(h Hash) map[string]Hash {
 
 // planOne plans for a single object, and gives what is done with it and its entry of the ledger afterwards.
 func planOne(app Object, files Files, e Entry, o Options) (Action, Entry) {
+	return planTaking(Nobody, app, files, e, o)
+}
+
+// planTaking does so when a person took a side of the object.
+func planTaking(side Winner, app Object, files Files, e Entry, o Options) (Action, Entry) {
 	if o.MaxRemovals == 0 {
 		o.MaxRemovals = 10
 	}
@@ -91,7 +96,11 @@ func planOne(app Object, files Files, e Entry, o Options) (Action, Entry) {
 		ledger[id] = e
 	}
 	given := maps.Clone(ledger)
-	actions, next := Plan(objects, files, ledger, o)
+	var take map[string]Winner
+	if side != Nobody {
+		take = map[string]Winner{id: side}
+	}
+	actions, next := Plan(objects, files, ledger, take, o)
 	if !maps.Equal(ledger, given) {
 		panic("the plan changed the ledger that it was given")
 	}
@@ -533,7 +542,7 @@ const (
 func (s *sides) pass(whole bool) map[string]int { return s.passUntil(whole, never) }
 
 func (s *sides) passUntil(whole bool, at stop) map[string]int {
-	actions, next := Plan(s.app, Files{Now: s.files, Before: s.files, Whole: whole}, s.ledger, s.o)
+	actions, next := Plan(s.app, Files{Now: s.files, Before: s.files, Whole: whole}, s.ledger, nil, s.o)
 	done := map[string]int{}
 	for _, a := range actions {
 		if a.Why == "" {
@@ -672,7 +681,7 @@ func TestTheFirstPassHoldsBackToo(t *testing.T) {
 	const n = 8
 	s := step(n, Options{RemoveObjects: true, MaxRemovals: 100})
 	s.loseFiles(0, n)
-	_, s.ledger = Plan(s.app, Files{Now: s.files}, s.ledger, s.o)
+	_, s.ledger = Plan(s.app, Files{Now: s.files}, s.ledger, nil, s.o)
 	s.files["new"], s.app["new"], s.ledger["new"] = v1, Object{Hash: v1}, both(v1)
 	s.want(t, true, map[string]int{did(Hold, FilesLost): n})
 }
@@ -683,7 +692,7 @@ func TestAnObjectThatWasNeverOnBothSidesIsNoSignThatASideIsWhole(t *testing.T) {
 	s := step(n, Options{RemoveObjects: true, MaxRemovals: 100})
 	s.loseObjects(0, n)
 	s.app["new"], s.ledger["new"] = Object{Hash: v2}, wrote(Entry{}, v1)
-	actions, _ := Plan(s.app, Files{Now: s.files}, s.ledger, s.o)
+	actions, _ := Plan(s.app, Files{Now: s.files}, s.ledger, nil, s.o)
 	if len(actions) != n+1 || actions[0].Do != Wait || actions[n].Do != Hold {
 		t.Errorf("the plan is %v, want the new one to wait and the others held back", actions)
 	}
@@ -691,7 +700,7 @@ func TestAnObjectThatWasNeverOnBothSidesIsNoSignThatASideIsWhole(t *testing.T) {
 	// Nor is its file one that the directory lost.
 	s = step(n, Options{RemoveObjects: true})
 	s.app["new"], s.ledger["new"] = Object{Hash: v2}, wrote(Entry{}, v1)
-	if _, next := Plan(s.app, Files{Now: s.files}, s.ledger, s.o); next["new"].Held != "" {
+	if _, next := Plan(s.app, Files{Now: s.files}, s.ledger, nil, s.o); next["new"].Held != "" {
 		t.Errorf("the entry is %+v, and nothing was removed", next["new"])
 	}
 }
@@ -796,9 +805,172 @@ func TestTheOrderIsTheOneOfTheIDs(t *testing.T) {
 	for i := range 20 {
 		app[name(i)] = Object{Hash: v1}
 	}
-	got, _ := Plan(app, Files{Whole: true}, nil, Options{})
+	got, _ := Plan(app, Files{Whole: true}, nil, nil, Options{})
 	if len(got) != 20 || !slices.IsSortedFunc(got, func(a, b Action) int { return slices.Compare([]byte(a.ID), []byte(b.ID)) }) {
 		t.Errorf("the plan has %d actions, want 20 in the order of their IDs: %v", len(got), got)
+	}
+}
+
+// A person can end a conflict by choosing a side for one object. What the other side has then counts as what both last had.
+func TestAPersonTakesASide(t *testing.T) {
+	removing := Options{RemoveObjects: true}
+	mine, edited, theirs := Object{Hash: v2, Revision: "r2"}, Object{Hash: v1, Revision: "r2", Edited: true}, Object{Hash: v1, Revision: "r1"}
+	overApp, taken := Entry{App: v2, File: v2, Left: "r2"}, func(e Entry) Entry { e.Held = Chosen; return e }
+	for _, c := range []struct {
+		name    string
+		side    Winner
+		app     Object
+		file    Hash
+		entry   Entry
+		options Options
+		do      Do
+		why     Why
+		next    Entry
+	}{
+		{name: "Git, where both changed", side: GitWins, app: mine, file: v3, entry: both(v1), do: Import, why: Chosen, next: overApp},
+		{name: "the application, where both changed", side: AppWins, app: mine, file: v3, entry: both(v1), do: Export, why: Chosen, next: both(v3)},
+		{name: "Git, where both are new", side: GitWins, app: mine, file: v3, do: Import, why: Chosen, next: overApp},
+		{name: "the application, where both are new", side: AppWins, app: mine, file: v3, do: Export, why: Chosen, next: both(v3)},
+		{name: "Git, although the application wins otherwise", side: GitWins, app: mine, file: v3, entry: both(v1), options: Options{OnConflict: AppWins}, do: Import, why: Chosen, next: overApp},
+		{name: "the application, although Git wins otherwise", side: AppWins, app: mine, file: v3, entry: both(v1), options: Options{OnConflict: GitWins}, do: Export, why: Chosen, next: both(v3)},
+
+		{name: "Git, over a removal", side: GitWins, file: v2, entry: both(v1), do: Import, why: Chosen},
+		{name: "a removal in the application", side: AppWins, file: v2, entry: both(v1), do: RemoveFile, why: Chosen, next: taken(both(v2))},
+		{name: "a removal in Git", side: GitWins, app: mine, entry: both(v1), options: removing, do: RemoveObject, why: Chosen, next: taken(overApp)},
+		{name: "a removal in Git, without the opt-in", side: GitWins, app: mine, entry: both(v1), do: Keep, why: NotRemoved, next: both(v1)},
+		{name: "a removal in Git that was held back, without the opt-in", side: GitWins, app: theirs, entry: Entry{App: v1, File: v1, Held: FilesLost}, do: Keep, why: NotRemoved, next: Entry{App: v1, File: v1, Held: FilesLost}},
+		{name: "Git, which never had the object, without the opt-in", side: GitWins, app: mine, do: Keep, why: NotRemoved},
+		{name: "the application, over a removal", side: AppWins, app: mine, entry: both(v1), do: Export, why: Chosen},
+
+		{name: "Git, over an edit that is not published", side: GitWins, app: edited, file: v2, entry: both(v1), do: Import, why: Chosen, next: Entry{App: v1, File: v1, Left: "r2"}},
+		{name: "the application, beside an edit that is not published", side: AppWins, app: edited, file: v2, entry: both(v1), do: Export, why: Chosen, next: both(v2)},
+		{name: "Git, over what a call left in part", side: GitWins, app: mine, file: v3, entry: part(open(both(v1))), do: Import, why: Chosen, next: overApp},
+		{name: "what a call left in part", side: AppWins, app: mine, file: v3, entry: part(open(both(v1))), do: Export, why: Chosen, next: both(v3)},
+		{name: "a call that was cut off", side: AppWins, app: mine, file: v3, entry: gave(both(v1), v3), do: Export, why: Chosen, next: both(v3)},
+		{name: "the application, beside what a call that failed left", side: AppWins, app: theirs, file: v2, entry: Entry{App: v1, File: v1, Left: "r1"}, do: Export, why: Chosen, next: Entry{App: v2, File: v2, Left: "r1"}},
+		{name: "the application, where only Git changed", side: AppWins, app: theirs, file: v2, entry: both(v1), do: Export, why: Chosen, next: both(v2)},
+		{name: "Git, where only the application changed", side: GitWins, app: mine, file: v1, entry: both(v1), do: Import, why: Chosen, next: overApp},
+
+		{name: "Git, for a removal that was held back", side: GitWins, app: theirs, entry: Entry{App: v1, File: v1, Held: TooManyRemovals}, options: removing, do: RemoveObject, why: Chosen, next: taken(Entry{App: v1, File: v1, Left: "r1"})},
+		{name: "the application, for a removal in Git that was held back", side: AppWins, app: theirs, entry: Entry{App: v1, File: v1, Held: FilesLost}, options: removing, do: Export, why: Chosen},
+		{name: "a removal in the application that was held back", side: AppWins, file: v1, entry: Entry{App: v1, File: v1, Held: AppLost}, do: RemoveFile, why: Chosen, next: taken(both(v1))},
+		{name: "Git, for a removal in the application that was held back", side: GitWins, file: v1, entry: Entry{App: v1, File: v1, Held: AppLost}, do: Import, why: Chosen},
+
+		{name: "a side of two that are the same", side: GitWins, app: theirs, file: v1, entry: both(v1), next: both(v1)},
+		{name: "a side of two that became the same", side: AppWins, app: mine, file: v2, entry: open(both(v1)), do: Agree, next: open(both(v1))},
+		{name: "a side of what is on neither", side: GitWins, entry: both(v1), do: Forget, next: both(v1)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, next := planTaking(c.side, c.app, asked(c.file), c.entry, c.options)
+			check(t, got, c.do, c.why)
+			if next != c.next {
+				t.Errorf("the entry is %+v, want %+v", next, c.next)
+			}
+		})
+	}
+}
+
+// A person asks at any time, also while a pull writes.
+func TestAFileThatMayStillBeWrittenIsNotTaken(t *testing.T) {
+	app := Object{Hash: v2, Revision: "r2"}
+	for _, side := range []Winner{GitWins, AppWins} {
+		for name, before := range map[string]map[string]Hash{"no pass before": nil, "another file before": hashes(v1)} {
+			got, next := planTaking(side, app, Files{Now: hashes(v3), Before: before}, both(v1), Options{})
+			check(t, got, Wait, FileMoving)
+			if next != both(v1) {
+				t.Errorf("%s, %s: the entry is %+v, want it as it was", side, name, next)
+			}
+		}
+		got, _ := planTaking(side, app, Files{Now: hashes(v3), Before: hashes(v3)}, both(v1), Options{})
+		if got.Why != Chosen {
+			t.Errorf("%s: a file that rests is not taken: %+v", side, got)
+		}
+	}
+	// A file that has the version that both had is not one that is being written. It still has to rest before it is imported.
+	got, _ := planTaking(AppWins, Object{}, Files{Now: hashes(v1)}, Entry{App: v1, File: v1, Held: AppLost}, Options{})
+	check(t, got, RemoveFile, Chosen)
+	got, next := planTaking(GitWins, app, Files{Now: hashes(v1)}, both(v1), Options{})
+	check(t, got, Wait, FileMoving)
+	got, _ = planOne(app, Files{Now: hashes(v1), Before: hashes(v1)}, next, Options{})
+	check(t, got, Import, "")
+}
+
+// The choice is for what the two sides have now. Whoever goes on from the side that was not taken is in conflict with the other, as before.
+func TestWhatAPersonTookIsNoRuleForWhatComesLater(t *testing.T) {
+	_, next := planTaking(GitWins, Object{Hash: v2, Revision: "r2"}, asked(v3), both(v1), Options{})
+	for name, c := range map[string]struct {
+		app  Object
+		file Hash
+		do   Do
+		why  Why
+	}{
+		"the import failed":                           {app: Object{Hash: v2, Revision: "r2"}, file: v3, do: Import},
+		"the import failed, and Git went on":          {app: Object{Hash: v2, Revision: "r2"}, file: v1, do: Import},
+		"the application went on":                     {app: Object{Hash: v1, Revision: "r3"}, file: v3, do: Conflict, why: BothChanged},
+		"a person began an edit in the application":   {app: Object{Hash: v2, Revision: "r3", Edited: true}, file: v3, do: Conflict, why: UnpublishedEdit},
+		"the object was removed from the application": {file: v3, do: Conflict, why: RemovedInApp},
+	} {
+		got, _ := planOne(c.app, asked(c.file), next, Options{})
+		if got.Do != c.do || got.Why != c.why {
+			t.Errorf("%s: do %q because %q, want %q because %q", name, got.Do, got.Why, c.do, c.why)
+		}
+	}
+}
+
+// A choice that could do nothing is no choice for the day on which removals are allowed, or on which Git has the object again.
+func TestAChoiceThatRemovesNothingIsNotKept(t *testing.T) {
+	app := Object{Hash: v2, Revision: "r2", Edited: true}
+	got, next := planTaking(GitWins, app, asked(""), both(v1), Options{})
+	check(t, got, Keep, NotRemoved)
+	got, _ = planOne(app, asked(""), next, Options{RemoveObjects: true})
+	check(t, got, Conflict, RemovedInGit)
+	got, _ = planOne(app, asked(v3), next, Options{})
+	check(t, got, Conflict, BothChanged)
+}
+
+// A removal that a person named is carried out once the file rests, and is not counted with the others.
+func TestARemovalThatAPersonTookIsNotHeldBackAgain(t *testing.T) {
+	object := Object{Hash: v1, Revision: "r1"}
+	app, ledger := map[string]Object{}, Ledger{}
+	for _, id := range []string{"a", "b", "c", "d"} {
+		app[id], ledger[id] = object, both(v1)
+	}
+	files := Files{Now: map[string]Hash{"d": v1}, Before: map[string]Hash{"d": v1}}
+	o := Options{RemoveObjects: true, MaxRemovals: 1}
+	actions, held := Plan(app, files, ledger, nil, o)
+	if len(actions) != 3 || actions[0].Do != Hold {
+		t.Fatalf("the plan is %v, want three removals that are held back", actions)
+	}
+	actions, next := Plan(app, files, held, map[string]Winner{"a": GitWins}, o)
+	want := []Action{{ID: "a", Do: RemoveObject, Why: Chosen, App: v1}, {ID: "b", Do: Hold, Why: TooManyRemovals, App: v1}, {ID: "c", Do: Hold, Why: TooManyRemovals, App: v1}}
+	if !slices.Equal(actions, want) {
+		t.Errorf("the plan is %v, want %v", actions, want)
+	}
+	// The call failed. The removal needs no second word.
+	actions, _ = Plan(app, files, next, nil, o)
+	if want[0].Why = ""; !slices.Equal(actions, want) {
+		t.Errorf("then the plan is %v, want %v", actions, want)
+	}
+}
+
+// An application that lost everything, or a directory, has a new object soon, and a person takes a side of that one.
+func TestAChoiceDoesNotHideThatASideLostEverything(t *testing.T) {
+	ledger := Ledger{"a": both(v1), "b": both(v1)}
+	o := Options{RemoveObjects: true, MaxRemovals: 10}
+	files := map[string]Hash{"a": v1, "b": v1}
+	for _, side := range []Winner{GitWins, AppWins} {
+		actions, next := Plan(map[string]Object{"z": {Hash: v2, Revision: "r1"}}, Files{Now: files, Whole: true}, ledger, map[string]Winner{"z": side}, o)
+		if len(actions) != 3 || actions[0].Why != AppLost || actions[1].Why != AppLost || actions[2].Why != Chosen {
+			t.Errorf("%s was taken: the plan is %v, want that nothing else is removed", side, actions)
+		}
+		if next["a"].Held != AppLost || next["b"].Held != AppLost {
+			t.Errorf("%s was taken: the ledger has %+v", side, next)
+		}
+		app := map[string]Object{"a": {Hash: v1, Revision: "r1"}, "b": {Hash: v1, Revision: "r1"}}
+		actions, _ = Plan(app, Files{Now: map[string]Hash{"z": v2}, Whole: true}, ledger, map[string]Winner{"z": side}, o)
+		if len(actions) != 3 || actions[0].Why != FilesLost || actions[1].Why != FilesLost || actions[2].Why != Chosen {
+			t.Errorf("%s was taken: the plan is %v, want that nothing else is removed", side, actions)
+		}
 	}
 }
 
@@ -934,6 +1106,31 @@ func TestNothingIsPassedOverInSilence(t *testing.T) {
 		}
 		if (l.got.Why != "") != reason {
 			t.Errorf("a reason is missing, or there is one too many: %s", l)
+		}
+	})
+}
+
+func TestWhatAPersonTookWins(t *testing.T) {
+	every(func(s state) {
+		file := s.files.Now[id]
+		moving := !s.files.Whole && s.files.Before[id] != file
+		_, seen := planOne(s.app, s.files, s.entry, s.o)
+		for side, loses := range map[Winner][]Do{GitWins: {Import, RemoveObject}, AppWins: {Export, RemoveFile}} {
+			got, next := planTaking(side, s.app, s.files, s.entry, s.o)
+			writes := slices.Contains([]Do{Export, Import, RemoveFile, RemoveObject}, got.Do)
+			for what, broken := range map[string]bool{
+				"the side that was taken is written":                      writes && !slices.Contains(loses, got.Do) && s.app.Hash != file,
+				"a file that may be half written is used or written over": writes && moving && (file != seen.File || side == GitWins),
+				"an object is removed without the opt-in":                 got.Do == RemoveObject && !s.o.RemoveObjects,
+				"it is not done":                     !writes && !moving && s.app.Hash != file && (got.Do != Keep || s.o.RemoveObjects),
+				"nothing came of it, and it is kept": got.Do == Keep && next != seen,
+				"nothing says why":                   writes && got.Why != Chosen && s.app.Hash != file || !writes && got.Why == Chosen,
+				"the ledger could not be read again": (next.App == "") != (next.File == "") && (next.File != "" || next.Left == ""),
+			} {
+				if broken {
+					t.Errorf("%s was taken, and %s: %s: %q because %q, and the entry is %+v", side, what, s, got.Do, got.Why, next)
+				}
+			}
 		}
 	})
 }
