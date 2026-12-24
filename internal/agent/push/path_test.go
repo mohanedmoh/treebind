@@ -187,6 +187,47 @@ func TestAChangeOutsideTheDirectoryMakesAPushThatIsNotAFastForwardAndNoConflict(
 	}
 }
 
+// With followLocal the volume wins a conflict and its commits are merged with the tip of the repository. What the repository changed
+// outside the directory since those commits were made is in what is sent as the tip has it: the merge undoes none of it, and it is
+// not refused as a change of a file that the Treebind does not sync.
+func TestAResolutionByFollowLocalIsSentWhenTheRepositoryChangedFilesOutsideTheDirectoryToo(t *testing.T) {
+	d := newDirectory(t, pull.FollowLocal)
+	for _, round := range []string{"1", "2"} {
+		d.commit(fileA, "from the volume "+round+"\n")
+		// two conflicts before anything is sent, so that the second merge has the first one under it
+		for _, conflict := range []string{"a", "b"} {
+			d.f.Publish(branchMain, map[string]string{
+				dirPath + "/" + fileA:     "from the repository " + round + conflict + "\n",
+				fileOutside:               upstreamChange + round + conflict,
+				"new/" + round + conflict: "made upstream\n",
+			})
+			if pulled, err := d.pull(); err != nil || pulled.Outcome != pull.Resolved {
+				t.Fatalf("Pull = %+v, %v; want the conflict resolved", pulled, err)
+			}
+		}
+
+		got, err := d.push()
+		if err != nil || got.Outcome != Pushed {
+			t.Fatalf("Push = %+v, %v; want the resolution sent", got, err)
+		}
+		if content := d.f.Plain(d.f.Bare, "show", "main:"+dirPath+"/"+fileA); content != "from the volume "+round+"\n" {
+			t.Errorf("the version of the volume is not in the repository: %q", content)
+		}
+		if content := d.f.Plain(d.f.Bare, "show", "main:"+fileOutside); content != upstreamChange+round+"b" {
+			t.Errorf("the change outside the directory was undone: %q", content)
+		}
+		if names := d.names("main", "new"); !strings.Contains(names, round+"a") || !strings.Contains(names, round+"b") {
+			t.Errorf("the repository has %q of the files that it made outside the directory, want both of the round %s", names, round)
+		}
+		if again, err := d.push(); err != nil || again.Outcome != NothingToPush {
+			t.Errorf("the push after it = %+v, %v; want nothing to send", again, err)
+		}
+		if pulled, err := d.pull(); err != nil || pulled.Outcome != pull.UpToDate {
+			t.Errorf("the pull after it = %+v, %v; want nothing to do", pulled, err)
+		}
+	}
+}
+
 // The agent is killed after each write that the settling of a push makes. What is left is put right by the next pull, whichever
 // policy the Treebind has: the volume is as it was, nothing is sent again, and the checkout is at a snapshot of the tip.
 func TestAKillAfterTheEndOfAPushAndBeforeTheCheckoutIsSettledLeavesWhatThePullPutsRight(t *testing.T) {
