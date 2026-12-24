@@ -207,6 +207,26 @@ func TestTheAgentIsToldWhatIsNotImported(t *testing.T) {
 	})
 }
 
+func TestHowLongAPassHasBeenUnderWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, Options{})
+		w.called()
+		l, app, _ := loopOf(w, nil)
+		app.with(func() { app.listTakes = 20 * time.Second })
+		if got := l.Running(); got != 0 {
+			t.Errorf("a pass has been under way for %s between two", got)
+		}
+		time.Sleep(interval + 15*time.Second)
+		if got := l.Running(); got != 15*time.Second {
+			t.Errorf("the pass has been under way for %s, want 15s", got)
+		}
+		time.Sleep(6 * time.Second)
+		if got := l.Running(); got != 0 {
+			t.Errorf("a pass has been under way for %s after its end", got)
+		}
+	})
+}
+
 func TestAllWhoAskDuringAPassShareTheNextOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t, Options{})

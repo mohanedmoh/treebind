@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +40,8 @@ type Loop struct {
 	asks    chan ask
 	people  chan personAsk
 	stopped chan struct{}
+	// began is when the pass that is under way did, and nil between two.
+	began atomic.Pointer[time.Time]
 }
 
 type ask struct {
@@ -150,6 +153,8 @@ func (l *Loop) Run(ctx context.Context) {
 		}
 		var result Result
 		var err error
+		now := time.Now()
+		l.began.Store(&now)
 		if len(asked) == 0 && person != nil {
 			result, err = l.bridge.PassForPerson(context.WithoutCancel(ctx), person.take)
 			person.answer <- personAnswer{result, err}
@@ -157,6 +162,7 @@ func (l *Loop) Run(ctx context.Context) {
 		} else {
 			result, err = l.bridge.Pass(context.WithoutCancel(ctx), whole(asked))
 		}
+		l.began.Store(nil)
 		l.after(result, err)
 		if err == nil {
 			err = result.Answer()
@@ -173,6 +179,14 @@ func (l *Loop) Run(ctx context.Context) {
 		}
 		timer.Reset(wait)
 	}
+}
+
+// Running says for how long the pass that is under way has been, and is 0 between two.
+func (l *Loop) Running() time.Duration {
+	if began := l.began.Load(); began != nil {
+		return time.Since(*began)
+	}
+	return 0
 }
 
 // others gives the asks and all others that wait now, which one pass answers.
