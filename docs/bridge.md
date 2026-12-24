@@ -32,7 +32,7 @@ The bridge is a container of its own in the pod of the application. It needs the
 
 - **The claim of the Treebind.** Mount the directory above the synced one, and not the whole claim, whose `.treebind` belongs to the agent. The bridge and the
   agent both write there, so give their pods a group in common ([what the volume needs](pod-security.md#what-the-volume-needs)).
-- **The settings and the driver,** as a ConfigMap, and **a token** of your choice in a Secret.
+- **The settings,** as a ConfigMap, with the driver when it is one of your own, and **a token** of your choice in a Secret.
 - **A Service** for its port, and `spec.hooks.postPull` of the Treebind that calls it, with the same token.
 
 When the driver needs a command of the application, the container has the image of the application, and an init container copies the bridge
@@ -82,8 +82,15 @@ after the pass that is under way, so give the pod a `terminationGracePeriodSecon
 
 ## The settings
 
-The file is `/etc/bridge/bridge.yaml`. The bridge reads it when it starts, so restart the pod after a change. It has to say what the bridge cannot know, which
-is the driver and what an object is:
+The file is `/etc/bridge/bridge.yaml`. The bridge reads it when it starts, so restart the pod after a change.
+
+For an application that the bridge knows, one line is enough. So far that is n8n:
+
+```yaml
+app: n8n
+```
+
+For any other it has to say what the bridge cannot know, which is the driver and what an object is:
 
 ```yaml
 driver: [node, /etc/bridge/driver.mjs]
@@ -97,7 +104,8 @@ the application. A field that is not known is an error.
 
 | Field | Left out | What it is |
 | :-- | :-- | :-- |
-| `driver` | | [The command](#write-a-driver) that reads and writes the application |
+| `app` | | An application that the bridge knows. It stands for `object`, and for the driver that `install` puts beside the program |
+| `driver` | | [The command](#write-a-driver) that reads and writes the application. With `app` it takes the place of the one that comes along |
 | `object.id` | | The field of an object that has its ID |
 | `object.keep` | | The fields that go into the file, besides the ID. Name what people make, and leave out times, counters and names of people. What is left out stays as it is in the application |
 | `onConflict` | `report` | `report`, `git` or `app`. `report` changes neither side. With one of the others that side wins, and the change of the other one is written over |

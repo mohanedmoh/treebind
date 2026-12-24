@@ -23,6 +23,7 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -61,7 +62,7 @@ const usage = `treebind-bridge keeps an application and a directory in step.
   treebind-bridge run [--config <file>]
       Does so until it is stopped.
   treebind-bridge install <directory>
-      Copies the program into the directory.
+      Copies the program into the directory, with the drivers that it has.
   treebind-bridge sync [--config <file>]
       Has the bridge that runs here look now, and says what is not in step.
   treebind-bridge take [--config <file>] git|app <id>...
@@ -203,25 +204,37 @@ func serve(ctx context.Context, s settings.Settings, log *slog.Logger) error {
 	return nil
 }
 
-// install copies the program into a directory. The copy gets its name at the end, because the one from before may be
-// running.
-func install(dir string) (err error) {
+// install copies the program into a directory, and the drivers that come with it.
+func install(dir string) error {
 	path, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	in, err := os.Open(path)
+	program, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = in.Close() }()
-	out, err := os.CreateTemp(dir, ".treebind-bridge-")
+	defer func() { _ = program.Close() }()
+	if err := put(dir, "treebind-bridge", program, 0o755); err != nil {
+		return err
+	}
+	for _, app := range settings.Apps {
+		if err := put(dir, app.File, bytes.NewReader(app.Script), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// put writes a file. It gets its name at the end, because the one from before may be in use.
+func put(dir, name string, content io.Reader, mode os.FileMode) error {
+	out, err := os.CreateTemp(dir, "."+name+"-")
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, in)
-	if err = errors.Join(err, out.Chmod(0o755), out.Close()); err == nil {
-		err = os.Rename(out.Name(), filepath.Join(dir, "treebind-bridge"))
+	_, err = io.Copy(out, content)
+	if err = errors.Join(err, out.Chmod(mode), out.Close()); err == nil {
+		err = os.Rename(out.Name(), filepath.Join(dir, name))
 	}
 	if err != nil {
 		return errors.Join(err, os.Remove(out.Name()))

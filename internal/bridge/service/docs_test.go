@@ -62,17 +62,14 @@ func named(text string) []string {
 }
 
 func TestThePageHasTheSettingsAndTheContainerThatFitThem(t *testing.T) {
-	var s settings.Settings
 	_, blocks := page(t, "The settings")
-	for _, block := range blocks {
-		path := filepath.Join(t.TempDir(), "bridge.yaml")
-		if err := os.WriteFile(path, []byte(block), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		var err error
-		if s, err = settings.Load(path); err != nil {
-			t.Fatalf("the settings of the page cannot be read: %v", err)
-		}
+	path := filepath.Join(t.TempDir(), "bridge.yaml")
+	if err := os.WriteFile(path, []byte(blocks[len(blocks)-1]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := settings.Load(path)
+	if err != nil {
+		t.Fatalf("the settings of the page cannot be read: %v", err)
 	}
 
 	_, blocks = page(t, "How it runs")

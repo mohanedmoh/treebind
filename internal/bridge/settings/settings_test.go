@@ -19,6 +19,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -125,17 +126,23 @@ func TestWhatNobodyWroteIsTheCarefulChoice(t *testing.T) {
 }
 
 func TestWhatTheBridgeCannotKnowIsAskedFor(t *testing.T) {
-	_, err := load(t, "volume: /data\n")
-	for _, name := range []string{"driver", "object.id", "object.keep"} {
-		if err == nil || !strings.Contains(err.Error(), name+": it is not there") {
-			t.Errorf("the error is %v, want %s in it", err, name)
+	const nothing = "app: it is not there. Name n8n, or write the driver and the object of another application"
+	for content, want := range map[string][]string{
+		"":                                 {nothing},
+		"app:\nonConflict: git\n":          {nothing},
+		"driver: [mine]\n":                 {"object.id: it is not there", "object.keep: it is not there"},
+		"object:\n  id: id\n":              {"driver: it is not there", "object.keep: it is not there"},
+		"object:\n  id: id\n  keep: [x]\n": {"driver: it is not there"},
+	} {
+		_, err := load(t, content)
+		if err == nil {
+			t.Errorf("%q has no error", content)
+			continue
 		}
-	}
-	if err != nil && strings.Count(err.Error(), "\n") != 3 {
-		t.Errorf("the error is %v, want the three and nothing else", err)
-	}
-	if _, err := load(t, ""); err == nil || !strings.Contains(err.Error(), "driver") {
-		t.Errorf("for an empty file the error is %v", err)
+		// The first line names the file.
+		if _, got, _ := strings.Cut(err.Error(), "\n"); got != strings.Join(want, "\n") {
+			t.Errorf("for %q the error is\n%s\nwant\n%s", content, got, strings.Join(want, "\n"))
+		}
 	}
 }
 
@@ -168,5 +175,58 @@ func TestAWrongSettingIsNamed(t *testing.T) {
 	}
 	if _, err := Load(filepath.Join(t.TempDir(), "none")); err == nil {
 		t.Error("want an error for a file that is not there")
+	}
+}
+
+// installed puts the driver of n8n beside this program, as install does, and says where.
+func installed(t *testing.T) string {
+	t.Helper()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(filepath.Dir(program), "n8n.mjs")
+	if err := os.WriteFile(script, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(script) })
+	return script
+}
+
+func TestAnApplicationThatTheBridgeKnows(t *testing.T) {
+	if _, err := load(t, "app: n8n\n"); err == nil || !strings.Contains(err.Error(), "install") || !strings.Contains(err.Error(), "/n8n.mjs") {
+		t.Errorf("without the script beside the program the error is %v", err)
+	}
+	script := installed(t)
+	s, err := load(t, "app: n8n\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"node", script}; !slices.Equal(s.Driver, want) {
+		t.Errorf("the driver is %q, want %q, the script beside the program", s.Driver, want)
+	}
+	if s.Object.ID != "id" || !slices.Contains(s.Object.Keep, "published") || slices.Contains(s.Object.Keep, "updatedAt") {
+		t.Errorf("the object is %+v", s.Object)
+	}
+	if s.Port != 8377 || s.Options.OnConflict != bridge.Nobody {
+		t.Errorf("the settings are %+v, want the defaults", s)
+	}
+	known := s.Object
+	s, err = load(t, "app: n8n\nremoveObjects: true\ndriver: [mine, --all]\n")
+	if err != nil || !s.Options.RemoveObjects || !slices.Equal(s.Driver, []string{"mine", "--all"}) || !reflect.DeepEqual(s.Object, known) {
+		t.Errorf("with a driver of one's own and another setting they are %+v, %v", s, err)
+	}
+	for content, want := range map[string]string{
+		"app: N8N\n": `app: "N8N" is not one that the bridge knows, which are n8n`,
+		"app: grafana\ndriver: [mine]\nobject:\n  id: uid\n  keep: [title]\n": `app: "grafana" is not one that the bridge knows, which are n8n`,
+		"app: n8n\nobject:\n  id: other\n":                                    "object: it comes with the app",
+		"app: n8n\nobject:\n  keep: [name]\n":                                 "object: it comes with the app",
+	} {
+		_, err := load(t, content)
+		if err == nil {
+			t.Errorf("%q has no error", content)
+		} else if _, got, _ := strings.Cut(err.Error(), "\n"); got != want {
+			t.Errorf("for %q the error is\n%s\nwant\n%s", content, got, want)
+		}
 	}
 }
