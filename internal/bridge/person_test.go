@@ -59,7 +59,20 @@ func TestAPersonEndsAConflict(t *testing.T) {
 	}
 }
 
-// Somebody commits a file that is no object, as one with the marks of a merge in it.
+// The table of docs/bridge.md says how somebody keeps an edit that was not published when Git changed the object.
+func TestAnEditThatIsPublishedAfterAChangeInGitStillNeedsAPerson(t *testing.T) {
+	w := newWorld(t, Options{})
+	w.inStep("a")
+	w.app.with(func() { w.app.edited["a"] = true; w.app.saved["a"]++ })
+	w.pull("a", body("git"))
+	w.want(w.called(), "conflict a: "+string(UnpublishedEdit))
+
+	w.app.with(func() { w.app.objects["a"] = body("edit"); delete(w.app.edited, "a"); w.app.saved["a"]++ })
+	w.want(w.called(), "conflict a: "+string(BothChanged))
+	w.want(w.took(map[string]Winner{"a": AppWins}), "export a: "+string(Chosen))
+	w.same("a", body("edit"))
+}
+
 // The person was told that it failed.
 func TestAChoiceOfAPassThatFailedIsNotKept(t *testing.T) {
 	w := newWorld(t, Options{})
@@ -79,6 +92,7 @@ func TestAChoiceOfAPassThatFailedIsNotKept(t *testing.T) {
 	}
 }
 
+// Somebody commits a file that is no object, as one with the marks of a merge in it.
 func TestTheApplicationIsTakenOverAFileThatIsNoObject(t *testing.T) {
 	w := newWorld(t, Options{})
 	w.inStep("a", "b")

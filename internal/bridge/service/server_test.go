@@ -92,10 +92,13 @@ func request(h http.Handler, method, path, authorization, body string) *httptest
 
 const allowed = "Bearer open sesame"
 
+// agentPath is what the agent asks. It is in the Treebinds of people.
+const agentPath = "/sync"
+
 func TestOnlyTheTokenLetsARequestThrough(t *testing.T) {
 	l := &loop{}
 	s, h, out := serving(t, l)
-	for _, path := range []string{"/sync", "/ask"} {
+	for _, path := range []string{agentPath, "/ask"} {
 		for _, shown := range []string{"", "Bearer ", "Bearer", "Bearer open", "Bearer open sesame\n", "Bearer open sesame2", "bearer open sesame", "Basic open sesame", "open sesame"} {
 			if w := request(h, "POST", path, shown, "{}"); w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") == "" {
 				t.Errorf("%s with %q is answered with %d", path, shown, w.Code)
@@ -105,7 +108,7 @@ func TestOnlyTheTokenLetsARequestThrough(t *testing.T) {
 	if l.asked != 0 {
 		t.Errorf("%d passes were made for nobody", l.asked)
 	}
-	if w := request(h, "POST", "/sync", allowed, ""); w.Code != http.StatusNoContent || l.asked != 1 {
+	if w := request(h, "POST", agentPath, allowed, ""); w.Code != http.StatusNoContent || l.asked != 1 {
 		t.Errorf("the token is answered with %d %s", w.Code, w.Body)
 	}
 
@@ -113,7 +116,7 @@ func TestOnlyTheTokenLetsARequestThrough(t *testing.T) {
 	if err := os.WriteFile(s.TokenFile, []byte("another"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if old, next := request(h, "POST", "/sync", allowed, ""), request(h, "POST", "/sync", "Bearer another", ""); old.Code != 401 || next.Code != 204 {
+	if old, next := request(h, "POST", agentPath, allowed, ""), request(h, "POST", agentPath, "Bearer another", ""); old.Code != 401 || next.Code != 204 {
 		t.Errorf("after the change the old token is answered with %d and the new one with %d", old.Code, next.Code)
 	}
 	for _, empty := range []func() error{func() error { return os.WriteFile(s.TokenFile, []byte(" \n"), 0o600) }, func() error { return os.Remove(s.TokenFile) }} {
@@ -121,7 +124,7 @@ func TestOnlyTheTokenLetsARequestThrough(t *testing.T) {
 			t.Fatal(err)
 		}
 		out.Reset()
-		if w := request(h, "POST", "/sync", "Bearer ", ""); w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), s.TokenFile) {
+		if w := request(h, "POST", agentPath, "Bearer ", ""); w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), s.TokenFile) {
 			t.Errorf("with no token there is the answer %d %s", w.Code, w.Body)
 		}
 		if !strings.Contains(out.String(), s.TokenFile) {
@@ -144,7 +147,7 @@ func TestTheAnswerToTheAgent(t *testing.T) {
 		{bridge.ErrStopped, 503, "the bridge is stopped\n"},
 	} {
 		_, h, _ := serving(t, &loop{err: c.err})
-		if w := request(h, "POST", "/sync", allowed, `{"what":"the agent sends"}`); w.Code != c.code || w.Body.String() != c.body {
+		if w := request(h, "POST", agentPath, allowed, `{"what":"the agent sends"}`); w.Code != c.code || w.Body.String() != c.body {
 			t.Errorf("%v is answered with %d %q", c.err, w.Code, w.Body)
 		}
 	}
@@ -218,7 +221,7 @@ func TestAQuestionThatIsNoneMakesNoPass(t *testing.T) {
 			t.Errorf("%.40q is answered with %d %s", body, w.Code, w.Body)
 		}
 	}
-	for path, method := range map[string]string{"/sync": "GET", "/ask": "GET", "/healthz": "POST"} {
+	for path, method := range map[string]string{agentPath: "GET", "/ask": "GET", "/healthz": "POST"} {
 		if w := request(h, method, path, allowed, "{}"); w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s is answered with %d", method, path, w.Code)
 		}

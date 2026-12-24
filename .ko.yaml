@@ -1,6 +1,6 @@
-# ko builds the two release images without Dockerfiles. release.yml builds the
-# operator from ./cmd/operator and the agent from ./cmd/agent, each into its own
-# repository, for linux/amd64 and linux/arm64.
+# ko builds the three release images without Dockerfiles. release.yml builds the
+# operator from ./cmd/operator, the agent from ./cmd/agent and the bridge from
+# ./cmd/bridge, each into its own repository, for linux/amd64 and linux/arm64.
 
 # distroless static, nonroot, pinned by the digest of its multi-platform index.
 # This is the same base image the Dockerfile uses, and the operator's. Update the
@@ -30,6 +30,17 @@ builds:
       - -w
   - id: agent
     main: ./cmd/agent
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s
+      - -w
+  # The bridge is copied out of its image and runs in the image of an application
+  # (docs/adr/0101), so it has to be static.
+  - id: bridge
+    main: ./cmd/bridge
     env:
       - CGO_ENABLED=0
     flags:
