@@ -106,7 +106,7 @@ helm install treebind oci://ghcr.io/treebind/charts/treebind --version 0.1.0-bet
   --namespace treebind-system --create-namespace --wait
 ```
 
-Each release also publishes an `install.yaml` for `kubectl apply`, and signs the chart and both images ([how to verify a release](docs/releasing.md#verify-a-release)). The [chart README](charts/treebind/README.md) lists what it installs and its values.
+Each release also publishes an `install.yaml` for `kubectl apply`, and signs the chart and the images ([how to verify a release](docs/releasing.md#verify-a-release)). The [chart README](charts/treebind/README.md) lists what it installs and its values.
 
 ## Examples
 

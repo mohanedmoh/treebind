@@ -5,7 +5,7 @@ name: Release
 # first. It is the only workflow that gets packages: write and id-token: write,
 # and it runs in the "release" environment, which only accepts v* tags.
 #
-# It builds both images with ko, signs every digest keylessly with the
+# It builds the three images with ko, signs every digest keylessly with the
 # workflow's own identity, attaches SPDX SBOMs, pushes and signs the Helm chart,
 # renders install.yaml with the image digests, and publishes a GitHub release.
 # The release is created as a draft, every asset is attached, and only then is
@@ -218,7 +218,7 @@ jobs:
           source hack/retry.sh
           retry 3 hack/verify-agent-base.sh
 
-      # 3. Both images for linux/amd64 and linux/arm64, pushed by digest, each
+      # 3. The images for linux/amd64 and linux/arm64, pushed by digest, each
       #    with an SPDX SBOM attached to the image. Each image has its own
       #    repository under ghcr.io/<owner>/.
       - name: Build and push the images
@@ -264,15 +264,17 @@ jobs:
           }
           build operator ./cmd/operator
           build agent ./cmd/agent
+          build bridge ./cmd/bridge
           echo "Operator image: $(cat out/operator.ref)"
           echo "Agent image:    $(cat out/agent.ref)"
+          echo "Bridge image:   $(cat out/bridge.ref)"
 
       # 4. Sign each image digest, keyless, with the workflow's OIDC identity.
       - name: Sign the images
         run: |
           set -euo pipefail
           source hack/retry.sh
-          for name in operator agent; do
+          for name in operator agent bridge; do
             retry 3 cosign sign --yes "$(cat "out/${name}.ref")"
           done
 
@@ -332,7 +334,7 @@ jobs:
       - name: Collect SBOMs and checksums
         run: |
           set -euo pipefail
-          for name in operator agent; do
+          for name in operator agent bridge; do
             count=0
             for file in "out/sbom/${name}"/*.spdx.json; do
               base="$(basename "$file" .spdx.json)"

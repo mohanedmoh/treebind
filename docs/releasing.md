@@ -11,7 +11,7 @@ release waits for the owner's approval before it starts.
 | :-- | :-- | :-- |
 | Release tag | `vMAJOR.MINOR.PATCH`, annotated, created from `main` | `v0.1.0` |
 | Pre-release | `-alpha.N`, `-beta.N` or `-rc.N`, marked as a pre-release | `v0.1.0-rc.1` |
-| One version | Both images, the Helm chart (version and appVersion, without the `v`) and `install.yaml` carry the same version | chart `0.1.0`, images `v0.1.0` |
+| One version | The images, the Helm chart (version and appVersion, without the `v`) and `install.yaml` carry the same version | chart `0.1.0`, images `v0.1.0` |
 
 While the API is `v1alpha1`, a minor bump may break and a patch is fixes only.
 Never delete or move a published tag. If a release is wrong, publish a fixed
@@ -62,11 +62,11 @@ patch and say so in the notes of the bad release.
 2. Runs lint, the tests and the end-to-end suite again on the tagged commit,
    the suite on amd64 and on arm64, and the specs that wait for minutes on amd64.
 3. Checks Chainguard's signature on the agent's base image, then builds the
-   operator and agent images with [ko](https://ko.build) for
+   operator, agent and bridge images with [ko](https://ko.build) for
    `linux/amd64` and `linux/arm64`, and pushes them to
-   `ghcr.io/treebind/treebind-operator` and `ghcr.io/treebind/treebind-agent`,
-   tagged with the version and referred to by digest. ko attaches an SPDX SBOM to
-   each image.
+   `ghcr.io/treebind/treebind-operator`, `ghcr.io/treebind/treebind-agent` and
+   `ghcr.io/treebind/treebind-bridge`, tagged with the version and referred to by
+   digest. ko attaches an SPDX SBOM to each image.
 4. Signs every image digest with cosign, keyless, using the workflow's identity.
 5. Packages the chart with the release version, pushes it to
    `oci://ghcr.io/treebind/charts`, and signs it. For a pre-release it adds the
@@ -97,7 +97,7 @@ cosign verify \
   ghcr.io/treebind/treebind-operator@sha256:<digest>
 ```
 
-The same command works for `treebind-agent` and for
+The same command works for `treebind-agent`, for `treebind-bridge` and for
 `ghcr.io/treebind/charts/treebind@sha256:<digest>`.
 
 The releases up to `v0.1.0-beta.1` were made before the repository moved to the
@@ -175,11 +175,11 @@ Actions tab. The steps:
 
 ## Packages
 
-The workflow publishes three GHCR packages: `treebind-operator`,
-`treebind-agent` and `charts/treebind`. A package that a workflow creates is
+The workflow publishes four GHCR packages: `treebind-operator`,
+`treebind-agent`, `treebind-bridge` and `charts/treebind`. A package that a workflow creates is
 linked to this repository and takes its visibility, so while the repository is
-public the packages are public too. After the first release, check each one
-under the organization's **Packages**. If one is private, open it, then **Package
+public the packages are public too. After the first release of a package, check it
+under the organization's **Packages**. If it is private, open it, then **Package
 settings**, then **Change visibility**, then **Public**; GHCR has no API for
 that setting.
 

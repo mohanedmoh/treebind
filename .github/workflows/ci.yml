@@ -269,7 +269,7 @@ jobs:
       - name: Test the check for a newer base image of the agent
         run: hack/test-agent-base-update.sh
 
-      - name: Build both images for linux/amd64 and linux/arm64 without pushing
+      - name: Build the images for linux/amd64 and linux/arm64 without pushing
         env:
           KO_DOCKER_REPO: ci.invalid/treebind
         run: |
