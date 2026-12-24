@@ -39,12 +39,15 @@ const (
 	maxObject = 5 << 20
 )
 
-// A side that is there and cannot be used has one of these in the place of its hash. They are no hashes, so that it counts as changed and
-// never as gone, and they differ, so that two sides that cannot be used never count as the same.
+// A side that is there and cannot be used counts as changed and never as gone. The start of what its hash is made of is another one for each side, so
+// that two that cannot be used never count as the same.
 const (
-	unusableFile   Hash = "a file that cannot be used"
-	unusableObject Hash = "an object that cannot be used"
+	unusableFile   = "a file that cannot be used: "
+	unusableObject = "an object that cannot be used: "
 )
+
+// unusable is the version of a side that cannot be used. Another content is another version, or what somebody made of it since would not be seen.
+func unusable(side string, raw []byte) Hash { return HashOf(append([]byte(side), raw...)) }
 
 // idForm is what the ID of an object may be: the name of a file on every file system, which leads to no other directory.
 var idForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -192,7 +195,7 @@ func (d *directory) list() (files map[string]Hash, strangers []string, err error
 
 // look is what was found of the file of one object.
 type look struct {
-	// raw is what is in the file. The hash is empty when there is no file, and unusableFile when err says why it is no object.
+	// raw is what is in the file. The hash is empty when there is no file. err says why it is no object.
 	raw  []byte
 	hash Hash
 	err  error
@@ -209,7 +212,7 @@ func (d *directory) look(id string) look {
 		version, err = d.version(id, raw)
 	}
 	if err != nil {
-		return look{hash: unusableFile, err: err, info: info}
+		return look{hash: unusable(unusableFile, raw), err: err, info: info}
 	}
 	return look{raw: raw, hash: version, info: info}
 }

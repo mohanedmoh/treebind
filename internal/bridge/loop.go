@@ -37,6 +37,7 @@ type Loop struct {
 	every   time.Duration
 	after   func(Result, error)
 	asks    chan ask
+	people  chan personAsk
 	stopped chan struct{}
 }
 
@@ -44,6 +45,17 @@ type ask struct {
 	// ctx ends when the one who asked no longer waits.
 	ctx    context.Context
 	answer chan error
+}
+
+type personAsk struct {
+	ctx    context.Context
+	take   map[string]Winner
+	answer chan personAnswer
+}
+
+type personAnswer struct {
+	result Result
+	err    error
 }
 
 // NewLoop makes a loop with a time between two passes. after is told how each pass went, and can be nil.
@@ -54,7 +66,7 @@ func NewLoop(b *Bridge, every time.Duration, after func(Result, error)) (*Loop, 
 	if after == nil {
 		after = func(Result, error) {}
 	}
-	return &Loop{bridge: b, every: every, after: after, asks: make(chan ask), stopped: make(chan struct{})}, nil
+	return &Loop{bridge: b, every: every, after: after, asks: make(chan ask), people: make(chan personAsk), stopped: make(chan struct{})}, nil
 }
 
 // Ask waits for a pass that began after the call, and gives what the agent is told: nil when the application has what is in Git. A pass that is
@@ -80,6 +92,25 @@ func (l *Loop) Ask(ctx context.Context) error {
 	}
 }
 
+// AskForPerson waits for a pass that is made for a person, who took a side of some objects (see Bridge.PassForPerson), and gives what it did. It begins
+// some seconds after the one before, and those that the agent asks for go first. When the context ends before that, nothing is taken.
+func (l *Loop) AskForPerson(ctx context.Context, take map[string]Winner) (Result, error) {
+	a := personAsk{ctx: ctx, take: take, answer: make(chan personAnswer, 1)}
+	select {
+	case l.people <- a:
+	case <-l.stopped:
+		return Result{}, ErrStopped
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	}
+	select {
+	case got := <-a.answer:
+		return got.result, got.err
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	}
+}
+
 // Run makes the passes until the context ends. A pass that is under way then goes on to its end, because an import that is cut off leaves an object
 // that is neither the old one nor the new one. It is called once.
 func (l *Loop) Run(ctx context.Context) {
@@ -87,20 +118,45 @@ func (l *Loop) Run(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	early := false
+	// person is the one whose pass is the next on the timer, and ended is when the last pass did.
+	var person *personAsk
+	var ended time.Time
 	for {
 		var asked []ask
+		people := l.people
+		if person != nil {
+			people = nil
+		}
 		select {
 		case <-ctx.Done():
 		case a := <-l.asks:
 			asked = l.others(a)
+		case p := <-people:
+			person = &p
+			timer.Reset(MinEvery - time.Since(ended))
+			continue
 		case <-timer.C:
 			asked = l.others()
 		}
 		if ctx.Err() != nil {
 			answer(asked, ErrStopped)
+			if person != nil {
+				person.answer <- personAnswer{err: ErrStopped}
+			}
 			return
 		}
-		result, err := l.bridge.Pass(context.WithoutCancel(ctx), whole(asked))
+		if person != nil && person.ctx.Err() != nil {
+			person = nil
+		}
+		var result Result
+		var err error
+		if len(asked) == 0 && person != nil {
+			result, err = l.bridge.PassForPerson(context.WithoutCancel(ctx), person.take)
+			person.answer <- personAnswer{result, err}
+			person = nil
+		} else {
+			result, err = l.bridge.Pass(context.WithoutCancel(ctx), whole(asked))
+		}
 		l.after(result, err)
 		if err == nil {
 			err = result.Answer()
@@ -110,6 +166,9 @@ func (l *Loop) Run(ctx context.Context) {
 		// Never two early ones in a row by itself: an application that changes an object all the time is asked half as often again and no more.
 		wait := l.every
 		if early = result.soon() && (len(asked) > 0 || !early); early {
+			wait = MinEvery
+		}
+		if ended = time.Now(); person != nil {
 			wait = MinEvery
 		}
 		timer.Reset(wait)

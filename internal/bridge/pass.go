@@ -102,7 +102,7 @@ type Bridge struct {
 	stateDir, lock *os.File
 	// staged is the name in the state directory under which this bridge writes a file before it renames it to its place.
 	staged string
-	// asked says that the agent has asked for a pass since the bridge was opened.
+	// asked says that the agent or a person has asked for a pass since the bridge was opened.
 	asked bool
 	// before is what the pass before left of the files, and nil before the first.
 	before map[string]Hash
@@ -228,6 +228,8 @@ type Result struct {
 	NotStarted bool
 	// NewLedger says that there was no ledger to read: this is the first pass on the volume, or the ledger was lost.
 	NewLedger bool
+	// Unknown has the IDs that a person named and that neither side has.
+	Unknown []string
 	// Outcomes has every object that is not as it was, in the order of the IDs, after those that cannot have a file and the files that can be no
 	// object. Those have an ID that is none.
 	Outcomes []Outcome
@@ -242,7 +244,26 @@ type Result struct {
 //
 // The result has what was done, also when an error ended the pass before its end.
 func (b *Bridge) Pass(ctx context.Context, whole func() bool) (Result, error) {
-	b.asked = b.asked || whole != nil
+	return b.pass(ctx, request{asked: whole != nil, whole: whole})
+}
+
+// PassForPerson is a pass that a person asked for. It can be the first one, and it tries again what failed. Otherwise it is one like those of the timer,
+// and is to begin as long after the one before: unlike the agent a person can ask while a pull writes the files.
+//
+// take has the side that the person chose for some objects (see Plan). Where the action is to wait for the file, the choice is to be made again.
+func (b *Bridge) PassForPerson(ctx context.Context, take map[string]Winner) (Result, error) {
+	return b.pass(ctx, request{asked: true, take: take})
+}
+
+// request is who asked for a pass, and for what.
+type request struct {
+	asked bool
+	whole func() bool
+	take  map[string]Winner
+}
+
+func (b *Bridge) pass(ctx context.Context, r request) (Result, error) {
+	b.asked = b.asked || r.asked
 	ledger, lost, err := b.readLedger()
 	if err != nil {
 		return Result{}, err
@@ -251,11 +272,11 @@ func (b *Bridge) Pass(ctx context.Context, whole func() bool) (Result, error) {
 		return Result{NotStarted: true}, nil
 	}
 	b.passes++
-	p := &pass{b: b, asked: whole != nil, result: Result{NewLedger: ledger == nil || lost}}
+	p := &pass{b: b, asked: r.asked, result: Result{NewLedger: ledger == nil || lost}}
 	if p.files, err = b.openSynced(); err != nil {
 		return p.result, err
 	}
-	err = p.run(ctx, ledger, whole)
+	err = p.run(ctx, ledger, r)
 	return p.result, errors.Join(err, p.files.close())
 }
 
@@ -275,7 +296,7 @@ type pass struct {
 }
 
 // run looks at both sides, plans, and carries it out: the files first, which takes little time, and then the application.
-func (p *pass) run(ctx context.Context, ledger Ledger, whole func() bool) error {
+func (p *pass) run(ctx context.Context, ledger Ledger, r request) error {
 	app, err := p.readApp(ctx)
 	if err != nil {
 		return err
@@ -285,25 +306,35 @@ func (p *pass) run(ctx context.Context, ledger Ledger, whole func() bool) error 
 		return err
 	}
 	maps.DeleteFunc(p.b.known, func(_ text, k known) bool { return k.pass != p.b.passes })
-	files := Files{Now: now, Before: p.b.before, Whole: whole != nil && whole()}
-	if whole != nil && !files.Whole {
+	files := Files{Now: now, Before: p.b.before, Whole: r.whole != nil && r.whole()}
+	if r.whole != nil && !files.Whole {
 		// The agent gave up. The pass before may have been a moment ago, and says nothing about a file that is being written.
 		files.Before = nil
 	}
 	for _, name := range strangers {
 		p.result.Outcomes = append(p.result.Outcomes, Outcome{
-			Action: Action{ID: name, Do: Import, File: unusableFile}, Err: errors.New("the name of the file is not the ID of an object"),
+			Action: Action{ID: name, Do: Import, File: unusable(unusableFile, nil)}, Err: errors.New("the name of the file is not the ID of an object"),
 		})
 	}
+	for _, id := range slices.Sorted(maps.Keys(r.take)) {
+		if app[id].Hash == "" && now[id] == "" {
+			p.result.Unknown = append(p.result.Unknown, id)
+		}
+	}
 	var actions []Action
-	actions, p.ledger = Plan(app, files, ledger, p.b.s.Options)
+	actions, p.ledger = Plan(app, files, ledger, r.take, p.b.s.Options)
+	// A person whose pass failed is told so, and has chosen nothing.
+	untaken := maps.Clone(p.ledger)
+	if len(r.take) > 0 {
+		_, untaken = Plan(app, files, ledger, nil, p.b.s.Options)
+	}
 	p.changed = p.result.NewLedger || p.b.unsaved != nil || !maps.Equal(p.ledger, ledger)
 	// From here on it is what this pass leaves of the files.
 	p.b.before = now
 	for _, a := range actions {
 		p.result.Outcomes = append(p.result.Outcomes, Outcome{Action: a})
 	}
-	return p.carryOut(ctx)
+	return p.carryOut(ctx, untaken)
 }
 
 // readApp asks the application for its objects.
@@ -323,13 +354,13 @@ func (p *pass) readApp(ctx context.Context) (map[string]Object, error) {
 		}
 		if !isID(l.ID) {
 			p.result.Outcomes = append(p.result.Outcomes, Outcome{
-				Action: Action{ID: l.ID, Do: Export, App: unusableObject}, Err: errors.New("its ID is not a name for a file"),
+				Action: Action{ID: l.ID, Do: Export, App: unusable(unusableObject, nil)}, Err: errors.New("its ID is not a name for a file"),
 			})
 			continue
 		}
-		object := Object{Hash: unusableObject, Revision: l.Revision, Edited: l.Edited}
+		object := Object{Revision: l.Revision, Edited: l.Edited}
 		if version, err := p.b.version(l.ID, l.Body); err != nil {
-			p.broken[l.ID] = err
+			object.Hash, p.broken[l.ID] = unusable(unusableObject, l.Body), err
 		} else {
 			object.Hash = version
 		}
@@ -340,12 +371,12 @@ func (p *pass) readApp(ctx context.Context) (map[string]Object, error) {
 
 // carryOut does what was planned. The ledger has what is about to be written before each side is, and what came of it after, so that a stop at any
 // point leaves one that the next pass can go on from.
-func (p *pass) carryOut(ctx context.Context) error {
+func (p *pass) carryOut(ctx context.Context, untaken Ledger) error {
 	planned := maps.Clone(p.ledger)
 	p.announce()
 	if err := p.writeLedger(); err != nil {
 		// Nothing is done, so nothing was announced either.
-		p.b.unsaved, p.result.Outcomes = planned, nil
+		p.b.unsaved, p.result.Outcomes = untaken, nil
 		return err
 	}
 	p.toFiles(planned)

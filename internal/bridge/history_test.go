@@ -57,6 +57,10 @@ type history struct {
 	common map[string][]string
 	// listed has the values that the application gave a pass that is under way.
 	listed map[string]string
+	// taking has the sides that a person took of some objects, in a pass that they asked for.
+	taking map[string]Winner
+	// unwanted has the objects of which a person took the side that does not have them, and may never have had.
+	unwanted map[string]bool
 	// touched has the objects that somebody changed during the pass. unsure has those that the bridge wrote where nothing tells it, once it was cut
 	// off, that it did, with what it goes on from then: what was common before, and at the end what was there. calling has what a call was
 	// about to give the application, until the ledger says what became of it.
@@ -100,7 +104,7 @@ func newHistory(t *testing.T, seed uint64, calm bool) *history {
 	h := &history{
 		random: rand.New(rand.NewPCG(seed, 97)), calm: calm, versions: make([]version, 1),
 		app: map[string]int{}, draft: map[string]int{}, file: map[string]int{}, inApp: map[string][]int{}, inFile: map[string][]int{},
-		common: map[string][]string{}, touched: map[string]bool{}, unsure: map[string][]string{}, pull: map[string]int{}, torn: map[string]string{}, tornIn: map[string]int{}, volatile: map[string]string{}, spoilt: map[string]bool{},
+		common: map[string][]string{}, touched: map[string]bool{}, unsure: map[string][]string{}, pull: map[string]int{}, torn: map[string]string{}, tornIn: map[string]int{}, volatile: map[string]string{}, spoilt: map[string]bool{}, unwanted: map[string]bool{},
 	}
 	h.o = Options{RemoveObjects: calm || h.oneIn(2), MaxRemovals: 10}
 	if !calm {
@@ -274,6 +278,9 @@ func (h *history) latest(had []int, id, value string) int {
 			return n
 		}
 	}
+	if value == "" && h.unwanted[id] {
+		return 0
+	}
 	h.fail("the bridge wrote %q as %s, which the other side never had", value, id)
 	return 0
 }
@@ -314,6 +321,11 @@ func (h *history) look() {
 
 // disk stands for the wait for the disk.
 func (h *history) disk(f *os.File) error {
+	if h.inPass {
+		// The files were read since the application was. Nothing is given up at the second wait.
+		h.givenUp()
+		h.taking = nil
+	}
 	h.point()
 	info, err := f.Stat()
 	h.must(err)
@@ -355,8 +367,27 @@ func (a *actor) List(ctx context.Context) ([]Listed, error) {
 		h.listed[id] = h.value(n)
 		h.met(id)
 	}
+	h.givenUp()
 	h.point()
 	return l, err
+}
+
+// givenUp is for what a person gives up who takes the other side: what is there when the pass looks. It is what both sides last had from then on. What
+// is made after that look is not given up.
+func (h *history) givenUp() {
+	for id, side := range h.taking {
+		n := h.file[id]
+		if side == GitWins {
+			n = h.app[id]
+			h.over(id, h.value(h.draft[id]))
+		} else if _, part := h.parsed(h.world.app.objects[id]); part {
+			// The person looked at it, and wants it in Git.
+			h.spoilt[id] = true
+		}
+		h.over(id, h.value(n))
+		h.common[id] = append(h.common[id], h.value(n))
+		h.unwanted[id] = true
+	}
 }
 
 func (a *actor) Put(ctx context.Context, changes []Change) (map[string]Reply, error) {
@@ -700,7 +731,17 @@ func (h *history) aPass() {
 	h.free = true
 	var whole func() bool
 	kind := "on the timer"
-	if h.oneIn(2) {
+	h.taking = nil
+	take := map[string]Winner{}
+	person := !h.calm && h.oneIn(6)
+	switch {
+	case person:
+		for range h.random.IntN(4) {
+			take[h.any()] = []Winner{GitWins, AppWins}[h.random.IntN(2)]
+		}
+		h.taking = maps.Clone(take)
+		kind = fmt.Sprintf("for a person, who takes %v", take)
+	case h.oneIn(2):
 		h.free = len(h.pull) > 0
 		waits := !h.free
 		kind = fmt.Sprintf("for the agent, which waits: %t", waits)
@@ -718,8 +759,13 @@ func (h *history) aPass() {
 	if !h.unwritten {
 		clear(h.unsure)
 	}
-	h.run(whole)
-	h.inPass, h.listed = false, nil
+	h.run(func(ctx context.Context) (Result, error) {
+		if person {
+			return h.bridge.PassForPerson(ctx, take)
+		}
+		return h.bridge.Pass(ctx, whole)
+	})
+	h.inPass, h.listed, h.taking = false, nil, nil
 	h.noTrouble()
 	if len(h.pull) > 0 {
 		h.age++
@@ -727,7 +773,7 @@ func (h *history) aPass() {
 }
 
 // run makes a pass and looks at what it did, and starts the next process when it was killed.
-func (h *history) run(whole func() bool) (r Result) {
+func (h *history) run(pass func(context.Context) (Result, error)) (r Result) {
 	defer func() {
 		switch end := recover().(type) {
 		case nil:
@@ -743,7 +789,7 @@ func (h *history) run(whole func() bool) (r Result) {
 			panic(end)
 		}
 	}()
-	r, err := h.bridge.Pass(h.t.Context(), whole)
+	r, err := pass(h.t.Context())
 	h.look()
 	for _, o := range r.Outcomes {
 		h.say("  %s %s: %s (%v)", o.Do, o.ID, o.Why, o.Err)
@@ -835,7 +881,7 @@ func (h *history) settle() {
 	var r Result
 	clear(h.touched)
 	for range 3 {
-		r = h.run(yes)
+		r = h.run(func(ctx context.Context) (Result, error) { return h.bridge.Pass(ctx, yes) })
 	}
 	for _, id := range slices.Sorted(maps.Keys(h.file)) {
 		app, part := h.parsed(h.world.app.objects[id])

@@ -72,7 +72,8 @@ type Entry struct {
 	// Left is the revision at which a call that failed left the object in the application. For as long as it has that one nobody was at it since: an
 	// edit that is not published was made by the call and by no person. The call is still to be made again, also when both sides are the same.
 	Left string `json:"left,omitempty"`
-	// Held is why the object, which one side has no more, is not removed on the other. It stays until both have the object, or neither.
+	// Held is why the object, which one side has no more, is not removed on the other. It stays until both have the object, or neither. Once a person
+	// took the side that has it no more it is Chosen, and holds nothing back.
 	Held Why `json:"held,omitempty"`
 }
 
@@ -149,6 +150,9 @@ const (
 	AppLost         Why = "the application has none of the objects that it had"
 	FilesLost       Why = "the directory has none of the files that it had"
 	NotListed       Why = "the application has not listed it since it was imported"
+
+	// Chosen is the reason of what is done because a person took one side of this object.
+	Chosen Why = "a person chose this side"
 )
 
 // Action is what is done with one object, and the two states that it was decided on. Whoever carries it out looks again whether the
@@ -164,9 +168,13 @@ type Action struct {
 // as it was on both sides has no action. The ledger that was given stays as it is, and no action is in the one that is returned: what is done, and
 // how it went, is for the caller to add.
 //
+// take has the side that a person chose for some of the objects, where they differ now. It is used up by this plan, and is no setting: whoever goes
+// on from the other side later is in conflict again. While a pull may be writing the file the action is to wait. The choice is then not used, but for
+// one of a file that has the version both had: that one is kept, because the next plan would write the file.
+//
 // The caller has a whole list of the application. A list that failed or was cut off is not one to plan from: what is missing in it looks
 // removed.
-func Plan(app map[string]Object, files Files, ledger Ledger, o Options) ([]Action, Ledger) {
+func Plan(app map[string]Object, files Files, ledger Ledger, take map[string]Winner, o Options) ([]Action, Ledger) {
 	inApp := func(id string) bool { return app[id].Hash != "" }
 	isFile := func(id string) bool { return files.Now[id] != "" }
 	next := Ledger{}
@@ -178,6 +186,26 @@ func Plan(app map[string]Object, files Files, ledger Ledger, o Options) ([]Actio
 	next.hold(func(e Entry) Hash { return e.App }, inApp, isFile, AppLost, o.MaxRemovals)
 	next.hold(func(e Entry) Hash { return e.File }, isFile, inApp, FilesLost, o.MaxRemovals)
 
+	// Only now, because the entry of one that was taken says nothing of what a side had.
+	taken := map[string]Winner{}
+	stays := func(id string) bool { return taken[id] == GitWins && files.Now[id] == "" && !o.RemoveObjects }
+	for id, side := range take {
+		app, file := app[id], files.Now[id]
+		if app.Hash == file || file != next[id].File && !files.settled(id) {
+			continue
+		}
+		taken[id] = side
+		if stays(id) {
+			// Nothing comes of the choice, so nothing of it is kept either: it is not for the day on which removals are allowed.
+			continue
+		}
+		if e := next[id].take(side, app, file); e != (Entry{}) {
+			next[id] = e
+		} else {
+			delete(next, id)
+		}
+	}
+
 	ids := slices.AppendSeq(make([]string, 0, len(app)+len(files.Now)+len(next)), maps.Keys(app))
 	ids = slices.AppendSeq(ids, maps.Keys(files.Now))
 	ids = slices.AppendSeq(ids, maps.Keys(next))
@@ -185,7 +213,19 @@ func Plan(app map[string]Object, files Files, ledger Ledger, o Options) ([]Actio
 
 	var actions []Action
 	for _, id := range slices.Compact(ids) {
-		if do, why := decide(app[id], files.Now[id], next[id], files.settled(id), files.Whole, o); do != "" {
+		e, side := next[id], taken[id]
+		if side == AppWins {
+			// What a call left is no change of the file. It is cleared once the file has the version of the application.
+			e.Left = ""
+		}
+		do, why := decide(app[id], files.Now[id], e, files.settled(id), files.Whole, o)
+		if stays(id) {
+			do, why = Keep, NotRemoved
+		}
+		if side != Nobody && why == "" {
+			why = Chosen
+		}
+		if do != "" {
 			actions = append(actions, Action{ID: id, Do: do, Why: why, App: app[id].Hash, File: files.Now[id]})
 		}
 	}
@@ -243,6 +283,26 @@ func (e Entry) inStep(file Hash, app Object) Entry {
 	}
 	return next
 }
+
+// take is the entry of an object once a person took a side. What the other side has counts as what both last had, so that only the side that was taken
+// has changed. The person saw what they gave up, and that includes an edit that is not published.
+func (e Entry) take(side Winner, app Object, file Hash) Entry {
+	chosen, other := app.Hash, file
+	if side == GitWins {
+		chosen, other = file, app.Hash
+	}
+	next := e.inStep(other, app)
+	if side == GitWins {
+		next.Left = app.Revision
+	}
+	if chosen == "" {
+		next.Held = Chosen
+	}
+	return next
+}
+
+// held says that the object is not removed, although one side has it no more.
+func (e Entry) held() bool { return e.Held != "" && e.Held != Chosen }
 
 // hold holds back the removals that look like a mistake: when one side has none of the objects that it had, or more than most of them are
 // missing. An application with an empty database, a key that sees no objects and a volume that is not the right one all look as if
@@ -305,7 +365,7 @@ func decide(app Object, file Hash, e Entry, settled, whole bool, o Options) (Do,
 		return towardApp(app, file, e, over, whole, o)
 	case app.Hash != "":
 		return Export, over
-	case e.Held != "":
+	case e.held():
 		return Hold, e.Held
 	}
 	return RemoveFile, over
@@ -325,9 +385,9 @@ func towardApp(app Object, file Hash, e Entry, over Why, whole bool, o Options) 
 	switch {
 	case file != "":
 		return Import, over
-	case e.Held != "":
+	case e.held():
 		return Hold, e.Held
-	case !whole:
+	case !whole && e.Held != Chosen:
 		return Wait, NotAsked
 	}
 	return RemoveObject, over
