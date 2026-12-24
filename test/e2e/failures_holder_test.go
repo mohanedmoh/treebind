@@ -306,12 +306,17 @@ func expectWaitingAgent(first, second syncTarget, epochFirst uint64, startedAt t
 // one that firstLog kept of that container.
 func expectHolderWokeUp(first syncTarget, firstLog *logFollower, frozen time.Time) {
 	By("checking what the first agent did when it was thawed")
-	output, err := utils.Run(exec.Command("kubectl", "get", "pod", first.syncPodName(), "-n", first.namespace, "-o",
-		"jsonpath={.status.containerStatuses[0].lastState.terminated.exitCode}|"+
-			"{.status.containerStatuses[0].lastState.terminated.reason}"))
-	Expect(err).NotTo(HaveOccurred(), "Failed to read the pod of the first Treebind")
-	ended := strings.Split(strings.TrimSpace(output), "|")
-	Expect(ended).To(HaveLen(2), "kubectl answered %q", output)
+	// The kubelet can show the new container, and count it, before it says how the one before it ended.
+	var ended []string
+	Eventually(func(g Gomega) {
+		output, err := utils.Run(exec.Command("kubectl", "get", "pod", first.syncPodName(), "-n", first.namespace, "-o",
+			"jsonpath={.status.containerStatuses[0].lastState.terminated.exitCode}|"+
+				"{.status.containerStatuses[0].lastState.terminated.reason}"))
+		g.Expect(err).NotTo(HaveOccurred(), "Failed to read the pod of the first Treebind")
+		ended = strings.Split(strings.TrimSpace(output), "|")
+		g.Expect(ended).To(HaveLen(2), "kubectl answered %q", output)
+		g.Expect(ended[0]).NotTo(BeEmpty(), "the pod does not say how the container that was frozen ended")
+	}, dodRestartBound).Should(Succeed())
 	events := podEvents(first)
 	logs := firstLog.logOfEndedContainer(Default)
 
