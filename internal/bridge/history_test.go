@@ -72,6 +72,8 @@ type history struct {
 	passes int
 	since  int
 	tornIn map[string]int
+	// forgets says that no text is remembered from one look to the next, so that something can happen at each of them.
+	forgets bool
 	// free says that the agent does not wait for an answer, so that its loop goes on. inPass is set during a pass.
 	free, inPass bool
 	// volatile has the files that the bridge wrote and that a loss of power can still take back, with what they were, and durable is the ledger that
@@ -110,6 +112,7 @@ func newHistory(t *testing.T, seed uint64, calm bool) *history {
 		h.world.app.form = own("x")
 	}
 	h.world.app.drafting, h.full, h.quiet = h.oneIn(2), !calm && h.oneIn(4), h.oneIn(2)
+	h.forgets = h.oneIn(2)
 	h.toDisk = h.disk
 	h.start()
 	for i := range firstObjects {
@@ -136,6 +139,9 @@ func (h *history) start() {
 	h.open(h.o)
 	h.bridge.s.App = (*actor)(h)
 	h.bridge.s.Canonical = func(id string, raw []byte) ([]byte, error) {
+		if h.forgets {
+			clear(h.bridge.known)
+		}
 		if !h.quiet {
 			h.point()
 		}

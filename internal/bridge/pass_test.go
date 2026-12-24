@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -1074,4 +1075,78 @@ func TestAnAnswerNamesAFewObjectsAndTheNumberOfTheRest(t *testing.T) {
 			t.Errorf("with reasons of %d bytes the answer has %d, want at most %d", n+1, len(got), maxAnswer)
 		}
 	}
+}
+
+// To bring an object into its form is most of the work of a pass, and at most passes nothing changed.
+func TestOnlyATextThatIsNewIsBroughtIntoItsForm(t *testing.T) {
+	w := newWorld(t, Options{RemoveObjects: true})
+	var brought []string
+	w.bridge.s.Canonical = func(id string, raw []byte) ([]byte, error) {
+		brought = append(brought, id)
+		return canonical(id, raw)
+	}
+	w.inStep("a", "b", "c")
+	did := func(why string, want ...string) {
+		t.Helper()
+		slices.Sort(brought)
+		if brought = slices.Compact(brought); !slices.Equal(brought, want) {
+			t.Errorf("%s: %q were brought into their form, want %q", why, brought, want)
+		}
+		brought = nil
+	}
+	brought = nil
+	w.want(w.called())
+	w.want(w.timed())
+	did("nothing is new")
+
+	w.app.objects["a"] = body("app")
+	w.want(w.called(), "export a")
+	did("one is new in the application", "a")
+	w.want(w.called())
+	w.pull("b", `{ "v": "git" }`)
+	w.want(w.called(), "import b")
+	w.want(w.called())
+	did("one is new in Git", "b")
+}
+
+// An object says its ID, so the bytes of one are no object under the name of another.
+func TestTheSameTextUnderAnotherIDIsNotTheSame(t *testing.T) {
+	w := newWorld(t, Options{})
+	w.bridge.s.Canonical = func(id string, raw []byte) ([]byte, error) {
+		if id != "a" {
+			return nil, errors.New("it says another ID")
+		}
+		return canonical(id, raw)
+	}
+	if _, err := w.bridge.version("a", []byte(body("one"))); err != nil {
+		t.Fatal(err)
+	}
+	if version, err := w.bridge.version("b", []byte(body("one"))); err == nil {
+		t.Errorf("the text of a is %s of b, want an error", version)
+	}
+}
+
+// What is remembered is what the last pass read, and no more.
+func TestATextThatIsGoneIsForgotten(t *testing.T) {
+	w := newWorld(t, Options{})
+	w.inStep("a", "b")
+	for i := range 20 {
+		w.app.objects["a"] = body(fmt.Sprint("version ", i))
+		w.want(w.called(), "export a")
+	}
+	w.want(w.called())
+	if n := len(w.bridge.known); n != 2 {
+		t.Errorf("%d texts are remembered, want those of the two objects", n)
+	}
+}
+
+func TestATextThatIsNoObjectIsReadAgain(t *testing.T) {
+	w := newWorld(t, Options{})
+	w.inStep("a")
+	w.pull("b", noObject)
+	for range 3 {
+		w.answered(w.called(), "b: ")
+	}
+	w.pull("b", body("git"))
+	w.want(w.called(), "import b")
 }
