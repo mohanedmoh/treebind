@@ -30,7 +30,10 @@ patch and say so in the notes of the bad release.
    in a pull request, and merge it. `hack/quickstart-version.sh` prints the
    version of the page. The release fails at its first step when the two differ,
    except that a pre-release may leave the page at a release that is not a
-   pre-release.
+   pre-release. [The recipe for n8n](recipes/n8n.md) names the version of the
+   bridge, with a `v`: set it too, and take away the note that the bridge is not
+   in a release yet, there and in [its guide](bridge.md). `make test-recipes`
+   fails when the pages do not fit together.
 4. Create an annotated tag on `main`, at that merge or after it, and push it:
    ```sh
    git tag -a v0.1.0 -m "v0.1.0"

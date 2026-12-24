@@ -32,7 +32,7 @@ jobs:
   # Decides whether the slow end-to-end suite is needed. A pull request that
   # touches only documentation and repository metadata skips it, unless it
   # touches the pages whose commands the quickstart job runs. The recipes run
-  # only when a recipe or a script that runs them is touched. It also says
+  # only when a recipe, the bridge or a script that runs them is touched. It also says
   # whether a line of the Helm pin of release.yml changed, for the chart job.
   changes:
     name: changes
@@ -72,7 +72,7 @@ jobs:
           else
             echo "helm-pin=false" >> "$GITHUB_OUTPUT"
           fi
-          if git diff --name-only "$BASE...$HEAD" | grep -qE '^(docs/(recipes/|quickstart\.md$)|hack/(pages|test-recipes)\.sh$)'; then
+          if git diff --name-only "$BASE...$HEAD" | grep -qE '^(docs/(recipes/|quickstart\.md$)|hack/(pages|test-recipes)\.sh$|integrations/|cmd/bridge/|internal/(bridge|canonical)/)'; then
             echo "recipes=true" >> "$GITHUB_OUTPUT"
           else
             echo "recipes=false" >> "$GITHUB_OUTPUT"
@@ -567,8 +567,8 @@ jobs:
       quickstart: true
 
   # The commands of the recipes of docs/, each with the application that it is for, run in the same way (hack/test-recipes.sh,
-  # `make test-recipes`). Their images are large and their applications change apart from Treebind, so they run for a change to a recipe
-  # or to the scripts, and every night, and not for every change of the code.
+  # `make test-recipes`). Their images are large and their applications change apart from Treebind, so they run for a change to a recipe,
+  # to the bridge that one of them needs or to the scripts, and every night, and not for every change of the code.
   recipes:
     name: recipes
     needs: changes
