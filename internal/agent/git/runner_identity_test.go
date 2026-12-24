@@ -34,7 +34,7 @@ const (
 func commitWith(t *testing.T, r *repo, runner *Runner) string {
 	t.Helper()
 	r.write("new.txt", t.Name()+"\n")
-	if _, err := r.run(runner, cmdAdd, "new.txt"); err != nil {
+	if _, err := r.run(runner, stage("new.txt")...); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.run(runner, cmdCommit, "--quiet", "--message=change"); err != nil {

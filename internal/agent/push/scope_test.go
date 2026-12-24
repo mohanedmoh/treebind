@@ -18,11 +18,14 @@ package push
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/treebind/treebind/internal/agent/gittest"
 	"github.com/treebind/treebind/internal/agent/paths"
 	"github.com/treebind/treebind/internal/agent/pull"
 	"github.com/treebind/treebind/internal/agent/subtree"
@@ -54,12 +57,14 @@ func (w *world) unplant(name string) string {
 
 // refused checks that the push was refused with PushOutOfScope, that its message names the commit and the path, that nothing
 // was sent and that the writer lock was checked once, before the check of what would be sent, and not again for a push.
-func (w *world) refused(err error, commit, path string) {
+func (w *world) refused(err error, commit string, says ...string) {
 	w.t.Helper()
 	before := w.remoteTip()
 	failure := w.wantFailure(err, ReasonPushOutOfScope)
-	if !strings.Contains(failure.Message, commit) || !strings.Contains(failure.Message, path) {
-		w.t.Errorf("message = %q, want the commit %s and the path %s named", failure.Message, commit, path)
+	for _, part := range append([]string{commit}, says...) {
+		if !strings.Contains(failure.Message, part) {
+			w.t.Errorf("message = %q, want %q in it", failure.Message, part)
+		}
 	}
 	if w.remoteTip() != before {
 		w.t.Error("the repository changed")
@@ -357,6 +362,48 @@ func TestAPushOfMoreCommitsThanABatchIsCheckedInFull(t *testing.T) {
 	})
 }
 
+// A push can change more paths than the agent holds of the output of a command, as the first one of a large directory that waited
+// for its host does. It is checked as a whole all the same, and a path outside the scope is found wherever it is.
+func TestAPushOfMorePathsThanTheOutputOfACommandHoldsIsCheckedInFull(t *testing.T) {
+	const limit = 1000
+	many := func(o *Options) { o.Git.MaxOutput = limit }
+	commit := func(w *world, name string) string {
+		w.t.Helper()
+		for i := range 20 {
+			gittest.Write(w.t, w.l, fmt.Sprintf("%s-%02d.json", name, i), name)
+		}
+		w.f.InCheckout(w.l, "add", "-A")
+		w.f.InCheckout(w.l, "commit", "-q", "-m", "many files of "+name)
+		if listed := w.f.InCheckout(w.l, "diff-tree", "-r", "--raw", "--no-abbrev", "HEAD~1", "HEAD"); len(listed) < 2*limit {
+			w.t.Fatalf("the commit is listed in %d bytes, and the test needs more than the limit", len(listed))
+		}
+		return w.head()
+	}
+
+	t.Run("all in the scope", func(t *testing.T) {
+		w := newWorld(t, base, many)
+		commit(w, "a")
+		commit(w, "b")
+
+		if got := w.mustPush(); got.Outcome != Pushed || got.Commits != 2 || w.remoteTip() != w.head() {
+			t.Fatalf("result = %+v, want the two commits pushed", got)
+		}
+	})
+
+	t.Run("five out of it", func(t *testing.T) {
+		w := newWorld(t, base, many)
+		commit(w, "a")
+		for i := range 5 {
+			gittest.Write(t, w.l, fmt.Sprintf("k%d/.env", i), "not to be sent\n")
+		}
+		planted := commit(w, "z")
+
+		_, err := w.push()
+
+		w.refused(err, planted, "k0/.env", "k1/.env", "k2/.env", "and 2 more")
+	})
+}
+
 // The commands of docs/recovering-from-a-conflict-or-a-rejected-push.md for a push that the agent refused, run as they are
 // written: the tracking ref is the repository's tip, the commits come off the branch, and the files of the scope that they had
 // are committed again and pushed, without the one outside it.
@@ -388,11 +435,17 @@ func TestTheCommandsForAPushOutOfTheScopeTakeThePlantedCommitOff(t *testing.T) {
 
 // Output that is not of the shape of diff-tree is an error, which shows what it got once quoted.
 func TestOutputThatIsNotAChangeIsAnError(t *testing.T) {
-	for _, err := range rawChanges([]byte("not a change\x00")) {
-		if err == nil || err.Error() != `diff-tree wrote "not a change" where a change was expected` {
+	for _, header := range []string{"not a change", ":100644 100644 a b", "::100644 100644 a b M"} {
+		if _, _, err := columnsOf(header); err == nil || err.Error() != "diff-tree wrote "+strconv.Quote(header)+" where a change was expected" {
 			t.Errorf("error = %v, want the output quoted once", err)
 		}
-		return
 	}
-	t.Error("no error")
+	// A list that is no list of changes, of the two files of a commit.
+	w := newWorld(t, base)
+	gittest.Write(t, w.l, "one.json", "1\n")
+	w.commit("two.json", "2\n")
+	err := w.pusher.checkDiff(context.Background(), "the commit", "diff-tree", "-r", "-z", "--name-only", "HEAD~1", "HEAD")
+	if err == nil || !strings.Contains(err.Error(), "nothing was pushed, because what the commit changes cannot be listed") {
+		t.Errorf("error = %v, want the push refused: nobody knows what it would send", err)
+	}
 }

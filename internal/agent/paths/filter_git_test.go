@@ -80,7 +80,9 @@ func TestGitAddStagesNothingWithAGitPathInTheWorkTree(t *testing.T) {
 	}{
 		{".GIT", true}, {"a/.Git/config", true}, {".git.", true}, {".git ", true}, {"GIT~1", true},
 		{"a/git~1/x", true}, {".git::$INDEX_ALLOCATION", true}, {`.git\x`, true},
+		{`a\.git`, true}, {`a\.GIT \x`, true}, {`a\b\git~1`, true}, {`x/a\.git:b/y`, true},
 		{".gitx", false}, {".git.x", false}, {"git~2", false}, {"a.git", false}, {".gitmodules", false},
+		{`a\.gitx`, false}, {`a\b.git`, false}, {`a\git~2`, false},
 	} {
 		o := newRepository(t)
 		writeFile(t, o.workTree, fileKeep)
@@ -102,7 +104,7 @@ func TestGitAddStagesNothingWithAGitPathInTheWorkTree(t *testing.T) {
 }
 
 // A symbolic link named .gitmodules is refused as well, which the filter cannot see in
-// a path. The stager has to leave such a link out (docs/adr/0022).
+// a path. The commit step finds such a link, and names it (docs/adr/0104).
 func TestGitAddStagesNothingWithALinkNamedGitmodules(t *testing.T) {
 	o := newRepository(t)
 	writeFile(t, o.workTree, fileKeep)

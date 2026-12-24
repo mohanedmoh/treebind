@@ -119,7 +119,7 @@ func TestRunningIsToldBeforeTheGitDirectoryIsLookedAt(t *testing.T) {
 	log := &runningLog{}
 	runner := r.runner(func(o *Options) { o.VerifyGitDir = true; o.Running = log.running })
 
-	_, err := r.run(runner, cmdAdd, "new.txt")
+	_, err := r.run(runner, stage("new.txt")...)
 
 	if !errors.Is(err, ErrGitDirUntrusted) {
 		t.Fatalf("got %v, want the Git directory refused", err)

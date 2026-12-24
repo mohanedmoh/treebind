@@ -343,7 +343,7 @@ func TestTheRunnerWithVerifyRefusesAGitDirectoryWithAFilterAndStartsNothing(t *t
 		r := agentRepo(t)
 		marker := arm(t, r)
 
-		if _, err := r.run(r.runner(), cmdAdd, "new.txt"); err != nil {
+		if _, err := r.run(r.runner(), stage("new.txt")...); err != nil {
 			t.Fatal(err)
 		}
 
@@ -353,7 +353,7 @@ func TestTheRunnerWithVerifyRefusesAGitDirectoryWithAFilterAndStartsNothing(t *t
 		r := agentRepo(t)
 		marker := arm(t, r)
 
-		_, err := r.run(r.runner(func(o *Options) { o.VerifyGitDir = true }), cmdAdd, "new.txt")
+		_, err := r.run(r.runner(func(o *Options) { o.VerifyGitDir = true }), stage("new.txt")...)
 
 		if !errors.Is(err, ErrGitDirUntrusted) {
 			t.Fatalf("error = %v, want ErrGitDirUntrusted", err)

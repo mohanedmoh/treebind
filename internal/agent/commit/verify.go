@@ -63,7 +63,7 @@ const (
 	commitMaxFiles = 10000
 	commitMaxBytes = 1 << 30
 	// slowestRead is the bytes a second at which files are reckoned to be read at the least, for the time that a read
-	// or a git add of them is given beside the timeout of a command.
+	// or the staging of them is given beside the timeout of a command.
 	slowestRead = 2 << 20
 )
 
@@ -330,10 +330,13 @@ func (c *Committer) readWithin(ctx context.Context, root *os.Root, observer *sca
 	return content{}, fmt.Errorf("%s: %w", change.Path, err)
 }
 
-// add stages the settled files, and returns the paths of those that it staged, as literal pathspecs, and the ones that it dropped. A removal behind a directory that is a link now, or of a name that a directory has taken, is
-// taken out of the index by name, because git add refuses a path beyond a link and reads all that is in a directory. Git stages none of a list that has a path it cannot take, so after a
-// failure the files that are not as they were any more are dropped, from held too, and the rest is tried again.
-func (c *Committer) add(ctx context.Context, settled []scan.Change, held map[string]content) (given, dropped []string, err error) {
+// add stages the settled files, and returns the changes that it staged and the paths of the ones that it dropped. A removal
+// behind a directory that is a link now, or of a name that a directory has taken, is taken out of the index whatever the work
+// tree has, because git update-index refuses a path beyond a link and a directory. Git stages none of a list that has a path it
+// cannot take, so after a failure the files that are not as they were any more are dropped, from held too, and the rest is tried
+// again.
+func (c *Committer) add(ctx context.Context, settled []scan.Change, held map[string]content) (
+	given []scan.Change, dropped []string, err error) {
 	behind, list, err := c.split(scan.NewObserver(c.o.Layout.WorkTree), settled, held)
 	if err != nil {
 		return nil, nil, err
@@ -346,11 +349,11 @@ func (c *Committer) add(ctx context.Context, settled []scan.Change, held map[str
 			return nil, nil, err
 		}
 		if len(list) == 0 {
-			return specsOf(settled), dropped, nil
+			return settled, dropped, nil
 		}
 		failed := c.stage(ctx, c.timeFor(bytesOf(settled)), list)
 		if failed == nil {
-			return specsOf(settled), dropped, nil
+			return settled, dropped, nil
 		}
 		if attempt == stageAttempts || ctx.Err() != nil {
 			return nil, nil, failed
@@ -392,17 +395,8 @@ func bytesOf(changes []scan.Change) int64 {
 	return bytes
 }
 
-// specsOf is the literal pathspecs of the changes.
-func specsOf(changes []scan.Change) []string {
-	list := make([]string, len(changes))
-	for i, change := range changes {
-		list[i] = literal + change.Path
-	}
-	return list
-}
-
-// split tells the removals that git add is not given, behind a link or of a name that is a directory now, as paths, from
-// what it takes, as literal pathspecs.
+// split tells the removals that Git does not take from the work tree, behind a link or of a name that is a directory now, from
+// what it takes.
 func (c *Committer) split(observer *scan.Observer, settled []scan.Change, held map[string]content) (behind, list []string, err error) {
 	for _, change := range settled {
 		beyond, err := observer.BeyondLink(change.Path)
@@ -419,7 +413,7 @@ func (c *Committer) split(observer *scan.Observer, settled []scan.Change, held m
 				continue
 			}
 		}
-		list = append(list, literal+change.Path)
+		list = append(list, change.Path)
 	}
 	return behind, list, nil
 }
@@ -536,8 +530,8 @@ func databaseRule(root *os.Root, p string, held content) (paths.Reason, error) {
 }
 
 // check holds what is staged against what was judged settled, and takes out of the index what is not that: a file that
-// was written while it was staged, a database that came into use, and anything that the list did not name, which the
-// literal path of a file that is a directory now takes in. It returns how many files are left to commit, the settled
+// was written while it was staged, a database that came into use, and anything that was not given, as the removals of the
+// files of a directory whose place a file took that is taken out. It returns how many files are left to commit, the settled
 // ones that were taken out because they changed, the ones taken out because of a database, and lost, the ones that were
 // as they should be and went with them: taking a file out of the index takes out what could only be there beside it, as
 // the removal of the files of a directory of its name. What Git lists is read as it comes, and not held.

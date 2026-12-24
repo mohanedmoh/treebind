@@ -11,6 +11,8 @@
   has settled again
 - Extended by: [0075](0075-the-agent-signs-its-commits-with-an-ssh-key-of-the-treebind.md), on 2026-12-16, which signs the commit with an SSH key when
   the Treebind names one
+- Superseded in part by: [0104](0104-many-files-at-once-fit-the-default-memory-of-the-sync-container.md), on 2026-12-24, which stages the files by their
+  names with `git update-index`, and not with `git add` and patterns
 
 ## Context
 

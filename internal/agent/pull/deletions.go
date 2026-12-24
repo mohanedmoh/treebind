@@ -23,6 +23,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/treebind/treebind/internal/agent/checkout"
 	"github.com/treebind/treebind/internal/agent/git"
 )
 
@@ -45,13 +46,13 @@ func (p *Puller) checkDeletions(ctx context.Context, from, to string) error {
 		// A checkout with no commit has nothing for an update to remove.
 		return nil
 	}
-	listed, err := p.names(ctx, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=D", "--name-only", from, to)
+	listed, err := p.git.List(ctx, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=D", "--name-only", from, to)
 	if errors.Is(err, git.ErrOutputLimit) {
 		// No number: a cap that was raised may be more than the files that fit the limit, and a person who removes
 		// files does not shorten the list, which is of the commits.
 		return p.fail(ReasonTooManyDeletions, "the update would remove so many files that Treebind cannot list them. "+nothingWritten+
-			"It cannot be let through from here: put the files back in the repository with a commit, and push the removal again in "+
-			"steps that each remove fewer files")
+			"Put the files back in the repository with a commit, and push the removal again in steps that each remove fewer files"+
+			checkout.ListHint)
 	}
 	if err != nil {
 		return p.fail(ReasonPullFailed, "the files that the update removes cannot be listed: %v", err)
@@ -73,7 +74,7 @@ func (p *Puller) checkDeletions(ctx context.Context, from, to string) error {
 	}
 	// The refusal that no number lifts comes first, so that a person who is told to raise the number is not
 	// refused again for the other.
-	left, err := p.names(ctx, "ls-tree", "-z", "--name-only", to)
+	left, err := p.git.List(ctx, "ls-tree", "-z", "--name-only", to)
 	if err != nil {
 		return p.fail(ReasonPullFailed, "the files of the branch cannot be listed: %v", err)
 	}

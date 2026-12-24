@@ -18,8 +18,8 @@ package push
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/treebind/treebind/internal/agent/git"
@@ -73,27 +73,25 @@ func (p *Pusher) SameChange(ctx context.Context, closedHead, head string) (bool,
 	if err != nil {
 		return false, err
 	}
-	return slices.Equal(was, now), nil
+	return was == now, nil
 }
 
-// changes lists what differs between two commits, one entry for each path, as its status, the mode and the object that it has in the
-// second, and its name, in order. A rename is a removal and an addition, so that the same listing is made from commits that Git
-// would pair differently.
-func (p *Pusher) changes(ctx context.Context, from, to string) ([]string, error) {
-	out, err := p.git.Run(ctx, "diff-tree", "-r", "--no-renames", "--no-commit-id", "--ignore-submodules=none", "--raw", "-z", from, to, "--")
-	if err != nil {
-		return nil, p.fail(err, "the files that differ between %s and %s cannot be listed: %v", from, to, err)
-	}
-	fields := strings.Split(strings.TrimRight(string(out.Stdout), "\x00"), "\x00")
-	var listed []string
-	for i := 0; i+1 < len(fields); i += 2 {
-		// :<mode before> <mode after> <object before> <object after> <status>
-		columns := strings.Fields(strings.TrimPrefix(fields[i], ":"))
-		if len(columns) != 5 {
-			return nil, &Error{Reason: ReasonPushFailed, Message: fmt.Sprintf("Git listed the files that differ between %s and %s in a form that the agent does not read", from, to)}
+// changes is a digest of what differs between two commits: for each path its status, the mode and the object that it has in the
+// second, and its name, in the order of Git, which is the one of the names. A rename is a removal and an addition, so that the same
+// digest is made from commits that Git would pair differently.
+func (p *Pusher) changes(ctx context.Context, from, to string) (digest [sha256.Size]byte, err error) {
+	sum := sha256.New()
+	err = p.git.EachPair(ctx, func(header, path string) error {
+		modes, objects, err := columnsOf(header)
+		if err != nil {
+			return err
 		}
-		listed = append(listed, columns[4]+" "+columns[1]+" "+columns[3]+" "+fields[i+1])
+		// What it is in the second commit: the mode, and the object and the status, which come last.
+		_, _ = fmt.Fprintf(sum, "%s %s %s\x00", modes[len(modes)-1], strings.Join(objects[len(objects)-2:], " "), path)
+		return nil
+	}, "diff-tree", "-r", "--no-renames", "--no-commit-id", "--ignore-submodules=none", "--raw", "-z", from, to, "--")
+	if err != nil {
+		return digest, p.fail(err, "the files that differ between %s and %s cannot be listed: %v", from, to, err)
 	}
-	slices.Sort(listed)
-	return listed, nil
+	return [sha256.Size]byte(sum.Sum(nil)), nil
 }

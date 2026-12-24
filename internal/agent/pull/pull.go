@@ -817,7 +817,7 @@ func (p *Puller) checkRemoved(ctx context.Context, from, to string) error {
 	if from == "" {
 		return nil
 	}
-	removed, err := p.names(ctx, "ls-files", "-z", "--deleted")
+	removed, err := p.git.List(ctx, "ls-files", "-z", "--deleted")
 	if errors.Is(err, git.ErrOutputLimit) {
 		return p.failUnlisted("so many files were removed from the directory")
 	}
@@ -828,7 +828,7 @@ func (p *Puller) checkRemoved(ctx context.Context, from, to string) error {
 		return nil
 	}
 	// The files that the update adds or changes: one that it deletes is gone on both sides.
-	changed, err := p.names(ctx, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=d", "--name-only", from, to)
+	changed, err := p.git.List(ctx, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=d", "--name-only", from, to)
 	if errors.Is(err, git.ErrOutputLimit) {
 		return p.failUnlisted("the update changes so many files")
 	}
@@ -859,7 +859,7 @@ func (p *Puller) checkRemoved(ctx context.Context, from, to string) error {
 func (p *Puller) failUnlisted(cause string) *Error {
 	return p.fail(ReasonBlocked, "the checkout was not updated, because %s that Treebind cannot list them, and so cannot tell whether "+
 		"the update changes one that was removed. Treebind does not write over a file that was removed; let the removals be "+
-		"committed, or put the files back, and the next pull goes on", cause)
+		"committed, or put the files back, and the next pull goes on"+checkout.ListHint, cause)
 }
 
 // inTheWay lists the files that the update changes and that have a local edit or are untracked, for
@@ -868,14 +868,14 @@ func (p *Puller) inTheWay(ctx context.Context, from, to string) []string {
 	var changed []string
 	var err error
 	if from == "" {
-		changed, err = p.names(ctx, "ls-tree", "-r", "-z", "--name-only", to)
+		changed, err = p.git.List(ctx, "ls-tree", "-r", "-z", "--name-only", to)
 	} else {
-		changed, err = p.names(ctx, "diff-tree", "-r", "-z", "--no-renames", "--name-only", from, to)
+		changed, err = p.git.List(ctx, "diff-tree", "-r", "-z", "--no-renames", "--name-only", from, to)
 	}
 	if err != nil {
 		return nil
 	}
-	local, err := p.names(ctx, "ls-files", "-z", "--modified", "--others")
+	local, err := p.git.List(ctx, "ls-files", "-z", "--modified", "--others")
 	if err != nil {
 		return nil
 	}
@@ -924,21 +924,6 @@ func (p *Puller) try(ctx context.Context, args ...string) (string, error) {
 	return "", err
 }
 
-// names runs a command that lists paths, each ended with a NUL.
-func (p *Puller) names(ctx context.Context, args ...string) ([]string, error) {
-	out, err := p.git.Run(ctx, args...)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for name := range strings.SplitSeq(string(out.Stdout), "\x00") {
-		if name != "" {
-			names = append(names, name)
-		}
-	}
-	return names, nil
-}
-
 // fail returns an *Error. The last of the arguments that is an error is the one underneath. One
 // that is a refusal to run Git against the Git directory is the error of the checkout for that.
 func (p *Puller) fail(reason, format string, args ...any) *Error {
@@ -955,6 +940,10 @@ func (p *Puller) fail(reason, format string, args ...any) *Error {
 	// What Git wrote after the kill says nothing of why, and a fetch that it ended is no host that cannot be reached.
 	if hint := checkout.MemoryHint(e.Err); hint != "" {
 		e.Message += hint
+		return e
+	}
+	if errors.Is(e.Err, git.ErrOutputLimit) {
+		e.Message += checkout.ListHint
 		return e
 	}
 	if git.SigningKeyUnusable(e.Err) {

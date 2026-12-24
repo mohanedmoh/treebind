@@ -50,8 +50,12 @@ const (
 	// A fetch of a large repository needs a longer one, given per call.
 	DefaultTimeout = 2 * time.Minute
 
-	// DefaultMaxOutput is how much a command may write to its standard output.
+	// DefaultMaxOutput is how much a command may write to its standard output, in a container of up to 128 MiB. One with more
+	// memory takes the same part of it (maxOutputPart).
 	DefaultMaxOutput = 16 << 20
+
+	// maxOutputPart is the part of the memory limit of the container that the output of a command may take.
+	maxOutputPart = 8
 
 	// stderrLimit is how much of the end of the standard error is kept. The
 	// reason a command failed is its last lines.
@@ -435,7 +439,7 @@ func New(o Options) (*Runner, error) {
 		r.timeout = DefaultTimeout
 	}
 	if r.maxOutput == 0 {
-		r.maxOutput = DefaultMaxOutput
+		r.maxOutput = max(DefaultMaxOutput, r.cgroup.memoryLimit()/maxOutputPart)
 	}
 	r.settings = r.configArgs()
 	r.env = r.environment()
@@ -461,12 +465,13 @@ func checkDir(name, path string) error {
 // the place of any name here, and a name that is not here is refused before an
 // alias could answer to it. Left out on purpose: diff, log and show, which run
 // external diff programs and text converters; submodule and clone, which fetch
-// submodules; gc and maintenance, which detach from the call and pack the refs; and every
+// submodules; add, which takes patterns and holds a lot of memory for many files
+// (docs/adr/0104); gc and maintenance, which detach from the call and pack the refs; and every
 // command that starts an editor, a mergetool or another program the agent does not use. repack
 // is in, for the maintenance of the Git directory (docs/adr/0043): it runs in the call, and it
 // packs objects and never refs.
 var allowed = map[string]bool{
-	"add": true, subcommandCatFile: true, "checkout": true, "checkout-index": true, subcommandCommit: true,
+	subcommandCatFile: true, "checkout": true, "checkout-index": true, subcommandCommit: true,
 	subcommandCommitTree: true, "diff-index": true, "diff-tree": true, subcommandFetch: true, "for-each-ref": true,
 	"hash-object": true, "init": true, "ls-files": true, subcommandLsRemote: true, "ls-tree": true,
 	"merge": true, "merge-base": true, subcommandPush: true, "read-tree": true, "reset": true,
@@ -494,6 +499,37 @@ func (r *Runner) RunTimeout(ctx context.Context, timeout time.Duration, args ...
 	return r.run(ctx, timeout, args)
 }
 
+// RunInput is RunTimeout for a command that reads its standard input, which every other one gets empty: a list of names that is
+// too long for its arguments.
+func (r *Runner) RunInput(ctx context.Context, timeout time.Duration, input io.Reader, args ...string) (Result, error) {
+	if err := vet(args); err != nil {
+		return Result{}, err
+	}
+	return r.runInto(ctx, timeout, args, input, &boundedBuffer{max: r.maxOutput})
+}
+
+// List runs a git subcommand whose output is names that a NUL ends, as -z writes them, with the Runner's timeout, and returns
+// them. Only the names are held, where the caller of Run holds its output, a copy of it as text and the names, and they are
+// bounded as the output of Run is.
+func (r *Runner) List(ctx context.Context, args ...string) ([]string, error) {
+	var names []string
+	var size int64
+	err := r.Each(ctx, func(name string) error {
+		if size += int64(len(name)) + 1; size > r.maxOutput {
+			return &Error{Subcommand: args[0], Cause: ErrOutputLimit, MaxOutput: r.maxOutput}
+		}
+		names = append(names, name)
+		return nil
+	}, args...)
+	if err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+// MaxOutput is how much of the output of a command the Runner holds, for a caller of Each that holds what it is given.
+func (r *Runner) MaxOutput() int64 { return r.maxOutput }
+
 // maxRecord is the longest record that Each takes: a path is at most a few thousand bytes, and what Git writes with
 // one a few hundred.
 const maxRecord = 64 << 10
@@ -507,7 +543,7 @@ func (r *Runner) Each(ctx context.Context, each func(record string) error, args 
 		return err
 	}
 	out := &boundedBuffer{max: maxRecord, each: each}
-	if _, err := r.runInto(ctx, 0, args, out); err != nil {
+	if _, err := r.runInto(ctx, 0, args, nil, out); err != nil {
 		if out.err != nil {
 			return out.err
 		}
@@ -519,6 +555,24 @@ func (r *Runner) Each(ctx context.Context, each func(record string) error, args 
 	return out.err
 }
 
+// EachPair is Each for a command that writes two records for each file, as diff-tree and diff-index do with --raw -z: what
+// changed, and then the path. It calls each with the two of every file as they come.
+func (r *Runner) EachPair(ctx context.Context, each func(change, path string) error, args ...string) error {
+	var change string
+	half := false
+	err := r.Each(ctx, func(record string) error {
+		if half = !half; half {
+			change = record
+			return nil
+		}
+		return each(change, record)
+	}, args...)
+	if err == nil && half {
+		return &Error{Subcommand: args[0], Cause: errors.New("its output ends in the middle of a file")}
+	}
+	return err
+}
+
 // Stream runs a git subcommand and writes its standard output to out as it comes, with a timeout of its own, in place of
 // the Runner's, as RunTimeout has. The output is not held, so it has no limit as a whole: the caller bounds what it reads,
 // as by the size of a blob that it looked up. An error of out stops the command, and is returned.
@@ -527,7 +581,7 @@ func (r *Runner) Stream(ctx context.Context, timeout time.Duration, out io.Write
 		return err
 	}
 	buffer := &boundedBuffer{to: out}
-	if _, err := r.runInto(ctx, timeout, args, buffer); err != nil {
+	if _, err := r.runInto(ctx, timeout, args, nil, buffer); err != nil {
 		if buffer.err != nil {
 			return buffer.err
 		}
@@ -759,7 +813,7 @@ func (r *Runner) CheckVersion(ctx context.Context) error {
 // can use the ones the agent does not.
 func (r *Runner) run(ctx context.Context, timeout time.Duration, args []string) (Result, error) {
 	if r.source == nil || len(args) == 0 || !asksRepository[args[0]] {
-		return r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
+		return r.runInto(ctx, timeout, args, nil, &boundedBuffer{max: r.maxOutput})
 	}
 	return r.runWithToken(ctx, timeout, args)
 }
@@ -772,7 +826,7 @@ func (r *Runner) runWithToken(ctx context.Context, timeout time.Duration, args [
 	if err := r.askSource(ctx, r.source.Ensure); err != nil {
 		return Result{}, &Error{Subcommand: sub, Cause: &tokenFailure{err: err}, Auth: authFailed(err), FromSource: true}
 	}
-	result, err := r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
+	result, err := r.runInto(ctx, timeout, args, nil, &boundedBuffer{max: r.maxOutput})
 	if !AuthenticationFailed(err) {
 		return result, err
 	}
@@ -786,7 +840,7 @@ func (r *Runner) runWithToken(ctx context.Context, timeout time.Duration, args [
 		// The host refuses the App itself, which says more than that it refused the token that was held.
 		return result, &Error{Subcommand: sub, Cause: &tokenFailure{err: renewErr, renewal: true}, Auth: true, FromSource: true}
 	case renewErr == nil && renewed:
-		result, err = r.runInto(ctx, timeout, args, &boundedBuffer{max: r.maxOutput})
+		result, err = r.runInto(ctx, timeout, args, nil, &boundedBuffer{max: r.maxOutput})
 	}
 	return result, fromSource(err)
 }
@@ -809,8 +863,8 @@ func (r *Runner) askSource(ctx context.Context, ask func(context.Context) error)
 	return ask(ctx)
 }
 
-// runInto is run with the buffer that takes the standard output.
-func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []string, stdout *boundedBuffer) (Result, error) {
+// runInto is run with what the command reads, which is nothing when it is nil, and the buffer that takes the standard output.
+func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []string, stdin io.Reader, stdout *boundedBuffer) (Result, error) {
 	if timeout <= 0 {
 		timeout = r.timeout
 	}
@@ -850,7 +904,8 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	cmd := r.command(ctx, args)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	// Stdin is nil, which is the null device: nothing can be asked.
+	// Without one Stdin is nil, which is the null device: nothing can be asked.
+	cmd.Stdin = stdin
 
 	// The kills for memory in the container so far, so that a command that one ended is told from one that failed by itself.
 	before, counted := r.cgroup.oomCounts()

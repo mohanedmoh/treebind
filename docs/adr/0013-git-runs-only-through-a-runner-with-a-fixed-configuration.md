@@ -36,6 +36,8 @@
   only when the count `oom` of `memory.events` rose too
 - Extended by: [0075](0075-the-agent-signs-its-commits-with-an-ssh-key-of-the-treebind.md), on 2026-12-16, which lets the Runner sign `commit` and
   `commit-tree` with an SSH key of the Treebind. The options that sign are still refused to its callers
+- Extended by: [0104](0104-many-files-at-once-fit-the-default-memory-of-the-sync-container.md), on 2026-12-24, which gives a command its standard
+  input when the caller has a list for it, as the names that `update-index` stages. Every other one still reads nothing
 
 ## Context
 

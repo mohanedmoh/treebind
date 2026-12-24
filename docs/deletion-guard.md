@@ -105,8 +105,9 @@ changes the same path is `Blocked` until you remove them or let them be committe
 
 - **Do not run `git gc` or `git pack-refs` in the Git directory.** They pack the refs into a `packed-refs`
   file, which the agent refuses in its Git directory (`GitDirUnsafe`).
-- **A very large update cannot be let through from here.** When the names of the files that an update removes
-  do not fit in 16 MiB, some hundred thousand files, the agent refuses it without a count, because it cannot
+- **A very large update is refused without a count.** When the names of the files that an update removes
+  do not fit in 16 MiB, some hundred thousand files, or in an eighth of the
+  [memory limit of the sync container](checkout.md#many-files-at-once) when that is more, the agent cannot
   list them. The list is of the commits and not of your directory, so removing files does not shorten it, and
   `spec.sync.maxDeletions` is not looked at. Put the files back in the repository with a commit, so that the
   update has little to remove, and push the removal again in steps that each remove fewer files, with

@@ -65,7 +65,7 @@ func TestSymlinksAreNotFollowed(t *testing.T) {
 			}
 			runner := r.runner()
 
-			if _, err := r.run(runner, cmdAdd, "-A"); err != nil {
+			if _, err := r.run(runner, stage("dirlink", "filelink")...); err != nil {
 				t.Fatal(err)
 			}
 
@@ -89,7 +89,7 @@ func TestSymlinksAreNotFollowed(t *testing.T) {
 				t.Errorf("the link is staged as %q, want the path it points to, %q", blob.Stdout, secret)
 			}
 
-			_, err = r.run(runner, cmdAdd, "--", "dirlink/secret")
+			_, err = r.run(runner, stage("dirlink/secret")...)
 			wantGitFailure(t, err, "beyond a symbolic link")
 		})
 	}

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -484,7 +485,8 @@ func TestAStaleIndexLockDoesNotStopAScan(t *testing.T) {
 }
 
 func TestAnUnfinishedMergeIsAFailureAndNotAGuess(t *testing.T) {
-	files := map[string]string{fileA: "1\n", fileB: "2\n", "c.txt": "3\n", "d.txt": "4\n", "e.txt": "5\n"}
+	// One is a file that the filter leaves out as a change, and an unfinished merge is one whatever its files are.
+	files := map[string]string{fileA: "1\n", fileB: "2\n", "c.key": "3\n", "d.txt": "4\n", "e.txt": "5\n"}
 	w := newWorld(t, "", files)
 	w.mustPlain("checkout", "-q", "-b", "other")
 	for name := range files {
@@ -506,7 +508,7 @@ func TestAnUnfinishedMergeIsAFailureAndNotAGuess(t *testing.T) {
 		t.Fatalf("error = %v, want a scan that failed", err)
 	}
 	// Five paths are unmerged, and the message names three of them, in order, and counts the rest.
-	for _, want := range []string{"5 paths are unmerged", "a.txt, b.txt, c.txt and 2 more"} {
+	for _, want := range []string{"5 paths are unmerged", "a.txt, b.txt, c.key and 2 more"} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("message = %q, want it to say %q", failure.Message, want)
 		}
@@ -538,8 +540,65 @@ func TestAListThatIsTooLongIsAFailureThatSaysSo(t *testing.T) {
 	if !errors.As(err, &failure) || failure.Reason != ReasonScanFailed || !errors.Is(err, git.ErrOutputLimit) {
 		t.Fatalf("error = %v, want a scan that failed with the output limit", err)
 	}
-	if !strings.Contains(failure.Message, "so many") {
-		t.Errorf("message = %q, want it to say that there are too many changes to list", failure.Message)
+	if !strings.Contains(failure.Message, "so many") || !strings.Contains(failure.Message, "spec.agent.resources.limits.memory") {
+		t.Errorf("message = %q, want it to say that there are too many changes to list, and the setting that helps", failure.Message)
+	}
+}
+
+// On a volume that folds case an application can give a directory of the branch another case, which is the same directory there. A
+// file that is new in it belongs in the directory of the branch, and one that the branch has is not new.
+func TestAVolumeThatFoldsCaseHasItsNewFilesInTheDirectoriesOfTheBranch(t *testing.T) {
+	f := gittest.New(t)
+	f.Publish(branchMain, map[string]string{"Dir/old.txt": "old\n", "\u00dcber/old.txt": "old\n", fileA: "first\n"})
+	l := f.Layout("")
+	if _, err := checkout.Open(context.Background(), f.CheckoutOptions(l, branchMain)); err != nil {
+		t.Fatal(err)
+	}
+	filter, err := paths.NewFilter(nil, nil, l.NeverSynced(), paths.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The disk of the test keeps case. The directories have the other case on it, and the volume that folds finds them under both.
+	folded := strings.NewReplacer("Dir", "dir", "\u00dcber", "\u00fcber")
+	for _, name := range []string{"Dir", "\u00dcber"} {
+		if err := os.Rename(filepath.Join(l.WorkTree, name), filepath.Join(l.WorkTree, folded.Replace(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Write(t, l, fileA, "changed\n")
+	gittest.Write(t, l, "dir/new.txt", "new\n")
+	gittest.Write(t, l, "\u00fcber/new.txt", "new\n")
+	gittest.Write(t, l, "other.txt", "new\n")
+	scanWith := func(ignoreCase bool) map[string]Change {
+		t.Helper()
+		g := f.GitOptions()
+		g.IgnoreCase = ignoreCase
+		s, err := New(Options{Layout: l, Git: g, Filter: filter})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.lstat = func(name string) (fs.FileInfo, error) { return os.Lstat(folded.Replace(name)) }
+		got, err := s.Scan(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		added := changes(t, got)
+		maps.DeleteFunc(added, func(_ string, c Change) bool { return c.Kind != Added })
+		return added
+	}
+
+	got := scanWith(true)
+	if want := []string{"Dir/new.txt", "other.txt", "\u00dcber/new.txt"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
+		t.Errorf("added = %q, want the new files as the branch spells their directories, %q", slices.Sorted(maps.Keys(got)), want)
+	}
+	for name, change := range got {
+		if !change.Seen.Present || change.Seen.Size != 4 {
+			t.Errorf("%s is seen as %+v, want the file that is there", name, change.Seen)
+		}
+	}
+	// A volume that keeps case holds another directory.
+	if got, want := slices.Sorted(maps.Keys(scanWith(false))), "dir/new.txt"; !slices.Contains(got, want) {
+		t.Errorf("added = %q, want %q as it is on a volume that keeps case", got, want)
 	}
 }
 

@@ -98,7 +98,8 @@ type Watch struct {
 
 // KillAt starts kill-at, which kills the first process of a container of a pod in the moment that the markers say,
 // from the node, and returns once the script watches, so that what makes the moment can be done after it. A marker
-// is +<path> for a file that has to be there and -<path> for one that must not, as the container sees them.
+// is +<path> for a file that has to be there and -<path> for one that must not, as the container sees them. A * in a path is any
+// part of a name.
 func KillAt(namespace, pod, container string, timeout time.Duration, markers ...string) (*Watch, error) {
 	return startWatch(append([]string{"kill-at", namespace, pod, container, seconds(timeout)}, markers...))
 }

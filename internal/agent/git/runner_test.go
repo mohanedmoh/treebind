@@ -373,7 +373,7 @@ func TestSSHCommand(t *testing.T) {
 
 func TestOnlyTheSubcommandsOfTheAgentCanBeRun(t *testing.T) {
 	wantAllowed := []string{
-		cmdAdd, cmdCatFile, cmdCheckout, "checkout-index", cmdCommit, subcommandCommitTree, cmdDiffIndex, "diff-tree",
+		cmdCatFile, cmdCheckout, "checkout-index", cmdCommit, subcommandCommitTree, cmdDiffIndex, "diff-tree",
 		cmdFetch, cmdForEachRef, "hash-object", "init", "ls-files", cmdLsRemote, "ls-tree", cmdMerge,
 		"merge-base", cmdPush, "read-tree", cmdRepack, "reset", "rev-list", cmdRevParse, "show-ref", cmdStatus,
 		"symbolic-ref", "update-index", "update-ref", "version", "write-tree",
@@ -386,7 +386,7 @@ func TestOnlyTheSubcommandsOfTheAgentCanBeRun(t *testing.T) {
 	marker := filepath.Join(root, "ran")
 	fake := fakeGit(t, root, fmt.Sprintf("echo ran >> '%s'", marker))
 	for _, args := range [][]string{
-		nil, {""}, {"submodule", "update"}, {"clone", "x"}, {"diff"}, {"log"}, {"show"}, {"config", "alias.x", "!y"},
+		nil, {""}, {cmdAdd, "-A"}, {"submodule", "update"}, {"clone", "x"}, {"diff"}, {"log"}, {"show"}, {"config", "alias.x", "!y"},
 		{"pull"}, {"gc"}, {"maintenance", "run"}, {"prune"}, {"pack-refs"}, {"reflog", "expire"}, {"Status"}, {"treebindtrap"}, {"-c", "core.hooksPath=/x", cmdStatus},
 		{"--exec-path=/x", cmdStatus}, {"-C", "/", cmdStatus}, {"status\n"}, {gitPath},
 	} {
@@ -1100,6 +1100,123 @@ func TestStreamWritesTheOutputAsItComesWhateverItAddsUpTo(t *testing.T) {
 	}
 	if err := r.Stream(context.Background(), 0, &got, "cat-file", "blob", strings.Repeat("0", 40)); err == nil {
 		t.Errorf("Stream of a blob that is not there worked")
+	}
+}
+
+func TestRunInputGivesACommandWhatItReads(t *testing.T) {
+	r, work := eachRunner(t)
+	names := []string{"a", "a[1]", "-dash", ":(top)b", "new\nline"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(work, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, err := r.RunInput(context.Background(), 0, strings.NewReader(strings.Join(names, "\x00")+"\x00"), "update-index", "--add", "-z", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.List(context.Background(), "ls-files", "-z")
+	slices.Sort(names)
+	if err != nil || !slices.Equal(got, names) {
+		t.Errorf("the index holds %q and %v, want %q", got, err, names)
+	}
+	if _, err := r.RunInput(context.Background(), 0, strings.NewReader("x"), "log"); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("RunInput(log) = %v, want it refused as Run refuses it", err)
+	}
+	// It has the time that it is given, which for a list of files is more than that of other commands.
+	slow := fakeGit(t, tempDir(t), "sleep 5", func(o *Options) { o.Timeout = time.Minute })
+	if _, err := slow.RunInput(context.Background(), 50*time.Millisecond, strings.NewReader("x"), "update-index"); !errors.Is(err, ErrTimeout) {
+		t.Errorf("RunInput = %v, want it stopped at its own timeout", err)
+	}
+	// A command that ends before it has read everything is a command that failed, and the agent does not wait for it.
+	if _, err := r.RunInput(context.Background(), 0, strings.NewReader(strings.Repeat("gone\x00", 1<<20)), "update-index", "-z", "--stdin"); err == nil {
+		t.Error("a list of files that are not there was taken")
+	}
+}
+
+// A list holds its names and nothing else of the output, and is bounded as the output of Run is.
+func TestListReturnsTheNamesUpToTheLimitOfTheOutput(t *testing.T) {
+	body := func(n int) string {
+		return "i=0; while [ $i -lt " + strconv.Itoa(n) + " ]; do printf '1234567\\0'; i=$((i+1)); done"
+	}
+	limit := func(o *Options) { o.MaxOutput = 80 }
+
+	got, err := fakeGit(t, tempDir(t), body(10), limit).List(context.Background(), "ls-files")
+	if err != nil || len(got) != 10 || got[9] != "1234567" {
+		t.Errorf("List = %q and %v, want ten names, which are the limit", got, err)
+	}
+
+	got, err = fakeGit(t, tempDir(t), body(11), limit).List(context.Background(), "ls-files")
+	var failure *Error
+	if !errors.As(err, &failure) || !errors.Is(err, ErrOutputLimit) || failure.Subcommand != "ls-files" || got != nil ||
+		!strings.Contains(err.Error(), "more than 80 bytes") {
+		t.Errorf("List = %q and %v, want no names and an error of the command for the limit, which it says", got, err)
+	}
+	if got, err := fakeGit(t, tempDir(t), "printf 'a\\0'; exit 3", limit).List(context.Background(), "ls-files"); err == nil || got != nil {
+		t.Errorf("List = %q and %v, want no names of a command that failed", got, err)
+	}
+}
+
+// The raw output of diff-tree and diff-index is what changed and then the path, for each file.
+func TestEachPairGivesWhatChangedWithItsPath(t *testing.T) {
+	const first = ":1 M|a"
+	stop := errors.New("enough")
+	pairs := func(body string) (got []string, err error) {
+		err = fakeGit(t, tempDir(t), body).EachPair(context.Background(), func(change, path string) error {
+			got = append(got, change+"|"+path)
+			if path == "stop" {
+				return stop
+			}
+			return nil
+		}, "diff-tree")
+		return got, err
+	}
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+		fails      func(error) bool
+	}{
+		{name: "two files", body: "printf ':1 M\\0a\\0:2 D\\0b c\\0'", want: []string{first, ":2 D|b c"}},
+		{name: "nothing that differs", body: "exit 0"},
+		{name: "a file that is refused", body: "printf ':1 M\\0stop\\0:2 D\\0b\\0'", want: []string{":1 M|stop"},
+			fails: func(err error) bool { return errors.Is(err, stop) }},
+		{name: "no path after the last change", body: "printf ':1 M\\0a\\0:2 D\\0'", want: []string{first},
+			fails: func(err error) bool { return strings.Contains(err.Error(), "ends in the middle") }},
+		{name: "a command that fails", body: "printf ':1 M\\0a\\0'; exit 3", want: []string{first},
+			fails: func(err error) bool { var failure *Error; return errors.As(err, &failure) && failure.ExitCode == 3 }},
+	} {
+		got, err := pairs(tc.body)
+		if !slices.Equal(got, tc.want) || (err != nil) != (tc.fails != nil) || err != nil && !tc.fails(err) {
+			t.Errorf("%s: EachPair gave %q and %v, want %q", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+// A container with more memory takes longer lists, so that its memory limit is the one setting for a directory with many files.
+func TestTheLimitOfTheOutputGrowsWithTheMemoryLimitOfTheContainer(t *testing.T) {
+	for _, tc := range []struct {
+		written string
+		limit   int64
+		want    int64
+	}{
+		{written: "max", limit: 0, want: 16 << 20},
+		{written: "67108864", limit: 64 << 20, want: 16 << 20},
+		{written: "134217728", limit: 128 << 20, want: 16 << 20},
+		{written: "1073741824", limit: 1 << 30, want: 128 << 20},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "memory.max"), []byte(tc.written+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := fakeGit(t, tempDir(t), "exit 0", func(o *Options) { o.Cgroup = dir })
+		if r.maxOutput != tc.want {
+			t.Errorf("with a memory limit of %s a command may write %d bytes, want %d", tc.written, r.maxOutput, tc.want)
+		}
+		if got := MemoryLimit(dir); got != tc.limit {
+			t.Errorf("MemoryLimit of %s = %d, want %d", tc.written, got, tc.limit)
+		}
 	}
 }
 

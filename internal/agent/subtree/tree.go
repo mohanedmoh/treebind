@@ -97,8 +97,8 @@ func formatTree(entries []entry) []byte {
 	return out.Bytes()
 }
 
-// objects reads and writes the trees of one repository through the Runner, which has no standard input: a tree that is written
-// is given to Git as a file, in the state directory, where the scan leaves it out.
+// objects reads and writes the trees of one repository through the Runner. A tree that is written is given to Git as a file, in the
+// state directory, where the scan leaves it out.
 type objects struct {
 	git *git.Runner
 	// scratch is the directory the file is made in.

@@ -108,7 +108,7 @@ func TestACommitAndACommitTreeOfARunnerWithAKeyAreSignedAndVerify(t *testing.T) 
 	r := newSigningRepo(t)
 	r.write("new.txt", "new\n")
 	runner := r.signing()
-	if _, err := r.run(runner, "add", "new.txt"); err != nil {
+	if _, err := r.run(runner, stage("new.txt")...); err != nil {
 		t.Fatal(err)
 	}
 

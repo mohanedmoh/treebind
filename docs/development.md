@@ -171,8 +171,8 @@ of the container can kill or stop, so they kill and freeze it from its node, thr
 GitHub's runners and current Linux distributions do. The specs remove that pod when they end. The first of them kills the agent
 between two steps, as an out-of-memory kill does, and checks that its container comes back in the same pod, waits a TTL of the
 writer lock that the killed agent did not give up, takes it with a higher epoch, and brings in what was written on both sides while
-it was down ([#55](https://github.com/treebind/treebind/issues/55)). The next ones kill the agent in the middle of `git add` and
-in the middle of the files of an update, and kill a Git that the agent started in the middle of `git add`, each on a burst of 3000
+it was down ([#55](https://github.com/treebind/treebind/issues/55)). The next ones kill the agent while Git stages the files of a
+commit and in the middle of the files of an update, and kill the Git that stages the files of a commit, each on a burst of 3000
 small files, which with their objects take about 25 MB of the node's disk until the spec removes its claim and its repository.
 
 Another takes the ssh remote away while the application writes a file and a commit is pushed from Git in the pod of the remote, and

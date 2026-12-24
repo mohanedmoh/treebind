@@ -26,7 +26,7 @@ import (
 )
 
 func TestACommitThatTheKernelKilledForMemorySaysWhatToDo(t *testing.T) {
-	binary, cgroup := gittest.KilledForMemoryAt(t, "add", "", "")
+	binary, cgroup := gittest.KilledForMemoryAt(t, "update-index", "", "")
 	w := newWorld(t, "", base, func(o *Options) { o.Git.Git, o.Git.Cgroup = binary, cgroup })
 	w.write(fileNew, "new\n")
 

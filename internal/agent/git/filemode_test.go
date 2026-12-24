@@ -53,7 +53,7 @@ func TestIgnoreCaseKeepsAnotherSpellingOfATrackedNameFromBeingANewFile(t *testin
 	if err := os.WriteFile(filepath.Join(work, "README"), []byte("a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run(plain, "add", "--", "README")
+	run(plain, stage("README")...)
 	run(plain, "commit", "--quiet", "-m", "one")
 	// On a disk that keeps case the other spelling is a file of its own, which stands for the one that the volume gives back.
 	if err := os.WriteFile(filepath.Join(work, "readme"), []byte("a\n"), 0o644); err != nil {
@@ -97,7 +97,7 @@ func TestIgnoreFileModeHidesAChangeOfTheExecutableBit(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run(seeing, "add", "--", "run.sh")
+	run(seeing, stage("run.sh")...)
 	run(seeing, "commit", "--quiet", "-m", "one")
 	if err := os.Chmod(script, 0o644); err != nil {
 		t.Fatal(err)

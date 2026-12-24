@@ -249,14 +249,14 @@ func (w *world) remove(name string) {
 	}
 }
 
-// refusingAdd is a git whose add is refused as by a full volume while the file refuse is there, and that counts its adds in the
-// file added.
+// refusingAdd is a git that is refused as by a full volume when it stages files, while the file refuse is there, and that counts
+// in the file added how often it is to stage some.
 func refusingAdd(t *testing.T, real, refuse, added string) string {
 	t.Helper()
 	stand := filepath.Join(t.TempDir(), "git")
 	script := `#!/bin/sh
 for arg in "$@"; do
-  if [ "$arg" = add ]; then
+  if [ "$arg" = --stdin ]; then
     echo x >> '` + added + `'
     if [ -e '` + refuse + `' ]; then
       echo 'error: unable to write loose object file: No space left on device' >&2

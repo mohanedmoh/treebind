@@ -322,8 +322,8 @@ Treebind again. When the Treebind does not come back in sync after a check of fa
 and say so; the first check of failure that cannot begin fails on its own.
 
 **What is not here.** The specs of failure that need the node stay in the end-to-end suite (`make test-e2e-failures`,
-[local development](development.md)): the agent killed from the node between two steps, in the middle of `git add` and in the middle
-of the files of an update, a holder of the lock frozen so that a second agent takes it over, and a volume filled up. They kill or
+[local development](development.md)): the agent killed from the node between two steps, while Git stages the files of a commit and in
+the middle of the files of an update, a holder of the lock frozen so that a second agent takes it over, and a volume filled up. They kill or
 freeze a process through a privileged pod with the process namespace of the node, which this suite does not have.
 
 ## Reading the report

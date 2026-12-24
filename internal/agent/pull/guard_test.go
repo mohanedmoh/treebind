@@ -363,9 +363,9 @@ func TestPullSaysTooManyDeletionsWhenTheNamesDoNotFitTheOutputLimit(t *testing.T
 	got := errorOf(t, err, ReasonTooManyDeletions)
 	if !strings.Contains(got.Message, "so many files") || !strings.Contains(got.Message, "Nothing was written") ||
 		strings.Contains(got.Message, "100") || strings.Contains(got.Message, "remove those files") ||
-		!strings.Contains(got.Message, "put the files back") {
+		!strings.Contains(got.Message, "Put the files back") || strings.Count(got.Message, moreMemory) != 1 {
 		t.Errorf("message = %q, want that so many files go that Treebind cannot list them, with no number, which a cap that was raised would make false, "+
-			"and no advice to remove files, which does not help", got.Message)
+			"no advice to remove files, which does not help, and once the setting that does", got.Message)
 	}
 	w.wantAt(t, w.tip)
 }

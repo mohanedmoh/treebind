@@ -34,6 +34,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/treebind/treebind/internal/agent/app"
@@ -154,6 +155,18 @@ func main() {
 	os.Exit(code)
 }
 
+// memoryPart is the part of the memory limit of the container that the agent's own process keeps to.
+const memoryPart = 4
+
+// keepMemory makes the agent collect its garbage before it holds more than its part of what the container may use,
+// which it shares with the Git that it runs. It is a limit that the runtime goes above rather than fail. A container
+// with no limit has none.
+func keepMemory(cgroup string) {
+	if limit := git.MemoryLimit(cgroup); limit > 0 {
+		debug.SetMemoryLimit(limit / memoryPart)
+	}
+}
+
 // passwdSource is the passwd file of the image, which the one that the agent writes starts from. A test replaces it.
 var passwdSource = passwd.SystemFile
 
@@ -173,8 +186,8 @@ func runCommand(args []string, stderr io.Writer) int {
 	return exitOK
 }
 
-// cgroupDir is where the cgroup of the container is mounted in the sync pod.
-const cgroupDir = "/sys/fs/cgroup"
+// cgroupDir is where the cgroup of the container is mounted in the sync pod. A test replaces it.
+var cgroupDir = "/sys/fs/cgroup"
 
 // agentOptions is what the agent runs with: its settings, the check of the operator's token,
 // the checkout that it makes once the volume is in order, the pulls that follow it, and the scans for
@@ -201,6 +214,7 @@ func exitCodeOf(err error) int {
 
 // run does what main does, with its environment and its output passed in.
 func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int {
+	keepMemory(cgroupDir)
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 
 	settings, err := config.FromEnv(getenv)

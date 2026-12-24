@@ -137,7 +137,7 @@ var traps = []struct {
 		marker := plantFilter(r, "clean")
 		r.write(".gitattributes", "* filter=x\n")
 		r.write(fileA, "changed\n")
-		return armed{args: []string{cmdAdd, fileA}, marker: marker}
+		return armed{args: stage(fileA), marker: marker}
 	}},
 	{name: "a filter that .gitattributes in the work tree selects, on checkout", need: needAttrSource, arm: func(_ *testing.T, r *repo) armed {
 		// Committed before the filter exists, so that arming it does not run it.
@@ -154,7 +154,7 @@ var traps = []struct {
 		r.write("../attributes", "* filter=x\n")
 		r.config("core.attributesFile", attributes)
 		r.write(fileA, "changed\n")
-		return armed{args: []string{cmdAdd, fileA}, marker: marker}
+		return armed{args: stage(fileA), marker: marker}
 	}},
 	{name: "an alias that no built-in command shadows", arm: func(_ *testing.T, r *repo) armed {
 		script, marker := r.trap("alias")
@@ -378,7 +378,7 @@ func TestAStagedBlobIsTheBytesOfTheFile(t *testing.T) {
 		if blob := r.plain(cmdCatFile, "blob", ":plain.txt"); blob == crlf {
 			t.Fatal("plain Git did not convert the line endings, so the test proves nothing")
 		}
-		if _, err := r.run(r.runner(), cmdAdd, "runner.txt"); err != nil {
+		if _, err := r.run(r.runner(), stage("runner.txt")...); err != nil {
 			t.Fatal(err)
 		}
 		blob, err := r.run(r.runner(), cmdCatFile, "blob", ":runner.txt")
@@ -401,7 +401,7 @@ func TestAStagedBlobIsTheBytesOfTheFile(t *testing.T) {
 		if blob := r.plain(cmdCatFile, "blob", ":plain.txt"); blob == crlf {
 			t.Fatal("plain Git did not convert the line endings, so the test proves nothing")
 		}
-		if _, err := r.run(r.runner(), cmdAdd, "runner.txt"); err != nil {
+		if _, err := r.run(r.runner(), stage("runner.txt")...); err != nil {
 			t.Fatal(err)
 		}
 		blob, err := r.run(r.runner(), cmdCatFile, "blob", ":runner.txt")

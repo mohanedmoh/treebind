@@ -102,6 +102,10 @@ func (c cgroup) memoryLimit() int64 {
 	return n
 }
 
+// MemoryLimit is the memory limit of the container whose cgroup is mounted at the directory, in bytes, or zero when it has none
+// or no file says.
+func MemoryLimit(dir string) int64 { return cgroup(dir).memoryLimit() }
+
 // memoryText says why a process was killed for memory, with the memory limit of the container in MiB, as Kubernetes writes
 // 128Mi, when it is known. Only a kill that the container's own count says its limit left no memory for is blamed on the
 // limit: the node, or a limit above the container's, kills a process of a container that is within its own too.

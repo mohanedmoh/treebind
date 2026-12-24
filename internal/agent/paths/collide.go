@@ -112,3 +112,56 @@ func foldRune(r rune) rune {
 	}
 	return least
 }
+
+// Spelled is a name as a tree spells it.
+type Spelled struct {
+	Name string
+	// File is true when the tree has a file of the name.
+	File bool
+}
+
+// SpelledIn returns the names, in their order, as a tree spells them whose files list gives: the longest part of a name that the
+// tree has when case does not count, the name itself or a directory on the way to it, is as the tree has it. On a volume that
+// folds case that is the same file or directory, whatever the volume calls it. Letters fold as they do for Collisions, and what
+// is held of the tree is the parts that the names have.
+func SpelledIn(list func(each func(name string) error) error, names []string) ([]Spelled, error) {
+	seed := maphash.MakeSeed()
+	hashOf := func(name string) uint64 { return maphash.String(seed, foldName(name)) }
+	wanted := map[uint64]Spelled{}
+	for _, name := range names {
+		for part := range namesOf(name) {
+			wanted[hashOf(part)] = Spelled{}
+		}
+	}
+	// The files of a directory come one after the other, and its name is looked at for the first of them.
+	var last string
+	err := list(func(name string) error {
+		dir := name[:strings.LastIndexByte(name, '/')+1]
+		for part := range namesOf(name) {
+			if part != name && strings.HasPrefix(last, part+"/") {
+				continue
+			}
+			hash := hashOf(part)
+			if as, ok := wanted[hash]; ok && as.Name == "" {
+				wanted[hash] = Spelled{Name: strings.Clone(part), File: part == name}
+			}
+		}
+		last = dir
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	spelled := make([]Spelled, len(names))
+	for i, name := range names {
+		spelled[i] = Spelled{Name: name}
+		for end := len(name); end > 0; end = strings.LastIndexByte(name[:end], '/') {
+			// Two folded names with one hash are not the same name.
+			if as := wanted[hashOf(name[:end])]; as.Name != "" && foldName(as.Name) == foldName(name[:end]) {
+				spelled[i] = Spelled{Name: as.Name + name[end:], File: as.File && end == len(name)}
+				break
+			}
+		}
+	}
+	return spelled, nil
+}

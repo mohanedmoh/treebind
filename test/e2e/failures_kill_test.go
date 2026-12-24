@@ -44,14 +44,15 @@ const (
 	agentMount    = "/work"
 	agentStateDir = agentMount + "/.treebind"
 	// indexLock is the lock of the index, which Git holds while it writes the index and renames into place when it is done, and
-	// commitPaths the file of the paths of a commit, which the agent writes just before git add and removes just after
-	// (internal/agent/commit). With both there, git add is in the middle.
-	indexLock   = agentStateDir + "/git/index.lock"
-	commitPaths = agentStateDir + "/commit-paths"
+	// newObjects the directory in which Git keeps the objects that it makes until it has made all of them. With both there, Git is in
+	// the middle of staging files: git reset, which comes before it, makes no object, and git commit after it only a few, of the
+	// directories.
+	indexLock  = agentStateDir + "/git/index.lock"
+	newObjects = agentStateDir + "/git/objects/tmp_objdir-*"
 	// updateJournal is there from just before the files of an update are written until just after (internal/agent/pull).
 	updateJournal = agentStateDir + "/updating"
 
-	// burstFiles small files are written in burstDir at once. On a laptop Git adds 3000 of them in about 0.4 seconds and writes
+	// burstFiles small files are written in burstDir at once. On a laptop Git stages 3000 of them in about 0.4 seconds and writes
 	// them in a fast-forward in about 0.15 seconds, and on kind there the watch looked every 4 to 7 microseconds. With their
 	// objects they take about 25 MB of the volume. Their names are numbers of one width from burstFirst, so that the order of the
 	// names, in which Git writes them, is the order of the numbers.
@@ -63,8 +64,9 @@ const (
 	// the pull, and the moments that pass while the container freezes or the Git stops.
 	momentBound = 3 * time.Minute
 
-	// gitAddWord is in the arguments of the git add of a commit, and of no other Git that the agent runs.
-	gitAddWord = "--pathspec-from-file="
+	// stagingWord is in the arguments of the git update-index that stages the files of a commit, and of no other Git that the agent
+	// runs: it reads their names.
+	stagingWord = "--stdin"
 )
 
 var (
@@ -75,9 +77,9 @@ var (
 	// before it applied it again.
 	updateUndone = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg=pull check=Pull outcome=Passed .*the update from \S+ to \S+ ` +
 		`was cut off, and was undone, and the next pull applies it again: \d+ file\(s\) put back, (\d+) removed`)
-	// commitFailedInAdd is the line in which the commit step says that its git add was killed.
-	commitFailedInAdd = regexp.MustCompile(`(?m)^time=\S+ level=WARN msg=commit check=Commit outcome=Failed reason=CommitFailed ` +
-		`.*git add was killed \(signal 9\)`)
+	// commitFailedInStaging is the line in which the commit step says that the Git that staged its files was killed.
+	commitFailedInStaging = regexp.MustCompile(`(?m)^time=\S+ level=WARN msg=commit check=Commit outcome=Failed reason=CommitFailed ` +
+		`.*git update-index was killed \(signal 9\)`)
 	// stepRemovedIndexLock is the line in which a pull or a commit says that it removed the lock of the index first.
 	stepRemovedIndexLock = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg=(pull|commit) check=(Pull|Commit) outcome=Passed ` +
 		`.*removed the lock file that a Git command that was stopped left: index\.lock`)
@@ -87,14 +89,14 @@ var (
 
 // killMidStep declares the Contexts of the kills in the middle of a step, in the Context of the failure specs.
 func killMidStep() {
-	Context("when the agent is killed in the middle of git add", func() {
+	Context("when the agent is killed while Git stages the files of a commit", func() {
 		target := failureTarget("kill-add")
 		BeforeAll(func() { setUpFailure(target) })
 		AfterAll(func() { tearDownFailure(target) })
 		AfterEach(func() { afterKill(target) })
 
 		It("should remove the lock of the index when it starts again and commit each file once", func() {
-			killInGitAdd(target)
+			killInStaging(target)
 		})
 	})
 
@@ -120,34 +122,34 @@ func killMidStep() {
 		})
 	})
 
-	Context("when a Git that the agent started is killed in the middle of git add", func() {
+	Context("when the Git that stages the files of a commit is killed", func() {
 		target := failureTarget("kill-git")
 		BeforeAll(func() { setUpFailure(target) })
 		AfterAll(func() { tearDownFailure(target) })
 		AfterEach(func() { afterKill(target) })
 
 		It("should fail that commit, remove the lock of the index and commit each file once, in the same container", func() {
-			killGitInAdd(target)
+			killGitInStaging(target)
 		})
 	})
 }
 
-// killInGitAdd kills the agent, from the node, while its git add stages a burst of files that the application wrote, and checks
-// that the container comes back once in the same pod, that the new agent removes the lock of the index that git add left, and
+// killInStaging kills the agent, from the node, while its Git stages a burst of files that the application wrote, and checks
+// that the container comes back once in the same pod, that the new agent removes the lock of the index that Git left, and
 // that each file is added by one commit on the remote.
-func killInGitAdd(t syncTarget) {
+func killInStaging(t syncTarget) {
 	before := syncedAtSeed(t)
 
-	By("watching from the node for git add of a commit, and writing a burst of files in the pod of the application")
-	watch, err := utils.KillAt(t.namespace, t.syncPodName(), failureAgentContainer, momentBound, "+"+indexLock, "+"+commitPaths)
-	Expect(err).NotTo(HaveOccurred(), "Failed to watch for git add")
+	By("watching from the node for the staging of a commit, and writing a burst of files in the pod of the application")
+	watch, err := utils.KillAt(t.namespace, t.syncPodName(), failureAgentContainer, momentBound, "+"+indexLock, "+"+newObjects)
+	Expect(err).NotTo(HaveOccurred(), "Failed to watch for the staging")
 	t.appWriteBurst()
-	awaitStrike(watch, "the agent was not killed in the middle of git add")
+	awaitStrike(watch, "the agent was not killed in the middle of the staging")
 	killed := time.Now()
 
 	t.restartedOnceAfterKill(before)
 
-	By("checking in its log that the new agent removed the lock of the index that git add left")
+	By("checking in its log that the new agent removed the lock of the index that Git left")
 	Expect(t.agentLog(Default)).To(MatchRegexp(checkoutRemovedIndexLock.String()))
 
 	expectBurstCommittedOnce(t, killed)
@@ -203,25 +205,25 @@ func killInUpdate(t syncTarget) {
 	t.expectRestarts(before, 1)
 }
 
-// killGitInAdd kills the git add of a commit, from inside the container of the agent, while the agent runs, as the out-of-memory
-// killer can pick the largest process of a container, and checks that the commit fails, that a later step removes the lock of the
-// index that git add left, and that each file is added by one commit on the remote, without the container being started again.
-func killGitInAdd(t syncTarget) {
+// killGitInStaging kills the Git that stages the files of a commit, from inside the container of the agent, while the agent runs, as
+// the out-of-memory killer can pick the largest process of a container, and checks that the commit fails, that a later step removes
+// the lock of the index that Git left, and that each file is added by one commit on the remote, without the container being started
+// again.
+func killGitInStaging(t syncTarget) {
 	before := syncedAtSeed(t)
 
-	By("watching in the container of the agent for its git add, and writing a burst of files in the pod of the application")
-	watch, err := utils.KillGitAt(t.namespace, t.syncPodName(), failureAgentContainer, momentBound, gitAddWord,
-		"+"+indexLock, "+"+commitPaths)
-	Expect(err).NotTo(HaveOccurred(), "Failed to watch for git add")
+	By("watching in the container of the agent for the staging of a commit, and writing a burst of files in the pod of the application")
+	watch, err := utils.KillGitAt(t.namespace, t.syncPodName(), failureAgentContainer, momentBound, stagingWord, "+"+indexLock)
+	Expect(err).NotTo(HaveOccurred(), "Failed to watch for the staging")
 	t.appWriteBurst()
-	awaitStrike(watch, "the git add of the agent was not killed")
+	awaitStrike(watch, "the Git that staged the files was not killed")
 	killed := time.Now()
 
 	By("checking in its log that the commit failed, that a later step removed the lock of the index, and that a commit was made")
 	Eventually(func(g Gomega) {
 		logs := t.agentLog(g)
-		failed := commitFailedInAdd.FindStringIndex(logs)
-		g.Expect(failed).NotTo(BeNil(), "the commit step did not say that its git add failed")
+		failed := commitFailedInStaging.FindStringIndex(logs)
+		g.Expect(failed).NotTo(BeNil(), "the commit step did not say that its staging failed")
 		logs = logs[failed[1]:]
 		removed := stepRemovedIndexLock.FindStringIndex(logs)
 		g.Expect(removed).NotTo(BeNil(), "no step said that it removed the lock of the index after the commit failed")
