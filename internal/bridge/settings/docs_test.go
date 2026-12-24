@@ -27,7 +27,7 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// TestThePageHasEveryFieldAndWhatItIsWhenLeftOut holds the table of docs/bridge.md to the fields of the file and to careful.
+// TestThePageHasEveryFieldAndWhatItIsWhenLeftOut holds docs/bridge.md to the file: its examples can be read, and its table has the fields and careful.
 func TestThePageHasEveryFieldAndWhatItIsWhenLeftOut(t *testing.T) {
 	data, err := os.ReadFile("../../../docs/bridge.md")
 	if err != nil {
@@ -35,6 +35,12 @@ func TestThePageHasEveryFieldAndWhatItIsWhenLeftOut(t *testing.T) {
 	}
 	_, text, _ := strings.Cut(string(data), "\n## The settings\n")
 	text, _, _ = strings.Cut(text, "\n## ")
+	installed(t)
+	for _, block := range regexp.MustCompile("(?s)```yaml\n(.*?)```").FindAllStringSubmatch(text, -1) {
+		if _, err := load(t, block[1]); err != nil {
+			t.Errorf("the page has settings that cannot be read:\n%s%v", block[1], err)
+		}
+	}
 	got := map[string]string{}
 	for _, row := range regexp.MustCompile("(?m)^\\| `([^`]+)` \\| (?:`([^`]+)` )?\\|").FindAllStringSubmatch(text, -1) {
 		got[row[1]] = row[2]

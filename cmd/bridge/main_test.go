@@ -38,6 +38,7 @@ import (
 
 	"github.com/treebind/treebind/internal/bridge"
 	"github.com/treebind/treebind/internal/bridge/service"
+	"github.com/treebind/treebind/internal/bridge/settings"
 )
 
 // play has the test binary be the driver of an application that is the file it names.
@@ -153,7 +154,7 @@ func newPlace(t *testing.T, objects ...object) place {
 	for _, o := range objects {
 		have[o.ID] = o
 	}
-	settings := fmt.Sprintf(`
+	content := fmt.Sprintf(`
 volume: %s
 files: files
 state: state
@@ -166,7 +167,7 @@ port: %d
 tokenFile: %s
 `, p.dir, os.Args[0], p.port, p.token)
 	if err := errors.Join(free.Close(), os.MkdirAll(filepath.Join(p.dir, "files"), 0o755), write(p.app, have),
-		os.WriteFile(p.config, []byte(settings), 0o600), os.WriteFile(p.token, []byte(secret+"\n"), 0o600)); err != nil {
+		os.WriteFile(p.config, []byte(content), 0o600), os.WriteFile(p.token, []byte(secret+"\n"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(play, p.app)
@@ -420,7 +421,16 @@ func TestTheProgramIsCopiedIntoADirectory(t *testing.T) {
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o755 {
 		t.Errorf("the copy has the mode %v, %v", info.Mode(), err)
 	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+	for _, app := range settings.Apps {
+		script := filepath.Join(dir, app.File)
+		if got, err := os.ReadFile(script); err != nil || len(got) == 0 || !bytes.Equal(got, app.Script) {
+			t.Errorf("the driver %s has %d bytes, %v", app.File, len(got), err)
+		}
+		if info, err := os.Stat(script); err != nil || info.Mode().Perm() != 0o644 {
+			t.Errorf("the driver has the mode %v, %v", info.Mode(), err)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1+len(settings.Apps) {
 		t.Errorf("the directory has %v, %v", entries, err)
 	}
 	if code, _, errs := command(t, "install", filepath.Join(dir, "none")); code != exitFailed || errs == "" {

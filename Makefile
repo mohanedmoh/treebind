@@ -185,6 +185,10 @@ test-quickstart: setup-test-e2e ko ## Run the commands of docs/quickstart.md and
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KO=$(KO) KUBECTL=$(KUBECTL) RELEASED=$(RELEASED) hack/test-quickstart.sh
 	$(MAKE) cleanup-test-e2e
 
+.PHONY: test-drivers
+test-drivers: ## Run the tests of the drivers of the bridge (integrations/), which need Node.js.
+	node --test $(wildcard integrations/*/*.test.mjs)
+
 .PHONY: test-recipes
 test-recipes: setup-test-e2e ko ## Run the commands of the recipes of docs/recipes/ (RECIPES="name..." for some of them) on a Kind cluster, with the chart and the images of the checkout (RELEASED=1: of the release that the quickstart installs). Expected an isolated environment using Kind.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) KO=$(KO) KUBECTL=$(KUBECTL) RELEASED=$(RELEASED) hack/test-recipes.sh $(RECIPES)

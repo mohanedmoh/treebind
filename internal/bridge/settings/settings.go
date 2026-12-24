@@ -21,8 +21,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"sigs.k8s.io/yaml"
@@ -47,6 +50,8 @@ type Settings struct {
 
 // file is how the settings are written.
 type file struct {
+	// App is an application that the bridge knows. It stands for the object, and for the driver when none is written.
+	App           string   `json:"app"`
 	Volume        string   `json:"volume"`
 	Files         string   `json:"files"`
 	State         string   `json:"state"`
@@ -74,7 +79,7 @@ var careful = file{
 // winners has what a person writes for each side that can win.
 var winners = map[string]bridge.Winner{"report": bridge.Nobody, "git": bridge.GitWins, "app": bridge.AppWins}
 
-// Load reads the settings. Only what the bridge cannot know has to be there: the driver, and what an object is. A field that is not known is an error. The
+// Load reads the settings. Only what the bridge cannot know has to be there: the application, or else its driver and what an object is. A field that is not known is an error. The
 // error names the first field that is not known, or else all that are missing or wrong.
 func Load(path string) (Settings, error) {
 	data, err := os.ReadFile(path)
@@ -109,13 +114,8 @@ func (f file) settings() (Settings, error) {
 		Options: bridge.Options{RemoveObjects: f.RemoveObjects, MaxRemovals: f.MaxRemovals}, Port: f.Port, TokenFile: f.TokenFile,
 	}
 	r := &reader{}
-	for _, needed := range []struct {
-		name  string
-		there bool
-	}{{"driver", len(f.Driver) > 0}, {"object.id", f.Object.ID != ""}, {"object.keep", len(f.Object.Keep) > 0}} {
-		if !needed.there {
-			r.wrong(needed.name, "it is not there")
-		}
+	if err := f.application(r, &s); err != nil {
+		return s, err
 	}
 	for _, path := range [][2]string{{"volume", f.Volume}, {"tokenFile", f.TokenFile}} {
 		if !filepath.IsAbs(path[1]) {
@@ -144,4 +144,33 @@ func (f file) settings() (Settings, error) {
 		r.wrong("port", "%d is no port", f.Port)
 	}
 	return s, errors.Join(r.errs...)
+}
+
+// application sets what the app stands for, or says what is missing where there is none.
+func (f file) application(r *reader, s *Settings) (err error) {
+	names := strings.Join(slices.Sorted(maps.Keys(Apps)), ", ")
+	object := f.Object.ID != "" || len(f.Object.Keep) > 0
+	app, known := Apps[f.App]
+	switch {
+	case known && object:
+		r.wrong("object", "it comes with the app")
+	case known:
+		if s.Object = app.object; len(f.Driver) == 0 {
+			s.Driver, err = app.driver()
+		}
+	case f.App != "":
+		r.wrong("app", "%q is not one that the bridge knows, which are %s", f.App, names)
+	case len(f.Driver) == 0 && !object:
+		r.wrong("app", "it is not there. Name %s, or write the driver and the object of another application", names)
+	default:
+		for _, needed := range []struct {
+			name  string
+			there bool
+		}{{"driver", len(f.Driver) > 0}, {"object.id", f.Object.ID != ""}, {"object.keep", len(f.Object.Keep) > 0}} {
+			if !needed.there {
+				r.wrong(needed.name, "it is not there")
+			}
+		}
+	}
+	return err
 }
