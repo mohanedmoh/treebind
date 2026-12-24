@@ -75,6 +75,34 @@ func (s Settings) canonical(id string, raw []byte) ([]byte, error) {
 	return out, nil
 }
 
+// text is what was read of an object: its ID, since the same bytes under another ID are another object, and the hash of the bytes.
+type text struct {
+	id  string
+	sum [sha256.Size]byte
+}
+
+// known is the version that a text is of, and the last pass that read it.
+type known struct {
+	hash Hash
+	pass int
+}
+
+// version gives the version of an object from a text of it. One that is no object is read again each time.
+func (b *Bridge) version(id string, raw []byte) (Hash, error) {
+	t := text{id: id, sum: sha256.Sum256(raw)}
+	k, is := b.known[t]
+	if !is {
+		body, err := b.s.canonical(id, raw)
+		if err != nil {
+			return "", err
+		}
+		k.hash = HashOf(body)
+	}
+	k.pass = b.passes
+	b.known[t] = k
+	return k.hash, nil
+}
+
 // openDirectory opens a directory of the volume, and makes the parts of the way to it that are not there when it is to. A link in the way is
 // refused. What is in the synced directory comes from the repository, and a link there could lead to the directory of the sync agent, or to the one
 // of another application.
@@ -120,8 +148,8 @@ func openPart(in *os.Root, part string, create bool) (*os.Root, error) {
 // directory is the synced directory, as one pass has it open. Its files are found from there and not from the root of the volume, so a pull
 // that puts something else in its place leads the pass nowhere.
 type directory struct {
-	settings Settings
-	names    *os.Root
+	version func(id string, raw []byte) (Hash, error)
+	names   *os.Root
 	// self is the directory as a file, to list it, to rename into it and to wait until it is on the disk.
 	self *os.File
 }
@@ -135,7 +163,7 @@ func (b *Bridge) openSynced() (*directory, error) {
 	if err != nil {
 		return nil, errors.Join(err, names.Close())
 	}
-	return &directory{settings: b.s, names: names, self: self}, nil
+	return &directory{version: b.version, names: names, self: self}, nil
 }
 
 func (d *directory) close() error { return errors.Join(d.self.Close(), d.names.Close()) }
@@ -164,8 +192,8 @@ func (d *directory) list() (files map[string]Hash, strangers []string, err error
 
 // look is what was found of the file of one object.
 type look struct {
-	// body is the object in its canonical form. The hash is empty when there is no file, and unusableFile when err says why it is no object.
-	body []byte
+	// raw is what is in the file. The hash is empty when there is no file, and unusableFile when err says why it is no object.
+	raw  []byte
 	hash Hash
 	err  error
 	info fs.FileInfo
@@ -176,13 +204,14 @@ func (d *directory) look(id string) look {
 	if errors.Is(err, fs.ErrNotExist) {
 		return look{}
 	}
+	var version Hash
 	if err == nil {
-		raw, err = d.settings.canonical(id, raw)
+		version, err = d.version(id, raw)
 	}
 	if err != nil {
 		return look{hash: unusableFile, err: err, info: info}
 	}
-	return look{body: raw, hash: HashOf(raw), info: info}
+	return look{raw: raw, hash: version, info: info}
 }
 
 // read reads a regular file and nothing else, and says what file it was before the first byte was read. What is in the directory comes from the

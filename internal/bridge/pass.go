@@ -110,6 +110,10 @@ type Bridge struct {
 	unsaved Ledger
 	// resting has the imports that failed and are not to be tried again yet.
 	resting map[string]rest
+	// known has the version of each text that the last pass read, and passes counts them. To bring a text into its form is most of the work of a
+	// pass, and in most of them no text is new.
+	known  map[text]known
+	passes int
 	// toDisk is toDisk, but in a test.
 	toDisk func(*os.File) error
 }
@@ -128,7 +132,7 @@ func openWith(s Settings, toDisk func(*os.File) error) (*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Bridge{s: s, volume: volume, staged: stagedPrefix + rand.Text(), toDisk: toDisk}
+	b := &Bridge{s: s, volume: volume, staged: stagedPrefix + rand.Text(), known: map[text]known{}, toDisk: toDisk}
 	if err := b.take(); err != nil {
 		return nil, errors.Join(err, b.Close())
 	}
@@ -246,6 +250,7 @@ func (b *Bridge) Pass(ctx context.Context, whole func() bool) (Result, error) {
 	if ledger == nil && !b.asked {
 		return Result{NotStarted: true}, nil
 	}
+	b.passes++
 	p := &pass{b: b, asked: whole != nil, result: Result{NewLedger: ledger == nil || lost}}
 	if p.files, err = b.openSynced(); err != nil {
 		return p.result, err
@@ -279,6 +284,7 @@ func (p *pass) run(ctx context.Context, ledger Ledger, whole func() bool) error 
 	if err != nil {
 		return err
 	}
+	maps.DeleteFunc(p.b.known, func(_ text, k known) bool { return k.pass != p.b.passes })
 	files := Files{Now: now, Before: p.b.before, Whole: whole != nil && whole()}
 	if whole != nil && !files.Whole {
 		// The agent gave up. The pass before may have been a moment ago, and says nothing about a file that is being written.
@@ -322,10 +328,10 @@ func (p *pass) readApp(ctx context.Context) (map[string]Object, error) {
 			continue
 		}
 		object := Object{Hash: unusableObject, Revision: l.Revision, Edited: l.Edited}
-		if body, err := p.b.s.canonical(l.ID, l.Body); err != nil {
+		if version, err := p.b.version(l.ID, l.Body); err != nil {
 			p.broken[l.ID] = err
 		} else {
-			object.Hash = HashOf(body)
+			object.Hash = version
 		}
 		objects[l.ID], p.objects[l.ID] = object, l
 	}
@@ -458,11 +464,17 @@ func (p *pass) toApp(ctx context.Context, do Do, call caller) {
 		if o.Err = found.err; o.Err != nil || p.rests(o) {
 			continue
 		}
-		if size+len(found.body) > maxCall {
+		var body []byte
+		if o.File != "" {
+			if body, o.Err = p.b.s.canonical(o.ID, found.raw); o.Err != nil {
+				continue
+			}
+		}
+		if size+len(body) > maxCall {
 			send()
 		}
-		size += len(found.body)
-		changes = append(changes, Change{ID: o.ID, Body: found.body, Revision: p.objects[o.ID].Revision})
+		size += len(body)
+		changes = append(changes, Change{ID: o.ID, Body: body, Revision: p.objects[o.ID].Revision})
 		outcomes = append(outcomes, o)
 	}
 	send()
@@ -543,11 +555,11 @@ func (b *Bridge) now(id string, l *Listed) (Hash, error) {
 	case l.Revision == "":
 		return "", errors.New("the driver did not say at which revision it is now")
 	}
-	body, err := b.s.canonical(id, l.Body)
+	version, err := b.version(id, l.Body)
 	if err != nil {
 		return "", fmt.Errorf("what the application has now cannot be used: %w", err)
 	}
-	return HashOf(body), nil
+	return version, nil
 }
 
 const (

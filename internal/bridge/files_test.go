@@ -184,6 +184,7 @@ func TestTheLastLookIsAfterTheStaging(t *testing.T) {
 	w.app.objects["a"] = body("app")
 	staged := 0
 	w.bridge.s.Canonical = func(id string, raw []byte) ([]byte, error) {
+		clear(w.bridge.known)
 		found, err := os.ReadFile(filepath.Join(w.root, stateDir, w.bridge.staged))
 		if err == nil && string(found) == body("app") {
 			staged++
@@ -221,7 +222,8 @@ func TestAPullDuringTheLastLookIsNotWrittenOver(t *testing.T) {
 			var after string
 			looks := 0
 			w.bridge.s.Canonical = func(id string, raw []byte) ([]byte, error) {
-				// The object, the file, the object once more to write it, and the last look at the file.
+				// The object, the file, the object once more to write it, and the last look at the file, when none is remembered.
+				clear(w.bridge.known)
 				if looks++; looks == 4 {
 					meanwhile(w)
 					after = w.file("a")
