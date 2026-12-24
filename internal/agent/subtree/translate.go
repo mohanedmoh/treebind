@@ -41,7 +41,8 @@ type Translation struct {
 // Translate makes the commits that the checkout has and the repository lacks again as commits of the repository, and returns the
 // one that the head is. A commit of the repository has the parents of the commit it is made of, each as the commit of the
 // repository it stands for, and the tree of the repository with the directory replaced by the tree of the commit: nothing outside
-// the directory changes. The message is as it was, and the author and the committer are Options.Author.
+// the directory changes, and a merge has it as the tip that was merged has it. The message is as it was, and the author and the
+// committer are Options.Author.
 //
 // A commit that says it is a snapshot is not made again: it stands for the commit of the repository that it says it is of, and
 // that is how a commit with an older snapshot for a parent, or a merge of the repository's branch, gets its parents. It is
@@ -191,9 +192,8 @@ func (t *translating) again(ctx context.Context, commit string, object commitObj
 	if t.author == nil {
 		return "", errors.New("subtree: the commits of the agent have no valid author, and the Commit check says what is wrong with spec.commit")
 	}
-	base := emptyTree
 	var realParents []string
-	for i, parent := range parents {
+	for _, parent := range parents {
 		real, ok := t.standsFor[parent]
 		if !ok {
 			var err error
@@ -205,13 +205,17 @@ func (t *translating) again(ctx context.Context, commit string, object commitObj
 					"sent, so there is no commit of the repository for it to stand on", short(commit), short(parent))
 			}
 		}
-		if i == 0 {
-			var err error
-			if base, err = t.treeOfReal(ctx, real); err != nil {
-				return "", err
-			}
-		}
 		realParents = append(realParents, real)
+	}
+	// What is outside the directory is as the last parent has it. A merge is what followLocal makes of the commits that waited and of
+	// the tip of the repository, in that order: those commits stand on an older commit of the repository, so taking the files from
+	// them would undo what the repository has changed since outside the directory, and the push refuses that.
+	base := emptyTree
+	if len(realParents) > 0 {
+		var err error
+		if base, err = t.treeOfReal(ctx, realParents[len(realParents)-1]); err != nil {
+			return "", err
+		}
 	}
 	tree, err := t.objects.replace(ctx, base, t.segments, object.tree)
 	if err != nil {

@@ -130,6 +130,10 @@ the tip. Its tree is the tree of that commit with the directory replaced, which 
 changed, and its message and its author are the commit's, the author being the one of `spec.commit`. A commit of the agent cannot
 change a file outside the directory, and a change that someone else makes there never stands in its way: the commit is made on the tip
 that was fetched, and after a pull it is sent again on the new tip with no conflict. A merge of a `followLocal` resolution is a merge.
+It has the files outside the directory as the tip of the repository has them, which is its last parent. (Until `v0.1.0-beta.2` it had
+them as its first parent has them, which is a commit that waited and stands on an older commit of the repository. So a conflict that
+came with a change outside the directory was resolved on the volume and never sent: the push refused it with `PushOutOfScope`, because
+it would have undone that change. Such a resolution is sent by the first push of an agent that has the correction.)
 A commit that the agent sends has the date of the push: the Runner takes no date.
 
 After the push the checkout is put at the snapshot of the commit that was sent, on the old snapshot and with the tree it already has,

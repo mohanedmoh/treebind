@@ -19,6 +19,7 @@ package subtree_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -259,6 +260,40 @@ func TestAMergeAfterARewriteIsMadeOfTheCommitsTheSnapshotsStandFor(t *testing.T)
 	}
 	if grand := r.parents(parents[0]); len(grand) != 1 || grand[0] != oldReal {
 		t.Errorf("the commit that waited has parents %v, want %s, which the old snapshot stood for", grand, oldReal)
+	}
+}
+
+// The merge that followLocal makes is of the commits that waited, which were made on an older commit of the repository, and of its
+// tip. No commit of the agent changes a file outside the directory, so the merge has those files as the tip has them, also when a
+// merge that was not sent yet is under it.
+func TestAMergeHasTheFilesOutsideTheDirectoryAsTheTipOfTheRepositoryHasThem(t *testing.T) {
+	r, p, first := projected(t)
+	head := r.local(map[string]string{fileX[len(dashboards)+1:]: "from the volume\n"}, "mine")
+	for i := range 2 {
+		r.f.Publish(branchMain, map[string]string{fileOther: "changed upstream " + strconv.Itoa(i) + "\n", "beside/new.txt": "n\n", fileX: "u" + strconv.Itoa(i) + "\n"})
+		tip := r.fetchReal()
+		next, err := p.Project(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree := r.run("rev-parse", head+"^{tree}")
+		head = r.f.InCheckout(r.l, "commit-tree", tree, "-p", head, "-p", next.Snapshot, "-m", "merge")
+
+		got, err := p.Translate(context.Background(), head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := 2 + i; got.Commits != want {
+			t.Errorf("commits = %d, want the commit that waited and %d merges", got.Commits, want-1)
+		}
+		if parents := r.parents(got.Tip); len(parents) != 2 || parents[1] != tip {
+			t.Errorf("the merge has parents %v, want its second one to be the tip %s", parents, tip)
+		}
+		root := r.run("rev-parse", tip+"^{tree}")
+		if want := r.truthReplace(root, dashboards, tree); r.run("rev-parse", got.Tip+"^{tree}") != want {
+			t.Errorf("the merge is not the tip %s with the directory replaced: against the tip it changes\n%s", first.Real,
+				r.run("diff-tree", "-r", "--name-status", "--no-renames", tip, got.Tip))
+		}
 	}
 }
 
