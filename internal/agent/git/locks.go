@@ -175,14 +175,16 @@ func RemoveStaleLocks(gitDir string) ([]string, error) {
 
 // The object store, the directory of its packs, and how the names of the temporary files that Git writes there begin, before
 // it moves each to its name. They are the names that git prune takes for temporary files: tmp_obj_ in a directory of loose
-// objects, and any tmp_ at the top of the store and among the packs. Among the packs a repack has one more: pack-objects moves
-// the pack that it wrote to .tmp-<pid>-pack-<hash>, and the repack then moves it to pack-<hash>, the index last, and removes what
-// it made redundant only after that (docs/adr/0043).
+// objects, and any tmp_ at the top of the store and among the packs. At the top of the store Git also makes directories,
+// tmp_objdir-, each with the objects of one command, as the files that it stages, which it moves to their places at the end.
+// Among the packs a repack has one more: pack-objects moves the pack that it wrote to .tmp-<pid>-pack-<hash>, and the repack then
+// moves it to pack-<hash>, the index last, and removes what it made redundant only after that (docs/adr/0043).
 const (
 	objectsDir       = "objects"
 	packsDir         = "objects/pack"
 	tempPrefix       = "tmp_"
 	tempObjectPrefix = "tmp_obj_"
+	tempDirPrefix    = "tmp_objdir-"
 	repackTempPrefix = ".tmp-"
 )
 
@@ -213,12 +215,12 @@ func StaleTempObjects(gitDir string, olderThan time.Duration) ([]string, error) 
 	return found, errors.Join(failed...)
 }
 
-// findTempObjects lists the temporary files of the object store, in order, that have not changed for olderThan, or all of them
-// when it is not positive, and the errors of what it could not look at. WalkDir is not used: the directories of loose objects
-// can hold many objects, and only the names are looked at.
+// findTempObjects lists the temporary files and directories of the object store, in order, that have not changed for olderThan, or
+// all of them when it is not positive, and the errors of what it could not look at. WalkDir is not used: the directories of loose
+// objects can hold many objects, and only the names are looked at.
 func findTempObjects(root *os.Root, gitDir string, olderThan time.Duration) (found []string, failed []error) {
 	now := time.Now()
-	look := func(dir string, temporary func(names map[string]bool, name string) bool) []fs.DirEntry {
+	look := func(dir string, temporary func(names map[string]bool, entry fs.DirEntry) bool) []fs.DirEntry {
 		entries, err := fs.ReadDir(root.FS(), dir)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
@@ -231,7 +233,7 @@ func findTempObjects(root *os.Root, gitDir string, olderThan time.Duration) (fou
 			names[entry.Name()] = true
 		}
 		for _, entry := range entries {
-			if !entry.Type().IsRegular() || !temporary(names, entry.Name()) {
+			if !temporary(names, entry) {
 				continue
 			}
 			if olderThan > 0 {
@@ -251,32 +253,35 @@ func findTempObjects(root *os.Root, gitDir string, olderThan time.Duration) (fou
 		}
 		return entries
 	}
-	prefixed := func(prefix string) func(map[string]bool, string) bool {
-		return func(_ map[string]bool, name string) bool { return strings.HasPrefix(name, prefix) }
+	file := func(entry fs.DirEntry, prefix string) bool {
+		return entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), prefix)
 	}
-	for _, entry := range look(objectsDir, prefixed(tempPrefix)) {
-		// A link is not a directory here, so no link is followed.
+	// A link is neither a file nor a directory here, so no link is followed.
+	for _, entry := range look(objectsDir, func(_ map[string]bool, entry fs.DirEntry) bool {
+		return file(entry, tempPrefix) || entry.IsDir() && strings.HasPrefix(entry.Name(), tempDirPrefix)
+	}) {
 		if entry.IsDir() && looseDir(entry.Name()) {
-			look(path.Join(objectsDir, entry.Name()), prefixed(tempObjectPrefix))
+			look(path.Join(objectsDir, entry.Name()), func(_ map[string]bool, entry fs.DirEntry) bool { return file(entry, tempObjectPrefix) })
 		}
 	}
-	look(packsDir, func(names map[string]bool, name string) bool {
-		if strings.HasPrefix(name, tempPrefix) || strings.HasPrefix(name, repackTempPrefix) {
+	look(packsDir, func(names map[string]bool, entry fs.DirEntry) bool {
+		if file(entry, tempPrefix) || file(entry, repackTempPrefix) {
 			return true
 		}
-		m := unindexedPack.FindStringSubmatch(name)
-		return m != nil && !names[m[1]+".idx"]
+		m := unindexedPack.FindStringSubmatch(entry.Name())
+		return entry.Type().IsRegular() && m != nil && !names[m[1]+".idx"]
 	})
 	slices.Sort(found)
 	return found, failed
 }
 
 // RemoveStaleTempObjects removes the temporary files that Git wrote in the object store of the Git directory and did not move
-// to their names, because it failed in the middle of the write, as a fetch on a full volume does, or was killed, and the files of
-// a pack that a killed repack or fetch left without its index, and returns their names relative to the Git directory, in order.
+// to their names, because it failed in the middle of the write, as a fetch on a full volume does, or was killed, with the
+// directory that it wrote the objects of the command to, and the files of a pack that a killed repack or fetch left without its
+// index, and returns their names relative to the Git directory, in order.
 // Git does not remove them when it fails, and the next repack does not either, so they stay, and on a full volume they keep it
 // full. None of them holds an object that Git reads: Git reads a pack through its index, and a repack removes what it made
-// redundant only once its new pack has its index (docs/adr/0043). It removes only a regular file that has
+// redundant only once its new pack has its index (docs/adr/0043). It removes only a file or a directory that has
 // not changed for olderThan, or any when it is not positive, follows no link, and goes on after one that it cannot remove.
 //
 // It returns ErrBusy, and removes nothing, while a command of this process runs on the Git directory when the removal comes,
@@ -308,12 +313,11 @@ func RemoveStaleTempObjects(gitDir string, olderThan time.Duration) ([]string, e
 	}
 	var removed []string
 	for _, name := range found {
-		switch err := root.Remove(filepath.FromSlash(name)); {
-		case err == nil:
-			removed = append(removed, name)
-		case !errors.Is(err, fs.ErrNotExist):
+		if err := root.RemoveAll(filepath.FromSlash(name)); err != nil {
 			failed = append(failed, fmt.Errorf("the temporary file %s cannot be removed: %w", filepath.Join(gitDir, filepath.FromSlash(name)), err))
+			continue
 		}
+		removed = append(removed, name)
 	}
 	return removed, errors.Join(failed...)
 }

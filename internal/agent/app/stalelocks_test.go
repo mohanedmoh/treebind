@@ -455,11 +455,11 @@ func TestTheNoteNamesAFewOfTheTemporaryObjectFilesThatWereRemovedAndWhatFailed(t
 	if got := tempNote(nil, nil); got != "" {
 		t.Errorf("note = %q, want none when nothing was removed", got)
 	}
-	if got, want := tempNote([]string{tempLeft}, nil), "removed the temporary object file that a Git command that failed left: "+tempLeft; got != want {
+	if got, want := tempNote([]string{tempLeft}, nil), "removed the temporary object files that a Git command that failed left: "+tempLeft; got != want {
 		t.Errorf("note = %q, want %q", got, want)
 	}
 	got := tempNote([]string{"a", "b", "c", "d"}, errors.New("objects/pack/tmp_pack_x cannot be removed"))
-	if want := "removed 4 temporary object files that a Git command that failed left: a, b, c and 1 more; " +
+	if want := "removed the temporary object files that a Git command that failed left: a, b, c and 1 more; " +
 		"objects/pack/tmp_pack_x cannot be removed"; got != want {
 		t.Errorf("note = %q, want %q", got, want)
 	}
@@ -481,20 +481,11 @@ func TestAPullThatTheVolumeRefusedRemovesTheTemporaryObjectFilesThatAFailedGitLe
 
 	got, _ := pullCheck(t, r)
 	if got.Outcome != outcomeFailed || got.Reason != pull.ReasonInsufficientSpace || !strings.Contains(got.Message, noRoom.Message) ||
-		!strings.Contains(got.Message, "removed the temporary object file that a Git command that failed left: "+tempLeft) {
+		!strings.Contains(got.Message, "removed the temporary object files that a Git command that failed left: "+tempLeft) {
 		t.Errorf("pull = %+v, want InsufficientSpace, with the temporary file that was removed said", got)
 	}
 	if gittest.Exists(left) {
 		t.Error("the temporary file is still there, and keeps the volume full")
-	}
-
-	// A pull that failed for another cause does not look: a fetch that the host cut off leaves them too, and they take
-	// room that a fetch needs only once the volume is full, which is when a fetch is refused.
-	left = plantLock(t, gitDir, tempLeft)
-	f.answer(t, failedPull(pull.ReasonFetchFailed, noRoute))
-	got, _ = pullCheck(t, r)
-	if got.Reason != pull.ReasonFetchFailed || strings.Contains(got.Message, "temporary") || !gittest.Exists(left) {
-		t.Errorf("pull = %+v, want FetchFailed, with nothing removed and nothing said of temporary files", got)
 	}
 }
 
@@ -633,6 +624,35 @@ func TestAnAgentBeginsNoSecondRemovalOfOldTemporaryObjectFilesWhileOneHasNotEnde
 
 	free()
 	eventually(t, "a removal in a round after the first has ended", func() bool { return removals.Load() >= 2 })
+}
+
+// A commit that was killed can leave ten thousand objects, whose removal can take a network volume longer than the checks wait.
+func TestAnAgentSaysWhatItRemovedWhenTheChecksDidNotWaitForIt(t *testing.T) {
+	root, _ := claimWithState(t)
+	if err := os.Mkdir(filepath.Join(root, ".treebind", "git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	checked := make(chan struct{})
+	var once sync.Once
+	removeOldTempObjects = func(string, time.Duration) ([]string, error) {
+		<-checked
+		return []string{tempLeft}, nil
+	}
+	oldTempObjectsWait = time.Millisecond
+	t.Cleanup(func() { removeOldTempObjects, oldTempObjectsWait = git.RemoveStaleTempObjects, preflight.Timeout })
+
+	r := start(t, func(o *Options) {
+		o.Config.MountPath = root
+		o.Preflight = func(context.Context, string, string) []preflight.Result {
+			once.Do(func() { close(checked) })
+			return passed
+		}
+	})
+
+	eventually(t, "the line that says what was removed", func() bool {
+		return r.logs.count("removed the temporary object files that a Git command that was stopped or failed left") == 1 &&
+			strings.Contains(r.logs.String(), tempLeft)
+	})
 }
 
 func TestAnAgentThatStartsAfterAnUpdateWasKilledInTheMiddleOfItsFilesUndoesItAndAppliesIt(t *testing.T) {

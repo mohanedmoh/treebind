@@ -30,7 +30,6 @@ import (
 	"github.com/treebind/treebind/internal/agent/commit"
 	"github.com/treebind/treebind/internal/agent/config"
 	"github.com/treebind/treebind/internal/agent/diskspace"
-	"github.com/treebind/treebind/internal/agent/git"
 	"github.com/treebind/treebind/internal/agent/hook"
 	"github.com/treebind/treebind/internal/agent/layout"
 	"github.com/treebind/treebind/internal/agent/paths"
@@ -740,8 +739,8 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	// A file that was not what it had settled as waits for the whole of its quiet period once more.
 	s.tracker.Restart(result.Unsettled...)
 	checked := commitResult(result, err, cleared)
-	if failure, ok := errors.AsType[*commit.Error](err); ok && (failure.Reason == commit.ReasonInsufficientSpace || git.KilledForMemory(err)) {
-		// What a Git that was stopped left among the objects can be what keeps the volume full, and nothing else would remove it.
+	if err != nil {
+		// What its Git left among the objects can be what keeps the volume full, and each try would leave more.
 		checked.Message = tidied(ctx, s.layout.GitDir, s.a.fence, checked.Message)
 	}
 	if err == nil {

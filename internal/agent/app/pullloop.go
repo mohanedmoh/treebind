@@ -240,10 +240,9 @@ func (l *pulls) once(ctx context.Context) bool {
 	// What the claim has free goes into the report with it (docs/adr/0074).
 	l.a.lookAtRoom(l.p, l.options.Layout.GitDir)
 	var tidied string
-	if err != nil && (git.VolumeRefused(err) || noRoomFor(err) || git.KilledForMemory(err)) && ctx.Err() == nil {
-		// What the command that the volume refused had written keeps the volume full, and so does what a Git
-		// that was stopped left, which a pull that was not run for want of room would never come to. A fetch that
-		// was killed for memory leaves the pack that it was writing, one at each try. No command runs now.
+	if err != nil && ctx.Err() == nil {
+		// What its Git had written can be what keeps the volume full, and a fetch that is stopped leaves the pack that it was
+		// writing, one at each try. No command runs now.
 		tidied = tempNote(clearTempObjects(ctx, l.options.Layout.GitDir, l.a.fence))
 	}
 	failed := l.report(ctx, result, err, clearedNote(cleared), tidied, l.recovered(ctx, err))
@@ -532,12 +531,6 @@ func backsOff(reason string) bool {
 func notRunForRoom(err error) bool {
 	_, ok := errors.AsType[*diskspace.Shortfall](err)
 	return ok
-}
-
-// noRoomFor says whether a pull failed because the volume has too little room.
-func noRoomFor(err error) bool {
-	failure, ok := errors.AsType[*pull.Error](err)
-	return ok && failure.Reason == pull.ReasonInsufficientSpace
 }
 
 // policyOf is the policy that a resolution applied.

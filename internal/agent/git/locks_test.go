@@ -337,6 +337,58 @@ func TestRemoveStaleTempObjectsRemovesTheTemporaryFilesOfTheObjectStoreAndNothin
 	}
 }
 
+// Git writes the objects of one command, as the files that it stages, to a directory of their own, and moves them to their places at
+// the end of it.
+func TestRemoveStaleTempObjectsRemovesTheDirectoryOfObjectsThatAKilledGitLeaves(t *testing.T) {
+	gitDir, elsewhere := tempDir(t), tempDir(t)
+	const staging, fetch = "objects/tmp_objdir-transaction-Ab12Cd", "objects/tmp_objdir-bulk-fsync-Xy34Zw"
+	outside := plant(t, elsewhere, "kept")
+	for _, name := range []string{staging + "/ab/" + strings.Repeat("0", 38), staging + "/cd/tmp_obj_Xy12Ab", staging + "/pack/tmp_pack_1", fetch + "/x"} {
+		plant(t, gitDir, name)
+	}
+	mustSymlink(t, elsewhere, filepath.Join(gitDir, staging, "link"))
+	keep := []string{
+		// Not at the top of the object store, and not of that name.
+		"objects/ab/tmp_objdir-x/1", "objects/pack/tmp_objdir-x/1", "objects/tmp_other/1", "objects/info/tmp_objdir-x/1", "tmp_objdir-x/1",
+	}
+	for _, name := range keep {
+		plant(t, gitDir, name)
+	}
+	link := filepath.Join(gitDir, "objects", "tmp_objdir-link")
+	mustSymlink(t, elsewhere, link)
+	long := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(gitDir, staging), long, long); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := RemoveStaleTempObjects(gitDir, time.Hour); err != nil || !slices.Equal(got, []string{staging}) {
+		t.Errorf("removed %v, %v, want only the directory that has not changed for an hour", got, err)
+	}
+	if got, err := RemoveStaleTempObjects(gitDir, 0); err != nil || !slices.Equal(got, []string{fetch}) {
+		t.Errorf("removed %v, %v, want the other directory", got, err)
+	}
+
+	for _, name := range []string{staging, fetch} {
+		if exists(filepath.Join(gitDir, name)) {
+			t.Errorf("%s is still there", name)
+		}
+	}
+	for _, path := range append([]string{outside, link}, inDir(gitDir, keep)...) {
+		if !exists(path) {
+			t.Errorf("%s was removed", path)
+		}
+	}
+}
+
+// inDir is the paths of the names in the directory.
+func inDir(dir string, names []string) []string {
+	list := make([]string, len(names))
+	for i, name := range names {
+		list[i] = filepath.Join(dir, filepath.FromSlash(name))
+	}
+	return list
+}
+
 func TestRemoveStaleTempObjectsLeavesAFileThatIsNotOldEnough(t *testing.T) {
 	gitDir := tempDir(t)
 	old, young := plant(t, gitDir, tempLoose), plant(t, gitDir, tempPack)

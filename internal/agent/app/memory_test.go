@@ -40,7 +40,7 @@ import (
 const packLeft = "objects/pack/tmp_pack_Qw34Er"
 
 // removedPack is what a check says of the removal of it.
-const removedPack = "removed the temporary object file that a Git command that failed left: " + packLeft
+const removedPack = "removed the temporary object files that a Git command that failed left: " + packLeft
 
 // fetchCommand is the subcommand of the errors of fetches.
 const fetchCommand = "fetch"
@@ -74,47 +74,66 @@ func TestTheCheckoutRemovesWhatAKilledGitLeftBeforeItBegins(t *testing.T) {
 	}
 }
 
-func TestACheckoutThatWasKilledForMemoryRemovesWhatItLeft(t *testing.T) {
-	gitDir := t.TempDir()
-	a := memoryAgent()
-	var left string
-	a.Checkout = func(context.Context, checkout.Options) (checkout.Result, error) {
-		left = plantLock(t, gitDir, packLeft)
-		return checkout.Result{}, &checkout.Error{Reason: checkout.ReasonFetchFailed, Message: "the branch main cannot be fetched",
-			Err: killedFetch}
-	}
+// anyFailure has a Git command that the kernel killed, one that the agent stopped at its time limit, which leaves what it was
+// writing as well, and one that failed by itself. The agent cannot tell from the failure whether Git left something.
+var anyFailure = map[string]error{
+	"killed for memory": killedFetch,
+	"timed out":         &git.Error{Subcommand: fetchCommand, Cause: git.ErrTimeout},
+	"another":           &git.Error{Subcommand: fetchCommand, ExitCode: 128, Stderr: "fatal: the remote end hung up unexpectedly"},
+}
 
-	result, _, _ := a.runCheckout(context.Background(), checkout.Options{Layout: layout.Layout{GitDir: gitDir}})
+func TestACheckoutThatFailedRemovesWhatItsGitLeft(t *testing.T) {
+	for name, cause := range anyFailure {
+		t.Run(name, func(t *testing.T) {
+			gitDir := t.TempDir()
+			a := memoryAgent()
+			var left string
+			a.Checkout = func(context.Context, checkout.Options) (checkout.Result, error) {
+				left = plantLock(t, gitDir, packLeft)
+				return checkout.Result{}, &checkout.Error{Reason: checkout.ReasonFetchFailed, Message: "the branch main cannot be fetched", Err: cause}
+			}
 
-	if result.Reason != checkout.ReasonFetchFailed || !strings.Contains(result.Message, removedPack) || gittest.Exists(left) {
-		t.Errorf("checkout = %+v, want FetchFailed, with the temporary file removed and said", result)
+			result, _, _ := a.runCheckout(context.Background(), checkout.Options{Layout: layout.Layout{GitDir: gitDir}})
+
+			if result.Reason != checkout.ReasonFetchFailed || !strings.Contains(result.Message, removedPack) || gittest.Exists(left) {
+				t.Errorf("checkout = %+v, want FetchFailed, with the temporary file removed and said", result)
+			}
+		})
 	}
 }
 
-func TestAPullThatWasKilledForMemoryRemovesWhatItLeft(t *testing.T) {
-	gitDir := t.TempDir()
-	left := plantLock(t, gitDir, packLeft)
-	killed := &pull.Error{Reason: pull.ReasonFetchFailed, Message: "the branch main cannot be fetched", Err: killedFetch}
-	l := &pulls{a: memoryAgent(), p: &progress{pulling: notTried(CheckPull, "waiting")},
-		options: pull.Options{Layout: layout.Layout{GitDir: gitDir}}, puller: answeringPuller{killed}}
+func TestAPullThatFailedRemovesWhatItsGitLeft(t *testing.T) {
+	for name, cause := range anyFailure {
+		t.Run(name, func(t *testing.T) {
+			gitDir := t.TempDir()
+			left := plantLock(t, gitDir, packLeft)
+			failed := &pull.Error{Reason: pull.ReasonFetchFailed, Message: "the branch main cannot be fetched", Err: cause}
+			l := &pulls{a: memoryAgent(), p: &progress{pulling: notTried(CheckPull, "waiting")},
+				options: pull.Options{Layout: layout.Layout{GitDir: gitDir}}, puller: answeringPuller{failed}}
 
-	l.once(context.Background())
+			l.once(context.Background())
 
-	if got := l.p.pulling; got.Reason != pull.ReasonFetchFailed || !strings.Contains(got.Message, removedPack) || gittest.Exists(left) {
-		t.Errorf("pull = %+v, want FetchFailed, with the temporary file removed and said", got)
+			if got := l.p.pulling; got.Reason != pull.ReasonFetchFailed || !strings.Contains(got.Message, removedPack) || gittest.Exists(left) {
+				t.Errorf("pull = %+v, want FetchFailed, with the temporary file removed and said", got)
+			}
+		})
 	}
 }
 
-func TestACommitThatWasKilledForMemoryRemovesWhatItLeft(t *testing.T) {
-	gitDir := t.TempDir()
-	left := plantLock(t, gitDir, tempLeft)
-	killed := &commit.Error{Reason: commit.ReasonCommitFailed, Message: "the changes cannot be committed", Err: killedFetch}
-	s := &scans{a: memoryAgent(), p: &progress{}, committer: refusedCommitter{killed}, layout: layout.Layout{GitDir: gitDir}}
+func TestACommitThatFailedRemovesWhatItsGitLeft(t *testing.T) {
+	for name, cause := range anyFailure {
+		t.Run(name, func(t *testing.T) {
+			gitDir := t.TempDir()
+			left := plantLock(t, gitDir, tempLeft)
+			failed := &commit.Error{Reason: commit.ReasonCommitFailed, Message: "the changes cannot be committed", Err: cause}
+			s := &scans{a: memoryAgent(), p: &progress{}, committer: refusedCommitter{failed}, layout: layout.Layout{GitDir: gitDir}}
 
-	s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
+			s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
 
-	if got := s.p.commit; got.Reason != commit.ReasonCommitFailed || !strings.Contains(got.Message, tempLeft) || gittest.Exists(left) {
-		t.Errorf("commit = %+v, want CommitFailed, with the temporary file removed and said", got)
+			if got := s.p.commit; got.Reason != commit.ReasonCommitFailed || !strings.Contains(got.Message, tempLeft) || gittest.Exists(left) {
+				t.Errorf("commit = %+v, want CommitFailed, with the temporary file removed and said", got)
+			}
+		})
 	}
 }
 

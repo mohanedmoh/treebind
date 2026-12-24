@@ -334,26 +334,33 @@ killed for its memory, leaves the objects as they were and is put right by the n
 `Pull` check says so. While a repack runs, the agent does not pull, scan, commit or push; that is seconds for the loose objects.
 
 A fetch that has no room on the claim fails, and the `Pull` check says `InsufficientSpace` with what Git said, such as
-`No space left on device`. Git leaves the temporary files of the objects that it was writing in `.treebind/git/objects`,
-which keep the claim full, and so does a Git that is killed in the middle of a fetch. After a pull that the volume
-refused, the agent removes them and names them in the check:
+`No space left on device`. Free room on the claim, and the next pull fetches again.
+
+A Git that fails, or that is stopped or killed in the middle of its work, can leave what it was writing in
+`.treebind/git/objects`, where it takes room on the claim. A fetch leaves a pack, which can be as large as the pack in the
+repository. A commit leaves the objects of all the files that it had staged. After a pull, a commit or a checkout that failed, the
+agent removes what Git left, and names it in the check:
 
 ```
-removed the temporary object file that a Git command that failed left: objects/ab/tmp_obj_Xy12Ab
+removed the temporary object files that a Git command that failed left: objects/ab/tmp_obj_Xy12Ab
 ```
 
-It does the same when a fetch is not begun for want of room, after a pull, a commit or a checkout whose Git the kernel
-killed for memory, and, once it holds the writer lock, before it makes or opens the checkout, as it removes the lock files:
-a fetch that is killed leaves the pack that it was writing, which can be as large as the pack in the repository. It checks the
-writer lock first, as before it removes a lock file, and leaves them when the lock is lost; a volume that refuses a slot of
-the lock, because it has no file left, does not stop it. When the agent starts, before the volume checks, it removes the ones
-that have not changed for 31 minutes, longer than a Git command of an agent may run, and says so in its log: it does not
-hold the writer lock yet then, and another agent may be writing the newer ones. It removes only a regular file whose name is one that `git prune` takes for a temporary file, `tmp_obj_*` in the
-directories of loose objects and `tmp_*` at the top of `objects` and in `objects/pack`, and what a repack or a fetch that was
-killed leaves in `objects/pack`: a `.tmp-*` file, and the `.pack`, `.rev`, `.bitmap` or `.mtimes` of a pack that has no `.idx`,
-which Git does not read. It follows no link, and leaves a `.keep` and a `.promisor`. It does the same behind the writer lock
-before each repack, and after one that failed. The
-objects that a fetch wrote in full stay: free room on the claim, and the next pull fetches the rest.
+It does the same before it makes or opens the checkout, as it removes the lock files, before each repack, and after a repack
+that failed. It checks the writer lock first, and removes nothing when the lock is lost. A volume that refuses a slot of the lock,
+because it has no file left, does not stop it.
+
+When the agent starts, it also looks before the volume checks, because a full volume fails them. It does not hold the writer lock
+yet then, and another agent may still be writing. So it removes only what has not changed for 31 minutes, which is longer than a
+fetch may run, and says so in its log.
+
+The agent removes only what Git does not read:
+
+- What `git prune` takes for temporary: the files `tmp_obj_*` in the directories of loose objects, the files `tmp_*` at the top of
+  `objects` and in `objects/pack`, and the directories `tmp_objdir-*` at the top of `objects`.
+- What a repack or a fetch that was stopped leaves in `objects/pack`: a `.tmp-*` file, and the `.pack`, `.rev`, `.bitmap` or
+  `.mtimes` of a pack that has no `.idx`.
+
+It follows no link, and leaves a `.keep` and a `.promisor`.
 
 ## Knowing that the claim is filling up
 

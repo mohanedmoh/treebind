@@ -97,17 +97,18 @@ func clearedNote(removed []string) string {
 }
 
 // tempObjectsAge is how long a temporary object file has to have been left unchanged before an agent that does not hold the
-// writer lock removes it: longer than the longest that a Git command of an agent may run, a fetch, and than the grace in which
-// the Runner stops one, so that no command that still runs, of this agent or of another that holds the lock, can be the one that
-// writes it. The age is read against the clock of the volume, which can be another machine's: one that is minutes off still
-// leaves a margin, and a file that is removed too early fails the command that writes it and changes nothing that Git reads.
+// writer lock removes it: longer than a fetch may run, with the grace in which the Runner stops one, so that it is hardly ever one
+// that a command still writes, of another agent that holds the lock. It can be: a directory of objects shows when its last
+// directory was made, and the staging of a file of more than 3 GiB may take longer. The age is also read against the clock of the
+// volume, which can be another machine's. What is removed too early fails the command that writes it, and changes nothing that Git
+// reads.
 const tempObjectsAge = pull.DefaultFetchTimeout + time.Minute
 
 // clearTempObjects removes the temporary object files that a Git command that failed left in the Git directory, and returns
 // their names. A fetch that fails because the volume is full leaves what it had written, which keeps the volume full: the
-// heartbeat of the writer lock cannot be written then, and the agent stops after a TTL. A fetch that is killed leaves the pack
-// that it was writing. It runs before the checkout, and after a step that the volume refused or whose Git was killed for memory,
-// when no command runs.
+// heartbeat of the writer lock cannot be written then, and the agent stops after a TTL. A fetch that is stopped leaves the pack
+// that it was writing, and a commit that is stopped leaves the objects of all the files that it had staged. It runs before the
+// checkout, and after a checkout, a pull or a commit that failed, when no command runs.
 //
 // As for the lock files, the fence is called first, and only when there is something to remove, and nothing is removed when it
 // says that the lock is lost: another agent may run Git in the directory then. A fence that the volume refused does not stop
@@ -133,9 +134,8 @@ func clearTempObjects(ctx context.Context, gitDir string, fence func(context.Con
 	return removed, nil
 }
 
-// tidied is the message of a step that failed for want of room, or whose Git was killed for memory, with what the removal of
-// the temporary object files that a Git command that was stopped left says. They can be what keeps the volume full, and no
-// other step would come to remove them. No command runs when it is called.
+// tidied is the message of a step that failed, with what the removal of the temporary object files that its Git left says. No
+// command runs when it is called.
 func tidied(ctx context.Context, gitDir string, fence func(context.Context) error, message string) string {
 	if ctx.Err() != nil {
 		return message
@@ -150,12 +150,8 @@ func tidied(ctx context.Context, gitDir string, fence func(context.Context) erro
 // the report, or is empty when there is nothing to say.
 func tempNote(removed []string, err error) string {
 	var notes []string
-	switch len(removed) {
-	case 0:
-	case 1:
-		notes = append(notes, "removed the temporary object file that a Git command that failed left: "+removed[0])
-	default:
-		notes = append(notes, fmt.Sprintf("removed %d temporary object files that a Git command that failed left: %s", len(removed), listed(removed)))
+	if len(removed) > 0 {
+		notes = append(notes, "removed the temporary object files that a Git command that failed left: "+listed(removed))
 	}
 	if err != nil {
 		notes = append(notes, err.Error())
@@ -194,40 +190,37 @@ func (a *agent) clearOldTempObjects(ctx context.Context, logged string) string {
 		}
 		return tidyStillRuns
 	}
-	type outcome struct {
-		removed []string
-		err     error
-	}
-	done := make(chan outcome, 1)
+	done := make(chan error, 1)
 	remove, wait := removeOldTempObjects, oldTempObjectsWait
 	go func() {
-		var got outcome
+		var removed []string
+		var err error
 		if ownDirectories(where) {
-			got.removed, got.err = remove(where.GitDir, tempObjectsAge)
+			removed, err = remove(where.GitDir, tempObjectsAge)
+		}
+		// It is said here, as a removal of thousands of objects can take a network volume longer than the checks wait for it.
+		if len(removed) > 0 {
+			a.Logger.Info("removed the temporary object files that a Git command that was stopped or failed left",
+				"count", len(removed), "files", listed(removed))
 		}
 		// The next round may begin one as soon as this one is said to have ended.
 		a.tidying.Store(false)
-		done <- got
+		done <- err
 	}()
-	var got outcome
 	select {
-	case got = <-done:
+	case err = <-done:
 	case <-ctx.Done():
 		return logged
 	case <-time.After(wait):
 		return logged
 	}
-	if len(got.removed) > 0 {
-		a.Logger.Info("removed the temporary object files that a Git command that was stopped or failed left",
-			"count", len(got.removed), "files", listed(got.removed))
-	}
-	if got.err == nil {
+	if err == nil {
 		return ""
 	}
-	if got.err.Error() != logged {
-		a.Logger.Warn("the temporary object files that a Git command left cannot all be removed", "error", got.err)
+	if err.Error() != logged {
+		a.Logger.Warn("the temporary object files that a Git command left cannot all be removed", "error", err)
 	}
-	return got.err.Error()
+	return err.Error()
 }
 
 // ownDirectories reports whether the state directory and the Git directory of the layout are directories, and not links.

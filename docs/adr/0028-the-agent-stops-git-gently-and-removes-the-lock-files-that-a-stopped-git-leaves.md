@@ -33,6 +33,10 @@
   checkout, whatever their age, as it removes the lock files, and after a pull, a commit or a checkout whose Git the kernel
   killed for memory. A fetch that is killed leaves the pack that it was writing, and a checkout that was opened and fetched
   again kept one more at each try, until one was 31 minutes old at a start
+- Extended by: #472, on 2026-12-25, which removes also the directories `tmp_objdir-*` at the top of `objects`. Git 2.98 makes the
+  objects of the files that it stages in one of them, and leaves it when it is stopped, by a SIGTERM too. They are removed after any
+  pull, commit or checkout that failed, whatever the cause: a commit that the agent stops at its time limit left up to 10,000
+  objects at each try
 
 ## Context
 
