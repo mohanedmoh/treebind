@@ -23,6 +23,7 @@ limitations under the License.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -183,7 +184,9 @@ func serve(ctx context.Context, s settings.Settings, log *slog.Logger) error {
 		defer cancel()
 		served <- server.Serve(listener)
 	}()
-	log.Info("the bridge starts", "volume", s.Volume, "files", s.Files, "port", s.Port)
+	// A default is seen here by who did not write the setting.
+	log.Info("the bridge starts", "volume", s.Volume, "files", s.Files, "port", s.Port, "every", s.Every,
+		"onConflict", cmp.Or(s.Options.OnConflict, "report"), "removeObjects", s.Options.RemoveObjects)
 
 	// It comes back when the pass that is under way has ended. Until then the endpoint says how that one is.
 	loop.Run(ctx)

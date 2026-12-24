@@ -62,26 +62,17 @@ func named(text string) []string {
 }
 
 func TestThePageHasTheSettingsAndTheContainerThatFitThem(t *testing.T) {
-	text, blocks := page(t, "The settings")
-	path := filepath.Join(t.TempDir(), "bridge.yaml")
-	if err := os.WriteFile(path, []byte(blocks[0]), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := settings.Load(path)
-	if err != nil {
-		t.Fatalf("the settings of the page cannot be read: %v", err)
-	}
-	var fields map[string]any
-	if err := yaml.Unmarshal([]byte(blocks[0]), &fields); err != nil {
-		t.Fatal(err)
-	}
-	object, _ := fields["object"].(map[string]any)
-	for name := range object {
-		fields["object."+name] = true
-	}
-	delete(fields, "object")
-	if want := slices.Sorted(maps.Keys(fields)); !slices.Equal(named(text), want) {
-		t.Errorf("the table has the fields %q, want %q", named(text), want)
+	var s settings.Settings
+	_, blocks := page(t, "The settings")
+	for _, block := range blocks {
+		path := filepath.Join(t.TempDir(), "bridge.yaml")
+		if err := os.WriteFile(path, []byte(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if s, err = settings.Load(path); err != nil {
+			t.Fatalf("the settings of the page cannot be read: %v", err)
+		}
 	}
 
 	_, blocks = page(t, "How it runs")

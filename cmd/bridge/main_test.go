@@ -161,9 +161,6 @@ driver: [%q]
 object:
   id: id
   keep: [text]
-onConflict: report
-removeObjects: false
-maxRemovals: 10
 every: 1h
 port: %d
 tokenFile: %s
@@ -319,7 +316,7 @@ func TestTheBridgeKeepsAnApplicationAndADirectoryInStep(t *testing.T) {
 		t.Errorf("the bridge ends with %d", code)
 	}
 	for _, want := range []string{
-		`msg="the bridge starts"`, `msg="not in step" action=conflict object=b`,
+		`msg="the bridge starts"`, `onConflict=report removeObjects=false`, `msg="not in step" action=conflict object=b`,
 		`msg=written action=import object=b why="a person chose this side"`,
 		`msg="the driver says" line="a note of the driver"`, `msg="the bridge has stopped"`,
 	} {
