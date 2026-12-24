@@ -82,39 +82,33 @@ after the pass that is under way, so give the pod a `terminationGracePeriodSecon
 
 ## The settings
 
-The file is `/etc/bridge/bridge.yaml`. Every field has to be there, and one that is not known is an error, so that nothing is decided about your data
-that you did not write down:
+The file is `/etc/bridge/bridge.yaml`. The bridge reads it when it starts, so restart the pod after a change. It has to say what the bridge cannot know, which
+is the driver and what an object is:
 
 ```yaml
-volume: /data
-files: objects
-state: bridge
 driver: [node, /etc/bridge/driver.mjs]
 object:
   id: id
   keep: [name, nodes, settings]
-onConflict: report
-removeObjects: false
-maxRemovals: 10
-every: 30s
-port: 8377
-tokenFile: /etc/bridge-token/token
 ```
 
-| Field | What it is |
-| :-- | :-- |
-| `volume` | Where the claim is mounted. The next two are directories in it |
-| `files` | The directory that the Treebind syncs |
-| `state` | A directory of the bridge's own, outside the synced one. The bridge makes it |
-| `driver` | [The command](#write-a-driver) that reads and writes the application |
-| `object.id` | The field of an object that has its ID |
-| `object.keep` | The fields that go into the file, besides the ID. Name what people make, and leave out times, counters and names of people. What is left out stays as it is in the application |
-| `onConflict` | `report`, `git` or `app`. `report` changes neither side. With one of the others that side wins, and the change of the other one is written over |
-| `removeObjects` | Whether an object is removed in the application when its file was removed in Git |
-| `maxRemovals` | How many objects one pass may remove on a side. When there are more, none is removed |
-| `every` | How long the bridge waits before it looks by itself, `5s` or more. After a pull the agent asks at once |
-| `port` | The port of [the endpoint](#see-how-it-is-doing) |
-| `tokenFile` | The file with the token. It is read at each request, so a Secret can be changed without a restart |
+Everything else has a value when you leave it out. It is the careful one where it decides about your data: nothing is written over, and nothing is removed in
+the application. A field that is not known is an error.
+
+| Field | Left out | What it is |
+| :-- | :-- | :-- |
+| `driver` | | [The command](#write-a-driver) that reads and writes the application |
+| `object.id` | | The field of an object that has its ID |
+| `object.keep` | | The fields that go into the file, besides the ID. Name what people make, and leave out times, counters and names of people. What is left out stays as it is in the application |
+| `onConflict` | `report` | `report`, `git` or `app`. `report` changes neither side. With one of the others that side wins, and the change of the other one is written over |
+| `removeObjects` | `false` | Whether an object is removed in the application when its file was removed in Git |
+| `maxRemovals` | `10` | How many objects one pass may remove on a side. When there are more, none is removed |
+| `every` | `30s` | How long the bridge waits before it looks by itself, `5s` or more. After a pull the agent asks at once |
+| `volume` | `/data` | Where the claim is mounted. The next two are directories in it |
+| `files` | `objects` | The directory that the Treebind syncs |
+| `state` | `bridge` | A directory of the bridge's own, outside the synced one. The bridge makes it |
+| `port` | `8377` | The port of [the endpoint](#see-how-it-is-doing) |
+| `tokenFile` | `/etc/bridge-token/token` | The file with the token. It is read at each request, so a Secret can be changed without a restart |
 
 ## End a conflict
 

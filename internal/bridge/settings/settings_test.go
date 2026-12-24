@@ -94,21 +94,48 @@ func TestTheSettings(t *testing.T) {
 	}
 }
 
-// Each field is asked for, so that nobody has a setting that they did not see.
-func TestASettingThatIsNotThereIsNamed(t *testing.T) {
-	for line := range strings.Lines(strings.TrimSpace(whole)) {
-		name := strings.TrimSpace(strings.Split(line, ":")[0])
-		without := strings.Replace(whole, line, "", 1)
-		if name == "object" {
-			without = strings.NewReplacer(line, "", "  id: id\n", "", "  keep: [name, nodes]\n", "").Replace(whole)
-		}
-		if _, err := load(t, without); err == nil || !strings.Contains(err.Error(), name) {
-			t.Errorf("without %s the error is %v, want its name", name, err)
+// The least that a person writes. What it leaves out must not decide against anybody's data.
+const least = `
+driver: [node, /etc/bridge/driver.mjs]
+object:
+  id: id
+  keep: [name, nodes]
+`
+
+func TestWhatNobodyWroteIsTheCarefulChoice(t *testing.T) {
+	s, err := load(t, least)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Options != (bridge.Options{OnConflict: bridge.Nobody, RemoveObjects: false, MaxRemovals: 10}) {
+		t.Errorf("the options are %+v, want that nobody wins and nothing is removed", s.Options)
+	}
+	if s.Volume != "/data" || s.Files != "objects" || s.State != "bridge" || s.Every != 30*time.Second || s.Port != 8377 ||
+		s.TokenFile != "/etc/bridge-token/token" {
+		t.Errorf("the settings are %+v", s)
+	}
+	// A field with nothing behind it is one that nobody wrote.
+	if s, err = load(t, least+"port:\nevery:\nonConflict:\n"); err != nil || s.Port != 8377 || s.Every != 30*time.Second {
+		t.Errorf("with empty fields the settings are %+v, %v", s, err)
+	}
+	// One that is written does not change another.
+	if s, err = load(t, least+"maxRemovals: 0\n"); err != nil || s.Options != (bridge.Options{}) || s.Port != 8377 {
+		t.Errorf("with maxRemovals 0 the settings are %+v, %v", s, err)
+	}
+}
+
+func TestWhatTheBridgeCannotKnowIsAskedFor(t *testing.T) {
+	_, err := load(t, "volume: /data\n")
+	for _, name := range []string{"driver", "object.id", "object.keep"} {
+		if err == nil || !strings.Contains(err.Error(), name+": it is not there") {
+			t.Errorf("the error is %v, want %s in it", err, name)
 		}
 	}
-	_, err := load(t, "volume: /data\n")
-	if err == nil || strings.Count(err.Error(), "\n") < 10 {
-		t.Errorf("the error is %v, want all that are missing", err)
+	if err != nil && strings.Count(err.Error(), "\n") != 3 {
+		t.Errorf("the error is %v, want the three and nothing else", err)
+	}
+	if _, err := load(t, ""); err == nil || !strings.Contains(err.Error(), "driver") {
+		t.Errorf("for an empty file the error is %v", err)
 	}
 }
 
@@ -118,8 +145,10 @@ func TestAWrongSettingIsNamed(t *testing.T) {
 		"every":       {"30", "soon", "4s"},
 		"onConflict":  {"Git", `""`},
 		"maxRemovals": {"-1"},
-		"volume":      {"data"},
-		"tokenFile":   {"token"},
+		"volume":      {"data", `""`},
+		"files":       {`""`},
+		"state":       {`""`},
+		"tokenFile":   {"token", `""`},
 		"driver":      {"[]", "node driver.mjs"},
 		"  id":        {`""`, "id\n  ids: id"},
 		"  keep":      {"[]"},

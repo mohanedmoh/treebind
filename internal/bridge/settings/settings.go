@@ -45,31 +45,37 @@ type Settings struct {
 	TokenFile string
 }
 
-// file is how the settings are written. Each field is a pointer, to tell one that is not there.
+// file is how the settings are written.
 type file struct {
-	Volume        *string   `json:"volume"`
-	Files         *string   `json:"files"`
-	State         *string   `json:"state"`
-	Driver        *[]string `json:"driver"`
-	Object        *object   `json:"object"`
-	OnConflict    *string   `json:"onConflict"`
-	RemoveObjects *bool     `json:"removeObjects"`
-	MaxRemovals   *int      `json:"maxRemovals"`
-	Every         *string   `json:"every"`
-	Port          *int      `json:"port"`
-	TokenFile     *string   `json:"tokenFile"`
+	Volume        string   `json:"volume"`
+	Files         string   `json:"files"`
+	State         string   `json:"state"`
+	Driver        []string `json:"driver"`
+	Object        object   `json:"object"`
+	OnConflict    string   `json:"onConflict"`
+	RemoveObjects bool     `json:"removeObjects"`
+	MaxRemovals   int      `json:"maxRemovals"`
+	Every         string   `json:"every"`
+	Port          int      `json:"port"`
+	TokenFile     string   `json:"tokenFile"`
 }
 
 type object struct {
-	ID   *string   `json:"id"`
-	Keep *[]string `json:"keep"`
+	ID   string   `json:"id"`
+	Keep []string `json:"keep"`
+}
+
+// careful has what a field is that nobody wrote. The ones that decide about data are the ones with which nothing is written over and nothing removed.
+var careful = file{
+	Volume: "/data", Files: "objects", State: "bridge", OnConflict: "report", RemoveObjects: false, MaxRemovals: 10, Every: "30s", Port: 8377,
+	TokenFile: "/etc/bridge-token/token",
 }
 
 // winners has what a person writes for each side that can win.
 var winners = map[string]bridge.Winner{"report": bridge.Nobody, "git": bridge.GitWins, "app": bridge.AppWins}
 
-// Load reads the settings. Every field has to be there, and a field that is not known is an error. The error names the first field that is not known, or
-// else all that are missing or wrong.
+// Load reads the settings. Only what the bridge cannot know has to be there: the driver, and what an object is. A field that is not known is an error. The
+// error names the first field that is not known, or else all that are missing or wrong.
 func Load(path string) (Settings, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -79,7 +85,7 @@ func Load(path string) (Settings, error) {
 	if bytes.Contains(data, []byte("\n---")) {
 		return Settings{}, fmt.Errorf("%s has more than one document", path)
 	}
-	var f file
+	f := careful
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return Settings{}, fmt.Errorf("%s: %w", path, err)
 	}
@@ -97,63 +103,45 @@ func (r *reader) wrong(name, format string, a ...any) {
 	r.errs = append(r.errs, fmt.Errorf("%s: %s", name, fmt.Sprintf(format, a...)))
 }
 
-// get gives the value of a field, and says when it is not there.
-func get[T any](r *reader, name string, value *T) (out T, there bool) {
-	if value == nil {
-		r.wrong(name, "it is not there")
-		return out, false
-	}
-	return *value, true
-}
-
 func (f file) settings() (Settings, error) {
-	var s Settings
+	s := Settings{
+		Volume: f.Volume, Files: f.Files, State: f.State, Driver: f.Driver, Object: canonical.Form{ID: f.Object.ID, Keep: f.Object.Keep},
+		Options: bridge.Options{RemoveObjects: f.RemoveObjects, MaxRemovals: f.MaxRemovals}, Port: f.Port, TokenFile: f.TokenFile,
+	}
 	r := &reader{}
-	if f.Object == nil {
-		r.wrong("object", "it is not there")
-		f.Object = &object{}
-	}
-	absolute := func(name string, value *string) string {
-		path, there := get(r, name, value)
-		if there && !filepath.IsAbs(path) {
-			r.wrong(name, "%q does not begin with a /", path)
-		}
-		return path
-	}
-	some := func(name string, value *[]string) []string {
-		list, there := get(r, name, value)
-		if there && len(list) == 0 {
-			r.wrong(name, "it is empty")
-		}
-		return list
-	}
-	s.Volume, s.TokenFile = absolute("volume", f.Volume), absolute("tokenFile", f.TokenFile)
-	s.Files, _ = get(r, "files", f.Files)
-	s.State, _ = get(r, "state", f.State)
-	s.Driver, s.Object.Keep = some("driver", f.Driver), some("object.keep", f.Object.Keep)
-	var there bool
-	if s.Object.ID, there = get(r, "object.id", f.Object.ID); there && s.Object.ID == "" {
-		r.wrong("object.id", "it is empty")
-	}
-	if side, there := get(r, "onConflict", f.OnConflict); there {
-		if s.Options.OnConflict, there = winners[side]; !there {
-			r.wrong("onConflict", "%q is not report, git or app", side)
+	for _, needed := range []struct {
+		name  string
+		there bool
+	}{{"driver", len(f.Driver) > 0}, {"object.id", f.Object.ID != ""}, {"object.keep", len(f.Object.Keep) > 0}} {
+		if !needed.there {
+			r.wrong(needed.name, "it is not there")
 		}
 	}
-	s.Options.RemoveObjects, _ = get(r, "removeObjects", f.RemoveObjects)
-	if s.Options.MaxRemovals, there = get(r, "maxRemovals", f.MaxRemovals); there && s.Options.MaxRemovals < 0 {
+	for _, path := range [][2]string{{"volume", f.Volume}, {"tokenFile", f.TokenFile}} {
+		if !filepath.IsAbs(path[1]) {
+			r.wrong(path[0], "%q does not begin with a /", path[1])
+		}
+	}
+	for _, dir := range [][2]string{{"files", f.Files}, {"state", f.State}} {
+		if dir[1] == "" {
+			r.wrong(dir[0], "it is empty")
+		}
+	}
+	var known bool
+	if s.Options.OnConflict, known = winners[f.OnConflict]; !known {
+		r.wrong("onConflict", "%q is not report, git or app", f.OnConflict)
+	}
+	if f.MaxRemovals < 0 {
 		r.wrong("maxRemovals", "it is below 0")
 	}
-	if every, there := get(r, "every", f.Every); there {
-		var err error
-		if s.Every, err = time.ParseDuration(every); err != nil {
-			r.wrong("every", "%q is not a time, as 30s is", every)
-		} else if s.Every < bridge.MinEvery {
-			r.wrong("every", "%s is below the least, %s", every, bridge.MinEvery)
-		}
+	var err error
+	if s.Every, err = time.ParseDuration(f.Every); err != nil {
+		r.wrong("every", "%q is not a time, as 30s is", f.Every)
+	} else if s.Every < bridge.MinEvery {
+		r.wrong("every", "%s is below the least, %s", f.Every, bridge.MinEvery)
 	}
-	if s.Port, there = get(r, "port", f.Port); there && (s.Port < 1 || s.Port > 65535) {
-		r.wrong("port", "%d is no port", s.Port)
+	if f.Port < 1 || f.Port > 65535 {
+		r.wrong("port", "%d is no port", f.Port)
 	}
 	return s, errors.Join(r.errs...)
 }
