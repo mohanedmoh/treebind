@@ -360,7 +360,8 @@ begins at `spec:`, and is checked inside the smallest Treebind that the CRD take
 A recipe in `docs/recipes/` sets up Treebind with an application that people run. `make test-recipes` runs their commands in the same way as the
 quickstart's, and `make test-recipes RECIPES="prometheus-rules"` those of the ones that you name. The script is `hack/test-recipes.sh`, and what
 the two scripts share is in `hack/pages.sh`. The images of the applications are large, so a recipe is not part of `make test-quickstart`: CI
-runs the recipes for a pull request that changes a recipe, the quickstart, whose first steps they need, or these scripts, and every night.
+runs the recipes for a pull request that changes a recipe, the quickstart, whose first steps they need, the bridge or one of its drivers, or these
+scripts, and every night.
 
 The script changes the storage class of the cluster first, so that a new volume belongs to root and only the `fsGroup` of a pod lets another
 user write to it. That is how most cloud disks behave. kind lets every user write to a new volume, so a recipe with a missing `fsGroup`
@@ -368,6 +369,9 @@ would pass there and fail for the people who follow it. `VOLUMES=kind` leaves th
 cluster has: try a new recipe both ways when its application and the agent run as different users.
 
 The recipe `two-clusters` makes a second kind cluster, with the name of the first and `-west`, and deletes it at the end.
+
+The recipe `n8n` has the image of the bridge from the checkout, under the name that the page gives the one of the release. The driver of n8n in it is
+`integrations/n8n/driver.mjs`. `make test-drivers` runs the tests of the driver, which need Node.js 22 or later and no cluster.
 
 A new recipe is a page, an entry in the navigation, and a function `recipe_<name>` in the script that runs its blocks in the order of the page.
 Name its images by digest.

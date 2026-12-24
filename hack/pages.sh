@@ -226,6 +226,34 @@ load_images() {
     fail "ko did not print the references of the images: '$OPERATOR_IMAGE' '$AGENT_IMAGE'"
 }
 
+# bridge_of_the_checkout PAGE has the blocks of the page use the bridge of the checkout: its image is loaded into the cluster under the name that the
+# page gives it. That names the version of the quickstart, or the next one for as long as the page and the guide say that the bridge is not in a
+# release yet.
+bridge_of_the_checkout() {
+  local page="$1" about versions version image built container="${KIND_EXPERIMENTAL_PROVIDER:-docker}" note='^> \*\*Not in a release yet\.\*\*'
+  versions="$({ grep -oE 'treebind-bridge:v[0-9][^ ]*' "$page" || true; } | sed 's/.*:v/v/' | sort -u)"
+  [ "$(printf '%s\n' "$versions" | grep -c .)" = 1 ] || fail "$page has to name one version of the image of the bridge, and names: $versions"
+  version="${versions#v}"
+  for about in "$page" docs/bridge.md; do
+    if [ "$version" = "$VERSION" ]; then
+      ! grep -q "$note" "$about" || fail "$about says that the bridge is not in a release yet, and the quickstart installs v$version"
+    else
+      grep -q "$note.* the release after \`v$VERSION\`" "$about" || fail "$about does not say that the bridge of v$version comes with the release after v$VERSION"
+    fi
+  done
+  if [ "$RELEASED" = 1 ]; then
+    [ "$version" = "$VERSION" ] || fail "$page needs v$version, which is not a release yet: leave the page out"
+    return 0
+  fi
+
+  step "building the image of the bridge into the cluster $CLUSTER"
+  image="ghcr.io/treebind/treebind-bridge:v$version"
+  built="$(KO_DOCKER_REPO=ko.local "$KO" build --base-import-paths --platform="linux/$(go env GOARCH)" ./cmd/bridge | tail -n 1)"
+  "$container" tag "$built" "$image"
+  "$KIND" load docker-image "$image" --name "$CLUSTER"
+  "$container" rmi "$image" "$built" "${built%:*}:latest" >/dev/null
+}
+
 # fresh_cluster checks that the cluster has nothing of Treebind, puts the images of the checkout into it, unless the pages are run
 # against the release, and makes the programs that the blocks find first on their PATH. What the pages make is taken away when the
 # script ends.

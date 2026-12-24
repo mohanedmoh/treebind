@@ -4,7 +4,8 @@ Treebind syncs files. Some applications keep what people make in them in a datab
 **bridge** is a small program that runs beside such an application. It writes each object to a file of the synced directory, and brings a file
 that came from Git into the application. The Treebind does the rest, as for any other directory.
 
-This page says what the bridge does, what its settings are, and what a driver for an application has to do.
+This page says what the bridge does, what its settings are, and what a driver for an application has to do. [The recipe for n8n](recipes/n8n.md) sets
+all of it up.
 
 > **Not in a release yet.** The bridge and its image `ghcr.io/treebind/treebind-bridge` come with the release after `v0.1.0-beta.2`.
 
@@ -84,7 +85,7 @@ after the pass that is under way, so give the pod a `terminationGracePeriodSecon
 
 The file is `/etc/bridge/bridge.yaml`. The bridge reads it when it starts, so restart the pod after a change.
 
-For an application that the bridge knows, one line is enough. So far that is n8n:
+For an application that the bridge knows, one line is enough. So far that is [n8n](recipes/n8n.md):
 
 ```yaml
 app: n8n

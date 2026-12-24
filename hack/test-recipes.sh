@@ -173,6 +173,52 @@ recipe_home_assistant() {
   run "$page" clean-up
 }
 
+# Workflows of n8n, which it keeps in a database, through the bridge: both ways, and a draft that is in the way of a push.
+recipe_n8n() {
+  local page="$1" commits
+  bridge_of_the_checkout "$page"
+  run "$page" make-the-repository
+  run "$page" make-the-secrets
+  run "$page" start-n8n
+  run "$page" make-the-key
+  run "$page" apply-the-treebind
+  run "$page" wait-until-ready
+  run_until "$CHANGE_BOUND" "$page" say-hello from-git
+  run "$page" publish-in-the-editor
+  run_until "$CHANGE_BOUND" "$page" see-the-commit the-commit
+  run "$page" push-a-change
+  run_until "$CHANGE_BOUND" "$page" say-hello from-git-again
+  run "$page" save-a-draft
+  run "$page" push-against-the-draft
+  run "$page" ask-the-bridge the-conflict
+  run "$page" say-hello from-git-again
+  run "$page" take-the-version-of-git the-choice
+  run_until "$CHANGE_BOUND" "$page" say-hello from-the-review
+  has_no_secret
+
+  step "nothing goes on: the four commits of the page, and none more in two intervals of the bridge"
+  sleep 70
+  commits="$(commits_of workflows)"
+  [ "$commits" = 4 ] || fail "the branch has $commits commits"
+  run "$page" clean-up
+}
+
+# has_no_secret looks for what must not be in the history of the workflows: the values of the two Secrets of the recipe, and the address of the owner.
+has_no_secret() {
+  local values value
+  step "looking for a secret in the history of the workflows"
+  "$KUBECTL" -n git-server exec deploy/git-server -- su git -c 'git -C /srv/git/workflows.git log -p --all' >"$scratch/history"
+  grep -q '"value": "Hello from a review"' "$scratch/history" || fail "the history of the workflows cannot be read"
+  values="$("$KUBECTL" -n demo get secret n8n n8n-api-key -o go-template='{{range .items}}{{range .data}}{{.}}{{"\n"}}{{end}}{{end}}')"
+  [ "$(grep -c . <<<"$values")" = 4 ] || fail "the two Secrets of the recipe do not have four values"
+  while read -r value; do
+    value="$(base64 -d <<<"$value")"
+    ! grep -qF -- "$value" "$scratch/history" || fail "a secret of the recipe is in the history of the workflows"
+  done <<<"$values"
+  ! grep -qF 'owner@example.org' "$scratch/history" || fail "the address of the owner is in the history of the workflows"
+  echo "none"
+}
+
 # Two clusters whose files agree through one branch, and stop when they do. The second cluster is made here, with the node image of the
 # first, and gets the operator with the step of the quickstart. finish deletes it, whatever happens.
 recipe_two_clusters() {
