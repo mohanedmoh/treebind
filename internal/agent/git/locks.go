@@ -19,6 +19,7 @@ package git
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -194,6 +195,25 @@ const (
 // A .keep or a .promisor says something of a pack whether or not the pack is there, and is not one.
 var unindexedPack = regexp.MustCompile(`^(pack-[0-9a-f]{40}(?:[0-9a-f]{24})?)\.(?:pack|rev|bitmap|mtimes)$`)
 
+// keepFile matches the file that keeps a pack from every repack, and keptByFetch is how the one begins that a fetch writes, so that no
+// repack takes its pack before its refs are written: with who the fetch is. The fetch removes it at its end. One that a fetch left that
+// was killed in between keeps the pack for ever, and any other is somebody's who wants the pack kept.
+var keepFile = regexp.MustCompile(`^pack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.keep$`)
+
+const keptByFetch = "fetch-pack "
+
+// isKeptByFetch reports whether the .keep file is that of a fetch. One that cannot be read is not known to be.
+func isKeptByFetch(root *os.Root, name string) bool {
+	file, err := root.Open(filepath.FromSlash(name))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	begin := make([]byte, len(keptByFetch))
+	_, err = io.ReadFull(file, begin)
+	return err == nil && string(begin) == keptByFetch
+}
+
 // looseDir reports whether a name at the top of the object store is that of a directory of loose objects: two hexadecimal
 // digits.
 func looseDir(name string) bool {
@@ -268,8 +288,14 @@ func findTempObjects(root *os.Root, gitDir string, olderThan time.Duration) (fou
 		if file(entry, tempPrefix) || file(entry, repackTempPrefix) {
 			return true
 		}
+		if !entry.Type().IsRegular() {
+			return false
+		}
+		if keepFile.MatchString(entry.Name()) {
+			return isKeptByFetch(root, path.Join(packsDir, entry.Name()))
+		}
 		m := unindexedPack.FindStringSubmatch(entry.Name())
-		return entry.Type().IsRegular() && m != nil && !names[m[1]+".idx"]
+		return m != nil && !names[m[1]+".idx"]
 	})
 	slices.Sort(found)
 	return found, failed
@@ -277,8 +303,8 @@ func findTempObjects(root *os.Root, gitDir string, olderThan time.Duration) (fou
 
 // RemoveStaleTempObjects removes the temporary files that Git wrote in the object store of the Git directory and did not move
 // to their names, because it failed in the middle of the write, as a fetch on a full volume does, or was killed, with the
-// directory that it wrote the objects of the command to, and the files of a pack that a killed repack or fetch left without its
-// index, and returns their names relative to the Git directory, in order.
+// directory that it wrote the objects of the command to, the files of a pack that a killed repack or fetch left without its
+// index, and the .keep file of a pack that a killed fetch left, and returns their names relative to the Git directory, in order.
 // Git does not remove them when it fails, and the next repack does not either, so they stay, and on a full volume they keep it
 // full. None of them holds an object that Git reads: Git reads a pack through its index, and a repack removes what it made
 // redundant only once its new pack has its index (docs/adr/0043). It removes only a file or a directory that has

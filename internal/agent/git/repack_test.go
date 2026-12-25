@@ -29,6 +29,7 @@ const (
 	hashA     = "0123456789abcdef0123456789abcdef01234567"
 	hashB     = "89abcdef0123456789abcdef0123456789abcdef"
 	hashC     = "fedcba9876543210fedcba9876543210fedcba98"
+	hash256   = hashA + "0123456789abcdef01234567"
 )
 
 // A repack that is killed after pack-objects has written the pack, and before the repack has moved it to its name, leaves it
@@ -76,6 +77,85 @@ func TestRemoveStaleTempObjectsRemovesWhatAKilledRepackLeavesAmongThePacks(t *te
 		if !exists(filepath.Join(gitDir, name)) {
 			t.Errorf("%s was removed", name)
 		}
+	}
+}
+
+// A fetch keeps the pack that it wrote with a .keep file until its refs are written, so that no repack takes the pack before that, and
+// writes in it who it is. One that is killed in between leaves the file, and every repack leaves a pack that is kept: each such fetch
+// would take the room of its pack for ever. Only the file is removed, because the refs may have been written. A .keep file that says
+// anything else is somebody's.
+func TestRemoveStaleTempObjectsRemovesTheKeepFileOfAFetchThatWasKilled(t *testing.T) {
+	gitDir := tempDir(t)
+	keepOf := func(hash, content string) string {
+		name := "objects/pack/pack-" + hash + ".keep"
+		if err := os.WriteFile(plant(t, gitDir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	const hash = "00112233445566778899aabbccddeeff0011223"
+	left := []string{keepOf(hashA, "fetch-pack 4242 on dashboards-sync-0\n"), keepOf(hash256, "fetch-pack 4242 on dashboards-sync-0\n")}
+	kept := []string{
+		plant(t, gitDir, "objects/pack/pack-"+hashA+".pack"), plant(t, gitDir, "objects/pack/pack-"+hashA+".idx"),
+		filepath.Join(gitDir, keepOf(hashB, "")), filepath.Join(gitDir, keepOf(hashC, "the release of last year\n")),
+		filepath.Join(gitDir, keepOf(hash+"0", "receive-pack 4242 on dashboards-sync-0\n")),
+		filepath.Join(gitDir, keepOf(hash+"1", "not fetch-pack 4242\n")),
+		filepath.Join(gitDir, keepOf(hash+"3", "fetched by hand\n")),
+		filepath.Join(gitDir, keepOf("of-mine", "fetch-pack 4242 on dashboards-sync-0\n")),
+		plant(t, gitDir, "objects/pack/fetch-pack.keep"),
+	}
+	aim := filepath.Join(tempDir(t), "aim")
+	if err := os.WriteFile(aim, []byte("fetch-pack 4242 on dashboards-sync-0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(gitDir, "objects", "pack", "pack-"+hash+"2.keep")
+	mustSymlink(t, aim, link)
+	if os.Geteuid() != 0 { // root reads a file whatever its mode says
+		unread := filepath.Join(gitDir, keepOf(hash+"4", "fetch-pack 4242 on dashboards-sync-0\n"))
+		if err := os.Chmod(unread, 0); err != nil {
+			t.Fatal(err)
+		}
+		kept = append(kept, unread)
+	}
+
+	got, err := RemoveStaleTempObjects(gitDir, 0)
+
+	if want := slices.Sorted(slices.Values(left)); err != nil || !slices.Equal(got, want) {
+		t.Errorf("removed %v, %v, want %v", got, err, want)
+	}
+	for _, name := range append(kept, aim, link) {
+		if !exists(name) {
+			t.Errorf("%s was removed", name)
+		}
+	}
+}
+
+// What Git writes in the file are its own words, so this is tried with a real fetch, which is killed when it is about to write
+// the ref.
+func TestTheKeepFileOfARealFetchThatWasKilledIsRemoved(t *testing.T) {
+	r, source := newRepo(t, outsideWork), newRepo(t, outsideWork)
+	source.write(fileA, "from the repository\n")
+	source.plain(cmdCommit, "-q", "-a", "-m", "more")
+	left := func(pattern string) []string {
+		found, err := filepath.Glob(filepath.Join(r.gitDir, "objects", "pack", pattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	const ref = "refs/remotes/origin/main"
+	r.holdHook(ref, "-c", "fetch.unpackLimit=1", "fetch", "-q", source.gitDir, "+refs/heads/main:"+ref).stop(stopKill)
+	if keeps := left("*.keep"); len(keeps) != 1 || len(left("*.pack")) != 1 {
+		t.Fatalf("the test needs a fetch that leaves its pack with a .keep file, and there are %v and %v", keeps, left("*.pack"))
+	}
+
+	got, err := RemoveStaleTempObjects(r.gitDir, 0)
+
+	if err != nil || len(got) != 1 || len(left("*.keep")) != 0 {
+		t.Errorf("removed %v, %v, want the .keep file", got, err)
+	}
+	if len(left("*.pack")) != 1 || len(left("*.idx")) != 1 {
+		t.Errorf("the pack was removed too: %v", left("*"))
 	}
 }
 
