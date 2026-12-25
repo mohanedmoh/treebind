@@ -37,10 +37,11 @@ import (
 
 // The contention tests run on the system clock, because separate processes
 // share no other. Their TTL is far longer than a holder stays in its critical
-// section, so that a slow machine does not look like a holder that froze. They
-// run side by side, because most of their time is spent waiting for a TTL.
+// section, so that a slow machine does not look like a holder that froze: a
+// disk can take more than a second for one sync. They run side by side, because
+// most of their time is spent waiting for a TTL.
 const (
-	contentionTTL      = time.Second
+	contentionTTL      = 5 * time.Second
 	contentionInterval = 5 * time.Millisecond
 )
 
