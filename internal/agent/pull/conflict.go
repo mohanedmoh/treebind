@@ -109,7 +109,8 @@ func (r Resolution) Conflicted() bool {
 // all as for an update.
 func (p *Puller) resolve(ctx context.Context, head, tip string, ours, theirs int) (Result, error) {
 	result, err := p.resolveConflict(ctx, head, tip, ours, theirs)
-	if failure, ok := errors.AsType[*Error](err); ok {
+	// Without a commit of the checkout it is an update (see bringsOwnBack), and no conflict.
+	if failure, ok := errors.AsType[*Error](err); ok && ours > 0 {
 		failure.Conflict = true
 		failure.Message = fmt.Sprintf("the conflict between the checkout and the branch %s of the repository was not resolved: %s",
 			p.o.Branch, failure.Message)
@@ -127,11 +128,11 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 		return Result{}, p.fail(ReasonPullFailed, "the commits of the agent have no valid author, and the Commit check says what is wrong with "+
 			"spec.commit")
 	}
-	winner, loser := tip, head
+	winner := tip
 	if p.o.Policy == FollowLocal {
-		winner, loser = head, tip
+		winner = head
 	}
-	found, err := p.compare(ctx, head, tip, winner, loser)
+	found, err := p.compare(ctx, head, tip)
 	if err != nil {
 		return Result{}, err
 	}
@@ -194,7 +195,7 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 	// What the resolution is, a conflict or not, is known here: the files that both changed were counted, and the ones that
 	// could not be carried were found when the tree was made.
 	prefix, kind := refsOf(res)
-	if toTip {
+	if toTip && ours > 0 {
 		if res.Local, refs, err = p.keepRef(ctx, prefix, kind, head, "the resolution"); err != nil {
 			return Result{}, err
 		}
@@ -209,7 +210,7 @@ func (p *Puller) resolveConflict(ctx context.Context, head, tip string, ours, th
 
 	// A move to the tip is to a commit that is not a descendant of the checkout's, with a checkout that is refused for the same
 	// things as a merge is. followLocal's commit is a descendant of the checkout's, and is a fast-forward.
-	result, err := p.apply(ctx, head, target, move{switching: toTip})
+	result, err := p.apply(ctx, head, target, move{switching: toTip, keep: ours == 0})
 	warning := p.tidyAfter(ctx, err, refs, kind)
 	if err != nil {
 		return Result{}, err
@@ -275,11 +276,12 @@ type comparison struct {
 
 // compare lists what each side changed since the commit that the two share, which is the empty tree for histories that
 // share none, and tells the files that only the loser changed from the files that both changed. It only reads.
-func (p *Puller) compare(ctx context.Context, head, tip, winner, loser string) (comparison, error) {
-	base, err := p.try(ctx, "merge-base", head, tip)
+func (p *Puller) compare(ctx context.Context, head, tip string) (comparison, error) {
+	shared, err := p.try(ctx, "merge-base", head, tip)
 	if err != nil {
 		return comparison{}, p.fail(ReasonPullFailed, "the commit that the checkout and the repository share cannot be found: %v", err)
 	}
+	base := shared
 	if base == "" {
 		out, err := p.git.Run(ctx, "hash-object", "-t", "tree", "/dev/null")
 		if err != nil {
@@ -287,13 +289,27 @@ func (p *Puller) compare(ctx context.Context, head, tip, winner, loser string) (
 		}
 		base = strings.TrimSpace(string(out.Stdout))
 	}
-	lost, err := p.rawDiff(ctx, base, loser)
+	const unlisted = "what the checkout and the repository changed cannot be listed: %v"
+	ours, err := p.rawDiff(ctx, base, head)
 	if err != nil {
-		return comparison{}, p.fail(ReasonPullFailed, "what the checkout and the repository changed cannot be listed: %v", err)
+		return comparison{}, p.fail(ReasonPullFailed, unlisted, err)
 	}
-	won, err := p.rawDiff(ctx, base, winner)
+	theirs, err := p.rawDiff(ctx, base, tip)
 	if err != nil {
-		return comparison{}, p.fail(ReasonPullFailed, "what the checkout and the repository changed cannot be listed: %v", err)
+		return comparison{}, p.fail(ReasonPullFailed, unlisted, err)
+	}
+	if p.o.OwnBranch != "" && shared != "" {
+		own, any, err := p.ownWork(ctx, shared, theirs)
+		if err != nil {
+			return comparison{}, err
+		}
+		if any {
+			ours, theirs = sincePushed(ours, theirs, own)
+		}
+	}
+	lost, won := ours, theirs
+	if p.o.Policy == FollowLocal {
+		lost, won = theirs, ours
 	}
 	byPath := make(map[string]touch, len(won))
 	for _, change := range won {
@@ -338,7 +354,7 @@ func (p *Puller) sameTree(ctx context.Context, a, b string) (bool, error) {
 // says. A stop does not cut it off: ctx is the one of the resolution, which has Drain to finish.
 func (p *Puller) commitOf(ctx context.Context, head, tip, tree string, res Resolution) (string, error) {
 	parents := []string{"-p", tip}
-	if p.o.Policy == FollowLocal {
+	if p.o.Policy == FollowLocal && res.LocalCommits > 0 {
 		parents = []string{"-p", head, "-p", tip}
 	}
 	args := slices.Concat([]string{"commit-tree", tree}, parents, []string{"-m", p.message(tip, res, res.Carried)})
@@ -351,6 +367,10 @@ func (p *Puller) commitOf(ctx context.Context, head, tip, tree string, res Resol
 
 // message is the message of the commit of a resolution.
 func (p *Puller) message(tip string, res Resolution, carried int) string {
+	if res.LocalCommits == 0 {
+		return fmt.Sprintf("treebind: keep the local changes on top of %s\n\nThe repository merged what the agent had pushed to the branch "+
+			"%s, and the application has changed files of it since. They are kept as the application has them.", short(tip), p.o.OwnBranch)
+	}
 	counts := fmt.Sprintf("The checkout had %d commit(s) that the branch %s of the repository did not, and the repository had %d "+
 		"that the checkout did not.", res.LocalCommits, p.o.Branch, res.RemoteCommits)
 	if p.o.Policy == FollowLocal {

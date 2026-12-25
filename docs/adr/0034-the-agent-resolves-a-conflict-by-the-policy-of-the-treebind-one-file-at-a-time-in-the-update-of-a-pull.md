@@ -8,6 +8,8 @@
   writes the `Conflict` condition, and makes a resolution that could not be made fail the `Conflict` check
 - Extended by: [0075](0075-the-agent-signs-its-commits-with-an-ssh-key-of-the-treebind.md), on 2026-12-16, which signs the commit of a resolution when
   the Treebind names a key, and makes a key that cannot be used a resolution that could not be made
+- Extended by: [0107](0107-a-merged-pull-request-of-the-agent-is-no-change-of-the-repository.md), on 2026-12-25, which does not count the agent's
+  own work, when a merged pull request brings it back, as a change of the repository
 - Superseded in part by: [0089](0089-a-pull-that-overrides-no-file-is-not-a-conflict.md), on 2026-12-21, which leaves the `Conflict` check as it was for a
   resolution that overrode no file and dropped none, has the `Pull` check say that it brought the two sides together with no conflict, and
   keeps the commits of the checkout of such a resolution, when it moves to the tip, under `refs/treebind/reconciled/<number>`, with 20 of their own

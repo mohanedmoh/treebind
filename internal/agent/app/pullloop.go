@@ -125,6 +125,7 @@ func (a *agent) pullLoop(ctx context.Context, p *progress, done checkedOut) {
 			options.Policy = pull.Policy(config.DefaultConflictPolicy)
 		}
 		options.Git.Identity = a.commitIdentity()
+		options.OwnBranch = a.Config.PullRequestBranch
 		// The commits of the resolutions and the commits of the commit step are counted against one limit, in one file
 		// (docs/adr/0035).
 		gate = a.newBreaker(done.options.Layout)
@@ -554,6 +555,9 @@ func broughtTogether(result pull.Result) string {
 		res.Policy, plural(res.LocalCommits, "commit", "commits"), result.Branch, plural(res.RemoteCommits, "commit", "commits"),
 		shownOf(result.FromSource, result.From), shownOf(result.ToSource, result.To))
 	switch {
+	case res.LocalCommits == 0:
+		b.WriteString("; the repository merged what the agent had pushed to its own branch, and the files of it that the application has changed " +
+			"since were kept as the application has them, in a commit on the tip of the branch")
 	case res.Commit == "" && res.Policy == pull.FollowLocal:
 		b.WriteString("; both hold the same files, so no commit was made")
 	case res.Commit == "":

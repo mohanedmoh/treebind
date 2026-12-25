@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/treebind/treebind/internal/agent/statefile"
 )
 
 const (
@@ -110,7 +112,7 @@ func TestAFileThatCannotBeUnderstoodIsARunAboutEveryFile(t *testing.T) {
 		"empty": "", "torn": `{"version":1,"fr`, "zeros": strings.Repeat("\x00", 90), "of another format": `{"version":2,"from":""}`,
 		"with a field that is not known": `{"version":1,"from":"","paths":[]}`, "with more after it": `{"version":1,"from":""}{}`,
 		"from what is no commit": `{"version":1,"from":"main"}`, "tried for what is no commit": `{"version":1,"from":"","tried":"--output=x"}`,
-		"large": `{"version":1,"from":""}` + strings.Repeat(" ", maxFile),
+		"large": `{"version":1,"from":""}` + strings.Repeat(" ", statefile.MaxSize),
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/treebind/treebind/internal/agent/layout"
+	"github.com/treebind/treebind/internal/agent/pushed"
 	"github.com/treebind/treebind/internal/agent/subtree"
 )
 
@@ -109,6 +110,47 @@ func TestATreebindWithNoPathLeavesNoMarkerOfOne(t *testing.T) {
 	}
 	if refs := f.inCheckout(l, "for-each-ref", "--format=%(refname)"); strings.Contains(refs, "treebind") {
 		t.Errorf("a checkout of the whole repository has refs of the snapshots: %s", refs)
+	}
+}
+
+// A person who starts again empties the Git directory, and what is beside it stays. What the checkout before pushed to a branch of its
+// own is not the work of this one: a merge of it would be taken back, and the branch written over (docs/adr/0107).
+func TestAFirstCheckoutForgetsWhatTheOneBeforePushed(t *testing.T) {
+	f := newFixture(t)
+	f.publish(branchMain, tracked)
+	l := f.layout(subPath)
+	const own = "treebind/apps/grafana"
+	record := func() pushed.Commits {
+		t.Helper()
+		commits, err := pushed.Read(l.StateDir, own)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return commits
+	}
+	last := pushed.Commits{Last: strings.Repeat("a1", 20)}
+	if err := os.MkdirAll(l.StateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := pushed.Write(l.StateDir, own, last); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := open(t, f, l, branchMain); err != nil {
+		t.Fatal(err)
+	}
+	if got := record(); got != (pushed.Commits{}) {
+		t.Errorf("the first checkout still has %+v of the one before", got)
+	}
+
+	if err := pushed.Write(l.StateDir, own, last); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(t, f, l, branchMain); err != nil {
+		t.Fatal(err)
+	}
+	if got := record(); got != last {
+		t.Errorf("a checkout that is there has %+v, want what it pushed, %+v", got, last)
 	}
 }
 

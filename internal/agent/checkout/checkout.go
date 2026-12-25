@@ -43,6 +43,8 @@ import (
 	"github.com/treebind/treebind/internal/agent/git"
 	"github.com/treebind/treebind/internal/agent/layout"
 	"github.com/treebind/treebind/internal/agent/owed"
+	"github.com/treebind/treebind/internal/agent/pushed"
+	"github.com/treebind/treebind/internal/agent/statefile"
 	"github.com/treebind/treebind/internal/agent/subtree"
 )
 
@@ -559,6 +561,11 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 		// A checkout of the whole repository has no marker. One that is left from a checkout of a directory, which a person who
 		// started again by emptying the Git directory did not empty beside it, is not what this one is made for.
 		c.removePathMarker()
+	}
+	// Neither is what the checkout before this one pushed to a branch of its own the work of this one (docs/adr/0107).
+	if err := statefile.Remove(c.Layout.StateDir, pushed.Name); err != nil {
+		return Result{}, fail(ReasonCheckoutFailed, "what an earlier checkout pushed cannot be forgotten in the state directory %s: %v",
+			c.Layout.StateDir, err)
 	}
 
 	outcome := Cloned

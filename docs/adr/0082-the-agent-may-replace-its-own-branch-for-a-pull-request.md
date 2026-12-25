@@ -4,6 +4,8 @@
 - Date: 2026-12-18
 - Issue: #62
 - Extended by: [0083](0083-a-treebind-asks-for-a-pull-request-of-its-commits.md), which puts the branch and the push behind a field of the Treebind
+- Extended by: [0107](0107-a-merged-pull-request-of-the-agent-is-no-change-of-the-repository.md), on 2026-12-25, which keeps the commits
+  that are pushed in a file before the push, and does not count them as a change of the repository when a person merges them
 - Extends: [0033](0033-the-agent-pushes-the-commits-as-a-fast-forward-and-is-ready-after-its-first-push.md), whose
   rule that the agent never forces this makes one narrow exception to, and
   [0080](0080-the-agent-makes-the-installation-token-of-a-github-app.md), whose request for a token it extends in the steps that follow

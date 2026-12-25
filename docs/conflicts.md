@@ -24,6 +24,10 @@ The agent compares what each side changed since the commit they share, a file at
 - A rename is a deletion and an addition. If one side renamed a file and the other edited it, the winner's version of the
   old name and the other side's new name both exist afterwards.
 
+With [pull requests](pull-requests.md), a merge of the agent's own pull request is not counted as a change of the repository. The files that it
+brings back are compared with what the agent pushed, so that a newer version on your directory is kept with either policy
+([ADR 0107](adr/0107-a-merged-pull-request-of-the-agent-is-no-change-of-the-repository.md)).
+
 | `conflictPolicy` | Who wins | What the checkout becomes | What is pushed |
 | :-- | :-- | :-- | :-- |
 | `followRemote`, the default | The repository | The repository's tip, with the files that only your directory changed put on it, in one commit on top of the tip | Those files, as a fast-forward. The history of the repository stays a line |

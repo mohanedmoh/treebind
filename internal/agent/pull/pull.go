@@ -222,6 +222,10 @@ type Options struct {
 	// lacks. It is empty for a Treebind that only pulls, which has no commits of its own to put on the repository's, and
 	// for which such a divergence is a failure, ReasonDiverged (docs/adr/0034).
 	Policy Policy
+	// OwnBranch is the branch of the repository that the agent pushes to in place of Branch, for a Treebind whose commits a person
+	// merges with a pull request, or empty. What the agent pushed there last is its own work when a merge brings it back
+	// (docs/adr/0107).
+	OwnBranch string
 	// LocalRefs is how many of the refs that keep the commits of the checkout after a resolution that moved it to the tip are
 	// kept, in each of the namespaces of conflicts and of resolutions that were none. DefaultLocalRefs when it is zero.
 	LocalRefs int
@@ -412,6 +416,9 @@ func (p *Puller) update(ctx context.Context, head string) (Result, error) {
 		applied = source
 	}
 	result, err := p.advance(ctx, head, tip, applied)
+	if err == nil {
+		p.forgetPushedBefore(ctx)
+	}
 	result.ToSource = source
 	if err == nil && source != "" && head != "" && head != tip && (result.Outcome == Advanced || result.Outcome == Resolved) {
 		// Only a pull that moved the checkout says where it came from, so that a pull that has nothing to do asks Git nothing more.
@@ -498,6 +505,16 @@ func (p *Puller) advance(ctx context.Context, head, tip, applied string) (Result
 			return Result{}, p.fail(ReasonDiverged, "the checkout and the branch %s of the repository have gone different ways: "+
 				"the checkout has %d commit(s) that the repository does not, and the repository has %d that the checkout does not. "+
 				"Nothing was written, because this Treebind has no conflict policy to say what wins", p.o.Branch, ours, theirs)
+		}
+		back, err := p.bringsOwnBack(ctx, head, tip)
+		if err != nil {
+			return Result{}, err
+		}
+		if back {
+			if err := p.checkSigned(ctx, applied); err != nil {
+				return Result{}, err
+			}
+			return p.resolve(ctx, head, tip, ours, theirs)
 		}
 	}
 	if err := p.checkSigned(ctx, applied); err != nil {
@@ -662,8 +679,8 @@ type move struct {
 	// switching brings the checkout to a commit that is not a descendant of the one it is at, which a merge does not,
 	// with the checkout that a switch of branches is, and that Git refuses for the same files.
 	switching bool
-	// keep makes the ref that keeps the commit the checkout was at, as an update does. A resolution does not: the
-	// commits of the checkout are kept by its own ref, or are in the history of what it makes.
+	// keep makes the ref that keeps the commit the checkout was at, as an update does. A resolution of commits of the checkout does
+	// not: they are kept by its own ref, or are in the history of what it makes.
 	keep bool
 }
 

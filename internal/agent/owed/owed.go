@@ -28,20 +28,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
 	"regexp"
+
+	"github.com/treebind/treebind/internal/agent/statefile"
 )
 
 // Name is the file of the state directory that is there while a run is owed.
 const Name = "hooks-owed"
 
-const (
-	// version is the format of the file. One of another format is a run of which nothing is known.
-	version = 1
-	// maxFile is more than the file holds: two ids and the words around them.
-	maxFile = 1 << 10
-)
+// version is the format of the file. One of another format is a run of which nothing is known.
+const version = 1
 
 // objectID is the id of a commit, SHA-1 or SHA-256.
 var objectID = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -67,23 +63,8 @@ type record struct {
 // Read says whether a run is owed, and which. A file that is there and cannot be understood, because it is torn or is of another release,
 // is a run about every file: an application that reads its files once too often is better than one that keeps an old version.
 func Read(stateDir string) (run Run, isOwed bool, err error) {
-	root, err := os.OpenRoot(stateDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Run{}, false, nil
-	}
-	if err != nil {
-		return Run{}, false, err
-	}
-	defer func() { _ = root.Close() }()
-	info, there, err := look(root)
+	data, there, err := statefile.Read(stateDir, Name)
 	if err != nil || !there {
-		return Run{}, false, err
-	}
-	if info.Size() > maxFile {
-		return Run{Every: true}, true, nil
-	}
-	data, err := root.ReadFile(Name)
-	if err != nil {
 		return Run{}, false, err
 	}
 	var read record
@@ -99,20 +80,6 @@ func Read(stateDir string) (run Run, isOwed bool, err error) {
 }
 
 func isID(id string) bool { return id == "" || objectID.MatchString(id) }
-
-// look says whether the file is there. What is there and is no file is not the agent's, and is an error.
-func look(root *os.Root) (info fs.FileInfo, there bool, err error) {
-	info, err = root.Lstat(Name)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, false, nil
-	case err != nil:
-		return nil, false, err
-	case !info.Mode().IsRegular():
-		return nil, false, fmt.Errorf("%s in the state directory is not a file", Name)
-	}
-	return info, true, nil
-}
 
 // Set makes a run owed from the commit, or from nothing when from is empty, which is a checkout that has no commit, and says whether
 // it is owed only from now on. A run that is owed already stays as it is: the hooks missed what came after its start, and not only what
@@ -161,52 +128,16 @@ func Try(stateDir, commit string) error {
 
 // Clear forgets the run, once the hooks have been told or there is nothing to tell them. The caller holds the writer lock.
 func Clear(stateDir string) error {
-	root, err := os.OpenRoot(stateDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err == nil {
-		defer func() { _ = root.Close() }()
-		var there bool
-		if _, there, err = look(root); err == nil && there {
-			err = root.Remove(Name)
-		}
-	}
-	if err != nil {
+	if err := statefile.Remove(stateDir, Name); err != nil {
 		return fmt.Errorf("%s cannot be removed: %w", Name, err)
 	}
 	return nil
 }
 
-// write puts the file in its place whole.
 func write(stateDir string, run Run) error {
 	data, err := json.Marshal(record{Version: version, Run: run})
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(stateDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	const temporary = Name + ".new"
-	file, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(append(data, '\n'))
-	if err == nil {
-		// It is for a start that is not the end of this process, as after a machine that lost its power.
-		err = file.Sync()
-	}
-	if closed := file.Close(); err == nil {
-		err = closed
-	}
-	if err == nil {
-		err = root.Rename(temporary, Name)
-	}
-	if err != nil {
-		_ = root.Remove(temporary)
-	}
-	return err
+	return statefile.Write(stateDir, Name, append(data, '\n'))
 }

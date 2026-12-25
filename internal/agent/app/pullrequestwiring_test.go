@@ -145,6 +145,24 @@ func TestThePusherIsGivenTheOwnBranchOfATreebindThatMakesPullRequests(t *testing
 	}
 }
 
+// The puller knows the own branch too, and takes what a person merged of it for the agent's own work (docs/adr/0107).
+func TestThePullerIsGivenTheOwnBranchOfATreebindThatMakesPullRequests(t *testing.T) {
+	for name, branch := range map[string]string{"with pull requests": wiredBranch, "without": ""} {
+		t.Run(name, func(t *testing.T) {
+			w := newPushWorld()
+			take, options := pullOptionsOf()
+			start(t, w.with(func(o *Options) {
+				o.Config.PullRequestBranch = branch
+				o.PullRequests = newFakePullRequests()
+			}, take))
+
+			if got := w.untilPulled(t, options); got.OwnBranch != branch {
+				t.Errorf("the puller was given the own branch %q, want %q", got.OwnBranch, branch)
+			}
+		})
+	}
+}
+
 // A step that cannot be made, as for a repository with no GitHub App, is said in the check of the pull request, and the commits are
 // pushed to the branch all the same.
 func TestAStepThatCannotBeMadeIsSaidInTheCheckAndThePushGoesOn(t *testing.T) {

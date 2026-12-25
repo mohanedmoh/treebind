@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/treebind/treebind/internal/agent/pushed"
 )
 
 // A Treebind in pull request mode pushes the commits of its checkout to a branch of its own, and replaces that branch only over
@@ -391,6 +393,238 @@ func TestARecordThatWasLeftBehindIsPutRightWhenTheBranchIsFoundAtTheHead(t *test
 	again := w.rewrite()
 	if got := w.mustPush(); !got.Replaced || w.hostRef(ownRef) != again {
 		t.Errorf("result = %+v, own branch at %q, want the branch replaced by %s", got, w.hostRef(ownRef), again)
+	}
+}
+
+// kept is what the checkout keeps of its pushes to its own branch.
+func (w *world) kept() pushed.Commits {
+	w.t.Helper()
+	commits, err := pushed.Read(w.l.StateDir, ownName)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return commits
+}
+
+func (w *world) wantKept(when, last, before string) {
+	w.t.Helper()
+	if got, want := w.kept(), (pushed.Commits{Last: last, Before: before}); got != want {
+		w.t.Errorf("%s the checkout keeps %+v, want %+v", when, got, want)
+	}
+}
+
+// A person can merge the pull request while a push is on its way, after the agent looked at the followed branch. What they merged is
+// then what the branch was at before that push, which the pull has to know as the agent's own (docs/adr/0107).
+func TestTheCheckoutKeepsWhatItPushedLastAndWhatTheOwnBranchWasAtBefore(t *testing.T) {
+	w := ownWorld(t)
+	first := w.commit(fileB, "b\n")
+	w.mustPush()
+	w.wantKept("after the first push", first, "")
+
+	second := w.commit(fileB, "b again\n")
+	w.mustPush()
+	w.wantKept("after a fast-forward", second, first)
+
+	w.mustPush()
+	w.wantKept("after a look that found nothing to push", second, first)
+
+	third := w.rewrite()
+	w.mustPush()
+	w.wantKept("after the branch was replaced", third, second)
+
+	// A person who merges can have the branch deleted with it.
+	w.f.Plain(w.f.Bare, "update-ref", "-d", ownRef)
+	fourth := w.commit(fileB, "after it was deleted\n")
+	w.mustPush()
+	w.wantKept("after a push that made the branch again", fourth, third)
+}
+
+// The repository can take a push whose answer never comes, so what is pushed is kept before it is.
+func TestAPushIsKeptBeforeItIsMadeAndWhateverComesOfIt(t *testing.T) {
+	w := ownWorld(t)
+	first := w.commit(fileB, "b\n")
+	w.mustPush()
+	second := w.commit(fileB, "b again\n")
+	seen := filepath.Join(t.TempDir(), "seen")
+	w.installHook("#!/bin/sh\ncp '" + filepath.Join(w.l.StateDir, pushed.Name) + "' '" + seen + "'\nexit 1\n")
+
+	_, err := w.push()
+
+	_ = w.wantFailure(err, ReasonPushRejected)
+	if at, err := os.ReadFile(seen); err != nil || !strings.Contains(string(at), second) {
+		t.Errorf("while the push was made the checkout kept %q, %v, want %s", at, err, second)
+	}
+	w.wantKept("after a push that did not work", second, first)
+	if w.record() != first {
+		t.Errorf("the tracking ref is at %q, want %s, which is what the repository is known to have", w.record(), first)
+	}
+}
+
+// The agent can end after the repository took a push and before the checkout has noted it. When the checkout is then made again, the
+// branch is at a commit that only the record of what was about to be pushed knows, and it is the agent's own all the same.
+func TestAPushThatTheAgentDidNotSeeTheEndOfIsItsOwnToReplace(t *testing.T) {
+	w := ownWorld(t)
+	first := w.commit(fileB, "b\n")
+	w.mustPush()
+	second := w.commit(fileB, "b again\n")
+	w.mustPush()
+	w.f.InCheckout(w.l, "update-ref", remotePrefix+ownName, first)
+	w.rewrite()
+	w.installHook("#!/bin/sh\nexit 1\n")
+
+	_, err := w.push()
+
+	_ = w.wantFailure(err, ReasonPushRejected)
+	if w.hostRef(ownRef) != second || w.record() != second {
+		t.Fatalf("own branch at %q, record at %q, want both at %s, where the repository was found", w.hostRef(ownRef), w.record(), second)
+	}
+	// The push that did not work was about to push another commit, and what the repository was found at is still known.
+	w.installHook("#!/bin/sh\nexit 0\n")
+	head := w.commit(fileB, "after it\n")
+
+	got := w.mustPush()
+
+	if !got.Replaced || w.hostRef(ownRef) != head || w.record() != head {
+		t.Errorf("result = %+v, own branch at %q, record at %q, want the branch replaced by %s", got, w.hostRef(ownRef), w.record(), head)
+	}
+	person := w.aPersonCommits()
+	w.rewrite()
+	if _, err := w.push(); err == nil || w.hostRef(ownRef) != person {
+		t.Errorf("err = %v, own branch at %q, want the commit %s of a person left there", err, w.hostRef(ownRef), person)
+	}
+}
+
+// The push after one whose answer was lost can be a fast-forward, and need not arrive either.
+func TestAPushThatTheAgentDidNotSeeTheEndOfIsItsOwnAfterAnotherThatDidNotArrive(t *testing.T) {
+	w := ownWorld(t)
+	first := w.commit(fileB, "b\n")
+	w.mustPush()
+	second := w.commit(fileB, "b again\n")
+	w.mustPush()
+	w.f.InCheckout(w.l, "update-ref", remotePrefix+ownName, first)
+	w.commit(fileB, "and again\n")
+	w.installHook("#!/bin/sh\nexit 1\n")
+	if _, err := w.push(); err == nil || w.hostRef(ownRef) != second {
+		t.Fatalf("err = %v, own branch at %q, want a push that does not arrive", err, w.hostRef(ownRef))
+	}
+	w.installHook("#!/bin/sh\nexit 0\n")
+	head := w.rewrite()
+
+	if got := w.mustPush(); !got.Replaced || w.hostRef(ownRef) != head {
+		t.Errorf("result = %+v, own branch at %q, want the branch replaced by %s", got, w.hostRef(ownRef), head)
+	}
+}
+
+// What a deleted branch was at is what the repository is known to have taken, and not what a push that failed was about to send.
+func TestTheBranchWasAtTheLastPushThatWorkedWhenAPersonDeletedIt(t *testing.T) {
+	w := ownWorld(t)
+	first := w.commit(fileB, "b\n")
+	w.mustPush()
+	w.commit(fileB, "b again\n")
+	w.installHook("#!/bin/sh\nexit 1\n")
+	if _, err := w.push(); err == nil {
+		t.Fatal("the test needs a push that does not arrive")
+	}
+	w.installHook("#!/bin/sh\nexit 0\n")
+	w.f.Plain(w.f.Bare, "update-ref", "-d", ownRef)
+	third := w.commit(fileB, "and again\n")
+
+	w.mustPush()
+
+	w.wantKept("after a push that made the branch again", third, first)
+}
+
+// The same when the agent did not see the end of its first push, so that the checkout has no record of the branch.
+func TestTheBranchWasAtThePushThatTheAgentDidNotSeeTheEndOfWhenAPersonDeletedIt(t *testing.T) {
+	w := ownWorld(t)
+	first := w.commit(fileB, "b\n")
+	w.mustPush()
+	w.f.InCheckout(w.l, "update-ref", "-d", remotePrefix+ownName)
+	w.f.Plain(w.f.Bare, "update-ref", "-d", ownRef)
+	second := w.commit(fileB, "b again\n")
+
+	w.mustPush()
+
+	w.wantKept("after a push that made the branch again", second, first)
+}
+
+// The commit that a person sets the branch back to is one that the checkout knows, and not what the agent pushed last.
+func TestAnOwnBranchThatAPersonSetBackIsNotWrittenOver(t *testing.T) {
+	w := ownWorld(t)
+	first := w.commit(fileB, "b\n")
+	w.mustPush()
+	second := w.commit(fileB, "b again\n")
+	w.mustPush()
+	w.f.Plain(w.f.Bare, "update-ref", ownRef, first)
+	w.rewrite()
+
+	_, err := w.push()
+
+	_ = w.wantFailure(err, ReasonPushRejected)
+	if w.hostRef(ownRef) != first || w.record() != second {
+		t.Errorf("own branch at %q, record at %q, want %s and %s, as they were", w.hostRef(ownRef), w.record(), first, second)
+	}
+}
+
+// A branch that is at the head when the checkout kept another commit as the last was at that one before.
+func TestABranchThatIsFoundAtTheHeadWasAtWhatWasKeptBefore(t *testing.T) {
+	w := ownWorld(t)
+	first := w.commit(fileB, "b\n")
+	w.mustPush()
+	head := w.commit(fileB, "b again\n")
+	w.mustPush()
+	if err := pushed.Write(w.l.StateDir, ownName, pushed.Commits{Last: first}); err != nil {
+		t.Fatal(err)
+	}
+
+	w.mustPush()
+
+	w.wantKept("after the look", head, first)
+}
+
+func TestACheckoutThatKeepsNothingKeepsTheHeadWhenItFindsTheOwnBranchThere(t *testing.T) {
+	w := ownWorld(t)
+	head := w.commit(fileB, "b\n")
+	w.mustPush()
+	if err := os.Remove(filepath.Join(w.l.StateDir, pushed.Name)); err != nil {
+		t.Fatal(err)
+	}
+	fenced := 0
+	w.fence = func(context.Context) error {
+		if fenced++; fenced > 1 {
+			return errors.New("the writer lock is another agent's")
+		}
+		return nil
+	}
+
+	got := w.mustPush()
+
+	w.wantKept("without the writer lock", "", "")
+	if got.Outcome != NothingToPush || !strings.Contains(got.Warning, "writer lock") {
+		t.Errorf("result = %+v, want nothing to push and a warning about the writer lock", got)
+	}
+
+	w.fence = func(context.Context) error { return nil }
+	if got := w.mustPush(); got.Outcome != NothingToPush || got.Warning != "" {
+		t.Errorf("result = %+v, want nothing to push", got)
+	}
+	w.wantKept("after the look", head, "")
+}
+
+func TestAPushThatCannotBeKeptIsMadeAndSaysSo(t *testing.T) {
+	w := ownWorld(t)
+	if err := os.Mkdir(filepath.Join(w.l.StateDir, pushed.Name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	head := w.commit(fileB, "b\n")
+
+	got := w.mustPush()
+
+	if got.Outcome != Pushed || w.hostRef(ownRef) != head || w.record() != head {
+		t.Errorf("result = %+v, own branch at %q, record at %q, want the push made and recorded", got, w.hostRef(ownRef), w.record())
+	}
+	if !strings.Contains(got.Warning, pushed.Name) || !strings.Contains(got.Warning, ownName) {
+		t.Errorf("warning = %q, want it to name the file %s and the branch %s", got.Warning, pushed.Name, ownName)
 	}
 }
 
