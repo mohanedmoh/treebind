@@ -515,7 +515,7 @@ func countLoose(t *testing.T, gitDir string) int {
 			t.Fatal(err)
 		}
 		for _, entry := range entries {
-			if len(entry.Name()) == 38 {
+			if size := len(entry.Name()); size == 38 || size == 62 { // SHA-1 or SHA-256
 				n++
 			}
 		}

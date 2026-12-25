@@ -82,6 +82,9 @@ const (
 	envSSHCommand   = "GIT_SSH_COMMAND"
 )
 
+// The tests of this package make their repositories by hand, with SHA-1 where they do not say SHA-256 themselves.
+func init() { _ = os.Unsetenv("GIT_DEFAULT_HASH") }
+
 // The scripts and hooks that the tests plant use only what a shell has built in
 // (echo, test, loops), because the image of the agent has no touch, cat or sleep
 // and the tests are also run there.

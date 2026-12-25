@@ -96,9 +96,6 @@ const (
 	// removed is the status of a staged removal.
 	removed = "D"
 
-	// emptyTree is the tree that a commit that has no parent is compared with. The agent's repositories use SHA-1.
-	emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
 	// undoTimeout is how long putting the index back may take after a commit that failed, when the agent was
 	// told to stop in the middle of it.
 	undoTimeout = 5 * time.Second
@@ -244,6 +241,8 @@ type Options struct {
 type Committer struct {
 	o   Options
 	git *git.Runner
+	// format is how the checkout names its objects, as look found it.
+	format git.Format
 	// ids are the ids of the content of the files that a commit that did not fit looked up, by what the scan saw of them (see room).
 	ids map[scan.Seen]string
 	// refused is the last commit that a full volume refused while it was written, and is nil when the last one was not (see held).
@@ -714,7 +713,8 @@ func (c *Committer) parent(ctx context.Context) (string, error) {
 		return "HEAD", nil
 	}
 	if gitErr, ok := errors.AsType[*git.Error](err); ok && gitErr.ExitCode == 1 {
-		return emptyTree, nil
+		format, err := c.git.Format()
+		return format.EmptyTree(), err
 	}
 	return "", err
 }

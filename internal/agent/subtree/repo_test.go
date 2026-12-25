@@ -17,6 +17,7 @@ limitations under the License.
 package subtree_test
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
@@ -72,7 +73,7 @@ func newRepo(t *testing.T, f *gittest.Fixture) *repo {
 		t.Fatal(err)
 	}
 	r.runner = runner
-	r.run("init", "--quiet", "--template=", "--initial-branch="+branchMain)
+	r.run("init", "--quiet", "--template=", "--object-format="+cmp.Or(os.Getenv("GIT_DEFAULT_HASH"), "sha1"), "--initial-branch="+branchMain)
 	return r
 }
 

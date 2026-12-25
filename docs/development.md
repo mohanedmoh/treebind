@@ -520,6 +520,7 @@ The look is in `docs/assets/treebind.css` and the front page is `docs/index.md`.
 | Target | What it does | Status |
 | :-- | :-- | :-- |
 | `make test` | Generates code, formats, vets, then runs unit tests and envtest | Available |
+| `make test-sha256` | Runs the tests of the agent that use a repository, with repositories that use SHA-256 | Available |
 | `make test-drivers` | Runs the tests of the drivers of the bridge (`integrations/`), which need Node.js 22 or later and no cluster | Available |
 | `make lint` | golangci-lint (`make lint-config` checks its configuration) | Available |
 | `make dev-ssh` | Starts an ssh Git remote in the dev cluster with a deploy key and known hosts, and prints a Treebind for it | Available |

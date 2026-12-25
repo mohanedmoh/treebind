@@ -22,11 +22,10 @@ package commit
 // That is a comparison of the names of blobs, which the agent can work out itself: the Runner turns off the conversion
 // of line endings and reads no attributes (docs/adr/0013), and the agent keeps info/ of the Git directory empty
 // (docs/adr/0019), so no filter, encoding or line ending changes a file on its way in. The blob is the bytes of the
-// file, or the target of a link, and its name is the SHA-1 of them.
+// file, or the target of a link, and its name is the SHA-1 of them, or the SHA-256 in a repository that uses that.
 
 import (
 	"context"
-	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -185,6 +184,9 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 		return looked{}, err
 	}
 	defer func() { _ = root.Close() }()
+	if c.format, err = c.git.Format(); err != nil {
+		return looked{}, err
+	}
 	l := looked{held: make(map[string]content, min(len(changes), c.maxFiles)), rest: make([]string, 0, max(len(changes)-c.maxFiles, 0))}
 	observer := scan.NewObserver(c.o.Layout.WorkTree)
 	got := taken{paths: map[string]bool{}, dirs: map[string]bool{}}
@@ -477,7 +479,7 @@ func (c *Committer) read(ctx context.Context, root *os.Root, observer *scan.Obse
 	if before != change.Seen {
 		return content{}, errChanged
 	}
-	got, err := blobOf(ctx, root, filepath.FromSlash(change.Path), change.Seen, sink)
+	got, err := c.blobOf(ctx, root, filepath.FromSlash(change.Path), change.Seen, sink)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return content{}, errChanged
 	}
@@ -498,7 +500,7 @@ func (c *Committer) read(ctx context.Context, root *os.Root, observer *scan.Obse
 
 // blobOf is the blob that Git makes of a file or a link. The file is read as a stream, so that a large one is not held
 // in memory, and what is read is written to sink too when it is not nil: what is scanned is what the blob is of.
-func blobOf(ctx context.Context, root *os.Root, name string, seen scan.Seen, sink io.Writer) (content, error) {
+func (c *Committer) blobOf(ctx context.Context, root *os.Root, name string, seen scan.Seen, sink io.Writer) (content, error) {
 	if seen.Mode&fs.ModeSymlink != 0 {
 		target, err := root.Readlink(name)
 		if errors.Is(err, syscall.EINVAL) { // not a link any more
@@ -507,7 +509,7 @@ func blobOf(ctx context.Context, root *os.Root, name string, seen scan.Seen, sin
 		if err != nil {
 			return content{}, err
 		}
-		blob, err := blobName(ctx, strings.NewReader(target), int64(len(target)), sink)
+		blob, err := c.blobName(ctx, strings.NewReader(target), int64(len(target)), sink)
 		return content{blob: blob, kind: linkType}, err
 	}
 	// Without O_NONBLOCK, the open of a pipe that took the place of the file would wait for a writer.
@@ -523,14 +525,13 @@ func blobOf(ctx context.Context, root *os.Root, name string, seen scan.Seen, sin
 	if !info.Mode().IsRegular() {
 		return content{}, errChanged
 	}
-	blob, err := blobName(ctx, f, seen.Size, sink)
+	blob, err := c.blobName(ctx, f, seen.Size, sink)
 	return content{blob: blob, kind: fileType}, err
 }
 
-// blobName is the name that Git gives the blob of size bytes that r holds. The agent's repositories use SHA-1, which
-// here names content and protects nothing.
-func blobName(ctx context.Context, r io.Reader, size int64, sink io.Writer) (string, error) {
-	h := sha1.New()
+// blobName is the name that Git gives the blob of size bytes that r holds.
+func (c *Committer) blobName(ctx context.Context, r io.Reader, size int64, sink io.Writer) (string, error) {
+	h := c.format.New()
 	_, _ = fmt.Fprintf(h, "blob %d\x00", size)
 	var to io.Writer = h
 	if sink != nil {

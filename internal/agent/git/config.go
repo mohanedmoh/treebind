@@ -23,10 +23,6 @@ import (
 	"strings"
 )
 
-// emptyTree is the object name of the empty tree in a SHA-1 repository. Git knows
-// it without the object being stored, so it works in any repository.
-const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
 // nullDevice is where Git reads nothing from, and what a file that must not be
 // read is pointed at.
 const nullDevice = "/dev/null"
@@ -185,6 +181,10 @@ func (r *Runner) configArgs() []string {
 	return append(args, "-c", "safe.directory="+r.workTree)
 }
 
+// attributesFrom has Git read the attributes from an empty tree, which applies none. The ones of the work tree select filters, diff drivers
+// and end-of-line conversion. A command that reads them stops where the tree is not named as the repository names its objects.
+func attributesFrom(format Format) string { return "GIT_ATTR_SOURCE=" + format.EmptyTree() }
+
 // environment builds the environment of every command from nothing. Nothing is
 // inherited: a GIT_* variable, a proxy, a locale, a home directory or an
 // askpass program of the agent's own environment never reaches Git.
@@ -212,9 +212,7 @@ func (r *Runner) environment() []string {
 		// Beats core.sshCommand, which a repository config could set.
 		"GIT_SSH_COMMAND=" + sshCommand(r.ssh),
 		"GIT_ALLOW_PROTOCOL=" + allowedProtocols,
-		// The attributes of the work tree select filters, diff drivers and
-		// end-of-line conversion. Reading them from an empty tree applies none.
-		"GIT_ATTR_SOURCE=" + emptyTree,
+		attributesFrom(SHA1),
 		// A replace ref makes Git see another object where a commit, a tree or a blob is, and
 		// the application can make one, in the refs or in packed-refs.
 		"GIT_NO_REPLACE_OBJECTS=1",

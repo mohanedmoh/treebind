@@ -17,17 +17,19 @@ limitations under the License.
 package subtree
 
 import (
+	"cmp"
 	"context"
+	"os"
 
 	"github.com/treebind/treebind/internal/agent/git"
 )
 
 // What the tests of package subtree_test, which make their repositories with the fixtures of the agent and so cannot be in this
 // package (the fixtures use the checkout, which uses this package), need of what is not exported.
-const (
-	EmptyTree     = emptyTree
-	TrailerSource = trailerSource
-)
+const TrailerSource = trailerSource
+
+// EmptyTree is the one of the repositories that the tests make, which GIT_DEFAULT_HASH says as for Git.
+var EmptyTree = git.Format(cmp.Or(os.Getenv("GIT_DEFAULT_HASH"), string(git.SHA1))).EmptyTree()
 
 // SnapshotMessage and Short are snapshotMessage and short.
 var (

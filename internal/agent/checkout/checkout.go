@@ -549,8 +549,8 @@ func (c *checkout) first(ctx context.Context, remote remoteState) (Result, error
 	if err != nil {
 		return Result{}, fail(ReasonCheckoutFailed, "the synced directory %s cannot be read: %v", c.Layout.WorkTree, err)
 	}
-	if _, err := c.git.Run(ctx, "init", "--quiet", "--template=", "--initial-branch="+c.branch); err != nil {
-		return Result{}, fail(ReasonCheckoutFailed, "the repository cannot be made in %s: %v", c.Layout.GitDir, err)
+	if err := c.makeGitDir(ctx, remote); err != nil {
+		return Result{}, err
 	}
 	if c.Path != "" {
 		// Before the first file of the checkout, as the marker of the first checkout is, so that a checkout with a commit has it.
@@ -795,6 +795,46 @@ func (c *checkout) checkSigned(ctx context.Context, commit string) *Error {
 		commit = real
 	}
 	return CheckSigned(ctx, c.git, commit)
+}
+
+// makeGitDir makes the Git directory, which names its objects as the repository does: Git brings no commit from one format to the other.
+// The id of the tip says the format, and a repository that has none is asked once a Git directory is there to ask from. One that does
+// not answer is asked again by the next try: the format is there for good, so it is not guessed.
+func (c *checkout) makeGitDir(ctx context.Context, remote remoteState) error {
+	format := git.FormatOf(remote.tip)
+	if err := c.initGitDir(ctx, format); err != nil {
+		return err
+	}
+	if remote.tip != "" {
+		return nil
+	}
+	said, err := c.git.FormatOfEmpty(ctx, c.URL)
+	if err != nil {
+		return fail(ReasonFetchFailed, "the repository, which has no commit, cannot be asked for its object format: %v", err)
+	}
+	if said == format {
+		return nil
+	}
+	return c.initGitDir(ctx, said)
+}
+
+// initGitDir makes the Git directory with a format. Git writes the config, which has the format, before anything else, and makes no
+// repository over the config of another one. So a config with another format, which this start or one that was killed left where there
+// is no commit, is removed first.
+func (c *checkout) initGitDir(ctx context.Context, format git.Format) error {
+	var err error
+	if had, unread := c.git.Format(); unread == nil && had != format {
+		if err = os.Remove(filepath.Join(c.Layout.GitDir, "config")); errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+	}
+	if err == nil {
+		_, err = c.git.Run(ctx, "init", "--quiet", "--template=", "--object-format="+string(format), "--initial-branch="+c.branch)
+	}
+	if err != nil {
+		return fail(ReasonCheckoutFailed, "the repository cannot be made in %s: %v", c.Layout.GitDir, err)
+	}
+	return nil
 }
 
 // refuse takes back what a checkout that was refused made, so that the next start looks at

@@ -39,6 +39,9 @@ does not report itself ready after the checkout: it is ready once a pull has pas
 "Exactly the files of the branch" means that no file differs, is missing or is extra. Empty
 directories do not count, and `.treebind` is not counted when the whole claim is synced.
 
+A repository that names its objects with SHA-256 works as one with SHA-1 does. The agent finds out which of the two it is, and
+there is nothing to set ([ADR 0109](adr/0109-the-checkout-has-the-object-format-of-the-repository.md)).
+
 ## When it does not work
 
 The agent stays up, says why in the `Checkout` check, and tries again with a longer wait, up to a
@@ -55,7 +58,7 @@ restart.
 | `PathMismatch` | The checkout was made for another directory of the repository, or for the whole repository, and the Treebind names another now. Every file was left where it is | Remove or set back `spec.repository.path` to keep what is there, or empty the synced directory and `.treebind/git` to start again with the new one: see [the page about the directory](repository-path.md) |
 | `ReservedPath` | The branch has a file named `.treebind` at its root, where the agent keeps its state when the whole claim is synced | Use a `subPath`, or rename the file |
 | `CaseCollision` | The volume holds one file for two names that differ only in case, and the branch has such a pair. Nothing was written | [Names that differ only in case](#names-that-differ-only-in-case) |
-| `FetchFailed` | The repository cannot be reached, or the known hosts revoke the key of the host. Or the kernel killed Git for memory, which the message says | The message has what Git said. Check the address and the known hosts. `Could not resolve hostname` and `Connection timed out` can be a network policy that blocks the sync pod ([network policies](network-policies.md#the-sync-agents-egress)). For a kill, see [memory and room](#memory-and-room-for-a-large-repository) |
+| `FetchFailed` | The repository cannot be reached, or the known hosts revoke the key of the host. Or the kernel killed Git for memory, which the message says | The message has what Git said. Check the address and the known hosts. `Could not resolve hostname` and `Connection timed out` can be a network policy that blocks the sync pod ([network policies](network-policies.md#the-sync-agents-egress)). `mismatched algorithms` means that the repository was made again with the other of SHA-1 and SHA-256: empty `.treebind/git` to start again with it; commits that were not pushed are lost. For a kill, see [memory and room](#memory-and-room-for-a-large-repository) |
 | `HostKeyMismatch`, `HostKeyUnknown` | The known hosts do not have the key that the Git host offered: they list other keys for it, or none | [Host keys](host-keys.md) |
 | `CertificateNotTrusted` | The certificate of the `https://` host does not verify or does not name it, or the CA bundle holds no certificate | Name the authority that signed it in `spec.agent.network.caBundleConfigMapRef` ([reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority)) |
 | `AuthenticationFailed` | The host refused the token, the key or the GitHub App, or asked for a credential that the Treebind does not give | Put a token or a key that the host takes in the Secret, or put right what the message says of the [GitHub App](credentials.md#when-github-does-not-give-a-token); the next try reads it ([credentials](credentials.md#when-the-host-does-not-let-the-agent-in)) |

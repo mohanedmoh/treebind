@@ -101,7 +101,7 @@ func (f *Fixture) hold(l layout.Layout, name string, settings, args []string) *H
 	cmd := exec.Command(f.git, append(settings, args...)...)
 	cmd.Dir = l.WorkTree
 	cmd.Env = []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + f.home, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"PATH=" + os.Getenv("PATH"), "HOME=" + f.home, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", defaultHash(),
 		"GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_DIR=" + l.GitDir, "GIT_WORK_TREE=" + l.WorkTree,
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
 		"HOLD_NAME=" + name, "HOLD_FLAG=" + flag, "HOLD_FIFO=" + fifo,

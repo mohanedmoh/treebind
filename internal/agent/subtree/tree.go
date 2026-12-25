@@ -40,9 +40,6 @@ const (
 	modeDirectory  = "40000"
 )
 
-// idLength is the length of an object name in the tree object, in bytes. The agent's repositories use SHA-1.
-const idLength = 20
-
 // entry is one line of a tree object.
 type entry struct {
 	mode, name string
@@ -57,9 +54,9 @@ func (e entry) sortKey() string {
 	return e.name
 }
 
-// parseTree reads a tree object, as `git cat-file tree` writes it: for each entry a mode, a space, a name, a NUL and the
-// object name as bytes. The entries are not checked to be in order, which Git does when it reads the tree.
-func parseTree(raw []byte) ([]entry, error) {
+// parseTree reads a tree object, as `git cat-file tree` writes it: for each entry a mode, a space, a name, a NUL and the object name as
+// idLength bytes. The entries are not checked to be in order, which Git does when it reads the tree.
+func parseTree(raw []byte, idLength int) ([]entry, error) {
 	var entries []entry
 	for len(raw) > 0 {
 		space := bytes.IndexByte(raw, ' ')
@@ -114,14 +111,11 @@ func (o objects) tree(ctx context.Context, id string) ([]entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseTree(out.Stdout)
+	return parseTree(out.Stdout, hex.DecodedLen(len(id)))
 }
 
-// write makes a tree of the entries and returns its name. The empty tree is not written: Git knows it.
+// write makes a tree of the entries and returns its name.
 func (o objects) write(ctx context.Context, entries []entry) (string, error) {
-	if len(entries) == 0 {
-		return emptyTree, nil
-	}
 	// The state directory can be written by an application that runs as the agent's own user, so the file is made through a root that
 	// does not follow a link out of it, and exclusively, after what a run that was killed left was removed: a link that was
 	// planted where the file goes is removed and not followed, and what it points to is not written over.
@@ -166,6 +160,7 @@ func (o objects) replace(ctx context.Context, root string, segments []string, su
 	if len(segments) == 0 {
 		return sub, nil
 	}
+	emptyTree := git.FormatOf(root).EmptyTree()
 	var entries []entry
 	if root != emptyTree {
 		var err error
@@ -198,6 +193,9 @@ func (o objects) replace(ctx context.Context, root string, segments []string, su
 			return "", fmt.Errorf("%q is not the name of an object: %w", replaced, err)
 		}
 		kept = append(kept, entry{mode: modeDirectory, name: segments[0], id: id})
+	}
+	if len(kept) == 0 {
+		return emptyTree, nil // which is not written: Git knows it
 	}
 	return o.write(ctx, kept)
 }

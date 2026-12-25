@@ -35,7 +35,7 @@ func TestATreeIsTheSameBytesAfterItIsParsedAndWrittenAgain(t *testing.T) {
 		{mode: modeDirectory, name: "sub", id: id(6)},
 	}
 	raw := formatTree(entries)
-	parsed, err := parseTree(raw)
+	parsed, err := parseTree(raw, len(id(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestEntriesAreInTheOrderOfGitWhereADirectoryEndsWithASlash(t *testing.T) {
 		{mode: modeFile, name: "a-b", id: id(3)},
 		{mode: modeFile, name: "a0", id: id(4)},
 	})
-	parsed, err := parseTree(raw)
+	parsed, err := parseTree(raw, len(id(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestATreeThatIsCutOrMalformedIsRefused(t *testing.T) {
 	}
 	for name, raw := range tests {
 		t.Run(name, func(t *testing.T) {
-			if _, err := parseTree(raw); err == nil {
+			if _, err := parseTree(raw, len(id(1))); err == nil {
 				t.Error("want an error")
 			}
 		})

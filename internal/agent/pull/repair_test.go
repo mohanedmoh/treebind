@@ -351,3 +351,34 @@ func checkoutOpen(t *testing.T, f *gittest.Fixture, l layout.Layout) (string, er
 	made, err := checkout.Open(context.Background(), f.CheckoutOptions(l, branchMain))
 	return made.Commit, err
 }
+
+// What is compared with is the id of an object, of either format, and anything else is a mistake and not a file that differs.
+func TestAFileIsComparedOnlyWithTheIDOfAnObject(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.WriteFile(fileA, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	at, err := look(root, fileA)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for id, want := range map[string]bool{
+		"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391":                         true, // the empty file, as Git names it
+		"473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813": true,
+		strings.Repeat("0", 40):                                            false,
+	} {
+		if same, err := at.is("100644", id); err != nil || same != want {
+			t.Errorf("the empty file is %s: %t, %v, want %t", id, same, err, want)
+		}
+	}
+	for _, id := range []string{"", "e69de29", strings.Repeat("0", 41)} {
+		if same, err := at.is("100644", id); err == nil || same {
+			t.Errorf("the empty file is %q: %t, %v, want an error", id, same, err)
+		}
+	}
+}

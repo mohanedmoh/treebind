@@ -168,6 +168,10 @@ jobs:
       - name: Run unit tests
         run: go test $(go list ./... | grep -v -e '/test/e2e' -e '/internal/controller')
 
+      # The same tests, with repositories that name their objects with SHA-256.
+      - name: Run the tests of the agent with SHA-256 repositories
+        run: make test-sha256
+
       # With the Node.js of the runner.
       - name: Run the tests of the drivers of the bridge
         run: make test-drivers

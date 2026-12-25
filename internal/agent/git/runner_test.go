@@ -247,7 +247,7 @@ func TestTheEnvironmentIsBuiltFromNothing(t *testing.T) {
 			"-o UpdateHostKeys=no -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile=/hosts/known " +
 			"-o IdentitiesOnly=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i /keys/id",
 		"GIT_ALLOW_PROTOCOL":     "ssh:https",
-		"GIT_ATTR_SOURCE":        emptyTree,
+		"GIT_ATTR_SOURCE":        "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
 		"GIT_NO_REPLACE_OBJECTS": "1",
 		"GIT_OPTIONAL_LOCKS":     "0",
 	}

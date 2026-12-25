@@ -314,7 +314,7 @@ func (p *Projector) Source(ctx context.Context, commit string) (string, bool, er
 func (p *Projector) directory(ctx context.Context, real string) (tree string, found bool, err error) {
 	out, err := p.git.Run(ctx, "rev-parse", "--verify", "--quiet", real+":"+p.o.Path)
 	if gitErr, ok := errors.AsType[*git.Error](err); ok && gitErr.ExitCode == 1 {
-		return emptyTree, false, nil
+		return git.FormatOf(real).EmptyTree(), false, nil
 	}
 	if err != nil {
 		return "", false, err

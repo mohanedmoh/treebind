@@ -95,30 +95,36 @@ var notThere = []string{"objects/info/alternates", "objects/info/http-alternates
 // the objects or the refs. A change between the look and the start of Git is not ruled out;
 // it takes a writer that can open the directory, which is mode 0700 and the agent's.
 func VerifyGitDir(gitDir, workTree string) error {
+	_, err := verifyGitDir(gitDir, workTree)
+	return err
+}
+
+// verifyGitDir is VerifyGitDir, and says how the Git directory names its objects.
+func verifyGitDir(gitDir, workTree string) (Format, error) {
 	root, err := os.OpenRoot(gitDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return SHA1, nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = root.Close() }()
 
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, entry := range entries {
 		if err := checkEntry(root, gitDir, entry.Name()); err != nil {
-			return err
+			return "", err
 		}
 	}
 	for _, name := range notThere {
 		if _, err := root.Lstat(name); err == nil {
-			return &GitDirError{Path: filepath.Join(gitDir, filepath.FromSlash(name)),
+			return "", &GitDirError{Path: filepath.Join(gitDir, filepath.FromSlash(name)),
 				Problem: "makes Git read objects from another directory, which the agent never does"}
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return "", err
 		}
 	}
 	return checkConfig(root, gitDir, workTree)
@@ -177,6 +183,9 @@ func checkEntry(root *os.Root, gitDir, name string) error {
 	return nil
 }
 
+// objectFormatKey is the setting that says how the objects are named.
+const objectFormatKey = "extensions.objectformat"
+
 // configSection is a section header without a subsection or anything after it.
 var configSection = regexp.MustCompile(`^\[([A-Za-z0-9-]+)\]$`)
 
@@ -202,35 +211,35 @@ func configKeys(workTree string) map[string]func(string) bool {
 		"core.logallrefupdates":        boolean,
 		"core.worktree":                func(v string) bool { return unquote(v) == resolved },
 		// What init finds out about the volume.
-		"core.symlinks":           boolean,
-		"core.ignorecase":         boolean,
-		"core.precomposeunicode":  boolean,
-		"extensions.objectformat": oneOf("sha1", "sha256"),
+		"core.symlinks":          boolean,
+		"core.ignorecase":        boolean,
+		"core.precomposeunicode": boolean,
+		objectFormatKey:          oneOf(string(SHA1), string(SHA256)),
 	}
 }
 
-// checkConfig reads the config of the Git directory and refuses what init does not write. It
+// checkConfig reads the config of the Git directory, refuses what init does not write, and returns the format that it names. It
 // reads a file that is a regular file and small, and it does not follow includes: an include is
 // a section, and a section other than core and extensions is refused.
-func checkConfig(root *os.Root, gitDir, workTree string) error {
+func checkConfig(root *os.Root, gitDir, workTree string) (Format, error) {
 	path := filepath.Join(gitDir, "config")
 	info, err := root.Lstat("config")
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return SHA1, nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if info.Size() > maxConfigSize {
-		return &GitDirError{Path: path, Problem: "is larger than a config that the agent writes"}
+		return "", &GitDirError{Path: path, Problem: "is larger than a config that the agent writes"}
 	}
 	data, err := root.ReadFile("config")
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	allowed := configKeys(workTree)
-	section := ""
+	section, format := "", SHA1
 	for number, raw := range strings.Split(string(data), "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || line[0] == '#' || line[0] == ';' {
@@ -242,27 +251,30 @@ func checkConfig(root *os.Root, gitDir, workTree string) error {
 		if line[0] == '[' {
 			m := configSection.FindStringSubmatch(line)
 			if m == nil {
-				return bad("is a section header that the agent does not write")
+				return "", bad("is a section header that the agent does not write")
 			}
 			if section = strings.ToLower(m[1]); section != "core" && section != "extensions" {
-				return bad("starts the section [%s], which the agent does not write", section)
+				return "", bad("starts the section [%s], which the agent does not write", section)
 			}
 			continue
 		}
 		key, value, hasValue := strings.Cut(line, "=")
 		if section == "" || !hasValue || strings.HasSuffix(line, `\`) {
-			return bad("is not a setting that the agent writes")
+			return "", bad("is not a setting that the agent writes")
 		}
 		name := section + "." + strings.ToLower(strings.TrimSpace(key))
 		valid, known := allowed[name]
 		if !known {
-			return bad("sets %s, which the agent does not write", name)
+			return "", bad("sets %s, which the agent does not write", name)
 		}
 		if !valid(strings.TrimSpace(value)) {
-			return bad("sets %s to %q, which is not what the agent writes", name, strings.TrimSpace(value))
+			return "", bad("sets %s to %q, which is not what the agent writes", name, strings.TrimSpace(value))
+		}
+		if name == objectFormatKey {
+			format = Format(strings.TrimSpace(value))
 		}
 	}
-	return nil
+	return format, nil
 }
 
 // unquote reads a value the way Git writes one that has a quote or a backslash in it: between

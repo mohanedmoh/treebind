@@ -210,7 +210,7 @@ func (t *translating) again(ctx context.Context, commit string, object commitObj
 	// What is outside the directory is as the last parent has it. A merge is what followLocal makes of the commits that waited and of
 	// the tip of the repository, in that order: those commits stand on an older commit of the repository, so taking the files from
 	// them would undo what the repository has changed since outside the directory, and the push refuses that.
-	base := emptyTree
+	base := git.FormatOf(commit).EmptyTree()
 	if len(realParents) > 0 {
 		var err error
 		if base, err = t.treeOfReal(ctx, realParents[len(realParents)-1]); err != nil {

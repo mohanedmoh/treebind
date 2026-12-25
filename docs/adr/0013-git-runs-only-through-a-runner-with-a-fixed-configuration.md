@@ -38,6 +38,8 @@
   `commit-tree` with an SSH key of the Treebind. The options that sign are still refused to its callers
 - Extended by: [0104](0104-many-files-at-once-fit-the-default-memory-of-the-sync-container.md), on 2026-12-24, which gives a command its standard
   input when the caller has a list for it, as the names that `update-index` stages. Every other one still reads nothing
+- Superseded in part by: [0109](0109-the-checkout-has-the-object-format-of-the-repository.md), on 2026-12-25, with which a repository
+  that uses SHA-256 works too: `GIT_ATTR_SOURCE` names the empty tree of the format that the Git directory has
 
 ## Context
 
