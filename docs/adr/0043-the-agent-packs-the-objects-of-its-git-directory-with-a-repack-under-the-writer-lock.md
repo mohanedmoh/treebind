@@ -144,10 +144,10 @@ Git reads a pack only through its index, and a repack removes what it made redun
 none of these loses an object or makes the repository unusable, and the check of the Git directory takes each (it does not look
 at the files of `objects/pack`). The next repack removes none of them, and the second can be as large as the repository.
 `git.RemoveStaleTempObjects` (ADR 0028) removes, besides the temporary files it removed before, a `.tmp-*` file among the packs
-and a `.pack`, `.rev`, `.bitmap` or `.mtimes` of a pack without its `.idx`. A `.keep` and a `.promisor` are left. It is called
-behind the fence before each repack and after one that failed while the agent holds the lock, and at a start for the files that
-have not changed for 31 minutes, as before. A SIGTERM, which is how the agent stops a command, lets Git remove its lock files, but
-not always the objects that it was writing.
+and a `.pack`, `.rev`, `.bitmap` or `.mtimes` of a pack without its `.idx`. A `.promisor` is left, and so is a `.keep` that no
+fetch made. It is called behind the fence before each repack and after one that failed while the agent holds the lock, and at a
+start for the files that have not changed for 31 minutes, as before. A SIGTERM, which is how the agent stops a command, lets Git
+remove its lock files, but not always the objects that it was writing.
 
 An out-of-memory kill takes the agent with its Git, and a repack that needs more memory than the container has would be killed
 at every start. The agent writes `.treebind/maintaining`, with the time, before a repack and removes it after, behind the fence:

@@ -37,6 +37,9 @@
   objects of the files that it stages in one of them, and leaves it when it is stopped, by a SIGTERM too. They are removed after any
   pull, commit or checkout that failed, whatever the cause: a commit that the agent stops at its time limit left up to 10,000
   objects at each try
+- Extended by: #50, on 2026-12-25, which removes also the `.keep` file of a fetch. Git keeps the pack of a fetch with it until the refs
+  are written, and `git repack -a -d` leaves a pack that is kept, so each fetch that was killed in between took the room of its pack for
+  ever. Git writes `fetch-pack`, the process and the host in it. A `.keep` file that begins in another way is somebody's, and stays
 
 ## Context
 

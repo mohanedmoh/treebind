@@ -359,8 +359,10 @@ The agent removes only what Git does not read:
   `objects` and in `objects/pack`, and the directories `tmp_objdir-*` at the top of `objects`.
 - What a repack or a fetch that was stopped leaves in `objects/pack`: a `.tmp-*` file, and the `.pack`, `.rev`, `.bitmap` or
   `.mtimes` of a pack that has no `.idx`.
+- The `.keep` file of a fetch that was killed between its pack and its refs. It begins with `fetch-pack`, and it would keep the pack
+  out of every repack. The pack stays until the next repack that puts all packs in one, because the refs may need it.
 
-It follows no link, and leaves a `.keep` and a `.promisor`.
+It follows no link, and leaves a `.promisor` and any other `.keep`, also one that you made.
 
 ## Knowing that the claim is filling up
 
