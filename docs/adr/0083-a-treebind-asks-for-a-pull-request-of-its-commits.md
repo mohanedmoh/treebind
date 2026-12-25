@@ -57,5 +57,6 @@ pull makes it. The messages are fixed, and name no number or address, which the 
   the App may not bypass, keeps the commits off the followed branch.
 - A squash or rebase merge is taken in by the next pull without a commit of its own. A merge or squash made with GitHub's button is
   signed with GitHub's key, which a Treebind that verifies signatures has to list.
-- It has not been tried against GitHub or GitHub Enterprise Server. GitHub's answers, the permission name, and how it treats the head
-  of a closed pull request are what its documentation says and what the stand-in of the tests answers.
+- It has not been tried against GitHub Enterprise Server, nor with a merge queue or auto-merge. On 2026-12-25 it was tried against GitHub,
+  whose answers were the ones that the stand-in of the tests gives: to a second pull request for a branch, to one with nothing new, to a
+  token without the permission, and to a closed one whose branch was made again, which it does not reopen.

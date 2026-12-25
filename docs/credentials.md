@@ -88,9 +88,8 @@ repositories and the permissions, and the token that the agent makes of it lives
 there is no token to make, to rotate or to lose when a person leaves. It is for repositories of GitHub, of GitHub Enterprise Cloud
 with data residency (`*.ghe.com`) and of GitHub Enterprise Server, through an `https://` address.
 
-> **Not yet tried against GitHub itself.** The tests run the agent against a stand-in of the API that checks what GitHub checks: the
-> signature of the JWT, the permission and the repository that the token is asked for. The first real run needs an App that is
-> installed on a test repository.
+> **Tried against GitHub on 25 December 2026**: the agent cloned, pulled, pushed and made pull requests with the token of an App.
+> Not tried: `*.ghe.com` and GitHub Enterprise Server.
 
 ### Make the App
 

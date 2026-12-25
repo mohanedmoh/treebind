@@ -8,9 +8,10 @@ person wants to look at the changes before they reach the branch.
 It works with GitHub, GitHub Enterprise Cloud with data residency (`*.ghe.com`) and GitHub Enterprise Server, through a
 [GitHub App](credentials.md#a-github-app).
 
-> **Not yet tried against GitHub itself.** The tests push to a repository that Git serves and call a stand-in of the API that
-> answers as GitHub's documentation says. The first real run needs an App with the permission *Pull requests* that is installed on
-> a test repository.
+> **Tried against GitHub on 25 December 2026**, with the sync agent and an App on a test repository: the pull request is opened and
+> updated, merged in each of the three ways while the application goes on, closed and reopened, its branch is deleted, and the
+> followed branch asks for a review. Not tried: a merge queue, auto-merge, and GitHub Enterprise Server. What the operator says of a
+> pull request in the conditions was tried on kind with a stand-in of GitHub's API.
 
 ## Turn it on
 
