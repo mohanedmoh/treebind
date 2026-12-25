@@ -17,7 +17,9 @@ limitations under the License.
 package transient
 
 import (
+	"os"
 	"path"
+	"strings"
 	"testing"
 	"time"
 )
@@ -52,6 +54,20 @@ func TestIsTransient(t *testing.T) {
 				t.Fatalf("IsTransient(%q) = %v, want %v", tc.name, got, tc.want)
 			}
 		})
+	}
+}
+
+// A file with such a name never leaves the volume, so whoever misses it has to find the names.
+func TestTheGuideNamesEachPattern(t *testing.T) {
+	const guide = "docs/local-changes.md"
+	page, err := os.ReadFile("../../../" + guide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range defaultTransientPatterns {
+		if !strings.Contains(string(page), "`"+pattern+"`") {
+			t.Errorf("%s does not name the pattern %s", guide, pattern)
+		}
 	}
 }
 

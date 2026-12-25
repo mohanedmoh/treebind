@@ -23,9 +23,12 @@ patch and say so in the notes of the bad release.
    `make test-upgrade` on the commit that you are about to tag: it upgrades
    the newest published release to that commit and checks that a Treebind keeps
    syncing and nothing is lost (see [the upgrade test](development.md#the-upgrade)).
-2. Open the draft release notes (see [release.yml](https://github.com/treebind/treebind/blob/main/.github/release.yml) for
+2. Take the newest base for the agent image, when `.ko.yaml` does not have it yet, by the steps for
+   [a security release of Git](#when-git-ships-a-security-release). The daily check looks at four of its packages.
+   A fix in another one, such as OpenSSL, comes with this step.
+3. Open the draft release notes (see [release.yml](https://github.com/treebind/treebind/blob/main/.github/release.yml) for
    how pull requests are sorted). Each breaking change says what to do instead.
-3. Set the version that [the quickstart](quickstart.md) installs, the `--version`
+4. Set the version that [the quickstart](quickstart.md) installs, the `--version`
    of its `helm install`, to the version you are about to tag, without the `v`,
    in a pull request, and merge it. `hack/quickstart-version.sh` prints the
    version of the page. The release fails at its first step when the two differ,
@@ -34,15 +37,15 @@ patch and say so in the notes of the bad release.
    bridge, with a `v`: set it too, and take away the note that the bridge is not
    in a release yet, there and in [its guide](bridge.md). `make test-recipes`
    fails when the pages do not fit together.
-4. Create an annotated tag on `main`, at that merge or after it, and push it:
+5. Create an annotated tag on `main`, at that merge or after it, and push it:
    ```sh
    git tag -a v0.1.0 -m "v0.1.0"
    git push origin v0.1.0
    ```
-5. Approve the **Release** run on the Actions tab (**Review pending
+6. Approve the **Release** run on the Actions tab (**Review pending
    deployments**, then `ci`), and watch it finish.
-6. Verify the signatures (below).
-7. Run the quickstart and the worked examples against what was published:
+7. Verify the signatures (below).
+8. Run the quickstart and the worked examples against what was published:
    `make test-quickstart RELEASED=1` makes a kind cluster, runs every command of
    the pages as they are written, with the published chart and images, and
    deletes the cluster. `make test-recipes RELEASED=1` does the same with the
@@ -55,12 +58,12 @@ patch and say so in the notes of the bad release.
    kubectl -n treebind-system get deployment treebind-controller-manager \
      -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="AGENT_IMAGE")].value}'
    ```
-8. Announce in Discussions with the release link and any upgrade notes.
+9. Announce in Discussions with the release link and any upgrade notes.
 
 ## What the workflow does
 
 1. Checks that the tag is `v` plus a semantic version, that its commit is on
-   `main`, and that the quickstart installs this version (step 3 of the
+   `main`, and that the quickstart installs this version (step 4 of the
    checklist).
 2. Runs lint, the tests and the end-to-end suite again on the tagged commit,
    the suite on amd64 and on arm64, and the specs that wait for minutes on amd64.
