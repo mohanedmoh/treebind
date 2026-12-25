@@ -366,11 +366,8 @@ func New(o Options) (*Runner, error) {
 	}
 	var origin string
 	if o.Token != (Token{}) {
-		if o.Token.File == "" || o.Token.Helper == "" {
-			return nil, errors.New("git: a Token needs its File, its URL and its Helper")
-		}
 		var err error
-		if origin, err = tokenOrigin(o.Token.URL); err != nil {
+		if origin, err = o.Token.check(); err != nil {
 			return nil, err
 		}
 	}

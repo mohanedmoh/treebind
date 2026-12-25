@@ -233,8 +233,8 @@ func (r *Runner) environment() []string {
 		env = append(env, "GIT_SSL_CAINFO="+r.caBundle)
 	}
 	if r.origin != "" {
-		// What the credential helper reads: the file of the token and the one origin it is for. Neither is secret.
-		env = append(env, envTokenFile+"="+r.token.File, envTokenOrigin+"="+r.origin)
+		// What the credential helper reads: the file of the token, the one origin it is for and the user name. None is secret.
+		env = append(env, envTokenFile+"="+r.token.File, envTokenOrigin+"="+r.origin, envTokenUsername+"="+r.token.Username)
 	}
 	if r.identity != (Identity{}) {
 		// The author and the committer are one, and the environment beats user.name and user.email of the

@@ -18,6 +18,7 @@ package git
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Token says how Git authenticates to an https:// repository with a token (docs/adr/0049). The Runner never reads the
@@ -40,6 +42,8 @@ type Token struct {
 	// URL is the address of the repository. The token is given to its scheme, host and port and to nothing else,
 	// also when the host redirects Git to another one.
 	URL string
+	// Username is the user name that goes with the token, for a host that needs a particular one. Empty means TokenUsername.
+	Username string
 	// Helper is the program that Git runs as its credential helper, with CredentialCommand as its first argument.
 	// The agent gives its own binary.
 	Helper string
@@ -48,16 +52,17 @@ type Token struct {
 // CredentialCommand is the first argument with which Git starts the agent as its credential helper.
 const CredentialCommand = "git-credential"
 
-// TokenUsername is the user name that the helper gives with the token. GitHub and GitLab take any user name with a
+// TokenUsername is the user name that the helper gives with a token that has none of its own. GitHub and GitLab take any user name with a
 // personal, a fine-grained, a project or a group access token, and GitHub needs this one with the token of an app
 // (docs/adr/0049).
 const TokenUsername = "x-access-token"
 
-// The variables through which the Runner tells the helper where the token is and whom it is for. They name a file and
-// a host, never the token.
+// The variables through which the Runner tells the helper where the token is, whom it is for and which user name goes with
+// it. They name a file, a host and a user, never the token.
 const (
-	envTokenFile   = "TREEBIND_GIT_TOKEN_FILE"
-	envTokenOrigin = "TREEBIND_GIT_TOKEN_ORIGIN"
+	envTokenFile     = "TREEBIND_GIT_TOKEN_FILE"
+	envTokenOrigin   = "TREEBIND_GIT_TOKEN_ORIGIN"
+	envTokenUsername = "TREEBIND_GIT_TOKEN_USERNAME"
 )
 
 // maxTokenBytes bounds the token file that is read. A token of GitHub or GitLab has fewer than 300 characters.
@@ -88,6 +93,17 @@ func originOf(scheme, host string) (string, error) {
 		name = "[" + name + "]"
 	}
 	return scheme + "://" + name, nil
+}
+
+// check returns the origin that the token is for, or why Git cannot be given it.
+func (t Token) check() (string, error) {
+	switch {
+	case t.File == "" || t.Helper == "":
+		return "", errors.New("git: a Token needs its File, its URL and its Helper")
+	case strings.ContainsFunc(t.Username, unicode.IsControl):
+		return "", errors.New("git: Token.Username has a control character, which would end the answer of the helper")
+	}
+	return tokenOrigin(t.URL)
 }
 
 // tokenOrigin returns the origin that a token is for, from the address of the repository, which has to be https:// with
@@ -145,7 +161,7 @@ func ServeCredential(args []string, stdin io.Reader, stdout, stderr io.Writer, g
 		_, _ = fmt.Fprintf(stderr, "%sthe token file %s %v\n", helperPrefix, file, err)
 		return 0
 	}
-	_, _ = fmt.Fprintf(stdout, "username=%s\npassword=%s\n", TokenUsername, token)
+	_, _ = fmt.Fprintf(stdout, "username=%s\npassword=%s\n", cmp.Or(getenv(envTokenUsername), TokenUsername), token)
 	return 0
 }
 

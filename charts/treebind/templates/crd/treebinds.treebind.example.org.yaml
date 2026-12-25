@@ -978,8 +978,8 @@ spec:
                           tokenSecretRef points to the Secret key that holds a token for an https://
                           repository, such as a fine-grained personal access token of GitHub or a
                           project access token of GitLab. The agent gives it as the password of the
-                          user x-access-token, and only to the host, the scheme and the port of url,
-                          and reads it again at every sync, so a rotated Secret is used without a
+                          user that username names, and only to the host, the scheme and the port of
+                          url, and reads it again at every sync, so a rotated Secret is used without a
                           restart. It is not set together with sshKeySecretRef, and only with an
                           https:// url.
                         properties:
@@ -998,6 +998,19 @@ spec:
                         - key
                         - name
                         type: object
+                      username:
+                        description: |-
+                          username is the user name that goes with the token of tokenSecretRef, for a
+                          host that needs a particular one: the name of a deploy token of GitLab, or
+                          x-token-auth for an access token of Bitbucket Cloud. It is x-access-token when
+                          this is not set, which GitHub and GitLab take with every other token.
+                        maxLength: 255
+                        minLength: 1
+                        type: string
+                        x-kubernetes-validations:
+                        - message: username must not have a colon, a space, a control
+                            character or a letter beyond ASCII
+                          rule: self.matches('^[!-9;-~]+$')
                     type: object
                   branch:
                     description: |-
@@ -1192,6 +1205,9 @@ spec:
                     never sent over another transport'
                   rule: '!has(self.auth) || !has(self.auth.tokenSecretRef) || (isURL(self.url)
                     && url(self.url).getScheme() == ''https'')'
+                - message: 'auth.username needs auth.tokenSecretRef: it is the user
+                    name that goes with the token'
+                  rule: '!has(self.auth) || !has(self.auth.username) || has(self.auth.tokenSecretRef)'
                 - message: 'auth.githubApp and auth.sshKeySecretRef must not both
                     be set: a repository takes one way to authenticate'
                   rule: '!has(self.auth) || !has(self.auth.githubApp) || !has(self.auth.sshKeySecretRef)'

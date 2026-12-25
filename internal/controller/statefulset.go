@@ -407,6 +407,30 @@ type agentPieces struct {
 	env     []corev1.EnvVar
 }
 
+// authEnv tells the agent how it signs in to the Git host: the files that are mounted for it, and what is no secret.
+func authEnv(auth *treebindv1alpha1.AuthSpec) []corev1.EnvVar {
+	if auth == nil {
+		return nil
+	}
+	var env []corev1.EnvVar
+	if ref := auth.SSHKeySecretRef; ref != nil {
+		env = append(env, corev1.EnvVar{Name: agentconfig.EnvSSHKeyFile, Value: path.Join(sshMountPath, ref.Key)})
+	}
+	if ref := auth.KnownHostsConfigMapRef; ref != nil {
+		env = append(env, corev1.EnvVar{Name: agentconfig.EnvKnownHostsFile, Value: path.Join(knownHostsMountPath, ref.Key)})
+	}
+	if ref := auth.TokenSecretRef; ref != nil {
+		env = append(env, corev1.EnvVar{Name: agentconfig.EnvTokenFile, Value: path.Join(tokenMountPath, ref.Key)})
+		if auth.Username != "" {
+			env = append(env, corev1.EnvVar{Name: agentconfig.EnvTokenUsername, Value: auth.Username})
+		}
+	}
+	if app := auth.GitHubApp; app != nil {
+		env = append(env, gitHubAppEnv(app)...)
+	}
+	return env
+}
+
 // agentPiecesOf returns the pieces that the spec and the settings of the operator say, for an agent that serves its status
 // on the port.
 func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, port int32) (agentPieces, error) {
@@ -601,20 +625,7 @@ func agentPiecesOf(treebind *treebindv1alpha1.Treebind, agent agentSettings, por
 		return agentPieces{}, err
 	}
 	env = append(env, commit...)
-	if auth := treebind.Spec.Repository.Auth; auth != nil {
-		if ref := auth.SSHKeySecretRef; ref != nil {
-			env = append(env, corev1.EnvVar{Name: agentconfig.EnvSSHKeyFile, Value: path.Join(sshMountPath, ref.Key)})
-		}
-		if ref := auth.KnownHostsConfigMapRef; ref != nil {
-			env = append(env, corev1.EnvVar{Name: agentconfig.EnvKnownHostsFile, Value: path.Join(knownHostsMountPath, ref.Key)})
-		}
-		if ref := auth.TokenSecretRef; ref != nil {
-			env = append(env, corev1.EnvVar{Name: agentconfig.EnvTokenFile, Value: path.Join(tokenMountPath, ref.Key)})
-		}
-		if app := auth.GitHubApp; app != nil {
-			env = append(env, gitHubAppEnv(app)...)
-		}
-	}
+	env = append(env, authEnv(treebind.Spec.Repository.Auth)...)
 	env = append(env, pullRequestEnv(treebind)...)
 	if ref := signingKeyRef(treebind); ref != nil {
 		env = append(env, corev1.EnvVar{Name: agentconfig.EnvCommitSigningKeyFile, Value: path.Join(signingMountPath, ref.Key)})

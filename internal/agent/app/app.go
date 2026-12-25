@@ -936,7 +936,7 @@ func (a *agent) tokenOfTheRepository() (git.Token, git.TokenSource, error) {
 		return git.Token{}, nil, fmt.Errorf("the agent cannot find its own binary, which Git asks for the token: %w", err)
 	}
 	if a.Config.TokenFile != "" {
-		return git.Token{File: a.Config.TokenFile, URL: a.Config.RepoURL, Helper: helper}, nil, nil
+		return git.Token{File: a.Config.TokenFile, URL: a.Config.RepoURL, Username: a.Config.TokenUsername, Helper: helper}, nil, nil
 	}
 	if err := os.MkdirAll(gitHubAppTokenDir, 0o700); err != nil {
 		return git.Token{}, nil, fmt.Errorf("the directory for the token of the GitHub App cannot be made: %w", err)

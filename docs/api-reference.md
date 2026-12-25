@@ -706,6 +706,7 @@ Validation rules:
 
 - auth.tokenSecretRef and auth.sshKeySecretRef must not both be set: a repository takes a token over https:// or a key over ssh:// (`!has(self.auth) || !has(self.auth.tokenSecretRef) || !has(self.auth.sshKeySecretRef)`)
 - auth.tokenSecretRef needs an https:// url: a token is never sent over another transport (`!has(self.auth) || !has(self.auth.tokenSecretRef) || (isURL(self.url) && url(self.url).getScheme() == 'https')`)
+- auth.username needs auth.tokenSecretRef: it is the user name that goes with the token (`!has(self.auth) || !has(self.auth.username) || has(self.auth.tokenSecretRef)`)
 - auth.githubApp and auth.sshKeySecretRef must not both be set: a repository takes one way to authenticate (`!has(self.auth) || !has(self.auth.githubApp) || !has(self.auth.sshKeySecretRef)`)
 - auth.githubApp and auth.tokenSecretRef must not both be set: a repository takes one way to authenticate (`!has(self.auth) || !has(self.auth.githubApp) || !has(self.auth.tokenSecretRef)`)
 - auth.githubApp needs an address of the form https://host/owner/name: the token of the App is for that one repository, and is never sent over another transport (`!has(self.auth) || !has(self.auth.githubApp) || (self.url.matches(r'^https://[^/@?#]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?/?$') && !self.url.matches(r'^https://[^/]+/\.{1,2}/') && !self.url.matches(r'/(\.{1,2}|\.{0,2}\.git)/?$'))`)
@@ -719,7 +720,7 @@ Type `object`, optional.
 
 auth names the credentials for the repository.
 
-Fields: [`githubApp`](#specrepositoryauthgithubapp), [`knownHostsConfigMapRef`](#specrepositoryauthknownhostsconfigmapref), [`sshKeySecretRef`](#specrepositoryauthsshkeysecretref), [`tokenSecretRef`](#specrepositoryauthtokensecretref).
+Fields: [`githubApp`](#specrepositoryauthgithubapp), [`knownHostsConfigMapRef`](#specrepositoryauthknownhostsconfigmapref), [`sshKeySecretRef`](#specrepositoryauthsshkeysecretref), [`tokenSecretRef`](#specrepositoryauthtokensecretref), [`username`](#specrepositoryauthusername).
 
 ### `spec.repository.auth.githubApp`
 
@@ -805,7 +806,7 @@ name is the name of the Secret or ConfigMap.
 
 Type `object`, optional.
 
-tokenSecretRef points to the Secret key that holds a token for an https:// repository, such as a fine-grained personal access token of GitHub or a project access token of GitLab. The agent gives it as the password of the user x-access-token, and only to the host, the scheme and the port of url, and reads it again at every sync, so a rotated Secret is used without a restart. It is not set together with sshKeySecretRef, and only with an https:// url.
+tokenSecretRef points to the Secret key that holds a token for an https:// repository, such as a fine-grained personal access token of GitHub or a project access token of GitLab. The agent gives it as the password of the user that username names, and only to the host, the scheme and the port of url, and reads it again at every sync, so a rotated Secret is used without a restart. It is not set together with sshKeySecretRef, and only with an https:// url.
 
 Fields: [`key`](#specrepositoryauthtokensecretrefkey), [`name`](#specrepositoryauthtokensecretrefname).
 
@@ -820,6 +821,16 @@ key is the key inside the Secret or ConfigMap that holds the value.
 Type `string`, required, from 1 to 253 characters.
 
 name is the name of the Secret or ConfigMap.
+
+### `spec.repository.auth.username`
+
+Type `string`, optional, from 1 to 255 characters.
+
+username is the user name that goes with the token of tokenSecretRef, for a host that needs a particular one: the name of a deploy token of GitLab, or x-token-auth for an access token of Bitbucket Cloud. It is x-access-token when this is not set, which GitHub and GitLab take with every other token.
+
+Validation rules:
+
+- username must not have a colon, a space, a control character or a letter beyond ASCII (`self.matches('^[!-9;-~]+$')`)
 
 ### `spec.repository.branch`
 

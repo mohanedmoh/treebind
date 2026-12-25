@@ -461,7 +461,7 @@ deleting the CRD deletes every Treebind of the cluster.
 - **Some fields are accepted and ignored.** `spec.agent.resources.claims` is not built yet, and a Treebind that sets it says
   so in its condition `SpecSupported`.
 - **It signs in with an ssh key.** An `https://` repository takes a token instead, in `spec.repository.auth.tokenSecretRef`
-  ([credentials](credentials.md)). A host that needs a particular user name with its token, such as a GitLab deploy token or
-  Bitbucket Cloud, is not supported yet.
+  ([credentials](credentials.md)). For a host that needs a particular user name with its token, such as a GitLab deploy token or
+  Bitbucket Cloud, `spec.repository.auth.username` comes with the release after `v0.1.0-beta.2`.
 - **The agent polls.** It asks the repository at every interval. A Git host can say that something was pushed, so that it pulls
   within seconds: that needs the receiver of the operator, which is off by default and new in `v0.1.0-beta.1` ([the webhook](webhook.md)).

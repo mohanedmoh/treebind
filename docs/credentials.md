@@ -43,7 +43,16 @@ A project access token (the project, Settings, Access tokens):
 - **Expiration date**: GitLab requires one.
 
 A group access token works the same for every project of the group. A personal access token works, and has all the access of its
-user: avoid it. A deploy token does not work yet, because GitLab needs its own user name with it (below).
+user: avoid it.
+
+A deploy token (the project, Settings, Repository, Deploy tokens) can only read, so it is for `pull`. Its scope is `read_repository`.
+GitLab gives it a user name, as `gitlab+deploy-token-7`, and needs that name:
+[give it as `username`](#a-host-that-needs-a-user-name-with-the-token).
+
+### Bitbucket Cloud
+
+A repository access token (the repository, Repository settings, Access tokens), with the scope `repository` for `pull` and
+`repository:write` as well for `bidirectional`. Its [`username`](#a-host-that-needs-a-user-name-with-the-token) is `x-token-auth`.
 
 ### The Secret and the Treebind
 
@@ -70,10 +79,31 @@ spec:
 Spaces and a newline at the ends of the value are dropped. A value with a space or a control character inside, an empty value and a
 value over 16 KiB are refused, and the `Checkout` or `Pull` check says so, naming the file and not its content.
 
+### A host that needs a user name with the token
+
+Most hosts take any user name with a token. For one that needs its own, say it beside the token:
+
+```yaml
+spec:
+  repository:
+    url: https://gitlab.com/acme/dashboards.git
+    branch: main
+    auth:
+      username: gitlab+deploy-token-7
+      tokenSecretRef:
+        name: dashboards-token
+        key: token
+```
+
+The name can have up to 255 characters, and no colon, space, control character or letter beyond ASCII. It is not a secret, and
+`kubectl get treebind -o yaml` shows it.
+
+> `username` comes with the release after `v0.1.0-beta.2`. It was tried with a Git server that takes one user name only, and not
+> against GitLab or Bitbucket Cloud. What this page says of them is what they document.
+
 ### What the agent does with it
 
-- **It sends the token as the password of the user `x-access-token`**, which GitHub and GitLab take with the tokens above. A host that
-  needs another user name, such as a GitLab deploy token or Bitbucket Cloud, is not supported yet.
+- **It sends the token as the password of the user `x-access-token`**, or of the one in `spec.repository.auth.username`.
 - **It sends it only to the host, the scheme and the port of `spec.repository.url`.** A redirect of the address of a repository that
   was renamed, on the same host, keeps working. A redirect to another host or port gets no token, and the check says that the token
   is only for the host of the address.
