@@ -237,19 +237,11 @@ func TestACommitThatWasRefusedForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
 
 	got := s.p.commit
 	if committed || got.Outcome != preflight.Failed || got.Reason != commit.ReasonInsufficientSpace ||
-		!strings.Contains(got.Message, "removed the temporary object file that a Git command that failed left: "+tempLeft) {
+		!strings.Contains(got.Message, "removed the temporary object files that a Git command that failed left: "+tempLeft) {
 		t.Errorf("commit = %+v, committed %t", got, committed)
 	}
 	if gittest.Exists(left) {
 		t.Error("the temporary object file is there, and keeps the volume full")
-	}
-
-	// Another failure does not look: Git left nothing that a commit that failed for another cause is the matter of.
-	left = plantLock(t, gitDir, tempLeft)
-	s.committer = refusedCommitter{&commit.Error{Reason: commit.ReasonCommitFailed, Message: "git commit failed", Err: errors.New("x")}}
-	s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
-	if !gittest.Exists(left) || strings.Contains(s.p.commit.Message, "temporary") {
-		t.Errorf("commit = %+v, want nothing removed for a commit that failed for another cause", s.p.commit)
 	}
 }
 
@@ -297,7 +289,7 @@ func TestALockFileThatAFullVolumeDoesNotLetBeRemovedSaysNoRoomAndRemovesWhatASto
 			got := try(t, gitDir)
 
 			if got.Outcome != preflight.Failed || got.Reason != diskspace.ReasonInsufficientSpace ||
-				!strings.Contains(got.Message, "removed the temporary object file that a Git command that failed left: "+tempLeft) {
+				!strings.Contains(got.Message, "removed the temporary object files that a Git command that failed left: "+tempLeft) {
 				t.Errorf("result = %+v", got)
 			}
 			if gittest.Exists(left) {

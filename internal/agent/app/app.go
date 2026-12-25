@@ -1095,7 +1095,7 @@ func (a *agent) runCheckout(ctx context.Context, options checkout.Options) (pref
 			failed.Message = shortened(failed.Message + "; " + note)
 		}
 		// What the try left is removed after it, unless the removal before it failed, which would fail again the same way.
-		if unremoved == nil && (failed.Reason == checkout.ReasonInsufficientSpace || git.KilledForMemory(err)) {
+		if unremoved == nil {
 			failed.Message = tidied(ctx, options.Layout.GitDir, a.fence, failed.Message)
 		}
 		if refused, ok := errors.AsType[*checkout.Error](err); ok && refused.Fetched {

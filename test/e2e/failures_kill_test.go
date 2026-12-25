@@ -73,13 +73,17 @@ var (
 	// checkoutRemovedIndexLock is the line in which the checkout of a new agent says that it removed the lock of the index.
 	checkoutRemovedIndexLock = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg=checkout check=Checkout outcome=Passed ` +
 		`.*removed the lock file that a Git command that was stopped left: index\.lock`)
+	// checkoutRemovedObjects is the same line, with the objects of the files that Git was staging.
+	checkoutRemovedObjects = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg=checkout check=Checkout outcome=Passed ` +
+		`.*removed the temporary object files that a Git command that failed left: objects/tmp_objdir-`)
 	// updateUndone is the line in which a pull says that it undid an update that was cut off, and how many of its files it removed,
 	// before it applied it again.
 	updateUndone = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg=pull check=Pull outcome=Passed .*the update from \S+ to \S+ ` +
 		`was cut off, and was undone, and the next pull applies it again: \d+ file\(s\) put back, (\d+) removed`)
-	// commitFailedInStaging is the line in which the commit step says that the Git that staged its files was killed.
+	// commitFailedInStaging is the line in which the commit step says that the Git that staged its files was killed, and that it
+	// removed the objects that this Git was making.
 	commitFailedInStaging = regexp.MustCompile(`(?m)^time=\S+ level=WARN msg=commit check=Commit outcome=Failed reason=CommitFailed ` +
-		`.*git update-index was killed \(signal 9\)`)
+		`.*git update-index was killed \(signal 9\).*removed the temporary object files that a Git command that failed left: objects/tmp_objdir-`)
 	// stepRemovedIndexLock is the line in which a pull or a commit says that it removed the lock of the index first.
 	stepRemovedIndexLock = regexp.MustCompile(`(?m)^time=\S+ level=INFO msg=(pull|commit) check=(Pull|Commit) outcome=Passed ` +
 		`.*removed the lock file that a Git command that was stopped left: index\.lock`)
@@ -95,7 +99,7 @@ func killMidStep() {
 		AfterAll(func() { tearDownFailure(target) })
 		AfterEach(func() { afterKill(target) })
 
-		It("should remove the lock of the index when it starts again and commit each file once", func() {
+		It("should remove what Git left when it starts again and commit each file once", func() {
 			killInStaging(target)
 		})
 	})
@@ -128,15 +132,15 @@ func killMidStep() {
 		AfterAll(func() { tearDownFailure(target) })
 		AfterEach(func() { afterKill(target) })
 
-		It("should fail that commit, remove the lock of the index and commit each file once, in the same container", func() {
+		It("should fail that commit, remove what Git left and commit each file once, in the same container", func() {
 			killGitInStaging(target)
 		})
 	})
 }
 
 // killInStaging kills the agent, from the node, while its Git stages a burst of files that the application wrote, and checks
-// that the container comes back once in the same pod, that the new agent removes the lock of the index that Git left, and
-// that each file is added by one commit on the remote.
+// that the container comes back once in the same pod, that the new agent removes the lock of the index and the objects that Git
+// left, and that each file is added by one commit on the remote.
 func killInStaging(t syncTarget) {
 	before := syncedAtSeed(t)
 
@@ -149,8 +153,8 @@ func killInStaging(t syncTarget) {
 
 	t.restartedOnceAfterKill(before)
 
-	By("checking in its log that the new agent removed the lock of the index that Git left")
-	Expect(t.agentLog(Default)).To(MatchRegexp(checkoutRemovedIndexLock.String()))
+	By("checking in its log that the new agent removed what Git left: the lock of the index and the objects that it was making")
+	Expect(t.agentLog(Default)).To(And(MatchRegexp(checkoutRemovedIndexLock.String()), MatchRegexp(checkoutRemovedObjects.String())))
 
 	expectBurstCommittedOnce(t, killed)
 	t.expectRestarts(before, 1)
@@ -206,24 +210,24 @@ func killInUpdate(t syncTarget) {
 }
 
 // killGitInStaging kills the Git that stages the files of a commit, from inside the container of the agent, while the agent runs, as
-// the out-of-memory killer can pick the largest process of a container, and checks that the commit fails, that a later step removes
-// the lock of the index that Git left, and that each file is added by one commit on the remote, without the container being started
-// again.
+// the out-of-memory killer can pick the largest process of a container, and checks that the commit fails and removes the objects that
+// Git was making, that a later step removes the lock of the index that Git left, and that each file is added by one commit on the
+// remote, without the container being started again.
 func killGitInStaging(t syncTarget) {
 	before := syncedAtSeed(t)
 
 	By("watching in the container of the agent for the staging of a commit, and writing a burst of files in the pod of the application")
-	watch, err := utils.KillGitAt(t.namespace, t.syncPodName(), failureAgentContainer, momentBound, stagingWord, "+"+indexLock)
+	watch, err := utils.KillGitAt(t.namespace, t.syncPodName(), failureAgentContainer, momentBound, stagingWord, "+"+indexLock, "+"+newObjects)
 	Expect(err).NotTo(HaveOccurred(), "Failed to watch for the staging")
 	t.appWriteBurst()
 	awaitStrike(watch, "the Git that staged the files was not killed")
 	killed := time.Now()
 
-	By("checking in its log that the commit failed, that a later step removed the lock of the index, and that a commit was made")
+	By("checking in its log that the commit failed and removed its objects, that a later step removed the lock of the index, and that a commit was made")
 	Eventually(func(g Gomega) {
 		logs := t.agentLog(g)
 		failed := commitFailedInStaging.FindStringIndex(logs)
-		g.Expect(failed).NotTo(BeNil(), "the commit step did not say that its staging failed")
+		g.Expect(failed).NotTo(BeNil(), "the commit step did not say that its staging failed and that it removed the objects of it")
 		logs = logs[failed[1]:]
 		removed := stepRemovedIndexLock.FindStringIndex(logs)
 		g.Expect(removed).NotTo(BeNil(), "no step said that it removed the lock of the index after the commit failed")
