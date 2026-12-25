@@ -130,9 +130,9 @@ func TestRemoveStaleTempObjectsRemovesTheKeepFileOfAFetchThatWasKilled(t *testin
 	}
 }
 
-// What Git writes in the file are its own words, so this is tried with a real fetch, which is killed when it is about to write
-// the ref.
-func TestTheKeepFileOfARealFetchThatWasKilledIsRemoved(t *testing.T) {
+// What Git writes in the file are its own words, so this is tried with the file of a real fetch: with the option twice, fetch-pack
+// leaves it, as a fetch that is killed before it takes it away does.
+func TestTheKeepFileThatAFetchLeftIsRemoved(t *testing.T) {
 	r, source := newRepo(t, outsideWork), newRepo(t, outsideWork)
 	source.write(fileA, "from the repository\n")
 	source.plain(cmdCommit, "-q", "-a", "-m", "more")
@@ -143,10 +143,9 @@ func TestTheKeepFileOfARealFetchThatWasKilledIsRemoved(t *testing.T) {
 		}
 		return found
 	}
-	const ref = "refs/remotes/origin/main"
-	r.holdHook(ref, "-c", "fetch.unpackLimit=1", "fetch", "-q", source.gitDir, "+refs/heads/main:"+ref).stop(stopKill)
+	r.plain("fetch-pack", "-q", "-k", "-k", source.gitDir, "refs/heads/main")
 	if keeps := left("*.keep"); len(keeps) != 1 || len(left("*.pack")) != 1 {
-		t.Fatalf("the test needs a fetch that leaves its pack with a .keep file, and there are %v and %v", keeps, left("*.pack"))
+		t.Fatalf("the test needs a pack with a .keep file, and there are %v and %v", keeps, left("*.pack"))
 	}
 
 	got, err := RemoveStaleTempObjects(r.gitDir, 0)
