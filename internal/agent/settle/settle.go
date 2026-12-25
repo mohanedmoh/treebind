@@ -30,6 +30,8 @@ limitations under the License.
 package settle
 
 import (
+	"hash/maphash"
+	"slices"
 	"time"
 
 	"github.com/treebind/treebind/internal/agent/scan"
@@ -51,26 +53,33 @@ type Observation struct {
 // loop, and the scans are in it.
 type Tracker struct {
 	settle time.Duration
-	// since is, for each file that has a change, the change as it was last seen and the time of the scan
-	// that first saw it so.
-	since map[string]entry
+	seed   maphash.Seed
+	// first is the time of the first scan.
+	first time.Time
+	// since has a sight for each file that has a change, by the hash of its path. An application can change tens of thousands of
+	// files at once, and what is kept of them is memory that the agent's Git does not get, so neither the paths nor what the
+	// scan saw are kept.
+	since map[uint64]sight
 }
 
-type entry struct {
-	change scan.Change
-	at     time.Time
+// sight is a change as a scan saw it.
+type sight struct {
+	// what is the hash of the change.
+	what uint64
+	// at is when the scan that first saw it so was made, counted from the first scan.
+	at time.Duration
 }
 
 // New returns a Tracker for a settle time. A settle time that is not positive settles every change at once.
 func New(settle time.Duration) *Tracker {
-	return &Tracker{settle: settle, since: map[string]entry{}}
+	return &Tracker{settle: settle, seed: maphash.MakeSeed()}
 }
 
 // Restart makes the files wait for their quiet period again, whatever the next scan sees of them: it is as if they
 // had not been seen. It is for a file that was found, when it was to be committed, not to be what it had settled as.
 func (t *Tracker) Restart(paths ...string) {
 	for _, path := range paths {
-		delete(t.since, path)
+		delete(t.since, maphash.String(t.seed, path))
 	}
 }
 
@@ -81,24 +90,47 @@ func (t *Tracker) Len() int { return len(t.since) }
 // the same as it was at the last scan, in what it is and in what the scan saw of the file, keeps the time
 // it had. Any other change, a file that was not there or that was written again or deleted, starts its
 // quiet period at now. A file that has no change in this scan is forgotten: it was committed, or put back.
+//
+// When all of the changes have settled, or all of them wait, the list that it gives is the list that it was given, which nobody writes
+// to then.
 func (t *Tracker) Observe(now time.Time, changes []scan.Change) Observation {
+	if t.since == nil {
+		t.first = now
+	}
 	var o Observation
-	next := make(map[string]entry, len(changes))
-	for _, c := range changes {
-		e := entry{change: c, at: now}
-		if prev, ok := t.since[c.Path]; ok && prev.change == c {
-			e.at = prev.at
+	// The answers are kept, and not looked up again by the path: a scan can give a file twice, as deleted and as new.
+	next, done, settled := make(map[uint64]sight, len(changes)), make([]bool, len(changes)), 0
+	for i, c := range changes {
+		path, seen := maphash.String(t.seed, c.Path), sight{what: maphash.Comparable(t.seed, c), at: now.Sub(t.first)}
+		if last, ok := t.since[path]; ok && last.what == seen.what {
+			seen.at = last.at
 		}
-		next[c.Path] = e
-		if transient.Settled(e.at, now, t.settle) {
-			o.Settled = append(o.Settled, c)
-			continue
-		}
-		o.Waiting = append(o.Waiting, c)
-		if left := t.settle - now.Sub(e.at); o.Next == 0 || left < o.Next {
+		next[path] = seen
+		if done[i] = t.settled(seen, now); done[i] {
+			settled++
+		} else if left := t.settle - now.Sub(t.first.Add(seen.at)); o.Next == 0 || left < o.Next {
 			o.Next = left
 		}
 	}
 	t.since = next
+	switch settled {
+	case len(changes):
+		o.Settled = slices.Clip(changes)
+	case 0:
+		o.Waiting = slices.Clip(changes)
+	default:
+		o.Settled, o.Waiting = make([]scan.Change, 0, settled), make([]scan.Change, 0, len(changes)-settled)
+		for i, c := range changes {
+			if done[i] {
+				o.Settled = append(o.Settled, c)
+			} else {
+				o.Waiting = append(o.Waiting, c)
+			}
+		}
+	}
 	return o
+}
+
+func (t *Tracker) settled(seen sight, now time.Time) bool {
+	return transient.Settled(t.first.Add(seen.at), now, t.settle)
 }

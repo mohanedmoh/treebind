@@ -390,6 +390,8 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 		return 0
 	}
 	seen := s.tracker.Observe(now, result.Changes)
+	// Taken here, so that nothing holds the list of the files while Git packs what the push sends.
+	next := seen.Next
 	s.out.scanned(result, now)
 	s.scannedAt = now
 	s.p.leftOut = s.out.report(now)
@@ -410,7 +412,6 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	// The push is of what the turn committed, in the same turn, and never beside a pull (docs/adr/0024).
 	s.pushStep(ctx, now, committed)
 	s.pullRequestStep(ctx, now)
-	next := seen.Next
 	if due := s.pullRequestAfter.Sub(now); s.pullRequestPending && due > 0 && (next == 0 || due < next) {
 		next = due
 	}
@@ -784,21 +785,17 @@ func (s *scans) refreshCommit(found scan.Result) {
 	if s.last == nil {
 		return
 	}
-	waiting := make(map[string]bool, len(found.Changes))
-	for _, change := range found.Changes {
-		waiting[change.Path] = true
-	}
-	unsettled := slices.DeleteFunc(slices.Clone(s.last.result.Unsettled), func(p string) bool { return !waiting[p] })
+	unsettled := slices.DeleteFunc(slices.Clone(s.last.result.Unsettled), func(p string) bool { return !found.Has(p) })
 	forDatabase := slices.DeleteFunc(slices.Clone(s.last.result.LeftForDatabase), func(p string) bool {
 		return !slices.ContainsFunc(found.InUse, func(d scan.Database) bool {
 			return p == d.Path || strings.HasPrefix(p, d.Path+"-")
 		})
 	})
-	unreadable := slices.DeleteFunc(slices.Clone(s.last.result.Unreadable), func(p string) bool { return !waiting[p] })
-	secrets := slices.DeleteFunc(slices.Clone(s.last.result.Secrets), func(secret commit.Secret) bool { return !waiting[secret.Path] })
-	large := slices.DeleteFunc(slices.Clone(s.last.result.Large), func(file commit.LargeFile) bool { return !waiting[file.Path] })
-	left := slices.DeleteFunc(slices.Clone(s.last.result.Left), func(p string) bool { return !waiting[p] })
-	blocked := slices.DeleteFunc(slices.Clone(s.last.result.Blocked), func(b commit.Blocked) bool { return !waiting[b.Path] })
+	unreadable := slices.DeleteFunc(slices.Clone(s.last.result.Unreadable), func(p string) bool { return !found.Has(p) })
+	secrets := slices.DeleteFunc(slices.Clone(s.last.result.Secrets), func(secret commit.Secret) bool { return !found.Has(secret.Path) })
+	large := slices.DeleteFunc(slices.Clone(s.last.result.Large), func(file commit.LargeFile) bool { return !found.Has(file.Path) })
+	left := slices.DeleteFunc(slices.Clone(s.last.result.Left), func(p string) bool { return !found.Has(p) })
+	blocked := slices.DeleteFunc(slices.Clone(s.last.result.Blocked), func(b commit.Blocked) bool { return !found.Has(b.Path) })
 	still := noted{unsettled, forDatabase, unreadable, left, blocked, secrets, large}
 	checked := commitResultNoting(s.last.result, nil, s.last.cleared, still)
 	if s.p.commit != nil && *s.p.commit != checked {

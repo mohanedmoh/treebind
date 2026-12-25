@@ -19,6 +19,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -134,7 +135,9 @@ func changed(path string, kind scan.Kind, size int64) scan.Change {
 	return scan.Change{Path: path, Kind: kind, Seen: scan.Seen{Present: true, Size: size}}
 }
 
+// found is the answer of a scan, which has its changes in the order of their paths.
 func found(changes ...scan.Change) scanAnswer {
+	slices.SortStableFunc(changes, func(a, b scan.Change) int { return strings.Compare(a.Path, b.Path) })
 	return scanAnswer{result: scan.Result{Changes: changes}}
 }
 

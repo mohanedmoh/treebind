@@ -54,6 +54,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io/fs"
 	"maps"
 	"os"
@@ -252,8 +253,10 @@ type Committer struct {
 	// maxFiles and maxBytes are the budget of one commit.
 	maxFiles int
 	maxBytes int64
-	// later are the paths that the last commit had no place for.
-	later map[string]bool
+	// later has the files that the last commit had no place for, by the hashes of their paths with the seed, in order. The paths
+	// themselves would keep the names of an earlier scan in memory.
+	later []uint64
+	seed  maphash.Seed
 	// notScanned are the compiled SecretScanExclude, and maxScanned the largest file that is scanned: MaxScanned, and
 	// less in a test.
 	notScanned []*paths.Pattern
@@ -312,7 +315,7 @@ func New(o Options) (*Committer, error) {
 		notScanned = append(notScanned, compiled)
 	}
 	return &Committer{o: o, git: runner, readTimeout: readTimeout, maxFiles: commitMaxFiles, maxBytes: commitMaxBytes,
-		notScanned: notScanned, maxScanned: MaxScanned}, nil
+		seed: maphash.MakeSeed(), notScanned: notScanned, maxScanned: MaxScanned}, nil
 }
 
 // Commit commits the changes, which are the paths of a scan. It makes one commit, or none when they come to
@@ -413,7 +416,8 @@ func (c *Committer) allow(ctx context.Context) error {
 func (c *Committer) pathsOf(changes []scan.Change) (given []scan.Change, gone int, err error) {
 	lstat, done := c.o.Layout.LstatWorkTree()
 	defer done()
-	for _, change := range changes {
+	given = changes
+	for i, change := range changes {
 		p := change.Path
 		if p == "" || strings.ContainsRune(p, 0) || path.IsAbs(p) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
 			return nil, 0, fmt.Errorf("the path %q is not a path of the synced directory", p)
@@ -423,11 +427,16 @@ func (c *Committer) pathsOf(changes []scan.Change) (given []scan.Change, gone in
 			// is a removal when it is gone. A path behind a link out of the directory cannot be looked at, so its file is not
 			// taken for gone: it is given, and not undone.
 			if _, err := lstat(p); errors.Is(err, fs.ErrNotExist) {
-				gone++
+				if gone++; gone == 1 {
+					// The list of the scan is not written to, and copied only when something is taken out of it.
+					given = slices.Clone(changes[:i])
+				}
 				continue
 			}
 		}
-		given = append(given, change)
+		if gone > 0 {
+			given = append(given, change)
+		}
 	}
 	return given, gone, nil
 }
