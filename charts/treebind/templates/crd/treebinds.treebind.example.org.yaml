@@ -1218,8 +1218,10 @@ spec:
                 properties:
                   conflictPolicy:
                     default: followRemote
-                    description: conflictPolicy says which side wins when both changed
-                      the same file.
+                    description: |-
+                      conflictPolicy says which side wins when both changed the same file. It has no effect with
+                      direction pull, which makes no commits: there, an update that would write over a file that
+                      was changed on the volume is not applied.
                     enum:
                     - followRemote
                     - followLocal

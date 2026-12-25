@@ -61,7 +61,22 @@ Not every directory needs this: see [when to use Treebind, and when not to](docs
 
 ## See it work
 
-A Treebind is one small manifest:
+A Treebind is one small manifest. This one keeps a claim the same as a public repository, and has every field that you must give:
+
+```yaml
+apiVersion: treebind.example.org/v1alpha1
+kind: Treebind
+metadata: {name: site, namespace: web}
+spec:
+  repository:
+    url: https://github.com/acme/site.git   # change: the address of your repository
+  target:
+    claimName: site-content                 # change: an existing PersistentVolumeClaim
+  sync:
+    direction: pull
+```
+
+To bring the application's edits back to Git, it syncs in both directions and needs a credential that may push:
 
 ```yaml
 apiVersion: treebind.example.org/v1alpha1
@@ -69,18 +84,20 @@ kind: Treebind
 metadata: {name: dashboards, namespace: monitoring}
 spec:
   repository:
-    url: ssh://git@github.com/acme/dashboards.git   # change: the ssh address of your repository
-    branch: main                                    # change: the branch to follow
+    url: https://github.com/acme/dashboards.git         # change: the address of your repository
     auth:
-      sshKeySecretRef: {name: deploy-key, key: id_ed25519}                    # change: your Secret with the deploy key
-      knownHostsConfigMapRef: {name: git-known-hosts, key: known_hosts}       # change: your ConfigMap with the host's keys
+      tokenSecretRef: {name: git-token, key: token}     # change: your Secret with a token that may push
   target:
-    claimName: app-data        # change: an existing PersistentVolumeClaim
-    subPath: dashboards        # change: the directory of the claim that is synced
+    claimName: app-data                                 # change: an existing PersistentVolumeClaim
+    subPath: dashboards                                 # change: the directory of the claim that is synced
   sync:
     direction: bidirectional
-    conflictPolicy: followLocal
+    conflictPolicy: followLocal                         # the application wins when both sides changed a file
+  agent:
+    fsGroup: 65532                                      # change: the fsGroup of your application's pod, so that both can write
 ```
+
+A deploy key over ssh and a GitHub App work too: see [credentials](docs/credentials.md).
 
 Write a file the way your application would:
 
@@ -99,7 +116,7 @@ Push a commit from Git, and the file appears in the application's directory with
 
 ## Install
 
-You need Kubernetes 1.35 or later, [Helm](https://helm.sh), an existing PVC, and a Git repository that you can give an ssh deploy key.
+You need Kubernetes 1.35 or later, [Helm](https://helm.sh), an existing PVC, and a Git repository. To push to it, you need a token, an ssh deploy key or a GitHub App for it.
 
 ```sh
 helm install treebind oci://ghcr.io/treebind/charts/treebind --version 0.1.0-beta.2 \

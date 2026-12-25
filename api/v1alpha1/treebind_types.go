@@ -342,7 +342,9 @@ type SyncSpec struct {
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s')",message="settleTime must be at least 1s"
 	SettleTime *metav1.Duration `json:"settleTime,omitempty"`
 
-	// conflictPolicy says which side wins when both changed the same file.
+	// conflictPolicy says which side wins when both changed the same file. It has no effect with
+	// direction pull, which makes no commits: there, an update that would write over a file that
+	// was changed on the volume is not applied.
 	// +optional
 	// +kubebuilder:default=followRemote
 	ConflictPolicy ConflictPolicy `json:"conflictPolicy,omitempty"`

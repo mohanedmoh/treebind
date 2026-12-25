@@ -427,5 +427,6 @@ The message of a scan that worked also says when the events cannot do all of the
 ## What it does not do yet
 
 It pushes to no other branch than the one that it follows and the one of its own that [pull requests](pull-requests.md) use, and
-it opens a pull request only when the Treebind asks for one. A scan interval that follows what the volume can do, and a way to set
+it opens a pull request only when the Treebind asks for one. It does not sync what is in the directory of a submodule: the submodule
+stays in the branch as it is, and a file that the application writes there is not committed, and no check names it. A scan interval that follows what the volume can do, and a way to set
 it, come with the volume probe.
