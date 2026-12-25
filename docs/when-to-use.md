@@ -49,13 +49,14 @@ Before you point Treebind at a real directory:
 
 - **Files only go from Git to the application.** Treebind has `direction: pull`, but these are simpler:
   [git-sync](https://github.com/kubernetes/git-sync) pulls a repository into a local directory, once or on an interval,
-  and can run a command or call a webhook after a sync. An
+  and can run a command or call a webhook after a sync. It publishes each version through a symbolic link: an
+  application that needs its files in a directory of its own, with no link, is a reason to take Treebind here too. An
   [init container](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/) can clone a repository before the
   application starts. An [image volume](https://kubernetes.io/docs/tasks/configure-pod-container/image-volumes/) puts the
   files of an OCI image or artifact in a Pod, if your container runtime supports it.
 - **The application has a Git integration that understands its data.** Use that.
   [Grafana Git Sync](https://grafana.com/docs/grafana/latest/as-code/git-sync/) works in both directions, from the UI and
-  from the repository, and can require pull requests. Treebind can open a [pull request](pull-requests.md) for what the
+  from the repository, and can require pull requests. It syncs dashboards and folders, and no alerts or data sources. Treebind can open a [pull request](pull-requests.md) for what the
   application changed, but it does not review it, and when both sides changed a file, [one whole file wins](conflicts.md).
 - **The data is large, binary or changes all the time.** Treebind fetches
   [the whole history of the branch](checkout.md#memory-and-room-for-a-large-repository) to the volume, does not commit a

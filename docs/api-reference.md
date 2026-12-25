@@ -964,7 +964,7 @@ Fields: [`conflictPolicy`](#specsyncconflictpolicy), [`direction`](#specsyncdire
 
 Type `string`, optional, default `"followRemote"`, one of `"followRemote"`, `"followLocal"`.
 
-conflictPolicy says which side wins when both changed the same file.
+conflictPolicy says which side wins when both changed the same file. It has no effect with direction pull, which makes no commits: there, an update that would write over a file that was changed on the volume is not applied.
 
 ### `spec.sync.direction`
 
