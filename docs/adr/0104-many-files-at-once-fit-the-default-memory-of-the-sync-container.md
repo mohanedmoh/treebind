@@ -30,10 +30,15 @@ What held the memory, measured with Git 2.98.0:
    may run any more. It takes a name as it is given, where `git add` looked at the index and at the name first. So the agent does
    that:
    - On a volume that folds case, the scan gives a new file the name of its directory as the branch has it, `Dir/new.txt` for
-     `dir/new.txt`. Two directories in the branch would not fit on that volume ([ADR 0079](0079-the-agent-chooses-from-the-measurements-of-its-volume.md)).
+     `dir/new.txt`, and asks the patterns of the spec about that name. Two directories in the branch would not fit on that volume
+     ([ADR 0079](0079-the-agent-chooses-from-the-measurements-of-its-volume.md)). For that reason a file is left out, and counted as
+     `CaseCollision`, when the volume holds it beside the one that it is taken for: Unicode folds more letters than any one file system,
+     as `µ` (U+00B5) and `μ` (U+03BC).
    - Git passes over a name that it refuses, where `git add` failed for all the files. The filter leaves out the names that are refused
      for every file, a part after a `\` among them (`project\.git\config`), and the `Commit` check names any other, which is a link
      called `.gitmodules`.
+   - A pipe or a socket in the place of a file of the branch is the removal of that file. Git fails for all the files when it is given
+     the name of one, as `git add` did.
 2. **A list of files is read as it comes**, and only the names are kept, in the scan and in the pull. The checks of a push keep
    nothing of it, so a push of any number of files is checked.
 3. **The agent's own process keeps to a quarter of the memory limit of its container**, as a limit at which the runtime collects

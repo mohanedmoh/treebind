@@ -570,6 +570,44 @@ func TestAFileThatGitTakesNoFileOfTheNameOfIsNamedAndTheRestIsCommitted(t *testi
 	}
 }
 
+// A file of the branch that becomes a link of such a name stays as it was in the branch, which is no commit and is said.
+func TestAFileThatBecameALinkThatGitRefusesIsNamed(t *testing.T) {
+	const refused = "sub/.gitmodules"
+	w := newWorld(t, "", map[string]string{fileA: "a\n", refused: "a file\n"})
+	if err := os.Remove(w.path(refused)); err != nil {
+		t.Fatal(err)
+	}
+	link(w, "../"+fileA, refused)
+	w.write(fileNew, "new\n")
+
+	got := w.commit()
+
+	if got.Outcome != Committed || got.Files != 1 || !slices.Equal(got.Left, []string{refused}) {
+		t.Errorf("result = %+v, want the other file committed and %s left", got, refused)
+	}
+	w.wantCommitted("A " + fileNew)
+	w.wantNothingStaged()
+}
+
+// Git holds no pipe and no socket, and fails for all the files when it is given the name of one. The file of the branch is not there
+// any more.
+func TestAPipeInThePlaceOfAFileOfTheBranchIsTheRemovalOfTheFile(t *testing.T) {
+	w := newWorld(t, "", base)
+	if err := os.Remove(w.path(fileA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(w.path(fileA), 0o644); err != nil {
+		t.Skipf("no named pipe here: %v", err)
+	}
+	w.write(fileNew, "new\n")
+
+	if got := w.commit(); got.Outcome != Committed || got.Files != 2 || len(got.Left) != 0 {
+		t.Errorf("result = %+v, want the new file and the removal committed", got)
+	}
+	w.wantCommitted("A "+fileNew, "D "+fileA)
+	w.wantNothingStaged()
+}
+
 func TestAReadThatFailsIsJudgedByWhatIsThereNow(t *testing.T) {
 	w := newWorld(t, "", base)
 	w.write(dirFile, "changed\n")

@@ -193,7 +193,7 @@ type entry struct {
 // list returns the changes that Git lists and the filter keeps, and counts in the result the ones that it leaves out. It holds
 // no more than that of what Git writes, which for a file that changed is three hashes and modes beside its path. The names
 // that it holds are bounded, as the output of a command is.
-func (s *Scanner) list(ctx context.Context, result *Result) ([]entry, error) {
+func (s *Scanner) list(ctx context.Context, observer *Observer, result *Result) ([]entry, error) {
 	var listed []entry
 	// unmerged counts the paths that a merge left, and shown are the first of them.
 	var unmerged int
@@ -229,7 +229,7 @@ func (s *Scanner) list(ctx context.Context, result *Result) ([]entry, error) {
 			"guess which side is meant; finish or abort the merge in the Git directory of the checkout", unmerged, named(shown, unmerged))
 	}
 	if s.o.Git.IgnoreCase {
-		return s.asInIndex(ctx, listed)
+		return s.asInIndex(ctx, listed, observer, result)
 	}
 	return listed, nil
 }
@@ -238,8 +238,9 @@ func (s *Scanner) list(ctx context.Context, result *Result) ([]entry, error) {
 // case. An application can call dir what the branch has as Dir, which is one directory there, and Git lists a file that is new in
 // it as dir/new.txt: by that name it would be in a second directory of the branch, which this volume cannot hold beside the first
 // (docs/adr/0079). A file that the index has under another name than Git lists it by is not new: Git folds the letters of ASCII
-// only, and the volume folds others too.
-func (s *Scanner) asInIndex(ctx context.Context, listed []entry) ([]entry, error) {
+// only, and the volume folds others too. The filter is asked again about a name that is given here. A file that is a second one on
+// the volume is left out: a branch with both names could not be checked out there.
+func (s *Scanner) asInIndex(ctx context.Context, listed []entry, observer *Observer, result *Result) ([]entry, error) {
 	var added []string
 	for _, change := range listed {
 		if change.kind == Added {
@@ -258,10 +259,24 @@ func (s *Scanner) asInIndex(ctx context.Context, listed []entry) ([]entry, error
 		if change.kind == Added {
 			as := spelled[0]
 			spelled = spelled[1:]
-			if as.File && as.Name != change.path {
-				continue
+			if as.Name != change.path {
+				one, err := observer.oneFile(change.path, as.Name)
+				if err != nil {
+					return nil, s.fail("%s cannot be looked at: %v", change.path, err)
+				}
+				if one && as.File {
+					continue
+				}
+				reason := paths.CaseCollision
+				if one {
+					reason = s.o.Filter.Reason(as.Name)
+				}
+				if reason != paths.Synced {
+					result.leave(reason)
+					continue
+				}
+				change.path = as.Name
 			}
-			change.path = as.Name
 		}
 		kept = append(kept, change)
 	}
@@ -271,7 +286,9 @@ func (s *Scanner) asInIndex(ctx context.Context, listed []entry) ([]entry, error
 // Scan lists the changes of the directory. A scan that could not be done is an *Error.
 func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	var result Result
-	listed, err := s.list(ctx, &result)
+	observer := NewObserver(s.o.Layout.WorkTree)
+	observer.lstat = s.lstat
+	listed, err := s.list(ctx, observer, &result)
 	if err != nil {
 		return Result{}, err
 	}
@@ -279,8 +296,6 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, s.fail("the directory cannot be opened: %v", err)
 	}
-	observer := NewObserver(s.o.Layout.WorkTree)
-	observer.lstat = s.lstat
 	defer func() { _ = root.Close() }()
 	inUse := map[string]string{}
 	result.Changes = make([]Change, 0, len(listed))
@@ -406,6 +421,20 @@ func (o *Observer) Observe(path string) (Seen, error) {
 	seen := Seen{Present: true, Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime().UnixNano()}
 	seen.ChangeTime, seen.Inode = identityOf(info)
 	return seen, nil
+}
+
+// oneFile reports whether a file that Git lists and a name that differs from its own only in case are of one file here. The volume was
+// measured with letters of ASCII, which it folds. Which others it folds only the volume can say. A file that is gone is no second one.
+func (o *Observer) oneFile(listed, other string) (bool, error) {
+	if paths.SameInASCII(listed, other) {
+		return true, nil
+	}
+	seen, err := o.Observe(listed)
+	if err != nil || !seen.Present {
+		return true, err
+	}
+	same, err := o.Observe(other)
+	return same.Present && same.Inode == seen.Inode, err
 }
 
 // BeyondLink reports whether a directory on the way to the path is a link. Git takes nothing behind a link for a file

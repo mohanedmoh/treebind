@@ -1073,6 +1073,16 @@ func TestEachGivesTheRecordsAsTheyComeWhateverTheyAddUpTo(t *testing.T) {
 	}
 }
 
+// A record without its end is a part of a name, which would be taken for another file.
+func TestEachTakesNoRecordThatHasNoEnd(t *testing.T) {
+	var got []string
+	err := fakeGit(t, tempDir(t), "printf 'a\\0half'").Each(context.Background(),
+		func(record string) error { got = append(got, record); return nil }, "ls-files", "-z")
+	if err == nil || !strings.Contains(err.Error(), "ends in the middle of a record") || !slices.Equal(got, []string{"a"}) {
+		t.Errorf("Each gave %q and %v, want the whole record and an error", got, err)
+	}
+}
+
 func TestStreamWritesTheOutputAsItComesWhateverItAddsUpTo(t *testing.T) {
 	r, work := eachRunner(t)
 	content := bytes.Repeat([]byte("0123456789abcdef"), 1000)

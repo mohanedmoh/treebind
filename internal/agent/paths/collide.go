@@ -113,6 +113,9 @@ func foldRune(r rune) rune {
 	return least
 }
 
+// SameInASCII reports whether two names differ in nothing but the case of the letters of ASCII.
+func SameInASCII(a, b string) bool { return foldASCII(a) == foldASCII(b) }
+
 // Spelled is a name as a tree spells it.
 type Spelled struct {
 	Name string
@@ -121,9 +124,9 @@ type Spelled struct {
 }
 
 // SpelledIn returns the names, in their order, as a tree spells them whose files list gives: the longest part of a name that the
-// tree has when case does not count, the name itself or a directory on the way to it, is as the tree has it. On a volume that
-// folds case that is the same file or directory, whatever the volume calls it. Letters fold as they do for Collisions, and what
-// is held of the tree is the parts that the names have.
+// tree has when case does not count, the name itself or a directory on the way to it, is as the tree has it. Letters fold as they
+// do for Collisions, which is more than a volume folds, so the two can be of two files there. What is held of the tree is the parts
+// that the names have.
 func SpelledIn(list func(each func(name string) error) error, names []string) ([]Spelled, error) {
 	seed := maphash.MakeSeed()
 	hashOf := func(name string) uint64 { return maphash.String(seed, foldName(name)) }

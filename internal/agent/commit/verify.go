@@ -395,8 +395,8 @@ func bytesOf(changes []scan.Change) int64 {
 	return bytes
 }
 
-// split tells the removals that Git does not take from the work tree, behind a link or of a name that is a directory now, from
-// what it takes.
+// split tells the removals that Git does not take from the work tree, behind a link or of a name that something has now which Git
+// does not hold, as a directory or a pipe, from what it takes.
 func (c *Committer) split(observer *scan.Observer, settled []scan.Change, held map[string]content) (behind, list []string, err error) {
 	for _, change := range settled {
 		beyond, err := observer.BeyondLink(change.Path)
@@ -408,7 +408,7 @@ func (c *Committer) split(observer *scan.Observer, settled []scan.Change, held m
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", change.Path, err)
 			}
-			if beyond || now.Mode.IsDir() {
+			if beyond || now.Present && !holdsContent(now) {
 				behind = append(behind, change.Path)
 				continue
 			}

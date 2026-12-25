@@ -154,6 +154,22 @@ func TestAPlantedGitlinkIsRefused(t *testing.T) {
 	w.refused(err, planted, "vendor/x")
 }
 
+// A commit that takes a submodule out of the repository changes it as much as one that adds it.
+func TestACommitThatRemovesAGitlinkIsRefused(t *testing.T) {
+	w := newWorld(t, base)
+	w.f.InCheckout(w.l, "update-index", "--add", "--cacheinfo", "160000,"+w.remoteTip()+",vendor/x")
+	w.f.InCheckout(w.l, "commit", "-q", "-m", "a gitlink")
+	w.f.InCheckout(w.l, "push", "-q", w.f.Bare, "HEAD:"+branchMain)
+	w.f.InCheckout(w.l, "fetch", "-q", w.f.Bare, "+refs/heads/main:refs/remotes/origin/main")
+	w.f.InCheckout(w.l, "update-index", "--force-remove", "vendor/x")
+	w.f.InCheckout(w.l, "commit", "-q", "-m", "no gitlink")
+	planted := w.head()
+
+	_, err := w.push()
+
+	w.refused(err, planted, "vendor/x")
+}
+
 // A merge whose tree has a path that neither parent has is checked against each of them.
 func TestAMergeThatBringsAForbiddenPathIsRefused(t *testing.T) {
 	t.Run("a commit of the merged side", func(t *testing.T) {

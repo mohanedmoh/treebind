@@ -44,6 +44,9 @@ const (
 	fileB      = "b.txt"
 	fileC      = "dir/c.txt"
 	fileNew    = "new.txt"
+
+	// old is what a file of the branch holds.
+	old = "old\n"
 	// pause is longer than the granularity of the file times of the kernel, which is a few
 	// milliseconds, so that two writes in a test do not get the same time.
 	pause = 30 * time.Millisecond
@@ -549,7 +552,7 @@ func TestAListThatIsTooLongIsAFailureThatSaysSo(t *testing.T) {
 // file that is new in it belongs in the directory of the branch, and one that the branch has is not new.
 func TestAVolumeThatFoldsCaseHasItsNewFilesInTheDirectoriesOfTheBranch(t *testing.T) {
 	f := gittest.New(t)
-	f.Publish(branchMain, map[string]string{"Dir/old.txt": "old\n", "\u00dcber/old.txt": "old\n", fileA: "first\n"})
+	f.Publish(branchMain, map[string]string{"Dir/old.txt": old, "\u00dcber/old.txt": old, fileA: "first\n"})
 	l := f.Layout("")
 	if _, err := checkout.Open(context.Background(), f.CheckoutOptions(l, branchMain)); err != nil {
 		t.Fatal(err)
@@ -568,7 +571,7 @@ func TestAVolumeThatFoldsCaseHasItsNewFilesInTheDirectoriesOfTheBranch(t *testin
 	gittest.Write(t, l, fileA, "changed\n")
 	gittest.Write(t, l, "dir/new.txt", "new\n")
 	gittest.Write(t, l, "\u00fcber/new.txt", "new\n")
-	gittest.Write(t, l, "other.txt", "new\n")
+	gittest.Write(t, l, fileNew, "new\n")
 	scanWith := func(ignoreCase bool) map[string]Change {
 		t.Helper()
 		g := f.GitOptions()
@@ -588,7 +591,7 @@ func TestAVolumeThatFoldsCaseHasItsNewFilesInTheDirectoriesOfTheBranch(t *testin
 	}
 
 	got := scanWith(true)
-	if want := []string{"Dir/new.txt", "other.txt", "\u00dcber/new.txt"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
+	if want := []string{"Dir/new.txt", fileNew, "\u00dcber/new.txt"}; !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
 		t.Errorf("added = %q, want the new files as the branch spells their directories, %q", slices.Sorted(maps.Keys(got)), want)
 	}
 	for name, change := range got {
@@ -600,6 +603,106 @@ func TestAVolumeThatFoldsCaseHasItsNewFilesInTheDirectoriesOfTheBranch(t *testin
 	if got, want := slices.Sorted(maps.Keys(scanWith(false))), "dir/new.txt"; !slices.Contains(got, want) {
 		t.Errorf("added = %q, want %q as it is on a volume that keeps case", got, want)
 	}
+}
+
+// The patterns of the spec are for the names of the branch too: a file that has the name of a directory of the branch in another case
+// goes to that directory, and the push refuses a commit that changes a file there which the spec leaves out.
+func TestANewFileIsLeftOutByTheNameThatTheBranchHasForItsDirectory(t *testing.T) {
+	f := gittest.New(t)
+	f.Publish(branchMain, map[string]string{"\u00dcber/old.txt": old, "\u00c9.key.txt": old})
+	l := f.Layout("")
+	if _, err := checkout.Open(context.Background(), f.CheckoutOptions(l, branchMain)); err != nil {
+		t.Fatal(err)
+	}
+	// The volume finds each of them under the name that the branch has too.
+	const inDirectory, theFile = "\u00fcber/new.txt", "\u00e9.key.txt"
+	gittest.Write(t, l, inDirectory, "new\n")
+	gittest.Write(t, l, theFile, old)
+	gittest.Write(t, l, fileNew, "new\n")
+	folded := strings.NewReplacer("\u00dcber/new.txt", inDirectory, "\u00c9.key.txt", theFile)
+
+	got := scanFolding(t, f, l, []string{"\u00dcber/**", "\u00c9.key.txt"}, folded.Replace)
+
+	if added := addedOf(t, got); !slices.Equal(added, []string{fileNew}) || got.Left[paths.Excluded] != 1 || len(got.Left) != 1 {
+		t.Errorf("added = %q and left out = %v, want the one file that the spec takes and one left out", added, got.Left)
+	}
+}
+
+// Unicode folds more letters than any one file system does. A volume that keeps two of them apart has a second file, and a branch with
+// both could not be checked out there.
+func TestAFileThatOnlyUnicodeTakesForOneOfTheBranchIsLeftOutAndCounted(t *testing.T) {
+	const micro, mu = "\u00b5", "\u03bc"
+	f := gittest.New(t)
+	f.Publish(branchMain, map[string]string{micro + ".txt": old, micro + "m/old.txt": old})
+	l := f.Layout("")
+	if _, err := checkout.Open(context.Background(), f.CheckoutOptions(l, branchMain)); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Write(t, l, mu+".txt", "another file\n")
+	gittest.Write(t, l, mu+"m/new.txt", "in another directory\n")
+	gittest.Write(t, l, fileNew, "new\n")
+
+	got := scanFolding(t, f, l, nil, func(name string) string { return name })
+
+	if added := addedOf(t, got); !slices.Equal(added, []string{fileNew}) || got.Left[paths.CaseCollision] != 2 || len(got.Left) != 1 {
+		t.Errorf("added = %q and left out = %v, want both files of the other letter left out and counted", added, got.Left)
+	}
+}
+
+func TestWhichNamesAreOfOneFileOnAVolumeThatFoldsCase(t *testing.T) {
+	const big, small = "\u00c9", "\u00e9"
+	dir := t.TempDir()
+	for name, content := range map[string]string{"ascii": "", small: "", "two" + big: "", "two" + small: ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(filepath.Join(dir, small), filepath.Join(dir, big)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		what, listed, other string
+		want                bool
+	}{
+		{"letters of ASCII, which the volume was measured with", "ascii", "ASCII", true},
+		{"a letter that the volume folds", small, big, true},
+		{"a letter that the volume does not fold", "two" + small, "two" + big, false},
+		{"a name that the volume has no file for", "two" + small + "/x", "two" + big + "/x", true},
+		{"a directory that the volume does not have", small, big + "/x", false},
+	} {
+		if got, err := NewObserver(dir).oneFile(tc.listed, tc.other); err != nil || got != tc.want {
+			t.Errorf("%s: oneFile(%q, %q) = %t and %v, want %t", tc.what, tc.listed, tc.other, got, err, tc.want)
+		}
+	}
+}
+
+// scanFolding scans a checkout on a volume that folds case. The disk of the test keeps it, so onDisk gives the name that a file has on it.
+func scanFolding(t *testing.T, f *gittest.Fixture, l layout.Layout, exclude []string, onDisk func(string) string) Result {
+	t.Helper()
+	filter, err := paths.NewFilter(nil, exclude, l.NeverSynced(), paths.Options{FoldCase: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := f.GitOptions()
+	g.IgnoreCase = true
+	s, err := New(Options{Layout: l, Git: g, Filter: filter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.lstat = func(name string) (fs.FileInfo, error) { return os.Lstat(onDisk(name)) }
+	got, err := s.Scan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// addedOf are the names of the new files of a scan.
+func addedOf(t *testing.T, got Result) []string {
+	t.Helper()
+	added := changes(t, got)
+	maps.DeleteFunc(added, func(_ string, c Change) bool { return c.Kind != Added })
+	return slices.Sorted(maps.Keys(added))
 }
 
 func TestAScanStopsWhenItsContextIsDone(t *testing.T) {

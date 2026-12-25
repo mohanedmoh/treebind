@@ -86,6 +86,17 @@ func TestCollisionsStopAtTheLimit(t *testing.T) {
 	}
 }
 
+func TestTheLettersOfASCIIAreToldFromTheOthersThatFold(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{{fileInDir, "DIR/OLD.txt", true}, {fileAccent, fileAccent, true}, {fileAccent, fileLowerAccent, false}, {"a", "b", false}} {
+		if got := SameInASCII(tc.a, tc.b); got != tc.want {
+			t.Errorf("SameInASCII(%q, %q) = %t, want %t", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
 func TestANameIsSpelledAsTheTreeSpellsTheLongestPartOfItThatItHas(t *testing.T) {
 	for name, test := range map[string]struct {
 		tree []string
@@ -102,6 +113,7 @@ func TestANameIsSpelledAsTheTreeSpellsTheLongestPartOfItThatItHas(t *testing.T) 
 		"the same case":                   {[]string{fileInDir}, "Dir/New.txt", Spelled{Name: "Dir/New.txt"}},
 		"a file of the tree":              {[]string{fileInDir}, fileInDir, Spelled{Name: fileInDir, File: true}},
 		"nothing of it in the tree":       {[]string{fileInDir, "x"}, "dirs/new.txt", Spelled{Name: "dirs/new.txt"}},
+		"a directory after a longer name": {[]string{"Dir-a/x", "Dir/y"}, "dir/z", Spelled{Name: "Dir/z"}},
 		"a tree with no files":            {nil, fileInLowerDir, Spelled{Name: fileInLowerDir}},
 	} {
 		// The other names are there to show that each is given its own spelling, in the order that they are given in.

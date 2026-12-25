@@ -57,6 +57,10 @@ const (
 	// their paths: the scan does (docs/adr/0052).
 	LiveDatabase    Reason = "LiveDatabase"
 	DatabaseSidecar Reason = "DatabaseSidecar"
+
+	// CaseCollision is a new file whose name, or the name of a directory of it, differs from one of the branch only in case, on a
+	// volume that folds case and holds both all the same. The scan gives it too (docs/adr/0104).
+	CaseCollision Reason = "CaseCollision"
 )
 
 // PreflightFilePrefix starts the name of the hidden file that the writable check of the volume creates, writes to and

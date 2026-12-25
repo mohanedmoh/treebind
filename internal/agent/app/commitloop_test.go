@@ -796,6 +796,31 @@ func TestNamesTheFilesThatTheAgentCannotReadWhileTheyAreChanges(t *testing.T) {
 	}
 }
 
+func TestStopsNamingTheFilesThatWereNotCommittedWithTheOthersOnceTheyAreNoChanges(t *testing.T) {
+	w := newWorld()
+	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+		return commit.Result{Outcome: commit.Committed, Commit: testCommit, Files: 1, Left: []string{"taken", "other.txt"},
+			Blocked: []commit.Blocked{{Path: "taken", By: "taken/private.txt"}}}, nil
+	}
+	r := start(t, w.with())
+	w.settle(t, changed(fileOne, scan.Modified, 1))
+	done := "committed 1 file as " + shortOf(testCommit)
+	other := "; 1 file that had settled was not committed with the others and is tried again at the next scan: other.txt"
+	blocked := "; not committed while the repository holds a file under the same name that the Treebind does not sync: taken (taken/private.txt)"
+	if got, _ := commitCheck(t, r); got.Message != done+other+blocked {
+		t.Fatalf("message = %q, want both files named", got.Message)
+	}
+
+	w.next(t, found(changed("taken", scan.Added, 1)))
+	if got, _ := commitCheck(t, r); got.Message != done+blocked {
+		t.Errorf("message = %q once other.txt is no change, want %q", got.Message, done+blocked)
+	}
+	w.next(t, found())
+	if got, _ := commitCheck(t, r); got.Message != done {
+		t.Errorf("message = %q once neither is a change, want %q", got.Message, done)
+	}
+}
+
 func TestTheCommitterHasTheFilterOfTheTreebindAndTheReportSaysWhatBlocksAFile(t *testing.T) {
 	w := newWorld()
 	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {

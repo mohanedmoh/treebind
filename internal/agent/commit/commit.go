@@ -525,9 +525,9 @@ func (c *Committer) keepOnly(ctx context.Context, against string, changes []scan
 	return append(missing, left(staged, after, given)...), blocked, err
 }
 
-// passedOver are the new files that are there and that Git did not stage: it takes no file of such a name, as of a link called
-// .gitmodules, and git update-index says so only on its standard error. The names that it refuses for every file are left out by the
-// filter (paths.GitPath). A file that the commit had and that is not staged was changed back.
+// passedOver are the files that are there, new or of another type than the commit has, and that Git did not stage: it takes no file of
+// such a name, as of a link called .gitmodules, and git update-index says so only on its standard error. The names that it refuses for
+// every file are left out by the filter (paths.GitPath). Any other file that is not staged was changed back.
 func (c *Committer) passedOver(changes []scan.Change, staged []stagedPath) []string {
 	there := make(map[string]bool, len(staged))
 	for _, s := range staged {
@@ -535,7 +535,7 @@ func (c *Committer) passedOver(changes []scan.Change, staged []stagedPath) []str
 	}
 	var passed []string
 	for _, change := range changes {
-		if change.Kind != scan.Added || there[change.Path] {
+		if change.Kind != scan.Added && change.Kind != scan.TypeChanged || there[change.Path] {
 			continue
 		}
 		if now, err := scan.Observe(c.o.Layout.WorkTree, change.Path); err == nil && holdsContent(now) {
