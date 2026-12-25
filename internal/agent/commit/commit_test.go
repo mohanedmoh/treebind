@@ -667,6 +667,7 @@ func TestNewChecksTheAuthorAndTheTemplateAndNamesWhatIsWrong(t *testing.T) {
 		"a template that renders nothing":           {AuthorName: botName, AuthorEmail: botEmail, MessageTemplate: "  "},
 		"a name and no email":                       {AuthorName: botName},
 		"an email and no name":                      {AuthorEmail: botEmail},
+		"a number of files below zero":              {AuthorName: botName, AuthorEmail: botEmail, MaxDeletions: -1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o.Layout, o.Git, o.Fence = l, f.GitOptions(), fence

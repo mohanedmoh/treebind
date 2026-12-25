@@ -184,12 +184,15 @@ type world struct {
 // it was given, until the test gives it another answer.
 type fakeCommitter struct {
 	settled chan<- []scan.Change
+	// waiting are the changes that the last call was told wait. It is read once its settled ones are received.
+	waiting []scan.Change
 	calls   atomic.Int32
 	// answer, when it is set, is the answer to the call with the number n, from 1.
 	answer func(n int, changes []scan.Change) (commit.Result, error)
 }
 
-func (f *fakeCommitter) Commit(ctx context.Context, changes []scan.Change) (commit.Result, error) {
+func (f *fakeCommitter) Commit(ctx context.Context, changes []scan.Change, waiting ...scan.Change) (commit.Result, error) {
+	f.waiting = waiting
 	f.settled <- changes
 	n := int(f.calls.Add(1))
 	if f.answer != nil {

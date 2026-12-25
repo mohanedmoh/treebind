@@ -91,7 +91,7 @@ type PullRequests interface {
 
 // Committer commits the changes that have settled. The Committer of package commit is one.
 type Committer interface {
-	Commit(ctx context.Context, settled []scan.Change) (commit.Result, error)
+	Commit(ctx context.Context, settled []scan.Change, waiting ...scan.Change) (commit.Result, error)
 }
 
 // Scanner scans the synced directory for local changes once. The Scanner of package scan is one.
@@ -248,6 +248,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 				AuthorName: a.Config.CommitAuthorName, AuthorEmail: a.Config.CommitAuthorEmail,
 				MessageTemplate: a.Config.CommitMessageTemplate, Gate: gate, Filter: filter, Now: a.Now,
 				Secrets: secrets, SecretScanExclude: a.Config.SecretScanExclude, MaxFileBytes: a.maxFileBytes(),
+				MaxDeletions: a.Config.MaxDeletions,
 			})
 		}
 		if err != nil {
@@ -402,7 +403,7 @@ func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	s.again = false
 	committed := false
 	if len(seen.Settled) > 0 {
-		committed = s.commitSettled(ctx, seen.Settled)
+		committed = s.commitSettled(ctx, seen.Settled, seen.Waiting)
 	} else {
 		if len(result.Changes) == 0 {
 			s.forgetFailedCommit()
@@ -714,10 +715,10 @@ func (s *scans) endWait() {
 	s.loggedCommit = nil
 }
 
-// commitSettled commits the files that have settled, and puts what came of it in the Commit check. A commit
-// that fails is tried again at the next scan, because the files are still there. It reports nothing of a commit
-// that was cut short by a stop.
-func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (committed bool) {
+// commitSettled commits the files that have settled, and puts what came of it in the Commit check. The changes that wait are only
+// for the committer to know of. A commit that fails is tried again at the next scan, because the files are still there. It reports
+// nothing of a commit that was cut short by a stop.
+func (s *scans) commitSettled(ctx context.Context, settled, waiting []scan.Change) (committed bool) {
 	if s.committer == nil {
 		return false
 	}
@@ -727,7 +728,7 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 	var result commit.Result
 	if err == nil {
 		if err = s.beforeCommit(ctx, settled); err == nil {
-			result, err = s.committer.Commit(ctx, settled)
+			result, err = s.committer.Commit(ctx, settled, waiting...)
 		}
 	} else if diskspace.Exhausted(err) {
 		// A full volume that refused the check of the writer lock, or the removal, is a want of room as in the commit itself.

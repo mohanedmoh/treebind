@@ -111,9 +111,9 @@ const (
 	// EnvSyncSettleTime is how long a file has to be quiet before the agent commits it, as a Go
 	// duration such as 5s. The default is the one of the CRD when it is not set.
 	EnvSyncSettleTime = "TREEBIND_SYNC_SETTLE_TIME"
-	// EnvSyncMaxDeletions is the most files that one update may remove from the directory, as a whole
-	// number. It is not set when the Treebind does not say, and the pull has a cap of its own then
-	// (docs/adr/0027).
+	// EnvSyncMaxDeletions is the most files that one update may remove from the directory, and by which a commit
+	// may take away more than half of the branch (docs/adr/0108), as a whole number. It is not set when the Treebind
+	// does not say, and the pull and the commit have a cap of their own then (docs/adr/0027).
 	EnvSyncMaxDeletions = "TREEBIND_SYNC_MAX_DELETIONS"
 	// EnvSyncConflictPolicy is which side wins when the checkout and the repository each have commits that the other
 	// lacks: followRemote or followLocal (docs/adr/0034). It is not set for followRemote, the default of the CRD, so that

@@ -114,6 +114,9 @@ func TestOnlyTheFilesThatHaveSettledAreHandedToTheCommitter(t *testing.T) {
 	if len(got) != 1 || got[0].Path != fileOne {
 		t.Fatalf("the committer was given %v, want only %s, which settled", got, fileOne)
 	}
+	if waiting := w.committer.waiting; len(waiting) != 1 || waiting[0].Path != fileTwo {
+		t.Errorf("the committer was told that %v wait, want %s", waiting, fileTwo)
+	}
 	if check, _ := changesCheck(t, r); !strings.Contains(check.Message, "1 settled, 1 waiting") {
 		t.Errorf("changes = %q, want one settled and one waiting", check.Message)
 	}
@@ -398,6 +401,7 @@ func TestTheCommitterIsMadeWithTheSettingsOfTheSpecAndTheFenceOfTheAgent(t *test
 	w := newWorld()
 	start(t, w.with(func(o *Options) {
 		o.Config.CommitAuthorName, o.Config.CommitAuthorEmail, o.Config.CommitMessageTemplate = authorOfTheTests, emailOfTheTests, templateOfTests
+		o.Config.MaxDeletions = 321
 	}))
 
 	var options commit.Options
@@ -407,6 +411,9 @@ func TestTheCommitterIsMadeWithTheSettingsOfTheSpecAndTheFenceOfTheAgent(t *test
 		t.Fatal("no committer was made")
 	}
 
+	if options.MaxDeletions != 321 {
+		t.Errorf("the committer has %d as the most files that a commit removes, want the 321 of the spec", options.MaxDeletions)
+	}
 	if options.AuthorName != authorOfTheTests || options.AuthorEmail != emailOfTheTests || options.MessageTemplate != templateOfTests {
 		t.Errorf("the committer has %q <%s> and %q, want the settings of the spec", options.AuthorName, options.AuthorEmail, options.MessageTemplate)
 	}
@@ -508,7 +515,7 @@ func TestRemovesTheLockFilesAStoppedGitLeftBeforeACommitAndSaysSo(t *testing.T) 
 // blockingCommitter does not return until the agent is told to stop.
 type blockingCommitter struct{ began chan struct{} }
 
-func (b blockingCommitter) Commit(ctx context.Context, _ []scan.Change) (commit.Result, error) {
+func (b blockingCommitter) Commit(ctx context.Context, _ []scan.Change, _ ...scan.Change) (commit.Result, error) {
 	close(b.began)
 	<-ctx.Done()
 	return commit.Result{}, ctx.Err()

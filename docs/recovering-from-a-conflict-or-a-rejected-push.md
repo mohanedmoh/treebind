@@ -103,7 +103,7 @@ its section here is for the page that the last column names.
 | `HostKeyMismatch`, `HostKeyUnknown` | `Checkout`, `Pull`, `Push` | `False` | [Host keys](host-keys.md): ssh did not accept the key of the Git host |
 | `CertificateNotTrusted` | `Checkout`, `Pull`, `Push` | `False` | [Reaching a Git host](restricted-networks.md#a-certificate-of-your-own-authority): the certificate of an `https://` host does not verify |
 | `Blocked` | `Pull` | stays `True`; `False` for a Treebind that only pulls | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
-| `TooManyDeletions` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
+| `TooManyDeletions` | `Pull`, `Commit` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved); for `Commit`, [when your directory is emptied](deletion-guard.md#when-your-directory-is-emptied) |
 | `TooManyCommits` | `Pull`, `Commit` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
 | `Refused` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved), and [the lock](#another-agent-holds-the-lock) |
 | `PullFailed` | `Pull` | `False` | [A conflict that was not resolved](#a-conflict-that-was-not-resolved) |
@@ -533,7 +533,7 @@ checks, and the first that does not say what you expect is where it waits:
    leaves out and one in a repository of its own is never committed. A file that a `.gitignore` hides is not listed at all. `no
    local changes` says that your files are as the last commit has them. A `pull` Treebind never looks ([local changes](local-changes.md)).
 2. **`Commit`** says `committed N files as <id>`, or `TooManyCommits` when the limit of the hour is reached ([echo loops](echo-loops.md)),
-   or `CommitFailed` with why, which [local changes](local-changes.md#the-check-commit) explains.
+   or `TooManyDeletions` when [the directory was emptied](deletion-guard.md#when-your-directory-is-emptied), or `CommitFailed` with why, which [local changes](local-changes.md#the-check-commit) explains.
 3. **`Push`** says `pushed N commits`, or `nothing to push`, or one of the reasons of [a push that the host refused](#a-push-that-the-host-refused).
 
 To make the agent try again now and not at the next interval, delete its pod: the StatefulSet makes it again, and a start looks for

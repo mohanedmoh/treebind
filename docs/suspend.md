@@ -59,8 +59,8 @@ What Git looks like afterwards depends on one thing: whether you put back `.tree
 So to undo a bad change, put back your files only. To get a broken volume back, put back the whole claim or start with an empty one.
 
 > **Put back all your files or none.** With `.treebind` on the claim, a file that is not there counts as one that your application removed,
-> and its removal is pushed. The limit of 100 files is for what Git removes from the volume, and not for this. The files are still in the
-> history of the repository.
+> and its removal is pushed. Only a directory that has lost nearly all of its files, or more than half of them and more than 100, is
+> [held until you say that it is meant](deletion-guard.md#when-your-directory-is-emptied). The files are still in the history of the repository.
 
 With `sync.direction: pull` nothing is committed. A file that you put back stays as you put it, and holds back the next update of it
 ([pulling](pull.md)).

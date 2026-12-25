@@ -3,8 +3,10 @@
 A branch that is emptied by mistake, or a repository that was reorganised, would empty your directory at the
 next pull. So before the agent applies an update (see [pulling](pull.md)) it looks at what the update would
 remove from your directory, and it keeps the commit your directory is at under a ref of its own, so that
-the files can be got back. The decisions behind it are in
-[ADR 0026](adr/0026-the-agent-refuses-an-update-that-removes-many-files-and-keeps-the-commit-it-came-from.md).
+the files can be got back. It guards the branch in the same way when [your directory is emptied](#when-your-directory-is-emptied).
+The decisions behind it are in
+[ADR 0026](adr/0026-the-agent-refuses-an-update-that-removes-many-files-and-keeps-the-commit-it-came-from.md) and
+[ADR 0108](adr/0108-the-agent-does-not-empty-the-branch-after-a-directory-that-was-emptied.md).
 
 ## The cap
 
@@ -66,6 +68,46 @@ git diff-tree -r -z --no-renames --diff-filter=D --name-only HEAD "refs/remotes/
 ```
 
 You can also remove only some of them, as long as what is left is not more than the cap.
+
+## When your directory is emptied
+
+The same happens the other way round. An application that is set up anew, or a script that cleans up, can empty the directory while
+the `.treebind` directory stays, and the agent would take that for an edit and empty the branch after it. So nothing is committed when the
+directory has lost
+
+- **nearly every file**, so that less than a tenth of them is left, or
+- **more than half of its files, and more than 100 of them**, or than `spec.sync.maxDeletions` says.
+
+What counts is how many files are left. A directory that you rename, or an export that is written again under other names, has as many
+files as before and is committed. So is an application that removes 150 files out of 10,000. Only the files that Treebind commits are
+counted, so a file that it leaves out for its size or for a secret takes the place of none.
+
+The check `Commit` says `TooManyDeletions`, with how many files there were and the names of a few, and `Synced` and `Ready` are `False`. The
+branch stays as it is, and so do the edits that wait beside the removals. The agent looks again at every scan, so it goes on by itself
+once you have done one of these:
+
+- **It was a mistake: put the files back**, with the commands below. If you copy them from somewhere else and that takes a while,
+  [suspend the Treebind](suspend.md) first: once enough of them are back, the others would be committed as removed.
+- **It is what you mean: remove the files in the repository too**, with a commit of your own. The next pull goes on, because the files are gone
+  from the directory already. For more than half of the files you can raise `spec.sync.maxDeletions` instead, to the number in the message.
+  No number lets the removal of nearly every file through.
+
+These commands put back every file that the branch has and the directory lacks, and change no other. They run in a pod as
+[above](#letting-the-update-through):
+
+<!-- tested: put-back-the-files-that-are-gone -->
+```sh
+export GIT_DIR="$MOUNT/.treebind/git" GIT_WORK_TREE="$MOUNT/$SUB"
+cd "$GIT_WORK_TREE"
+(
+  export GIT_INDEX_FILE="$(mktemp -d)/index"
+  git read-tree HEAD
+  git ls-files -z --deleted | git checkout-index -z --stdin
+)
+```
+
+A directory in which the application writes many new files at once can have enough of them that the removal is committed. The files are in
+the history of the repository then: take them from the commit before that one.
 
 ## The recovery ref
 

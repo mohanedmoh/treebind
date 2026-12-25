@@ -988,6 +988,8 @@ Type `integer`, optional, format `int32`, from 1 to 2147483647.
 
 maxDeletions is the most files that one update may remove from the directory. An update that would remove more is not applied: the agent says so, and asks again at every interval. The agent applies up to 100 when this is not set. Raise it to let through an update that removes more files, or remove the files yourself. An update that would leave the repository with no file at all is refused whatever this says.
 
+It guards the repository as well: when the directory loses more than half of its files, and more of them than this, or nearly all of them, nothing is committed until you say that it is meant.
+
 ### `spec.sync.pullRequest`
 
 Type `object`, optional.

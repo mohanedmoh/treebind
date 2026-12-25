@@ -1248,6 +1248,9 @@ spec:
                       agent applies up to 100 when this is not set. Raise it to let through an update that removes
                       more files, or remove the files yourself. An update that would leave the repository with no
                       file at all is refused whatever this says.
+
+                      It guards the repository as well: when the directory loses more than half of its files, and more
+                      of them than this, or nearly all of them, nothing is committed until you say that it is meant.
                     format: int32
                     maximum: 2147483647
                     minimum: 1

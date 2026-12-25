@@ -7,6 +7,8 @@
   2026-11-27, after which the agent runs `repack`, which packs objects and never refs, with `--keep-unreachable` when it puts
   every pack in one. No `packed-refs` appears, and the commits of the recovery refs are kept whether or not anything else
   reaches them
+- Extended by: [0108](0108-the-agent-does-not-empty-the-branch-after-a-directory-that-was-emptied.md), on 2026-12-25, which
+  keeps a directory that was emptied from emptying the branch
 
 ## Context
 
