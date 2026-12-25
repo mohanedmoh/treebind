@@ -125,7 +125,7 @@ kubectl -n git-server exec deploy/git-server -- su git -c 'git -C /srv/git/platf
 
 <!-- output: the-commit-of-the-application -->
 ```
-8d32d38 treebind-bot: treebind: sync 1 file(s)
+8d32d38 treebind-bot: treebind: sync features.yaml
 
 config/app/features.yaml
 ```

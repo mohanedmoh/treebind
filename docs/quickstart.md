@@ -274,7 +274,7 @@ kubectl -n git-server exec deploy/git-server -- su git -c 'git -C /srv/git/quick
 
 <!-- output: the-commit-of-the-agent -->
 ```
-d3de362 treebind-bot: treebind: sync 1 file(s)
+d3de362 treebind-bot: treebind: sync from-the-app.txt
 a8b732d Developer: First commit
 ```
 

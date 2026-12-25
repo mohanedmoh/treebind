@@ -26,7 +26,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/treebind/treebind/internal/agent/commitmsg"
 	"github.com/treebind/treebind/internal/agent/gittest"
 	"github.com/treebind/treebind/internal/agent/secretscan"
 )
@@ -84,7 +83,7 @@ func TestAFileWithANewSecretIsLeftOutAndTheRestIsCommitted(t *testing.T) {
 	if !secretsAre(got.Secrets, fileA) {
 		t.Errorf("Secrets = %+v, want %s by %s", got.Secrets, fileA, ruleGitHubPAT)
 	}
-	want := "treebind: sync 1 file(s)\n\nTreebind-Left-Out: \"a.txt\" (secret: github-pat)"
+	want := "treebind: sync new.txt\n\nTreebind-Left-Out: \"a.txt\" (secret: github-pat)"
 	if message := w.message(); message != want {
 		t.Errorf("the message is\n%s\nwant\n%s", message, want)
 	}
@@ -143,7 +142,7 @@ func TestAFileLargerThanTheLimitIsCommittedWithoutAScanAndTheMessageSaysSo(t *te
 	if got.Outcome != Committed || got.Files != 2 || !slices.Equal(got.NotScanned, []string{fileNew}) || len(got.Secrets) != 0 {
 		t.Fatalf("the commit = %+v, want both files, and the large one not scanned", got)
 	}
-	want := "treebind: sync 2 file(s)\n\nTreebind-Not-Scanned: \"new.txt\" (larger than 1 KiB)"
+	want := "treebind: sync 2 files\n\nTreebind-Not-Scanned: \"new.txt\" (larger than 1 KiB)"
 	if message := w.message(); message != want {
 		t.Errorf("the message is\n%s\nwant\n%s", message, want)
 	}
@@ -158,7 +157,7 @@ func TestTheFilesOfThePatternsOfTheSpecAreNotScanned(t *testing.T) {
 	if got.Outcome != Committed || len(got.Secrets) != 0 || len(got.NotScanned) != 0 {
 		t.Errorf("the commit = %+v, want the file committed without a word", got)
 	}
-	if message := w.message(); message != strings.ReplaceAll(commitmsg.DefaultTemplate, "{{.Count}}", "1") {
+	if message := w.message(); message != "treebind: sync fixtures/token.txt" {
 		t.Errorf("the message is %q", message)
 	}
 }
@@ -267,7 +266,7 @@ func TestTheNamesInTheMessageAreThePathsOfTheSyncedDirectory(t *testing.T) {
 	if got := w.commit(); got.Outcome != Committed {
 		t.Fatalf("the commit = %+v", got)
 	}
-	want := "treebind: sync 1 file(s)\n\nTreebind-Left-Out: \"dir/x\\ny.txt\" (secret: github-pat)"
+	want := "treebind: sync new.txt\n\nTreebind-Left-Out: \"dir/x\\ny.txt\" (secret: github-pat)"
 	if message := w.message(); message != want {
 		t.Errorf("the message is\n%s\nwant\n%s", message, want)
 	}

@@ -40,6 +40,8 @@ const (
 	fieldEmail   = "email"
 	wantEmpty    = "empty"
 	wantTemplate = "commit message template"
+
+	fileCPU = "cpu.json"
 )
 
 func TestRender(t *testing.T) {
@@ -49,8 +51,9 @@ func TestRender(t *testing.T) {
 		data Data
 		want string
 	}{
-		{"the default template", DefaultTemplate, Data{Count: 3}, "treebind: sync 3 file(s)"},
-		{"the default template for one file", DefaultTemplate, Data{Count: 1}, "treebind: sync 1 file(s)"},
+		{"the default template", DefaultTemplate, DataOf(3, ""), "treebind: sync 3 files"},
+		{"the default template for one file", DefaultTemplate, DataOf(1, "team/cpu.json"), "treebind: sync team/cpu.json"},
+		{"the count beside the name", "{{.Count}}: {{.Files}}", DataOf(1, fileCPU), "1: cpu.json"},
 		{"a count of nothing is a number", "sync {{.Count}}", Data{}, "sync 0"},
 		{
 			"several lines: the blank line inside is kept and the trailing newline is trimmed",
@@ -69,6 +72,32 @@ func TestRender(t *testing.T) {
 				t.Errorf("Render(%q, %+v) = %q, %v, want %q", tt.tmpl, tt.data, got, err, tt.want)
 			}
 		})
+	}
+}
+
+// Whoever writes a file in the application chooses its name, and a Git host acts on some words in a message: it skips the checks of the
+// commit, closes an issue or tells a person. A name that could hold such a word is not in the message.
+func TestTheMessageNamesOneFileOfAnOrdinaryName(t *testing.T) {
+	for _, name := range []string{
+		fileCPU, "team/on call/disk-usage_v1.2.json", ".hidden", "ümläut/日本.md", "e\u0301.txt", "a+b=c,(1)~.txt", "it's", "fix notes.md", "Closed 2026-12-25.md", "prefix-1.json", strings.Repeat("n", 100),
+	} {
+		if got := DataOf(1, name); got != (Data{Count: 1, Files: name}) {
+			t.Errorf("the message of a commit of %q has %+v, want the name", name, got)
+		}
+	}
+	for _, name := range []string{
+		"", "[skip ci].json", "***NO_CI***", "fixes #12", "closes !3", "for @someone.txt", "a\nSigned-off-by: b <c>", "a\tb", "a\x00b", "a\xffb", "a\u202eb",
+		"Closes PROJECT-1", "team/fixes GH-12.json", "resolved  ab_c-7", "Implementing X1-2",
+		"a\u00a0b", "`a`", "$(a)", "a\\b", "a: b", "http://a.example", "<b>", strings.Repeat("n", 101),
+	} {
+		if got := DataOf(1, name); got != (Data{Count: 1, Files: "1 file"}) {
+			t.Errorf("the message of a commit of %q has %+v, want no name", name, got)
+		}
+	}
+	for files, want := range map[int]string{0: "0 files", 2: "2 files", 12000: "12000 files"} {
+		if got := DataOf(files, fileCPU); got != (Data{Count: files, Files: want}) {
+			t.Errorf("the message of a commit of %d files has %+v, want %q", files, got, want)
+		}
 	}
 }
 

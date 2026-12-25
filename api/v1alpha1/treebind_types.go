@@ -380,7 +380,7 @@ type PullRequestSpec struct {
 // CommitSpec controls the commits the agent creates from local edits. Every commit is by one author, who is also
 // its committer, so that a commit of the agent is easy to tell from one by a person, and a name and an email are
 // set together or not at all. The agent has a default for what is not set: the author treebind-bot, with an
-// email that cannot exist, and the message "treebind: sync {{.Count}} file(s)". The agent is the judge of every
+// email that cannot exist, and the message "treebind: sync {{.Files}}". The agent is the judge of every
 // value, and the rules here refuse what it could never use, so that the mistake is found when the Treebind is
 // written, and not when the first commit fails (docs/adr/0031).
 // +kubebuilder:validation:XValidation:rule="has(self.authorName) == has(self.authorEmail)",message="authorName and authorEmail must be set together"
@@ -405,9 +405,11 @@ type CommitSpec struct {
 	// +kubebuilder:validation:XValidation:rule="!self.matches(r'^[.,:;\\x22\\x27\\x5c]|[.,:;\\x22\\x27\\x5c]$')",message="authorEmail must not start or end with one of . , : ; \" ' \\, which Git drops"
 	AuthorEmail string `json:"authorEmail,omitempty"`
 
-	// messageTemplate is the commit message, as a Go text/template, with {{.Count}} for the number of files in
-	// the commit. Only the built-in functions of the package are there, so a template cannot run a program or read
-	// a file. The whitespace around the message is trimmed, and the first line is the subject.
+	// messageTemplate is the commit message, as a Go text/template. {{.Files}} is the path of the file when the
+	// commit holds one, and else how many there are, as in "3 files"; {{.Count}} is the number alone. It is
+	// "treebind: sync {{.Files}}" when this is not set. Only the built-in functions of the package are there, so a
+	// template cannot run a program or read a file. The whitespace around the message is trimmed, and the first line
+	// is the subject.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096

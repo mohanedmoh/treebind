@@ -206,7 +206,7 @@ func TestCommitsEachKindOfChangeInOneCommitByTheIdentityWithTheRenderedMessage(t
 	if who := w.git("log", "-1", whoFormat); who != botName+"|"+botEmail+"|"+botName+"|"+botEmail {
 		t.Errorf("the commit is by %q, want the identity as author and as committer", who)
 	}
-	if message := w.git("log", "-1", "--format=%B"); message != "treebind: sync 4 file(s)" {
+	if message := w.git("log", "-1", "--format=%B"); message != "treebind: sync 4 files" {
 		t.Errorf("the message is %q, want the default template with the count", message)
 	}
 	if left := w.changes(); len(left) != 0 {
@@ -727,7 +727,7 @@ func TestWithNothingSetTheDefaultsAreTheAuthorAndTheTemplateOfTheAgent(t *testin
 	if who := w.git("log", "-1", whoFormat); who != commitmsg.DefaultAuthorName+"|"+commitmsg.DefaultAuthorEmail+"|"+commitmsg.DefaultAuthorName+"|"+commitmsg.DefaultAuthorEmail {
 		t.Errorf("the commit is by %q, want the default author", who)
 	}
-	if message := w.git("log", "-1", "--format=%B"); message != "treebind: sync 1 file(s)" {
+	if message := w.git("log", "-1", "--format=%B"); message != "treebind: sync "+fileNew {
 		t.Errorf("the message is %q, want the default template", message)
 	}
 }
