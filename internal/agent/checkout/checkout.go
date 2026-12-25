@@ -76,6 +76,11 @@ func MemoryHint(err error) string {
 		"spec.agent.resources.requests.memory to what it needs, so that it runs on a node that has it, as " + memoryDocsURL + " says"
 }
 
+// ListHint is what the message of a step adds when a list of files is longer than the agent takes (git.ErrOutputLimit), which
+// grows with the memory limit of the container (git.DefaultMaxOutput).
+const ListHint = "; the agent takes a longer list in a container with more memory: give it more with " +
+	"spec.agent.resources.limits.memory, as " + memoryDocsURL + " says"
+
 // SigningHint is what the message of a step adds to the error of a commit whose signing key cannot be used
 // (git.SigningKeyUnusable). The commit step, the pull and the push take it from here.
 const SigningHint = "; the commit cannot be signed: put an SSH private key with no passphrase in the Secret that " +

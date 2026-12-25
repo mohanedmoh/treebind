@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -220,31 +221,28 @@ func (p *Pusher) checkRange(ctx context.Context, base, tip string) error {
 }
 
 // checkDiff runs a diff-tree in the raw format with -z, and returns an *Error that names what it is of when a path it lists
-// is outside the scope.
+// is outside the scope. The paths are read as they come, so that a push of any number of them is checked.
 func (p *Pusher) checkDiff(ctx context.Context, what string, args ...string) error {
-	out, err := p.git.Run(ctx, args...)
-	if errors.Is(err, git.ErrOutputLimit) {
-		return &Error{Reason: ReasonPushOutOfScope, Err: err, Message: fmt.Sprintf("nothing was pushed, because %s changes more "+
-			"paths than the agent can list to check them", what) + recoveryHint}
-	}
-	if err != nil {
-		return p.fail(err, "nothing was pushed, because what %s changes cannot be listed: %v", what, err)
-	}
 	var named []string
 	count := 0
-	for change, err := range rawChanges(out.Stdout) {
+	err := p.git.EachPair(ctx, func(header, path string) error {
+		modes, _, err := columnsOf(header)
 		if err != nil {
-			return &Error{Reason: ReasonPushFailed, Err: err, Message: fmt.Sprintf("nothing was pushed, because what %s "+
-				"changes cannot be read: %v", what, err)}
+			return err
 		}
-		why := p.scope.outside(change.path, change.gitlink)
+		// A submodule on one side is enough.
+		why := p.scope.outside(path, slices.Contains(modes, modeGitlink))
 		if why == "" {
-			continue
+			return nil
 		}
 		count++
 		if len(named) < maxNamedPaths {
-			named = append(named, shownPath(change.path)+" ("+why+")")
+			named = append(named, shownPath(path)+" ("+why+")")
 		}
+		return nil
+	}, args...)
+	if err != nil {
+		return p.fail(err, "nothing was pushed, because what %s changes cannot be listed: %v", what, err)
 	}
 	if count == 0 {
 		return nil
@@ -265,37 +263,13 @@ func shownPath(path string) string {
 	return strconv.Quote(path)
 }
 
-// rawChange is one path of the raw output of diff-tree.
-type rawChange struct {
-	path string
-	// gitlink says that the path is a submodule on one side or more.
-	gitlink bool
-}
-
-// rawChanges reads the raw output of diff-tree with -z and without renames: a header that starts with one colon for each
-// parent, the modes, the object names and the status, then the path, each ended by a NUL.
-func rawChanges(out []byte) func(yield func(rawChange, error) bool) {
-	return func(yield func(rawChange, error) bool) {
-		fields := strings.Split(string(out), "\x00")
-		for i := 0; i < len(fields); i++ {
-			header := fields[i]
-			if header == "" && i == len(fields)-1 {
-				return
-			}
-			parents := len(header) - len(strings.TrimLeft(header, ":"))
-			words := strings.Fields(header[parents:])
-			if parents == 0 || len(words) != 2*(parents+1)+1 || i+1 >= len(fields) {
-				yield(rawChange{}, fmt.Errorf("diff-tree wrote %s where a change was expected", shownPath(header)))
-				return
-			}
-			i++
-			change := rawChange{path: fields[i]}
-			for _, mode := range words[:parents+1] {
-				change.gitlink = change.gitlink || mode == modeGitlink
-			}
-			if !yield(change, nil) {
-				return
-			}
-		}
+// columnsOf reads the header of a file in the raw output of diff-tree: a colon for each parent, and then the modes and the names of
+// the objects that the file has in the parents and at last in the commit, and the status, which is the last of rest.
+func columnsOf(header string) (modes, rest []string, err error) {
+	parents := len(header) - len(strings.TrimLeft(header, ":"))
+	words := strings.Fields(header[parents:])
+	if parents == 0 || len(words) != 2*(parents+1)+1 {
+		return nil, nil, fmt.Errorf("diff-tree wrote %s where a change was expected", shownPath(header))
 	}
+	return words[:parents+1], words[parents+1:], nil
 }

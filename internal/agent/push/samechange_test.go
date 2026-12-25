@@ -18,6 +18,7 @@ package push
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/treebind/treebind/internal/agent/pullrequest"
@@ -113,6 +114,56 @@ func TestAnotherChangeIsNotTheSameChange(t *testing.T) {
 				t.Errorf("SameChange = %t, %v, want another change", got, err)
 			}
 		})
+	}
+}
+
+func TestTheSameContentWithAnotherModeIsNotTheSameChange(t *testing.T) {
+	w := ownWorld(t)
+	closed := w.commit(ownFile, mineContent)
+	w.mustPush()
+	w.moveFollowed()
+	w.again(map[string]string{ownFile: mineContent})
+	w.f.InCheckout(w.l, "update-index", "--chmod=+x", ownFile)
+	w.f.InCheckout(w.l, "commit", "-q", "--amend", "--no-edit")
+
+	got, err := w.same(closed, w.head())
+
+	if err != nil || got {
+		t.Errorf("SameChange = %t, %v, want another change: the file is executable now", got, err)
+	}
+}
+
+// The change of a pull request can have more files than the agent holds of the output of a command.
+func TestTheSameChangeIsToldForMoreFilesThanTheOutputOfACommandHolds(t *testing.T) {
+	files := map[string]string{}
+	for i := range 20 {
+		files[fmt.Sprintf("file-%02d.json", i)] = mineContent
+	}
+	w := ownWorld(t, func(o *Options) { o.Git.MaxOutput = 1000 })
+	closed := w.again(files)
+	w.moveFollowed()
+	rewritten := w.again(files)
+	if got, err := w.same(closed, rewritten); err != nil || !got {
+		t.Errorf("SameChange = %t, %v, want the same change", got, err)
+	}
+	files["file-19.json"] = "changed my mind\n"
+	if got, err := w.same(closed, w.again(files)); err != nil || got {
+		t.Errorf("SameChange = %t, %v, want another change: the last file has other content", got, err)
+	}
+}
+
+// The pull request added a file, and one for the same content would now change the file that the followed branch has.
+func TestAChangeOfAFileThatTheFollowedBranchMadeIsNotTheSameChange(t *testing.T) {
+	w := ownWorld(t)
+	closed := w.commit(ownFile, mineContent)
+	w.mustPush()
+	w.f.Publish(branchMain, map[string]string{ownFile: "of the followed branch\n"})
+	w.f.InCheckout(w.l, "fetch", "-q", w.f.Bare, "+refs/heads/"+branchMain+":"+remotePrefix+branchMain)
+
+	got, err := w.same(closed, w.again(map[string]string{ownFile: mineContent}))
+
+	if err != nil || got {
+		t.Errorf("SameChange = %t, %v, want another change: it replaces the content of the followed branch", got, err)
 	}
 }
 

@@ -17,6 +17,7 @@ limitations under the License.
 package pull
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -560,6 +561,40 @@ func TestAResolutionOfManyFilesIsMadeInSeveralCommands(t *testing.T) {
 					t.Fatalf("%s of the new commit = %q, want %q", file, blob, content)
 				}
 			}
+		})
+	}
+}
+
+// A conflict of more files than the agent holds at once is not resolved, and the message says which setting lets it hold more.
+func TestAConflictOfMoreFilesThanTheAgentCanListIsRefusedWithTheSettingThatHelps(t *testing.T) {
+	const limit = 1000
+	for _, c := range []struct {
+		name        string
+		mine, their int
+	}{
+		{"the files of the checkout", 20, 1},
+		{"the files of the repository", 1, 20},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Below a directory of the claim, where no other step of the pull lists the files of the update first.
+			w := newWorldOf(t, subPath, map[string]string{fileA: contentA}, resolving(FollowLocal), func(o *Options) { o.Git.MaxOutput = limit })
+			many := func(kind string, n int) map[string]string {
+				files := map[string]string{fileA: kind + "\n"}
+				for i := range n {
+					files[fmt.Sprintf("%s-%02d.json", kind, i)] = kind + "\n"
+				}
+				return files
+			}
+			head := w.local(t, many("mine", c.mine))
+			w.f.Publish(branchMain, many("theirs", c.their))
+
+			_, err := w.pull(t)
+
+			got := errorOf(t, err, ReasonPullFailed)
+			if !strings.Contains(got.Message, "cannot be listed") || strings.Count(got.Message, moreMemory) != 1 || !errors.Is(err, git.ErrOutputLimit) {
+				t.Errorf("message = %q, want that what the two sides changed cannot be listed, and once the setting that helps", got.Message)
+			}
+			w.wantAt(t, head)
 		})
 	}
 }

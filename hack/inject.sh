@@ -14,7 +14,8 @@
 #                container again in the same pod.
 #   freeze       freezes every process of the container with the freezer of cgroup v2, and thaw lets them run again.
 #   kill-at      kills the first process of the container in the moment that the markers say: +<path> is a file that has to
-#                be there and -<path> one that must not, as the container sees them, such as +/work/.treebind/updating. It
+#                be there and -<path> one that must not, as the container sees them, such as +/work/.treebind/updating. A *
+#                in a path is any part of a name, as in +/work/.treebind/git/objects/tmp_objdir-*. It
 #                looks at them through /proc/<pid>/root of that process, freezes the whole container when they all hold,
 #                looks again, and kills it when they still hold. When the moment has passed while the container froze, it
 #                thaws it and waits for the next one. It gives up after <seconds>.
@@ -172,11 +173,16 @@ tick() {
   read -r up _ </proc/uptime
   t=$((${up%.*} * 100 + 1${up#*.} - 100))
 }
+# there says whether a path is there, or the first one that a path with a * matches: a pattern that matches none stays as it is.
+there() {
+  set -- $1
+  [ -e "$1" ]
+}
 held() {
   for marker; do
     case "$marker" in
-    +*) [ -e "$root${marker#+}" ] || return 1 ;;
-    -*) [ ! -e "$root${marker#-}" ] || return 1 ;;
+    +*) there "$root${marker#+}" || return 1 ;;
+    -*) ! there "$root${marker#-}" || return 1 ;;
     esac
   done
 }

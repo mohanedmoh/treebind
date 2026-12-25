@@ -73,6 +73,7 @@ func TestFilterLeavesOutWhatTheSpecCannotBringBack(t *testing.T) {
 			{"GIT~1/x", GitPath},
 			{".git::$INDEX_ALLOCATION", GitPath},
 			{`.git\x`, GitPath},
+			{`project\.git\HEAD`, GitPath},
 			{stateDir + "/git/HEAD", StateDirectory},
 			{".TreeBind/x", StateDirectory},
 			{pathTmp, Transient},

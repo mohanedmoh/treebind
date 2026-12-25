@@ -309,23 +309,26 @@ func (p *Puller) touched(ctx context.Context, j journal) ([]touch, error) {
 	return p.rawDiff(ctx, j.From, j.To)
 }
 
-// rawDiff lists what differs between two trees, a file at a time: a rename is a delete and an add.
+// rawDiff lists what differs between two trees, a file at a time: a rename is a delete and an add. What Git writes for the list is
+// bounded as the output of a command is, because each file of it is held.
 func (p *Puller) rawDiff(ctx context.Context, from, to string) ([]touch, error) {
-	out, err := p.git.Run(ctx, "diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to)
+	const list = "diff-tree"
+	var files []touch
+	var size int64
+	err := p.git.EachPair(ctx, func(header, path string) error {
+		if size += int64(len(header) + len(path) + 2); size > p.git.MaxOutput() {
+			return &git.Error{Subcommand: list, Cause: git.ErrOutputLimit, MaxOutput: p.git.MaxOutput()}
+		}
+		// :<old mode> SP <new mode> SP <old id> SP <new id> SP <status>
+		meta := strings.Fields(strings.TrimPrefix(header, ":"))
+		if len(meta) != 5 {
+			return fmt.Errorf("%s wrote %q where a change was expected", list, header)
+		}
+		files = append(files, touch{path: path, oldMode: noMode(meta[0]), newMode: noMode(meta[1]), oldID: meta[2], newID: meta[3]})
+		return nil
+	}, list, "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to)
 	if err != nil {
 		return nil, err
-	}
-	var files []touch
-	fields := strings.Split(string(out.Stdout), "\x00")
-	for i := 0; i+1 < len(fields); i += 2 {
-		// :<old mode> SP <new mode> SP <old id> SP <new id> SP <status>, and then the path.
-		meta := strings.Fields(strings.TrimPrefix(fields[i], ":"))
-		if len(meta) != 5 {
-			continue
-		}
-		files = append(files, touch{
-			path: fields[i+1], oldMode: noMode(meta[0]), newMode: noMode(meta[1]), oldID: meta[2], newID: meta[3],
-		})
 	}
 	return files, nil
 }

@@ -456,7 +456,7 @@ func (p *Puller) clashes(ctx context.Context, path string) (bool, error) {
 		directories = append(directories, dir)
 		specs = append(specs, ":(literal)"+dir)
 	}
-	listed, err := p.names(ctx, append([]string{"ls-files", "-z", "--cached", "--"}, specs...)...)
+	listed, err := p.git.List(ctx, append([]string{"ls-files", "-z", "--cached", "--"}, specs...)...)
 	if err != nil {
 		return false, err
 	}

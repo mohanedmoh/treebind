@@ -57,6 +57,10 @@ const (
 	// their paths: the scan does (docs/adr/0052).
 	LiveDatabase    Reason = "LiveDatabase"
 	DatabaseSidecar Reason = "DatabaseSidecar"
+
+	// CaseCollision is a new file whose name, or the name of a directory of it, differs from one of the branch only in case, on a
+	// volume that folds case and holds both all the same. The scan gives it too (docs/adr/0104).
+	CaseCollision Reason = "CaseCollision"
 )
 
 // PreflightFilePrefix starts the name of the hidden file that the writable check of the volume creates, writes to and
@@ -111,7 +115,7 @@ func compileAll(list string, patterns []string, options Options) ([]*Pattern, er
 // The path is one that git status --porcelain=v2 -z --untracked-files=all lists, for a
 // change of any kind and whether the file is tracked or not: relative to the synced
 // directory, with slashes, and with a slash at the end for a directory. Status lists a
-// directory only when it is a repository of its own, which git add would stage as a
+// directory only when it is a repository of its own, which Git would stage as a
 // gitlink, a submodule by another name.
 func (f *Filter) Reason(path string) Reason {
 	if strings.HasSuffix(path, "/") {
@@ -171,20 +175,23 @@ func matchesAny(patterns []*Pattern, path string) bool {
 // gitName reports whether a segment of a path is a name that Git refuses to stage: .git
 // in any case, and what a Windows file system reads as .git, which Git refuses on Linux
 // too (core.protectNTFS): .git or its short name git~1, with dots or spaces after it,
-// and with anything after a ':' or a '\'. One file with such a name in the work tree
-// makes git add -A fail and stage nothing.
+// and with anything after a ':'. A '\' is a slash to Windows, so each part of a name that
+// has one is such a name for itself: project\.git\config, as a program that makes its paths
+// for Windows calls a file. git update-index passes over a file of such a name without a word.
 func gitName(segment string) bool {
-	name := foldASCII(segment)
-	rest, ok := strings.CutPrefix(name, ".git")
-	if !ok {
-		if rest, ok = strings.CutPrefix(name, "git~1"); !ok {
-			return false
+	for part := range strings.SplitSeq(foldASCII(segment), `\`) {
+		rest, ok := strings.CutPrefix(part, ".git")
+		if !ok {
+			if rest, ok = strings.CutPrefix(part, "git~1"); !ok {
+				continue
+			}
+		}
+		rest, _, _ = strings.Cut(rest, ":")
+		if strings.Trim(rest, ". ") == "" {
+			return true
 		}
 	}
-	if i := strings.IndexAny(rest, `:\`); i >= 0 {
-		rest = rest[:i]
-	}
-	return strings.Trim(rest, ". ") == ""
+	return false
 }
 
 // The names of files that hold a secret by what they are called, which the agent never

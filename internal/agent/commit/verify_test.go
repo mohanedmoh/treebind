@@ -289,7 +289,7 @@ func TestADatabaseThatIsNotInUseIsCommitted(t *testing.T) {
 	w.wantCommitted("A app.db")
 }
 
-func TestANewFileThatIsGoneBeforeTheAddIsLeftToSettleAndTheRestIsCommitted(t *testing.T) {
+func TestANewFileThatIsGoneBeforeItIsStagedIsNotInTheCommitAndTheRestIs(t *testing.T) {
 	w := newWorld(t, "", base)
 	w.write(fileNew, "short lived\n")
 	w.write(fileA, "changed\n")
@@ -297,20 +297,20 @@ func TestANewFileThatIsGoneBeforeTheAddIsLeftToSettleAndTheRestIsCommitted(t *te
 	calls := 0
 
 	got := w.commitSeen(listed, func() {
-		if calls++; calls == 1 {
-			remove(w, fileNew)
-		}
+		calls++
+		remove(w, fileNew)
 	})
 
-	if got.Outcome != Committed || got.Files != 1 {
-		t.Errorf("result = %+v, want the other file committed", got)
+	if got.Outcome != Committed || got.Files != 1 || calls != 1 {
+		t.Errorf("result = %+v after %d tries, want the other file committed by the first", got, calls)
 	}
-	w.wantUnsettled(got, fileNew)
+	w.wantUnsettled(got)
 	w.wantCommitted("M " + fileA)
 	w.wantNothingStaged()
 }
 
-func TestTheAddIsNotTriedForEverWhileFilesKeepGoing(t *testing.T) {
+// A directory that takes the name of a file is what Git does not stage as one, so each of them makes a try fail.
+func TestTheFilesAreNotStagedForEverWhileTheyKeepTurningIntoDirectories(t *testing.T) {
 	w := newWorld(t, "", base)
 	names := []string{"n1", "n2", "n3", "n4", "n5"}
 	for _, name := range names {
@@ -319,6 +319,7 @@ func TestTheAddIsNotTriedForEverWhileFilesKeepGoing(t *testing.T) {
 	calls := 0
 	w.committer.beforeAdd = func() {
 		remove(w, names[calls])
+		w.write(names[calls]+"/x", "x\n")
 		calls++
 	}
 	before := w.head()
@@ -330,7 +331,7 @@ func TestTheAddIsNotTriedForEverWhileFilesKeepGoing(t *testing.T) {
 		t.Fatalf("error = %v, want a CommitFailed", err)
 	}
 	if calls != stageAttempts || w.head() != before {
-		t.Errorf("the add was tried %d times, want %d and no commit", calls, stageAttempts)
+		t.Errorf("the files were staged %d times, want %d and no commit", calls, stageAttempts)
 	}
 	w.wantNothingStaged()
 }
@@ -454,6 +455,23 @@ func TestTheReadingOfTheFilesIsPromisedToWhatWatchesTheAgent(t *testing.T) {
 	}
 }
 
+func TestTheStagingHasTheTimeThatAllOfItsBytesTake(t *testing.T) {
+	var promised []time.Duration
+	w := newWorld(t, "", base, func(o *Options) {
+		o.Git.Timeout = 10 * time.Second
+		o.Git.Running = func(bound time.Duration) func() { promised = append(promised, bound); return nil }
+	})
+	w.write("four.bin", strings.Repeat("x", 4<<20))
+	w.write("two.bin", strings.Repeat("x", 2<<20))
+
+	w.commit()
+
+	// Each file is read by itself in the time of its own bytes, at 2 MiB a second, and Git then reads both.
+	if !slices.Contains(promised, 12*time.Second) || !slices.Contains(promised, 11*time.Second) || !slices.Contains(promised, 13*time.Second) {
+		t.Errorf("the times are %v, want 12 and 11 seconds for the files, and 13 for the staging of both", promised)
+	}
+}
+
 func TestWhatIsHeldAgainstTheContentOfTheFilesIsReadAsItComesAndNotAsAWhole(t *testing.T) {
 	// A limit on the output of a command that is above the names of the files, which keepOnly holds, and far below the names
 	// and the ids of their content, which are what the check reads.
@@ -524,6 +542,70 @@ func TestAFileThatTheAgentCannotReadIsLeftOutAndTheRestIsCommitted(t *testing.T)
 			w.wantNothingStaged()
 		})
 	}
+}
+
+// Git passes over a file whose name it refuses without failing, as over a link called .gitmodules, which the scan cannot tell from
+// the name alone. It is named, and does not hold up the others.
+func TestAFileThatGitTakesNoFileOfTheNameOfIsNamedAndTheRestIsCommitted(t *testing.T) {
+	const refused = "sub/.gitmodules"
+	for _, others := range []int{0, 1} {
+		w := newWorld(t, "", base)
+		w.write("sub/x.txt", "x\n")
+		w.commit()
+		if err := os.Symlink(fileA, w.path(refused)); err != nil {
+			t.Fatal(err)
+		}
+		outcome := NothingToCommit
+		if others > 0 {
+			w.write(fileNew, "new\n")
+			outcome = Committed
+		}
+
+		got := w.commit()
+
+		if got.Outcome != outcome || got.Files != others || !slices.Equal(got.Left, []string{refused}) {
+			t.Errorf("with %d other files the result = %+v, want %s and %s left", others, got, outcome, refused)
+		}
+		w.wantNothingStaged()
+	}
+}
+
+// A file of the branch that becomes a link of such a name stays as it was in the branch, which is no commit and is said.
+func TestAFileThatBecameALinkThatGitRefusesIsNamed(t *testing.T) {
+	const refused = "sub/.gitmodules"
+	w := newWorld(t, "", map[string]string{fileA: "a\n", refused: "a file\n"})
+	if err := os.Remove(w.path(refused)); err != nil {
+		t.Fatal(err)
+	}
+	link(w, "../"+fileA, refused)
+	w.write(fileNew, "new\n")
+
+	got := w.commit()
+
+	if got.Outcome != Committed || got.Files != 1 || !slices.Equal(got.Left, []string{refused}) {
+		t.Errorf("result = %+v, want the other file committed and %s left", got, refused)
+	}
+	w.wantCommitted("A " + fileNew)
+	w.wantNothingStaged()
+}
+
+// Git holds no pipe and no socket, and fails for all the files when it is given the name of one. The file of the branch is not there
+// any more.
+func TestAPipeInThePlaceOfAFileOfTheBranchIsTheRemovalOfTheFile(t *testing.T) {
+	w := newWorld(t, "", base)
+	if err := os.Remove(w.path(fileA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(w.path(fileA), 0o644); err != nil {
+		t.Skipf("no named pipe here: %v", err)
+	}
+	w.write(fileNew, "new\n")
+
+	if got := w.commit(); got.Outcome != Committed || got.Files != 2 || len(got.Left) != 0 {
+		t.Errorf("result = %+v, want the new file and the removal committed", got)
+	}
+	w.wantCommitted("A "+fileNew, "D "+fileA)
+	w.wantNothingStaged()
 }
 
 func TestAReadThatFailsIsJudgedByWhatIsThereNow(t *testing.T) {

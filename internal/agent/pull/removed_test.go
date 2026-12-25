@@ -153,8 +153,9 @@ func TestPullBlocksWhenTheNamesDoNotFitTheOutputLimit(t *testing.T) {
 			_, err := w.pull(t)
 
 			got := errorOf(t, err, ReasonBlocked)
-			if !strings.Contains(got.Message, c.want) || !strings.Contains(got.Message, "cannot list them") {
-				t.Errorf("message = %q, want that %q and that Treebind cannot list them", got.Message, c.want)
+			if !strings.Contains(got.Message, c.want) || !strings.Contains(got.Message, "cannot list them") ||
+				strings.Count(got.Message, moreMemory) != 1 {
+				t.Errorf("message = %q, want that %q, that Treebind cannot list them, and once the setting that helps", got.Message, c.want)
 			}
 			if gittest.Exists(filepath.Join(w.l.WorkTree, c.removed[0])) {
 				t.Error("a file that the application removed is back")
@@ -165,6 +166,9 @@ func TestPullBlocksWhenTheNamesDoNotFitTheOutputLimit(t *testing.T) {
 		})
 	}
 }
+
+// moreMemory is the setting that lets the agent take a longer list, which the message of a list that is too long names.
+const moreMemory = "spec.agent.resources.limits.memory"
 
 // nothingWrittenIn fails the test unless the directory is there and holds nothing.
 func nothingWrittenIn(t *testing.T, dir string) {

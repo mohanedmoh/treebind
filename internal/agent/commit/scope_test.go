@@ -99,6 +99,20 @@ func TestAForcedRemovalOfAFileThatIsNotSyncedIsNotCommittedAndTheRestIs(t *testi
 	}
 }
 
+func TestAFileThatGitPassesOverIsNamedBesideTheOnesThatAreTakenOutAgain(t *testing.T) {
+	const refused = "below/.gitmodules"
+	w := newWorld(t, "", map[string]string{dirName + "/" + envFile: "kept out\n", fileA: "a\n", "below/x.txt": "x\n"})
+	w.removeAll(dirName)
+	w.write(dirName, "a file now\n")
+	link(w, fileA, refused)
+
+	got := w.commitOnly(w.listed(refused, dirName))
+
+	if got.Outcome != NothingToCommit || !slices.Equal(got.Left, []string{refused, dirName}) {
+		t.Errorf("result = %+v, want nothing committed and both files left", got)
+	}
+}
+
 func TestAForcedRemovalOfAFileThatIsSyncedIsCommittedAndPushed(t *testing.T) {
 	// The removal is not given, as one that has not settled yet, and the filter keeps its path.
 	w := newWorld(t, "", map[string]string{dirFile: "c\n", fileA: "a\n"})

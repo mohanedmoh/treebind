@@ -37,9 +37,9 @@ const (
 )
 
 // ownWorld is a world whose agent pushes to the branch ownName.
-func ownWorld(t *testing.T) *world {
+func ownWorld(t *testing.T, change ...func(*Options)) *world {
 	t.Helper()
-	return newWorld(t, base, func(o *Options) { o.OwnBranch = ownName })
+	return newWorld(t, base, append(change, func(o *Options) { o.OwnBranch = ownName })...)
 }
 
 // hostRef is where a ref of the repository is, or empty.

@@ -749,7 +749,7 @@ func (s *scans) commitSettled(ctx context.Context, settled []scan.Change) (commi
 		s.p.leftOut = s.out.report(s.scannedAt)
 	}
 	s.reportCommit(checked)
-	if err == nil && len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Secrets)+len(result.Large) > 0 {
+	if err == nil && notedOf(result).any() {
 		s.last = &lastCommit{result: result, cleared: cleared}
 	}
 	// A file that is to settle again is seen again at the next scan, and its quiet period begins there. The files that a
@@ -798,11 +798,14 @@ func (s *scans) refreshCommit(found scan.Result) {
 	unreadable := slices.DeleteFunc(slices.Clone(s.last.result.Unreadable), func(p string) bool { return !waiting[p] })
 	secrets := slices.DeleteFunc(slices.Clone(s.last.result.Secrets), func(secret commit.Secret) bool { return !waiting[secret.Path] })
 	large := slices.DeleteFunc(slices.Clone(s.last.result.Large), func(file commit.LargeFile) bool { return !waiting[file.Path] })
-	checked := commitResultNoting(s.last.result, nil, s.last.cleared, noted{unsettled, forDatabase, unreadable, secrets, large})
+	left := slices.DeleteFunc(slices.Clone(s.last.result.Left), func(p string) bool { return !waiting[p] })
+	blocked := slices.DeleteFunc(slices.Clone(s.last.result.Blocked), func(b commit.Blocked) bool { return !waiting[b.Path] })
+	still := noted{unsettled, forDatabase, unreadable, left, blocked, secrets, large}
+	checked := commitResultNoting(s.last.result, nil, s.last.cleared, still)
 	if s.p.commit != nil && *s.p.commit != checked {
 		s.putCommit(checked)
 	}
-	if len(unsettled)+len(forDatabase)+len(unreadable)+len(secrets)+len(large) == 0 {
+	if !still.any() {
 		s.last = nil
 	}
 }
@@ -823,15 +826,26 @@ func (s *scans) putCommit(result preflight.Result) {
 // commitResult turns what a commit did, or why it could not, into the result of the check, with the lock files
 // that were removed before it.
 func commitResult(result commit.Result, err error, cleared []string) preflight.Result {
-	return commitResultNoting(result, err, cleared, noted{result.Unsettled, result.LeftForDatabase, result.Unreadable, result.Secrets, result.Large})
+	return commitResultNoting(result, err, cleared, notedOf(result))
 }
 
 // noted are the files of a commit that the Commit check names for as long as they are changes: those that wait to settle
-// again, are left out for a database, may not be read, hold what looks like a secret, or are larger than the limit.
+// again, are left out for a database, may not be read, were not committed with the others, hold what looks like a secret, or are
+// larger than the limit.
 type noted struct {
-	unsettled, forDatabase, unreadable []string
-	secrets                            []commit.Secret
-	large                              []commit.LargeFile
+	unsettled, forDatabase, unreadable, left []string
+	blocked                                  []commit.Blocked
+	secrets                                  []commit.Secret
+	large                                    []commit.LargeFile
+}
+
+func notedOf(r commit.Result) noted {
+	return noted{r.Unsettled, r.LeftForDatabase, r.Unreadable, r.Left, r.Blocked, r.Secrets, r.Large}
+}
+
+// any reports whether there is a file. The blocked ones are among the ones that are left.
+func (n noted) any() bool {
+	return len(n.unsettled)+len(n.forDatabase)+len(n.unreadable)+len(n.left)+len(n.secrets)+len(n.large) > 0
 }
 
 // commitResultNoting is commitResult that names the files that are given as noted, which are the files of the result, and
@@ -856,7 +870,7 @@ func commitResultNoting(result commit.Result, err error, cleared []string, n not
 			checked.Message = fmt.Sprintf("committed %s as %s", plural(result.Files, "file", "files"), shortOf(result.Commit))
 		default:
 			checked.Message = "the files that had settled came to nothing to commit: they were changed back, or are gone"
-			if len(result.Unsettled)+len(result.LeftForDatabase)+len(result.Unreadable)+len(result.Left)+len(result.Secrets)+len(result.Large)+result.Rest > 0 {
+			if notedOf(result).any() || result.Rest > 0 {
 				checked.Message = "nothing was committed"
 			}
 		}
@@ -881,10 +895,10 @@ func commitResultNoting(result commit.Result, err error, cleared []string, n not
 		if result.Warning != "" {
 			checked.Message += "; " + result.Warning
 		}
-		if note := leftNote(notBlocked(result.Left, result.Blocked)); note != "" {
+		if note := leftNote(notBlocked(n.left, n.blocked)); note != "" {
 			checked.Message += "; " + note
 		}
-		if note := blockedNote(result.Blocked); note != "" {
+		if note := blockedNote(n.blocked); note != "" {
 			checked.Message += "; " + note
 		}
 		if result.Rest == 1 {

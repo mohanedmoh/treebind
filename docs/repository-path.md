@@ -82,6 +82,7 @@ The reasons are the ones of [the checkout](checkout.md) and of [pulling](pull.md
 - **The first fetch brings the whole repository.** A partial clone, which would bring only the directory, is not
   possible with the configuration that the agent allows in its Git directory.
 - **A directory with a very large number of entries is not tried.** The agent reads the trees on the way to the
-  directory through Git, and the Runner takes at most 16 MiB of what a command writes, which some hundreds of thousands
+  directory through Git, and the Runner takes at most 16 MiB of what a command writes, or an eighth of the memory limit
+  of the sync container when that is more, which some hundreds of thousands
   of names in one directory of the repository would pass. The step would fail with its cause and the commits would stay
   on the volume. This was worked out and not run.

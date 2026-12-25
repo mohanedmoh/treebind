@@ -46,11 +46,10 @@ func Writes(ctx context.Context, runner *git.Runner, l layout.Layout, from, to s
 	lstat, done := l.LstatWorkTree()
 	defer done()
 	if from != "" {
-		out, err := runner.Run(ctx, "diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to)
+		fields, err := runner.List(ctx, "diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to)
 		if err != nil {
 			return diskspace.Need{}, uncounted(err)
 		}
-		fields := splitZ(string(out.Stdout))
 		for i := 0; i+1 < len(fields); i += 2 {
 			status, name := fields[i], fields[i+1]
 			if status != "D" {
@@ -104,11 +103,11 @@ func listTree(ctx context.Context, runner *git.Runner, tree string, paths []stri
 	var entries []treeEntry
 	for _, batch := range batches(paths) {
 		args := append([]string{"ls-tree", "-r", "-z", "-l", "--full-tree", tree}, batch...)
-		out, err := runner.Run(ctx, args...)
+		lines, err := runner.List(ctx, args...)
 		if err != nil {
 			return nil, err
 		}
-		for _, line := range splitZ(string(out.Stdout)) {
+		for _, line := range lines {
 			// <mode> <type> <id> <size>, a tab and the path.
 			about, name, found := strings.Cut(line, "\t")
 			fields := strings.Fields(about)

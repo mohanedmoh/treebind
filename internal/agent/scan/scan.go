@@ -184,37 +184,123 @@ func arguments(l layout.Layout) []string {
 // modeAbsent is the mode that status gives for a file that is not there.
 const modeAbsent = "000000"
 
+// entry is a change as Git lists it.
+type entry struct {
+	path string
+	kind Kind
+}
+
+// list returns the changes that Git lists and the filter keeps, and counts in the result the ones that it leaves out. It holds
+// no more than that of what Git writes, which for a file that changed is three hashes and modes beside its path. The names
+// that it holds are bounded, as the output of a command is.
+func (s *Scanner) list(ctx context.Context, observer *Observer, result *Result) ([]entry, error) {
+	var listed []entry
+	// unmerged counts the paths that a merge left, and shown are the first of them.
+	var unmerged int
+	var shown []string
+	var size int64
+	err := s.git.Each(ctx, func(record string) error {
+		path, kind, ok, merged := parseEntry(record)
+		if merged {
+			if unmerged++; unmerged <= maxNamed {
+				shown = append(shown, path)
+			}
+			return nil
+		}
+		if !ok {
+			return nil
+		}
+		if reason := s.o.Filter.Reason(path); reason != paths.Synced {
+			result.leave(reason)
+			return nil
+		}
+		if size += int64(len(path)) + 1; size > s.git.MaxOutput() {
+			return git.ErrOutputLimit
+		}
+		// The record is not kept for the path in it.
+		listed = append(listed, entry{path: strings.Clone(path), kind: kind})
+		return nil
+	}, s.args...)
+	if err != nil {
+		return nil, s.fail("the changes of the directory cannot be listed: %v", err)
+	}
+	if unmerged > 0 {
+		return nil, s.fail("%d paths are unmerged, which a merge that was not finished leaves: %s. The agent does not "+
+			"guess which side is meant; finish or abort the merge in the Git directory of the checkout", unmerged, named(shown, unmerged))
+	}
+	if s.o.Git.IgnoreCase {
+		return s.asInIndex(ctx, listed, observer, result)
+	}
+	return listed, nil
+}
+
+// asInIndex gives the added files the names that the index has for the directories that they are in, for a volume that folds
+// case. An application can call dir what the branch has as Dir, which is one directory there, and Git lists a file that is new in
+// it as dir/new.txt: by that name it would be in a second directory of the branch, which this volume cannot hold beside the first
+// (docs/adr/0079). A file that the index has under another name than Git lists it by is not new: Git folds the letters of ASCII
+// only, and the volume folds others too. The filter is asked again about a name that is given here. A file that is a second one on
+// the volume is left out: a branch with both names could not be checked out there.
+func (s *Scanner) asInIndex(ctx context.Context, listed []entry, observer *Observer, result *Result) ([]entry, error) {
+	var added []string
+	for _, change := range listed {
+		if change.kind == Added {
+			added = append(added, change.path)
+		}
+	}
+	if len(added) == 0 {
+		return listed, nil
+	}
+	spelled, err := paths.SpelledIn(func(each func(string) error) error { return s.git.Each(ctx, each, "ls-files", "-z") }, added)
+	if err != nil {
+		return nil, s.fail("the files of the branch cannot be listed, to find the directories of the new files: %v", err)
+	}
+	kept := listed[:0]
+	for _, change := range listed {
+		if change.kind == Added {
+			as := spelled[0]
+			spelled = spelled[1:]
+			if as.Name != change.path {
+				one, err := observer.oneFile(change.path, as.Name)
+				if err != nil {
+					return nil, s.fail("%s cannot be looked at: %v", change.path, err)
+				}
+				if one && as.File {
+					continue
+				}
+				reason := paths.CaseCollision
+				if one {
+					reason = s.o.Filter.Reason(as.Name)
+				}
+				if reason != paths.Synced {
+					result.leave(reason)
+					continue
+				}
+				change.path = as.Name
+			}
+		}
+		kept = append(kept, change)
+	}
+	return kept, nil
+}
+
 // Scan lists the changes of the directory. A scan that could not be done is an *Error.
 func (s *Scanner) Scan(ctx context.Context) (Result, error) {
-	out, err := s.git.Run(ctx, s.args...)
+	var result Result
+	observer := NewObserver(s.o.Layout.WorkTree)
+	observer.lstat = s.lstat
+	listed, err := s.list(ctx, observer, &result)
 	if err != nil {
-		return Result{}, s.fail("the changes of the directory cannot be listed: %v", err)
+		return Result{}, err
 	}
 	root, err := os.OpenRoot(s.o.Layout.WorkTree)
 	if err != nil {
 		return Result{}, s.fail("the directory cannot be opened: %v", err)
 	}
-	observer := NewObserver(s.o.Layout.WorkTree)
-	observer.lstat = s.lstat
 	defer func() { _ = root.Close() }()
-	var (
-		result   Result
-		unmerged []string
-		inUse    = map[string]string{}
-	)
-	for entry := range strings.SplitSeq(string(out.Stdout), "\x00") {
-		path, kind, ok, merged := parseEntry(entry)
-		switch {
-		case merged:
-			unmerged = append(unmerged, path)
-			continue
-		case !ok:
-			continue
-		}
-		if reason := s.o.Filter.Reason(path); reason != paths.Synced {
-			result.leave(reason)
-			continue
-		}
+	inUse := map[string]string{}
+	result.Changes = make([]Change, 0, len(listed))
+	for _, change := range listed {
+		path, kind := change.path, change.kind
 		seen, err := observer.Observe(path)
 		if err != nil {
 			return Result{}, s.fail("%s cannot be looked at: %v", path, err)
@@ -240,10 +326,6 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 			}
 		}
 		result.Changes = append(result.Changes, Change{Path: path, Kind: kind, Seen: seen})
-	}
-	if len(unmerged) > 0 {
-		return Result{}, s.fail("%d paths are unmerged, which a merge that was not finished leaves: %s. The agent does not "+
-			"guess which side is meant; finish or abort the merge in the Git directory of the checkout", len(unmerged), named(unmerged))
 	}
 	slices.SortFunc(result.Changes, func(a, b Change) int { return strings.Compare(a.Path, b.Path) })
 	for _, database := range slices.Sorted(maps.Keys(inUse)) {
@@ -341,6 +423,20 @@ func (o *Observer) Observe(path string) (Seen, error) {
 	return seen, nil
 }
 
+// oneFile reports whether a file that Git lists and a name that differs from its own only in case are of one file here. The volume was
+// measured with letters of ASCII, which it folds. Which others it folds only the volume can say. A file that is gone is no second one.
+func (o *Observer) oneFile(listed, other string) (bool, error) {
+	if paths.SameInASCII(listed, other) {
+		return true, nil
+	}
+	seen, err := o.Observe(listed)
+	if err != nil || !seen.Present {
+		return true, err
+	}
+	same, err := o.Observe(other)
+	return same.Present && same.Inode == seen.Inode, err
+}
+
 // BeyondLink reports whether a directory on the way to the path is a link. Git takes nothing behind a link for a file
 // of the work tree, and the agent does not follow it, wherever it leads.
 func (o *Observer) BeyondLink(path string) (bool, error) {
@@ -388,12 +484,11 @@ func BeyondLink(workTree, path string) (bool, error) { return NewObserver(workTr
 // maxNamed is how many paths a message names.
 const maxNamed = 3
 
-// named lists the first paths, for a message.
-func named(list []string) string {
-	shown := list[:min(len(list), maxNamed)]
+// named lists the paths that are shown of count, for a message.
+func named(shown []string, count int) string {
 	text := strings.Join(shown, ", ")
-	if len(list) > len(shown) {
-		text += fmt.Sprintf(" and %d more", len(list)-len(shown))
+	if count > len(shown) {
+		text += fmt.Sprintf(" and %d more", count-len(shown))
 	}
 	return text
 }
@@ -412,7 +507,7 @@ func (s *Scanner) fail(format string, args ...any) *Error {
 		return &Error{Reason: refusal.Reason, Message: refusal.Message, Err: refusal.Err}
 	}
 	if errors.Is(e.Err, git.ErrOutputLimit) {
-		e.Message = "the directory has so many changes that Treebind cannot list them at once"
+		e.Message = "the directory has so many changes that Treebind cannot list them at once" + checkout.ListHint
 	}
 	// What to do about a Git that was killed for memory, which says nothing for any other error.
 	e.Message += checkout.MemoryHint(e.Err)

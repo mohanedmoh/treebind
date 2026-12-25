@@ -84,7 +84,7 @@ func (p *Puller) Owed(ctx context.Context) (Owed, bool, error) {
 	if run.From == "" {
 		differ = []string{"ls-tree", "-r", "-z", "--name-only", head}
 	}
-	changed, err := p.names(ctx, differ...)
+	changed, err := p.git.List(ctx, differ...)
 	switch {
 	case errors.Is(err, git.ErrOutputLimit):
 		return is(Owed{From: run.From})

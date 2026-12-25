@@ -149,6 +149,11 @@ const (
 
 var layouts = []layout{outsideWork, insideWork}
 
+// stage are the arguments that stage files by their names, as the commit step does (docs/adr/0104).
+func stage(names ...string) []string {
+	return append([]string{"update-index", "--add", "--"}, names...)
+}
+
 // repo is a repository the tests prepare with plain, unprotected Git, as someone
 // who wants to plant something would, and then run the Runner on.
 type repo struct {

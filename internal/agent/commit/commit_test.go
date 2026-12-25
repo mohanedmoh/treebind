@@ -449,6 +449,23 @@ func TestNothingToCommitIsNotAnError(t *testing.T) {
 		}
 	})
 
+	t.Run("a file that was changed back after a run that staged it was killed", func(t *testing.T) {
+		w := newWorld(t, "", base)
+		w.write(fileA, "changed\n")
+		w.git("add", "--", fileA)
+		w.write(fileA, base[fileA])
+		listed := w.changes()
+		if len(listed) != 1 {
+			t.Fatalf("changes = %+v, want the file, which differs from what is staged", listed)
+		}
+
+		got, err := w.committer.Commit(context.Background(), listed)
+
+		if err != nil || got.Outcome != NothingToCommit || len(got.Left) != 0 {
+			t.Errorf("result = %+v and %v, want NothingToCommit and no file named as left", got, err)
+		}
+	})
+
 	t.Run("no changes given", func(t *testing.T) {
 		w := newWorld(t, "", base)
 		got, err := w.committer.Commit(context.Background(), nil)

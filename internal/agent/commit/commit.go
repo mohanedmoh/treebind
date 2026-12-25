@@ -22,21 +22,19 @@ limitations under the License.
 //
 //   - The index is first made equal to HEAD (reset), so that whatever a run that was killed left staged, and
 //     whatever the filter no longer keeps, does not ride along in the commit.
-//   - The paths are staged as literal paths, from a file, because a name is not a pattern (a[1].txt must not
-//     take in a1.txt), and a list of thousands of names does not fit in the arguments of a command. The Runner
-//     has no standard input, so the file is in the state directory of the agent, which the scan leaves out.
-//   - A path that was added and is gone by now is left out, because Git refuses the whole list for one that
-//     matches nothing.
-//   - Only the paths that were given are committed. A literal path takes in everything below a directory of its name,
-//     and the files of a directory when a file takes its place, so whatever else is staged is taken out of the index.
-//     The one exception is the removal of a file below a given file that took the name of its directory: a tree
-//     cannot hold both, and a removal discloses nothing. A given path that this took out is in Result.Left.
+//   - The files are staged by name, which Git reads from its standard input (docs/adr/0104): a name is not a pattern
+//     (a[1].txt must not take in a1.txt), and a list of thousands of names does not fit in the arguments of a command.
+//   - Only the paths that were given are committed. A file that took the place of a directory takes the files of that
+//     directory out of the index, so whatever else is staged is taken out again, as literal paths from a file in the
+//     state directory of the agent, which the scan leaves out. The one exception is the removal of a file below a given
+//     file that took the name of its directory: a tree cannot hold both, and a removal discloses nothing. A given path
+//     that this took out is in Result.Left, and so is a file whose name Git refuses, which it passes over.
 //   - Only what was judged settled is committed (docs/adr/0052). A file that is not as the scan saw it is not
 //     staged, the content of the others is hashed before they are staged, and what the index then holds is compared
 //     with those hashes. What differs is taken out of the index again, and the file settles once more.
-//   - Git stages none of a list that has a path it cannot take, so a file that has gone since it was looked at is
-//     dropped and the rest is tried again. A removal behind a directory that is a link now is staged without git add,
-//     which refuses it.
+//   - Git stages none of a list that has a path it cannot take, so a file that became a directory, or that is behind a
+//     link, since it was looked at is dropped and the rest is tried again. A removal behind a directory that is a link
+//     now is taken out of the index by itself, because Git does not look behind the link.
 //   - The files that are in the commit are the ones that the index differs by from HEAD, which is how many
 //     files the message says and also how nothing to commit is told: a file that was changed back is no change.
 //   - The message is kept verbatim, so that it is stored as the template rendered it: the default cleanup of Git
@@ -88,7 +86,7 @@ const (
 	// ReasonSigningFailed is the reason of a commit that was not made because its signing key cannot be used.
 	ReasonSigningFailed = checkout.ReasonSigningFailed
 
-	// listFile is the file in the state directory that holds the paths of a commit for Git to read.
+	// listFile is the file in the state directory that holds the paths that git reset takes out of the index.
 	listFile = "commit-paths"
 
 	// literal is the magic of a pathspec that makes the rest of it a path and not a pattern.
@@ -134,8 +132,8 @@ type Result struct {
 	// Rest is how many of the changes that were given are for later commits, because this one had its fill.
 	Rest int
 	// Left are the paths of the changes that were given and are not in the commit, because Git could not stage them
-	// without paths that were not given, or only beside a given path that is not committed. It is not an error, and the
-	// files are still changes at the next scan.
+	// without paths that were not given, or only beside a given path that is not committed, or takes no file of such a
+	// name. It is not an error, and the files are still changes at the next scan.
 	Left []string
 	// Blocked are the given files, among Left, that cannot be committed while the repository holds another file.
 	Blocked []Blocked
@@ -300,7 +298,7 @@ func New(o Options) (*Committer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
-	// The files are read for their hashes and then by git add, so the reading is given as long as a command is.
+	// The files are read for their hashes and then by the Git that stages them, so the reading is given as long as a command is.
 	readTimeout := o.Git.Timeout
 	if readTimeout == 0 {
 		readTimeout = git.DefaultTimeout
@@ -421,9 +419,9 @@ func (c *Committer) pathsOf(changes []scan.Change) (given []scan.Change, gone in
 			return nil, 0, fmt.Errorf("the path %q is not a path of the synced directory", p)
 		}
 		if change.Kind == scan.Added {
-			// A file that was added and is gone has nothing in the index to match, and Git refuses the whole list
-			// for it. A file that the commit has is matched by the index even when it is gone: it is a removal. A path behind a
-			// link out of the directory cannot be looked at, so its file is not taken for gone: it is given, and not undone.
+			// A file that was added and is gone is nothing to commit, and is counted for the message. One that the commit has
+			// is a removal when it is gone. A path behind a link out of the directory cannot be looked at, so its file is not
+			// taken for gone: it is given, and not undone.
 			if _, err := lstat(p); errors.Is(err, fs.ErrNotExist) {
 				gone++
 				continue
@@ -440,7 +438,7 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 	if _, err := c.git.Run(ctx, "reset", "--quiet"); err != nil {
 		return Result{}, err
 	}
-	list, dropped, err := c.add(ctx, settled, held)
+	given, dropped, err := c.add(ctx, settled, held)
 	if err != nil {
 		return Result{}, err
 	}
@@ -448,7 +446,7 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 	if err != nil {
 		return Result{}, err
 	}
-	_, taken, blocked, err := c.keepOnly(ctx, against, list)
+	taken, blocked, err := c.keepOnly(ctx, against, given)
 	if err != nil {
 		return Result{}, err
 	}
@@ -489,21 +487,23 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 		LeftForDatabase: forDatabase, NotScanned: notScanned, Warning: warning}, nil
 }
 
-// keepOnly takes out of the index every staged path that is not one of the list, except the removal of a file that the
-// list's file takes the name of a directory of: a tree cannot hold the file dir and the file dir/x, so that removal is a
-// part of the commit of the file, and it discloses no content. A given file that would force the removal of a file that is
-// not synced is taken out itself, because the push refuses a commit that changes such a path (docs/adr/0053). It returns
-// how many files are left to commit, the given paths that the taking out took with it, and the ones that were blocked.
-func (c *Committer) keepOnly(ctx context.Context, against string, list []string) (
-	files int, taken []string, blocked []Blocked, err error) {
-	given := make(map[string]bool, len(list))
-	for _, spec := range list {
-		given[strings.TrimPrefix(spec, literal)] = true
+// keepOnly takes out of the index every staged path that is not one of the changes, except the removal of a file that a file of
+// the changes takes the name of a directory of: a tree cannot hold the file dir and the file dir/x, so that removal is a part of
+// the commit of the file, and it discloses no content. A given file that would force the removal of a file that is not synced is
+// taken out itself, because the push refuses a commit that changes such a path (docs/adr/0053). It returns the given paths that
+// are not staged: the ones that the taking out took with it, and the ones that Git passed over. The ones that were blocked are
+// among them.
+func (c *Committer) keepOnly(ctx context.Context, against string, changes []scan.Change) (
+	missing []string, blocked []Blocked, err error) {
+	given := make(map[string]bool, len(changes))
+	for _, change := range changes {
+		given[change.Path] = true
 	}
 	staged, err := c.staged(ctx, against)
 	if err != nil {
-		return 0, nil, nil, err
+		return nil, nil, err
 	}
+	missing = c.passedOver(changes, staged)
 	blocked = c.blocked(staged, given)
 	wanted := maps.Clone(given)
 	for _, b := range blocked {
@@ -511,18 +511,38 @@ func (c *Committer) keepOnly(ctx context.Context, against string, list []string)
 	}
 	others := strays(staged, wanted)
 	if len(others) == 0 {
-		return len(staged), nil, nil, nil
+		return missing, nil, nil
 	}
 	for i, p := range others {
 		others[i] = literal + p
 	}
 	if err := c.withList(ctx, others, "reset", "--quiet"); err != nil {
-		return 0, nil, nil, err
+		return nil, nil, err
 	}
 	// A path that was taken out can have taken a given one with it, as a file below a directory does a file of the name
 	// of the directory, so what is left is listed again.
 	after, err := c.staged(ctx, against)
-	return len(after), left(staged, after, given), blocked, err
+	return append(missing, left(staged, after, given)...), blocked, err
+}
+
+// passedOver are the files that are there, new or of another type than the commit has, and that Git did not stage: it takes no file of
+// such a name, as of a link called .gitmodules, and git update-index says so only on its standard error. The names that it refuses for
+// every file are left out by the filter (paths.GitPath). Any other file that is not staged was changed back.
+func (c *Committer) passedOver(changes []scan.Change, staged []stagedPath) []string {
+	there := make(map[string]bool, len(staged))
+	for _, s := range staged {
+		there[s.path] = true
+	}
+	var passed []string
+	for _, change := range changes {
+		if change.Kind != scan.Added && change.Kind != scan.TypeChanged || there[change.Path] {
+			continue
+		}
+		if now, err := scan.Observe(c.o.Layout.WorkTree, change.Path); err == nil && holdsContent(now) {
+			passed = append(passed, change.Path)
+		}
+	}
+	return passed
 }
 
 // blocked are the given files that take the name of a directory in which a staged removal is of a file that is not
@@ -610,19 +630,18 @@ func (c *Committer) staged(ctx context.Context, against string) ([]stagedPath, e
 	return staged, nil
 }
 
-// stage stages the paths. git add reads every file, so it is given the time that the bytes take.
-func (c *Committer) stage(ctx context.Context, timeout time.Duration, list []string) error {
-	return c.withListWithin(ctx, timeout, list, "add", "--all")
+// stage stages the files of the names, a removal and a file that takes the name of a directory among them. Git reads every
+// file, so it is given the time that the bytes take. git add takes patterns, and compares each with every file: with 10,000
+// files of a directory of 40,000 it held 68 MiB, of the 128 of the sync container, and this holds 4 (docs/adr/0104).
+func (c *Committer) stage(ctx context.Context, timeout time.Duration, names []string) error {
+	_, err := c.git.RunInput(ctx, timeout, strings.NewReader(strings.Join(names, "\x00")+"\x00"),
+		"update-index", "--add", "--remove", "--replace", "-z", "--stdin")
+	return err
 }
 
 // withList runs a command of Git on the pathspecs, which it gets in a file of the state directory that is removed when
 // Git has read it.
 func (c *Committer) withList(ctx context.Context, list []string, command ...string) error {
-	return c.withListWithin(ctx, 0, list, command...)
-}
-
-// withListWithin is withList with a timeout of its own; zero is the one of a command.
-func (c *Committer) withListWithin(ctx context.Context, timeout time.Duration, list []string, command ...string) error {
 	file := filepath.Join(c.o.Layout.StateDir, listFile)
 	// A file that a run that was killed left is not read: it is replaced.
 	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -640,7 +659,7 @@ func (c *Committer) withListWithin(ctx context.Context, timeout time.Duration, l
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("the file of paths cannot be written: %w", err)
 	}
-	_, err = c.git.RunTimeout(ctx, timeout, slices.Concat(command, []string{"--pathspec-from-file=" + file, "--pathspec-file-nul"})...)
+	_, err = c.git.Run(ctx, slices.Concat(command, []string{"--pathspec-from-file=" + file, "--pathspec-file-nul"})...)
 	return err
 }
 
