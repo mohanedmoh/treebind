@@ -17,6 +17,8 @@ limitations under the License.
 package settle
 
 import (
+	"fmt"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -169,6 +171,123 @@ func TestTheNextTimeToLookIsWhenTheFirstWaitingFileSettles(t *testing.T) {
 	if o.Next != 0 || len(o.Settled) != 0 || len(o.Waiting) != 0 {
 		t.Errorf("an empty scan gave %+v, want nothing", o)
 	}
+}
+
+// An application can change tens of thousands of files at once. What the agent keeps of them from one scan to the next is memory
+// that its Git does not get, in the same container.
+func TestTheTrackerKeepsLittleOfEachChangeAndNothingOfTheListOfTheScan(t *testing.T) {
+	const files = 20_000
+	scanned := func() []scan.Change {
+		changes := make([]scan.Change, files)
+		for i := range changes {
+			changes[i] = file(fmt.Sprintf("a/directory/with/a/name/of/some/length/%06d.txt", i), 1)
+		}
+		return changes
+	}
+	held := func() int {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return int(m.HeapAlloc)
+	}
+	tr := New(quiet)
+	before := held()
+	for _, at := range []time.Duration{0, time.Second, quiet} {
+		if o := tr.Observe(start.Add(at), scanned()); len(o.Settled)+len(o.Waiting) != files {
+			t.Fatalf("%d settled and %d wait, want %d", len(o.Settled), len(o.Waiting), files)
+		}
+
+		if kept := (held() - before) / files; kept > 64 {
+			t.Errorf("%v after the first scan the tracker keeps %d bytes of each file, want at most 64", at, kept)
+		}
+	}
+	runtime.KeepAlive(tr)
+}
+
+func TestTheListOfTheScanIsNotCopiedWhenAllOfItWaitsOrAllOfItHasSettled(t *testing.T) {
+	tr := New(quiet)
+	given := []scan.Change{file("a", 1), file("b", 1)}
+
+	if o := tr.Observe(start, given); &o.Waiting[0] != &given[0] || o.Settled != nil {
+		t.Error("the list was copied when all of it waits")
+	}
+	if o := tr.Observe(start.Add(quiet), given); &o.Settled[0] != &given[0] || o.Waiting != nil {
+		t.Error("the list was copied when all of it has settled")
+	}
+}
+
+func TestAChangeAmongOthersKeepsItsOwnTime(t *testing.T) {
+	// What one scan has and the next has not, before, between and after the file.
+	tr := New(quiet)
+	tr.Observe(start, []scan.Change{file("a", 1), file("c", 1), file("e", 1), file("g", 1)})
+
+	o := tr.Observe(start.Add(quiet), []scan.Change{file("b", 1), file("c", 1), file("d", 1), file("e", 2), file("g", 1), file("h", 1)})
+
+	wantPaths(t, "settled", o.Settled, "c", "g")
+	wantPaths(t, "waiting", o.Waiting, "b", "d", "e", "h")
+	if o.Next != quiet {
+		t.Errorf("Next = %v, want %v", o.Next, quiet)
+	}
+}
+
+func TestWhatIsAddedToAListOfTheTrackerDoesNotChangeTheOther(t *testing.T) {
+	tr := New(quiet)
+	given := []scan.Change{file("a", 1), file("b", 1), file("c", 1)}
+	tr.Observe(start, given[:2])
+	for _, tc := range []struct {
+		at   time.Duration
+		list func(Observation) []scan.Change
+	}{
+		{time.Second, func(o Observation) []scan.Change { return o.Waiting }},
+		{quiet, func(o Observation) []scan.Change { return o.Settled }},
+	} {
+		if grown := append(tc.list(tr.Observe(start.Add(tc.at), given[:2])), file("x", 1)); len(grown) != 3 || given[2].Path != "c" {
+			t.Errorf("after an append the list of the scan is %q", paths(given))
+		}
+	}
+}
+
+// git status lists a file twice when its removal is staged and the file is there again, as an agent that was killed in the middle of
+// a commit leaves it: once as deleted, and once as new.
+func TestAFileThatTheScanGivesTwiceHasAnAnswerForEach(t *testing.T) {
+	tr := New(quiet)
+	removed, added := gone("a"), file("a", 1)
+	tr.Observe(start, []scan.Change{removed, added})
+
+	o := tr.Observe(start.Add(quiet), []scan.Change{removed, added})
+
+	if want := []scan.Change{added}; !slices.Equal(o.Settled, want) {
+		t.Errorf("settled = %+v, want %+v: the last of the two is the one that is remembered", o.Settled, want)
+	}
+	if want := []scan.Change{removed}; !slices.Equal(o.Waiting, want) || o.Next != quiet {
+		t.Errorf("waiting = %+v for %v, want %+v for %v", o.Waiting, o.Next, want, quiet)
+	}
+}
+
+// The times are counted from the first scan, and the clock of the node can be set back.
+func TestAFileThatIsFirstSeenAtATimeBeforeTheFirstScanSettlesFromThen(t *testing.T) {
+	tr := New(quiet)
+	tr.Observe(start, []scan.Change{file("a", 1)})
+	earlier := start.Add(-time.Hour)
+	tr.Observe(earlier, []scan.Change{file("a", 1), file("b", 1)})
+
+	o := tr.Observe(earlier.Add(quiet), []scan.Change{file("a", 1), file("b", 1)})
+
+	wantPaths(t, "settled", o.Settled, "b")
+	wantPaths(t, "waiting", o.Waiting, "a")
+	if o.Next != time.Hour {
+		t.Errorf("Next = %v, want %v", o.Next, time.Hour)
+	}
+}
+
+func TestAFileThatIsFirstSeenBetweenTwoSecondsSettlesFromThen(t *testing.T) {
+	tr := New(quiet)
+	tr.Observe(start, nil)
+	seen := start.Add(1900 * time.Millisecond)
+	tr.Observe(seen, []scan.Change{file("a", 1)})
+
+	wantPaths(t, "settled just before the time", tr.Observe(seen.Add(quiet-time.Nanosecond), []scan.Change{file("a", 1)}).Settled)
+	wantPaths(t, "settled at the time", tr.Observe(seen.Add(quiet), []scan.Change{file("a", 1)}).Settled, "a")
 }
 
 func TestTheOrderOfTheScanIsKept(t *testing.T) {

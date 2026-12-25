@@ -821,6 +821,33 @@ func TestStopsNamingTheFilesThatWereNotCommittedWithTheOthersOnceTheyAreNoChange
 	}
 }
 
+func TestStopsNamingAFileThatIsNoChangeAnyMoreWhateverKeptItOutOfTheCommit(t *testing.T) {
+	for name, result := range map[string]commit.Result{
+		"it changed":        {Unsettled: []string{fileOne, fileTwo}},
+		"it cannot be read": {Unreadable: []string{fileOne, fileTwo}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			w.committer.answer = func(int, []scan.Change) (commit.Result, error) {
+				result.Outcome, result.Commit, result.Files = commit.Committed, testCommit, 1
+				return result, nil
+			}
+			r := start(t, w.with())
+			w.settle(t, changed(fileOne, scan.Modified, 1), changed(fileTwo, scan.Modified, 1))
+			if got, _ := commitCheck(t, r); !strings.Contains(got.Message, fileOne) || !strings.Contains(got.Message, fileTwo) {
+				t.Fatalf("message = %q, want both files named", got.Message)
+			}
+
+			// It is written again, and waits.
+			w.next(t, found(changed(fileTwo, scan.Modified, 2)))
+
+			if got, _ := commitCheck(t, r); strings.Contains(got.Message, fileOne) || !strings.Contains(got.Message, fileTwo) {
+				t.Errorf("message = %q once %s is no change, want only %s named", got.Message, fileOne, fileTwo)
+			}
+		})
+	}
+}
+
 func TestTheCommitterHasTheFilterOfTheTreebindAndTheReportSaysWhatBlocksAFile(t *testing.T) {
 	w := newWorld()
 	w.committer.answer = func(int, []scan.Change) (commit.Result, error) {

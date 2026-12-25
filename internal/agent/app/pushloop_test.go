@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -180,6 +181,38 @@ func TestPushesAfterTheCommitInTheSameScanAndSaysSoInTheReport(t *testing.T) {
 	}
 	if names := checkNames(t, r); !strings.HasSuffix(names, ",Changes,Commit,Push,Conflict") {
 		t.Errorf("checks = %s, want the push after the commit, and the conflict after the push", names)
+	}
+}
+
+// An application can change tens of thousands of files at once, and what the agent holds of them while Git packs what is pushed is
+// memory that Git does not get.
+func TestTheListOfTheFilesIsNotHeldWhileTheirCommitIsPushed(t *testing.T) {
+	w := newPushWorld()
+	list := func() scanAnswer {
+		return found(changed(fileOne, scan.Modified, 1), changed(fileTwo, scan.Modified, 1))
+	}
+	var freed atomic.Bool
+	w.pusher.answer = func(n int) (push.Result, error) {
+		// The first call is of the first scan, and the second is of the commit, whose list the test itself holds until it is taken here.
+		if n == 2 {
+			w.handedOn(t)
+		}
+		for end := time.Now().Add(5 * time.Second); n == 2 && !freed.Load() && time.Now().Before(end); time.Sleep(time.Millisecond) {
+			runtime.GC()
+		}
+		return pushed(1), nil
+	}
+	start(t, w.with())
+	w.scanner.awaitBegun(t)
+	w.next(t, list())
+	w.next(t, list())
+	last := list()
+	runtime.AddCleanup(&last.result.Changes[0], func(int) { freed.Store(true) }, 0)
+
+	w.next(t, last)
+
+	if calls := w.pusher.calls.Load(); calls != 2 || !freed.Load() {
+		t.Errorf("after %d pushes the list of the last scan was freed: %t, want it freed while the second is made", calls, freed.Load())
 	}
 }
 

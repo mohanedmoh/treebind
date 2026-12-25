@@ -44,23 +44,26 @@ const batch = 64 << 10
 // on a volume with room asks Git nothing more, and then for every file, in a few commands: the content of a file that was renamed,
 // copied, or whose mode changed is not written again, however small.
 func (c *Committer) room(ctx context.Context, changes []scan.Change, room diskspace.Room) error {
-	var files []scan.Change
 	lstat, done := c.o.Layout.LstatWorkTree()
 	defer done()
-	for _, change := range changes {
+	none := func(change scan.Change) bool {
 		// A file that is left out for its size is written nowhere, and is not read for its content id either.
 		if c.tooLarge(change) {
-			continue
+			return true
 		}
 		// A deletion, a directory and a link are counted as nothing: a link is a short content, which a file is kept for all the same,
 		// and the reserve is for it. So is a path that cannot be looked at, as one behind a link out of the directory.
-		if info, err := lstat(change.Path); err == nil && info.Mode().IsRegular() {
-			files = append(files, change)
+		info, err := lstat(change.Path)
+		return err != nil || !info.Mode().IsRegular()
+	}
+	var need diskspace.Need
+	for _, change := range changes {
+		if !none(change) {
+			need.Files++
 		}
 	}
-	need := diskspace.Need{Files: int64(len(files))}
 	if !room.Fits(need) && room.Fits(diskspace.Need{}) {
-		need.Files = c.unknown(ctx, files)
+		need.Files = c.unknown(ctx, slices.DeleteFunc(slices.Clone(changes), none))
 	}
 	if room.Fits(need) {
 		return nil

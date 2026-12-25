@@ -334,6 +334,12 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	return result, nil
 }
 
+// Has reports whether the path is one of the changes, which are in the order of their paths.
+func (r Result) Has(path string) bool {
+	_, found := slices.BinarySearchFunc(r.Changes, path, func(change Change, path string) int { return strings.Compare(change.Path, path) })
+	return found
+}
+
 // leave counts a change that is left out.
 func (r *Result) leave(reason paths.Reason) {
 	if r.Left == nil {

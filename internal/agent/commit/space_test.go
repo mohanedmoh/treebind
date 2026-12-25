@@ -334,6 +334,17 @@ func TestACommitThatAFullVolumeRefusedIsNotTriedAgainAtEachScan(t *testing.T) {
 	}
 }
 
+// Git keeps where a link leads and not what is there, which is a short content that the reserve is for.
+func TestACommitOfALinkNeedsNoRoomForWhatItLeadsTo(t *testing.T) {
+	more, files := int64(1<<30), int64(0)
+	w := newWorld(t, "grafana", base, withFiles(&more, &files))
+	link(w, filepath.Join(outside(t, "big.bin"), "big.bin"), "to-a-new-content")
+
+	if got := w.commit(); got.Outcome != Committed || got.Files != 1 {
+		t.Errorf("a link with room for no new file: %+v", got)
+	}
+}
+
 // A file that is behind a link out of the claim is not a file of the claim, whatever the directory that the link leads to holds.
 func TestAFileBehindALinkToADirectoryOutsideTheClaimIsNotCountedForTheRoom(t *testing.T) {
 	w := newWorld(t, "", base)

@@ -25,14 +25,15 @@ package commit
 // file, or the target of a link, and its name is the SHA-1 of them.
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"io/fs"
+	"iter"
 	"maps"
 	"os"
 	"path"
@@ -77,23 +78,28 @@ func (c *Committer) timeFor(bytes int64) time.Duration {
 	return c.readTimeout + time.Duration(bytes/slowestRead)*time.Second
 }
 
-// inOrder is the changes in the order in which a commit takes them: the ones with content before the removals, so that
+// inOrder gives the changes in the order in which a commit takes them: the ones with content before the removals, so that
 // a renamed file is in the repository under its new name before the old one is gone, and of each the ones that the last
 // commit had no place for first, so that none waits for ever behind newer ones.
-func (c *Committer) inOrder(changes []scan.Change) []scan.Change {
-	rank := func(change scan.Change) int {
-		r := 0
+func (c *Committer) inOrder(changes []scan.Change) iter.Seq[scan.Change] {
+	ranks := make([]uint8, len(changes))
+	for i, change := range changes {
 		if !holdsContent(change.Seen) {
-			r = 2
+			ranks[i] = 2
 		}
-		if !c.later[change.Path] {
-			r++
+		if _, waited := slices.BinarySearch(c.later, maphash.String(c.seed, change.Path)); !waited {
+			ranks[i]++
 		}
-		return r
 	}
-	ordered := slices.Clone(changes)
-	slices.SortStableFunc(ordered, func(a, b scan.Change) int { return cmp.Compare(rank(a), rank(b)) })
-	return ordered
+	return func(yield func(scan.Change) bool) {
+		for rank := range uint8(4) {
+			for i, change := range changes {
+				if ranks[i] == rank && !yield(change) {
+					return
+				}
+			}
+		}
+	}
 }
 
 // taken is what a commit has taken so far of the changes that it was given.
@@ -173,7 +179,7 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 		return looked{}, err
 	}
 	defer func() { _ = root.Close() }()
-	l := looked{held: make(map[string]content, len(changes))}
+	l := looked{held: make(map[string]content, min(len(changes), c.maxFiles)), rest: make([]string, 0, max(len(changes)-c.maxFiles, 0))}
 	observer := scan.NewObserver(c.o.Layout.WorkTree)
 	got := taken{paths: map[string]bool{}, dirs: map[string]bool{}}
 	filesWait := false
@@ -200,7 +206,7 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 			clear(c.leftForSecrets)
 		}
 	}
-	for _, change := range c.inOrder(changes) {
+	for change := range c.inOrder(changes) {
 		// A file that is larger than the limit is not read and does not take a place: what is committed is what the scan saw, and
 		// a file that grew since is not what it was judged settled as, which the read finds.
 		if c.tooLarge(change) {
@@ -252,10 +258,11 @@ func (c *Committer) look(ctx context.Context, changes []scan.Change) (looked, er
 			got.take(change)
 		}
 	}
-	c.later = make(map[string]bool, len(l.rest))
-	for _, p := range l.rest {
-		c.later[p] = true
+	c.later = make([]uint64, len(l.rest))
+	for i, p := range l.rest {
+		c.later[i] = maphash.String(c.seed, p)
 	}
+	slices.Sort(c.later)
 	if len(secrets) > 0 {
 		now, err := headNow()
 		if err != nil {

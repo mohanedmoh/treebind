@@ -17,13 +17,18 @@ limitations under the License.
 package commit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/treebind/treebind/internal/agent/diskspace"
+	"github.com/treebind/treebind/internal/agent/scan"
 )
 
 // One commit takes a bounded number of files and of bytes, so that it ends whatever has settled. The rest is as it was, and
@@ -54,6 +59,68 @@ func TestACommitTakesAsManyFilesAsItsBudgetAndTheNextTakesTheRestWithTheRemovals
 	want := [][]string{{"A n0.txt", "A n1.txt"}, {"A n2.txt", "A n3.txt"}, {"A n4.txt", "D " + fileA}}
 	if !slices.EqualFunc(commits, want, slices.Equal[[]string]) {
 		t.Errorf("the commits changed %q, want %q", commits, want)
+	}
+}
+
+// Else a file would wait for as long as files are written whose names come before its own.
+func TestTheFilesThatACommitHadNoPlaceForAreBeforeNewerOnes(t *testing.T) {
+	const files = 8
+	w := budget(newWorld(t, "", base), files, 1<<30)
+	want := make([]string, 0, files)
+	for i := range 2 * files {
+		name := fmt.Sprintf("old%02d", i)
+		w.write(name, "x\n")
+		if i >= files {
+			want = append(want, "A "+name)
+		}
+	}
+	w.commit()
+	for i := range files {
+		w.write(fmt.Sprintf("new%02d", i), "x\n")
+	}
+
+	got := w.commit()
+
+	if got.Rest != files {
+		t.Errorf("%d files wait, want the %d new ones", got.Rest, files)
+	}
+	w.wantCommitted(want...)
+}
+
+func TestTheChangesAreGivenInOrderUntilNoMoreAreWanted(t *testing.T) {
+	w := newWorld(t, "", base)
+	changes := []scan.Change{{Path: "gone", Kind: scan.Deleted}, {Path: "one", Seen: scan.Seen{Present: true}}, {Path: "two", Seen: scan.Seen{Present: true}}}
+
+	var given []string
+	for change := range w.committer.inOrder(changes) {
+		if given = append(given, change.Path); len(given) == 2 {
+			break
+		}
+	}
+
+	if want := []string{"one", "two"}; !slices.Equal(given, want) {
+		t.Errorf("given are %q, want %q", given, want)
+	}
+}
+
+func TestTheFilesThatAreGoneAreTakenOutOfACopyOfTheListOfTheScan(t *testing.T) {
+	w := newWorld(t, "", base)
+	changes := make([]scan.Change, 0, 5)
+	for i, name := range []string{"a", "b", "c", "d", "e"} {
+		if i%2 == 0 {
+			w.write(name, "x\n")
+		}
+		changes = append(changes, scan.Change{Path: name, Kind: scan.Added, Seen: scan.Seen{Present: true}})
+	}
+	was := slices.Clone(changes)
+
+	given, gone, err := w.committer.pathsOf(changes)
+
+	if want := []scan.Change{was[0], was[2], was[4]}; err != nil || gone != 2 || !slices.Equal(given, want) {
+		t.Errorf("given are %v and %d are gone, %v, want %v and 2", given, gone, err, want)
+	}
+	if !slices.Equal(changes, was) {
+		t.Errorf("the list of the scan is %v now, want it as it was, %v", changes, was)
 	}
 }
 
@@ -154,4 +221,102 @@ func TestTheTimeOfACommandGrowsWithTheBytesThatItReads(t *testing.T) {
 			t.Errorf("timeFor(%d) = %v, want %v", bytes, got, want)
 		}
 	}
+}
+
+// taking is how much memory the function takes for each of the files, of which it may give back a part.
+func taking(files int, do func()) int {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	do()
+	runtime.ReadMemStats(&after)
+	return int(after.TotalAlloc-before.TotalAlloc) / files
+}
+
+// An application can change tens of thousands of files at once. A commit takes a part of them, and what the agent holds of the others
+// is memory that the Git which stages that part does not get.
+func TestTheFilesThatWaitForALaterCommitTakeLittleMemory(t *testing.T) {
+	const files = 10_000
+	w := budget(newWorld(t, "", base), 1, 1<<30)
+	w.write(fileA, "edited\n")
+	changes := w.changes()
+	for i := range files {
+		changes = append(changes, scan.Change{Path: fmt.Sprintf("z/%06d", i), Kind: scan.Modified, Seen: scan.Seen{Present: true, Mode: 0o600, Size: 1}})
+	}
+
+	took := taking(files, func() {
+		given, _, err := w.committer.pathsOf(changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		looked, err := w.committer.look(context.Background(), given)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(looked.rest) != files || len(looked.settled) != 1 {
+			t.Fatalf("%d files wait and %d are taken, want %d and 1", len(looked.rest), len(looked.settled), files)
+		}
+	})
+
+	if took > 80 {
+		t.Errorf("the commit took %d bytes for each file that waits, want at most 80", took)
+	}
+}
+
+func TestTheRoomForACommitIsAskedWithoutAListOfItsFiles(t *testing.T) {
+	const files = 2_000
+	w := newWorld(t, "", base)
+	for i := range files {
+		w.write(fmt.Sprintf("d/%04d", i), "x\n")
+	}
+	changes := w.changes()
+	lstat, done := w.l.LstatWorkTree()
+	defer done()
+	looks := taking(files, func() {
+		for _, change := range changes {
+			if _, err := lstat(change.Path); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
+	took := taking(files, func() {
+		if err := w.committer.room(context.Background(), changes, diskspace.Room{Bytes: 1 << 40, Files: files}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	if took > looks+16 {
+		t.Errorf("the look for room took %d bytes for each file, and the looks at the files alone %d", took, looks)
+	}
+}
+
+// The order in which a commit takes the files is by what the last one had no place for, and to know that the agent needs no list of it.
+func TestTheFilesThatACommitHadNoPlaceForAreNotKept(t *testing.T) {
+	const files = 10_000
+	w := budget(newWorld(t, "", base), 1, 1<<30)
+	w.write(fileA, "edited\n")
+	held := func() uint64 {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	one := w.changes()
+	before := held()
+
+	func() {
+		changes := one
+		for i := range files {
+			changes = append(changes, scan.Change{Path: fmt.Sprintf("a/directory/with/a/name/of/some/length/%06d", i), Kind: scan.Modified,
+				Seen: scan.Seen{Present: true, Mode: 0o600, Size: 1}})
+		}
+		if _, err := w.committer.look(context.Background(), changes); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	if kept := int(held()-before) / files; kept > 32 {
+		t.Errorf("after a commit the agent keeps %d bytes of each file that it had no place for, want at most 32", kept)
+	}
+	runtime.KeepAlive(w)
 }

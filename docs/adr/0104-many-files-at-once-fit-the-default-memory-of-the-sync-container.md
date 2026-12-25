@@ -7,6 +7,12 @@
   `git add --all` with literal pathspecs from a file
 - Extends: [ADR 0013](0013-git-runs-only-through-a-runner-with-a-fixed-configuration.md): one command of the Runner reads its
   standard input
+- Extended by: #50, on 2026-12-25, which has the agent keep less of each file that changed. The tracker of the quiet period kept the
+  names and what the scan had seen once more, until the next scan, and the commit step kept the names of the files that waited for a
+  later commit, and copies of the list while it made one. With 60,000 changed files the agent held 52 MiB, which is more than the
+  quarter of the limit that it keeps to, so the runtime collected garbage all the time: 68 seconds of a processor in 47 seconds. The
+  tracker keeps two hashes and a time for each file now, and the commit step one hash for each file that waits. The list of the scan
+  is copied only when a part of the files has settled and another has not. The agent holds 21 MiB for the same files
 
 ## Context
 
@@ -57,5 +63,7 @@ What held the memory, measured with Git 2.98.0:
   are, by the first try. A second try is left for a file that became a directory, or that is behind a link now.
 - A `.gitignore` that is written after the scan counts from the next one, and what the scan found is committed. `git add` refused the
   whole commit then.
-- A limit that the agent goes above costs CPU, because it collects its garbage more often: with 60,000 edited files at once it held
-  78 MiB for a while, of the 32 that it keeps to.
+- A limit that the agent goes above costs CPU, because it collects its garbage all the time: 100,000 files that were edited at once
+  were committed in 128 MiB, in 193 seconds, with 203 seconds of a processor. A larger part of the limit is no way out, because Git
+  needs the rest. With a third of it the container was killed 13 times in 400 seconds, and 14 times with no limit for the agent and
+  a runtime that collects at half the usual growth of the heap (`GOGC=50`).

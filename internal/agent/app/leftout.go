@@ -61,11 +61,7 @@ func (l *leftOut) scanned(found scan.Result, now time.Time) {
 	}
 	l.databases = databases
 
-	changes := make(map[string]bool, len(found.Changes))
-	for _, change := range found.Changes {
-		changes[change.Path] = true
-	}
-	gone := func(path string, _ bool) bool { return !changes[path] }
+	gone := func(path string, _ bool) bool { return !found.Has(path) }
 	maps.DeleteFunc(l.secrets, gone)
 	maps.DeleteFunc(l.unreadable, gone)
 	maps.DeleteFunc(l.blocked, gone)

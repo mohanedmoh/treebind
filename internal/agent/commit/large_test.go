@@ -216,6 +216,13 @@ func TestTheRoomForACommitDoesNotCountAFileThatIsLeftOutForItsSize(t *testing.T)
 	if got.Outcome != Committed || got.Files != 1 || len(got.Large) != 1 {
 		t.Errorf("the commit = %+v, want the small file committed in room for one file, and the large one left out", got)
 	}
+
+	// The content of the next file is one that Git has, which is asked when there is no room for it as a new one.
+	files = 0
+	w.write("copy.txt", "small\n")
+	if got := w.commit(); got.Outcome != Committed || got.Files != 1 || len(got.Large) != 1 {
+		t.Errorf("the commit = %+v, want the copy committed with room for no new file, and the large one left out", got)
+	}
 }
 
 // A file that the scan saw small and that is written large between the read and the staging is not committed: Git stages the
