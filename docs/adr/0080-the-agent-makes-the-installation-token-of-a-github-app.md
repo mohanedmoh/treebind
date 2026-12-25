@@ -77,9 +77,10 @@ not made again for half a minute, and the token held is used meanwhile while it 
 - The egress of the sync pod includes the API of the host, on port 443.
 - Whoever can read the Secret of the key, or run a command in the sync pod, can make tokens for every repository of the installation
   until the key is deleted in the App. The App should be installed on the one repository.
-- **It has not been tried against GitHub itself.** The tests run the real Git and the real credential helper against a server that asks
-  for the token and a stand-in of the API that checks the JWT with the public key and the body of the request. What GitHub and GitHub
-  Enterprise Server word in their answers, and whether an older Server takes the version header and the narrowing, is not shown.
+- **It has not been tried against GitHub Enterprise Server.** The tests run the real Git and the real credential helper against a server
+  that asks for the token and a stand-in of the API that checks the JWT with the public key and the body of the request. On 2026-12-25
+  the agent cloned, pulled and pushed with a token of an App on GitHub itself. Whether an older Server takes the version header and the
+  narrowing is not shown.
 - **The JWT goes to the host of the repository, which the author of the Treebind chooses.** Whoever may create a Treebind in the
   namespace can name the Secret of any RSA key and a Git host of their own, and the agent sends that host a JWT that GitHub trades for
   a token of any installation of the App, with its permissions, for about ten minutes. The key is not sent. This is wider than the

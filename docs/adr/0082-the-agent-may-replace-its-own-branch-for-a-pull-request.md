@@ -75,5 +75,6 @@ branch, and where the branch was and is.
 - The mode is no guard. The token that makes the pull request keeps its permission to write to the repository, so only a protection
   rule that requires a review, which the App may not bypass, keeps the commits off the followed branch.
 - The branch of a merged pull request is not deleted by the agent.
-- It has not been tried against GitHub, whose answers to a push with a lease, and to a branch protection rule on `treebind/*`, are not
-  known from the tests, which use a repository that Git serves.
+- The tests use a repository that Git serves. On 2026-12-25 it was tried against GitHub: the push with a lease replaced the branch, a
+  commit that a person had put on it was not written over, a deleted branch was made again, and a push to a followed branch that asks for
+  a review was refused as `PushRejected`. A branch protection rule on `treebind/*` was not tried.
