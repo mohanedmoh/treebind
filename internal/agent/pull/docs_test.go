@@ -17,9 +17,11 @@ limitations under the License.
 package pull
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -161,4 +163,66 @@ func TestTheCommandsThatLetAnUpdateThroughDoSo(t *testing.T) {
 			t.Error("a file that the update does not remove is gone")
 		}
 	})
+}
+
+// removeFile removes a file of the directory, as the application does.
+func removeFile(t *testing.T, w *world, name string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(w.l.WorkTree, name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The commit step holds a directory that was emptied (docs/adr/0108), and the page says how to go on in both ways.
+func TestTheCommandsThatPutTheFilesOfAnEmptiedDirectoryBackDoSo(t *testing.T) {
+	eachLayout(t, func(t *testing.T, sub string) {
+		w := newWorldOf(t, sub, five)
+		for name := range five {
+			if name != fileE {
+				removeFile(t, w, name)
+			}
+		}
+		gittest.Write(t, w.l, fileE, aChanged)
+		gittest.Write(t, w.l, "new.json", "new\n")
+		// A commit that was killed can leave a removal staged, and the agent can be at work on its index beside the commands.
+		w.f.InCheckout(w.l, "rm", "-q", "--cached", "--", fileA)
+		lock := filepath.Join(w.l.GitDir, "index.lock")
+		if err := os.WriteFile(lock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		w.runGuide(t, "put-back-the-files-that-are-gone")
+
+		if err := os.Remove(lock); err != nil {
+			t.Fatal(err)
+		}
+		w.f.InCheckout(w.l, "reset", "-q")
+
+		for name, content := range five {
+			if name != fileE && gittest.Read(t, w.l, name) != content {
+				t.Errorf("%s is not back as it was", name)
+			}
+		}
+		if dirty := w.dirty(t); dirty != "M "+fileE+"; ?? new.json" && dirty != " M "+fileE+"; ?? new.json" {
+			t.Errorf("status = %q, want the edit and the new file as they were, and nothing else", dirty)
+		}
+		if err := git.VerifyGitDir(w.l.GitDir, w.l.WorkTree); err != nil {
+			t.Errorf("the Git directory is not what the agent makes after the commands: %v", err)
+		}
+	})
+}
+
+func TestAnEmptiedDirectoryThatIsMeantIsLetThroughByRemovingTheFilesInTheRepository(t *testing.T) {
+	w := newWorldOf(t, subPath, five)
+	for name := range five {
+		removeFile(t, w, name)
+	}
+	tip := w.f.Publish(branchMain, gone(slices.Collect(maps.Keys(five))...))
+
+	if _, err := w.pull(t); err != nil || w.head() != tip {
+		t.Fatalf("err = %v, HEAD = %s, want the checkout at the commit that removes the files, %s", err, w.head(), tip)
+	}
+	if dirty := w.dirty(t); dirty != "" {
+		t.Errorf("status = %q, want nothing left to commit", dirty)
+	}
 }

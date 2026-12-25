@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-11-16
 - Issue: #40
+- Extended by: [0108](0108-the-agent-does-not-empty-the-branch-after-a-directory-that-was-emptied.md), on 2026-12-25: the
+  number is also the one by which a commit may take away more than half of the branch
 
 ## Context
 

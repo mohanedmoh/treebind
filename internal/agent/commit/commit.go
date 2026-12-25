@@ -234,6 +234,9 @@ type Options struct {
 	// MaxFileBytes is the largest file that is committed: a file whose size the scan saw is larger than this is left out,
 	// without a read (docs/adr/0073). Zero is no limit.
 	MaxFileBytes int64
+	// MaxDeletions is the most files that the branch may lose when less than half of its files would be left (docs/adr/0108). It is
+	// the number that an update of the directory has too, and pull.DefaultMaxDeletions when it is zero.
+	MaxDeletions int
 }
 
 // Committer commits into one checkout. It is not safe for concurrent use: the agent commits one at a time,
@@ -268,6 +271,8 @@ type Committer struct {
 	leftHead string
 	// scanned, when it is set, is told of each file whose content is scanned, for a test.
 	scanned func(path string)
+	// counted, when it is set, is told of each file of the branch that is counted (see checkDeletions), for a test.
+	counted func(path string)
 }
 
 // New checks the author and the template, and makes a Committer. A wrong author or template is an error that
@@ -295,6 +300,12 @@ func New(o Options) (*Committer, error) {
 		}
 		o.Filter = filter
 	}
+	if o.MaxDeletions < 0 {
+		return nil, errors.New("commit: MaxDeletions must not be negative")
+	}
+	if o.MaxDeletions == 0 {
+		o.MaxDeletions = pull.DefaultMaxDeletions
+	}
 	options := o.Git
 	options.Identity = git.Identity{Name: o.AuthorName, Email: o.AuthorEmail}
 	runner, err := git.New(checkout.RunnerOptions(o.Layout, options))
@@ -320,7 +331,10 @@ func New(o Options) (*Committer, error) {
 
 // Commit commits the changes, which are the paths of a scan. It makes one commit, or none when they come to
 // nothing or an update that was cut off waits for a pull. A commit that could not be made is an *Error.
-func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, error) {
+//
+// The ones that wait are the other changes of the scan, which have not settled. They are not committed, and the removals among them are
+// counted (see checkDeletions).
+func (c *Committer) Commit(ctx context.Context, changes []scan.Change, waiting ...scan.Change) (Result, error) {
 	// Before anything else, whatever the changes are and however long they have settled: a scan cannot tell a file
 	// that the update had written from one that the application wrote, and the journal can. The pull is the one
 	// writer of the journal, and runs in the same loop as the commits and never beside one, so a look here holds
@@ -340,6 +354,9 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	if len(given) == 0 {
 		return Result{Outcome: NothingToCommit, Gone: gone}, nil
 	}
+	if err := c.checkDeletions(ctx, given, waiting, nil); err != nil {
+		return Result{}, err
+	}
 	room, measured := diskspace.RoomOf(c.o.Free, c.o.Layout.GitDir)
 	if err := c.held(changes, room, measured); err != nil {
 		return Result{}, err
@@ -357,6 +374,11 @@ func (c *Committer) Commit(ctx context.Context, changes []scan.Change) (Result, 
 	looked, err := c.look(ctx, given)
 	if err != nil {
 		return Result{}, c.fail(err, "nothing was committed, because a file that had settled cannot be read: %v", err)
+	}
+	if left := looked.leftOut(); len(left) > 0 {
+		if err := c.checkDeletions(ctx, given, waiting, left); err != nil {
+			return Result{}, err
+		}
 	}
 	held, settled, unsettled, unreadable, rest := looked.held, looked.settled, looked.unsettled, looked.unreadable, looked.rest
 	if len(settled) == 0 {

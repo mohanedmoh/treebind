@@ -321,7 +321,7 @@ func TestTheFirstCommitTakesOnlyWhatIsGiven(t *testing.T) {
 func TestACheckoutOfADirectoryOfTheRepositoryTakesOnlyWhatIsGiven(t *testing.T) {
 	const directory = "grafana/dashboards"
 	f := gittest.New(t)
-	f.Publish(branchMain, map[string]string{directory + "/" + fileA: "a\n"})
+	f.Publish(branchMain, map[string]string{directory + "/" + fileA: "a\n", directory + "/" + fileB: "b\n"})
 	l := f.Layout("")
 	options := f.CheckoutOptions(l, branchMain)
 	options.Path = directory
@@ -342,7 +342,7 @@ func TestACheckoutOfADirectoryOfTheRepositoryTakesOnlyWhatIsGiven(t *testing.T) 
 		t.Errorf("result = %+v, want the removal committed, and nothing left", got)
 	}
 	w.wantCommitted("D " + fileA)
-	if names := w.wantNoExcluded(); len(names) != 0 {
-		t.Errorf("the commit at HEAD holds %q, want nothing", names)
+	if names := w.wantNoExcluded(); !slices.Equal(names, []string{fileB}) {
+		t.Errorf("the commit at HEAD holds %q, want %s", names, fileB)
 	}
 }

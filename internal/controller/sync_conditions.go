@@ -197,8 +197,8 @@ var failedStepReasons = map[string]string{
 	treebindv1alpha1.ReasonDiverged: "the volume and the repository each have commits that the other lacks, and a " +
 		"Treebind that only pulls has no conflict policy to say which wins",
 	treebindv1alpha1.ReasonBranchGone: "the repository has no such branch any more",
-	treebindv1alpha1.ReasonTooManyDeletions: "the update would remove more files than spec.sync.maxDeletions allows " +
-		"at once, or every file of the branch",
+	treebindv1alpha1.ReasonTooManyDeletions: "more files would be removed than spec.sync.maxDeletions allows at once, or " +
+		"all or nearly all files of the branch",
 	treebindv1alpha1.ReasonRefused: "the agent stopped the update itself, as when it could not check the writer lock",
 	treebindv1alpha1.ReasonTooManyCommits: "the agent has made as many commits in the last hour as " +
 		"spec.commit.maxPerHour allows",

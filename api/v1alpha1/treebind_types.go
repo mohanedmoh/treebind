@@ -325,6 +325,9 @@ type SyncSpec struct {
 	// agent applies up to 100 when this is not set. Raise it to let through an update that removes
 	// more files, or remove the files yourself. An update that would leave the repository with no
 	// file at all is refused whatever this says.
+	//
+	// It guards the repository as well: when the directory loses more than half of its files, and more
+	// of them than this, or nearly all of them, nothing is committed until you say that it is meant.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=2147483647
@@ -1477,7 +1480,8 @@ const (
 	// ReasonBranchGone means the repository has no such branch any more.
 	ReasonBranchGone = "BranchGone"
 	// ReasonTooManyDeletions means the update would remove more files from the directory
-	// than spec.sync.maxDeletions allows at once, or every file of the branch. Nothing was
+	// than spec.sync.maxDeletions allows at once, or every file of the branch, or that the
+	// directory has lost so many that a commit would do that to the repository. Nothing was
 	// written, and the agent asks again at every interval.
 	ReasonTooManyDeletions = "TooManyDeletions"
 	// ReasonRefused means the agent stopped the update itself, as when it lost the lock

@@ -87,7 +87,7 @@ func (c *Committer) inOrder(changes []scan.Change) iter.Seq[scan.Change] {
 		if !holdsContent(change.Seen) {
 			ranks[i] = 2
 		}
-		if _, waited := slices.BinarySearch(c.later, maphash.String(c.seed, change.Path)); !waited {
+		if !c.waited(change) {
 			ranks[i]++
 		}
 	}
@@ -100,6 +100,12 @@ func (c *Committer) inOrder(changes []scan.Change) iter.Seq[scan.Change] {
 			}
 		}
 	}
+}
+
+// waited says whether the last commit had no place for the change.
+func (c *Committer) waited(change scan.Change) bool {
+	_, found := slices.BinarySearch(c.later, maphash.String(c.seed, change.Path))
+	return found
 }
 
 // taken is what a commit has taken so far of the changes that it was given.
@@ -298,6 +304,21 @@ type looked struct {
 	notScanned []string
 	// large are the changes that are left out for their size.
 	large []LargeFile
+}
+
+// leftOut are the files that are left out of this commit and of the next ones, as long as they are as they are.
+func (l looked) leftOut() map[string]bool {
+	out := make(map[string]bool, len(l.unsettled)+len(l.unreadable)+len(l.secrets)+len(l.large))
+	for _, p := range slices.Concat(l.unsettled, l.unreadable) {
+		out[p] = true
+	}
+	for _, secret := range l.secrets {
+		out[secret.Path] = true
+	}
+	for _, file := range l.large {
+		out[file.Path] = true
+	}
+	return out
 }
 
 // readWithin is read in the time that a file of the size is given.

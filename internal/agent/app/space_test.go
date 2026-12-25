@@ -216,7 +216,7 @@ func TestOnlyACheckoutThatFetchedForNothingWaitsLongerThanOneThatFailsForAnother
 
 type refusedCommitter struct{ err error }
 
-func (c refusedCommitter) Commit(context.Context, []scan.Change) (commit.Result, error) {
+func (c refusedCommitter) Commit(context.Context, []scan.Change, ...scan.Change) (commit.Result, error) {
 	return commit.Result{}, c.err
 }
 
@@ -233,7 +233,7 @@ func TestACommitThatWasRefusedForRoomRemovesWhatAStoppedGitLeft(t *testing.T) {
 		Err: errors.New("short")}
 	s := &scans{a: a, p: &progress{}, committer: refusedCommitter{refused}, layout: layout.Layout{GitDir: gitDir}}
 
-	committed := s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
+	committed := s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}}, nil)
 
 	got := s.p.commit
 	if committed || got.Outcome != preflight.Failed || got.Reason != commit.ReasonInsufficientSpace ||
@@ -259,7 +259,7 @@ func TestALockFileThatAFullVolumeDoesNotLetBeRemovedSaysNoRoomAndRemovesWhatASto
 	for name, try := range map[string]func(t *testing.T, gitDir string) *preflight.Result{
 		"before a commit": func(t *testing.T, gitDir string) *preflight.Result {
 			s := &scans{a: quiet(), p: &progress{}, committer: refusedCommitter{errors.New("committed")}, layout: layout.Layout{GitDir: gitDir}}
-			s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
+			s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}}, nil)
 			return s.p.commit
 		},
 		"before a pull": func(t *testing.T, gitDir string) *preflight.Result {

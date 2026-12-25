@@ -128,7 +128,7 @@ func TestACommitThatFailedRemovesWhatItsGitLeft(t *testing.T) {
 			failed := &commit.Error{Reason: commit.ReasonCommitFailed, Message: "the changes cannot be committed", Err: cause}
 			s := &scans{a: memoryAgent(), p: &progress{}, committer: refusedCommitter{failed}, layout: layout.Layout{GitDir: gitDir}}
 
-			s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}})
+			s.commitSettled(context.Background(), []scan.Change{{Path: settledFile, Kind: scan.Added}}, nil)
 
 			if got := s.p.commit; got.Reason != commit.ReasonCommitFailed || !strings.Contains(got.Message, tempLeft) || gittest.Exists(left) {
 				t.Errorf("commit = %+v, want CommitFailed, with the temporary file removed and said", got)

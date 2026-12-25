@@ -78,10 +78,9 @@ const (
 	msgRetries     = "The sync agent tries again by itself"
 	msgUnresolved  = "A conflict between the volume and the repository could not be resolved, and no pull has " +
 		"passed since"
-	msgTooManyDelete = "the update would remove more files than spec.sync.maxDeletions allows at once, or every file of " +
-		"the branch"
-	msgBlocked = "the update changes a file that has a local edit, or that an untracked file is in the way of"
-	msgPending = "The sync agent has not seen the volume and the repository agree since it started, and no step has " +
+	msgTooManyDelete = "more files would be removed than spec.sync.maxDeletions allows at once, or all or nearly all files of the branch"
+	msgBlocked       = "the update changes a file that has a local edit, or that an untracked file is in the way of"
+	msgPending       = "The sync agent has not seen the volume and the repository agree since it started, and no step has " +
 		"failed: the lock, the checkout, the first pull or the first push is still to come"
 	msgOutdated = "The sync agent's report is not of the pod template that the spec gives now, as while the sync pod " +
 		"is replaced, so it says nothing of the sync of this spec"
