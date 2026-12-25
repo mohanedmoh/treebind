@@ -919,9 +919,13 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	// The kills for memory in the container so far, so that a command that one ended is told from one that failed by itself.
 	before, counted := r.cgroup.oomCounts()
 	err = cmd.Run()
-	result := Result{Stderr: Redact(stderr.String())}
+	result := Result{Stderr: r.withoutToken(Redact(stderr.String()))}
 	if stdout.each == nil {
 		result.Stdout = stdout.buf.Bytes()
+	}
+	if sub == subcommandPush {
+		// The reason that the host gave for each ref. What any other command writes there is Git's own.
+		result.Stdout = []byte(r.withoutToken(string(result.Stdout)))
 	}
 	failure := classify(ctx, sub, timeout, stdout, result.Stderr, err)
 	// A command that ended by itself and was not let in for the key of the host, which only a command that asks a

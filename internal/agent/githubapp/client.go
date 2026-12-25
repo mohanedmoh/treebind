@@ -28,6 +28,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/treebind/treebind/internal/agent/leak"
 )
 
 // Client asks the API of GitHub for the token of an installation.
@@ -115,6 +117,9 @@ func (c Client) InstallationToken(ctx context.Context, jwt string, installation 
 		return Grant{}, unreached(caller, err)
 	}
 	if response.StatusCode != http.StatusCreated {
+		if leak.Holds(string(answer), []string{jwt}) {
+			answer = []byte(`{"message":"` + leak.LeftOut + `"}`)
+		}
 		return Grant{}, refused(response, answer, installation, repository, asked)
 	}
 	now := time.Now
