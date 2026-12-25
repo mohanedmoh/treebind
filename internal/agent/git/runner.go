@@ -539,11 +539,16 @@ const maxRecord = 64 << 10
 // memory for its list, and it has no limit as a whole; a record that is longer than maxRecord stops the command. An
 // error of each stops the command too, and is returned. What each was given before an error is not the whole list.
 func (r *Runner) Each(ctx context.Context, each func(record string) error, args ...string) error {
+	return r.EachOf(ctx, nil, each, args...)
+}
+
+// EachOf is Each for a command that reads what it is asked about on its standard input.
+func (r *Runner) EachOf(ctx context.Context, input io.Reader, each func(record string) error, args ...string) error {
 	if err := vet(args); err != nil {
 		return err
 	}
 	out := &boundedBuffer{max: maxRecord, each: each}
-	if _, err := r.runInto(ctx, 0, args, nil, out); err != nil {
+	if _, err := r.runInto(ctx, 0, args, input, out); err != nil {
 		if out.err != nil {
 			return out.err
 		}

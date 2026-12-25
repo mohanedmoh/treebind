@@ -1073,6 +1073,17 @@ func TestEachGivesTheRecordsAsTheyComeWhateverTheyAddUpTo(t *testing.T) {
 	}
 }
 
+func TestEachOfGivesTheCommandItsInput(t *testing.T) {
+	var got []string
+
+	err := fakeGit(t, tempDir(t), "cat").EachOf(context.Background(), strings.NewReader("one\x00two\x00"),
+		func(record string) error { got = append(got, record); return nil }, "diff-tree", "--stdin", "-z")
+
+	if err != nil || !slices.Equal(got, []string{"one", "two"}) {
+		t.Errorf("EachOf gave %q and %v, want what the command read", got, err)
+	}
+}
+
 // A record without its end is a part of a name, which would be taken for another file.
 func TestEachTakesNoRecordThatHasNoEnd(t *testing.T) {
 	var got []string

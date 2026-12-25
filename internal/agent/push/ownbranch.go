@@ -17,10 +17,13 @@ limitations under the License.
 package push
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/treebind/treebind/internal/agent/git"
+	"github.com/treebind/treebind/internal/agent/pushed"
 )
 
 // pushOwn is Push for a Treebind that sends the commits of its checkout to a branch of its own, so that a person merges them with a
@@ -36,8 +39,8 @@ import (
 //     remembers having pushed there, so a checkout that was made again carries on where the branch is.
 //   - The branch is at a commit that the head does not have below it, which happens when a resolution that follows the repository
 //     wrote the commits again or a squash merge left the branch behind: it is replaced, and only if it is at the commit that the
-//     agent pushed there last, which the tracking ref of the branch records. The push is made with a lease on that commit, so that
-//     one that a person made in the meantime is not written over either.
+//     agent pushed there last, which the tracking ref of the branch records, and the checkout kept before the push (see package
+//     pushed). The push is made with a lease on that commit, so that one that a person made in the meantime is not written over either.
 //   - Anything else is a commit that the agent did not push, which it does not write over: it says so, and a person decides.
 //
 // What is sent is checked against the scope as for a push to the followed branch (p.guard, docs/adr/0053): from the last known tip of
@@ -62,18 +65,36 @@ func (p *Pusher) pushOwn(ctx context.Context, local, known string, has bool, wai
 		return Result{}, err
 	}
 
+	recorded, _, err := p.try(ctx, "rev-parse", "--verify", "--quiet", remotePrefix+own+"^{commit}")
+	if err != nil {
+		return Result{}, p.fail(err, "the last commit pushed to the branch %s cannot be read: %v", own, err)
+	}
+	kept, _ := pushed.Read(p.o.Layout.StateDir, own)
+	if onHost && tip != recorded && tip == kept.Last {
+		// The agent ended after the repository took its last push and before it recorded that, or never got the answer. It is recorded
+		// before this push, which can fail as well and keeps another commit as the last.
+		if p.noteOwnTip(ctx, tip) == "" {
+			recorded = tip
+		}
+	}
+
 	from, commits, replace := "", waiting, false
 	if onHost {
 		if tip == local {
 			result := Result{Outcome: NothingToPush, Branch: own, OwnBranch: true, From: tip, To: tip}
 			// A push that the repository took, whose note could not be made, left the record behind the branch, and a branch that has to
 			// be replaced later would be refused for it. The branch is at the head, which is a commit that the agent made, so it is its own.
-			recorded, hasRecord, err := p.try(ctx, "rev-parse", "--verify", "--quiet", remotePrefix+own+"^{commit}")
-			if err != nil {
-				return Result{}, p.fail(err, "the last commit pushed to the branch %s cannot be read: %v", own, err)
-			}
-			if !hasRecord || recorded != local {
+			if recorded != local {
 				result.Warning = p.noteOwnTip(ctx, local)
+			}
+			if kept.Last != local {
+				unkept := ""
+				if err := p.checkFence(ctx); err != nil {
+					unkept = err.Error()
+				} else {
+					unkept = p.keepPushed(pushed.Commits{Last: local, Before: kept.Last})
+				}
+				result.Warning = joined(result.Warning, unkept)
 			}
 			return result, nil
 		}
@@ -87,11 +108,7 @@ func (p *Pusher) pushOwn(ctx context.Context, local, known string, has bool, wai
 				return Result{}, p.fail(err, "the commits that wait to be pushed cannot be counted: %v", err)
 			}
 		} else {
-			recorded, hasRecord, err := p.try(ctx, "rev-parse", "--verify", "--quiet", remotePrefix+own+"^{commit}")
-			if err != nil {
-				return Result{}, p.fail(err, "the last commit pushed to the branch %s cannot be read: %v", own, err)
-			}
-			if !hasRecord || recorded != tip {
+			if recorded != tip {
 				return Result{}, &Error{Reason: ReasonPushRejected, Message: fmt.Sprintf("the branch %s of the repository is at %s, which the agent "+
 					"did not push there, and does not have under what it would push, so it is not written over. The agent replaces its own "+
 					"branch only over the commit that it pushed last. A person looks at the commit, and deletes the branch if it is not wanted", own, tip)}
@@ -105,6 +122,13 @@ func (p *Pusher) pushOwn(ctx context.Context, local, known string, has bool, wai
 			return Result{}, p.fail(err, "nothing was pushed, because the writer lock could not be checked: %v", err)
 		}
 	}
+	// What is about to be pushed is kept before it is, because the answer to a push that the repository took can be lost.
+	before := tip
+	if !onHost {
+		// As after a person deleted the branch with the merge. What it was at then is what the repository is known to have taken last.
+		before = cmp.Or(recorded, kept.Last)
+	}
+	unkept := p.keepPushed(pushed.Commits{Last: local, Before: before})
 	var out git.Result
 	if replace {
 		out, err = p.git.PushReplacing(ctx, p.o.Timeout, p.o.URL, local, tip)
@@ -127,9 +151,23 @@ func (p *Pusher) pushOwn(ctx context.Context, local, known string, has bool, wai
 		// The repository had the commits already, from another way, and the checkout did not know.
 		result.Outcome, result.Commits, result.From, result.Replaced = NothingToPush, 0, local, false
 	}
-	result.Warning = p.noteOwnTip(ctx, local)
+	result.Warning = joined(p.noteOwnTip(ctx, local), unkept)
 	return result, nil
 }
+
+// keepPushed keeps the commits that the own branch is at (see package pushed), right after the writer lock was checked, and returns what
+// to say when it could not. The push is made all the same: the commits are for a merge that comes before the next push, and for an agent
+// that ends before the push is recorded.
+func (p *Pusher) keepPushed(commits pushed.Commits) string {
+	if err := pushed.Write(p.o.Layout.StateDir, p.o.OwnBranch, commits); err != nil {
+		return fmt.Sprintf("what is pushed to the branch %s could not be kept, so when a person merges it now, its version of a file can "+
+			"take the place of a newer one on the volume: %v", p.o.OwnBranch, err)
+	}
+	return ""
+}
+
+// joined is the two warnings as one, of which each may be empty.
+func joined(a, b string) string { return strings.Trim(a+"; "+b, "; ") }
 
 // noteOwnTip records that the own branch is at the commit, which is what the agent pushed there last, and returns what to say when
 // it could not: a write that is made without the writer lock is not made. Without the note a branch that has to be replaced later is

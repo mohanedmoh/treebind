@@ -312,25 +312,34 @@ func (p *Puller) touched(ctx context.Context, j journal) ([]touch, error) {
 // rawDiff lists what differs between two trees, a file at a time: a rename is a delete and an add. What Git writes for the list is
 // bounded as the output of a command is, because each file of it is held.
 func (p *Puller) rawDiff(ctx context.Context, from, to string) ([]touch, error) {
-	const list = "diff-tree"
 	var files []touch
 	var size int64
-	err := p.git.EachPair(ctx, func(header, path string) error {
-		if size += int64(len(header) + len(path) + 2); size > p.git.MaxOutput() {
-			return &git.Error{Subcommand: list, Cause: git.ErrOutputLimit, MaxOutput: p.git.MaxOutput()}
+	err := p.eachTouch(ctx, from, to, func(file touch, listed int) error {
+		if size += int64(listed); size > p.git.MaxOutput() {
+			return &git.Error{Subcommand: diffTree, Cause: git.ErrOutputLimit, MaxOutput: p.git.MaxOutput()}
 		}
-		// :<old mode> SP <new mode> SP <old id> SP <new id> SP <status>
-		meta := strings.Fields(strings.TrimPrefix(header, ":"))
-		if len(meta) != 5 {
-			return fmt.Errorf("%s wrote %q where a change was expected", list, header)
-		}
-		files = append(files, touch{path: path, oldMode: noMode(meta[0]), newMode: noMode(meta[1]), oldID: meta[2], newID: meta[3]})
+		files = append(files, file)
 		return nil
-	}, list, "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to)
+	})
 	if err != nil {
 		return nil, err
 	}
 	return files, nil
+}
+
+const diffTree = "diff-tree"
+
+// eachTouch gives each file that differs between two trees as Git lists it, with the bytes that Git wrote for it, and keeps none.
+func (p *Puller) eachTouch(ctx context.Context, from, to string, each func(file touch, listed int) error) error {
+	return p.git.EachPair(ctx, func(header, path string) error {
+		// :<old mode> SP <new mode> SP <old id> SP <new id> SP <status>
+		meta := strings.Fields(strings.TrimPrefix(header, ":"))
+		if len(meta) != 5 {
+			return fmt.Errorf("%s wrote %q where a change was expected", diffTree, header)
+		}
+		file := touch{path: path, oldMode: noMode(meta[0]), newMode: noMode(meta[1]), oldID: meta[2], newID: meta[3]}
+		return each(file, len(header)+len(path)+2)
+	}, diffTree, "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to)
 }
 
 // noMode turns the mode that Git gives a file that is not there into an empty one.
