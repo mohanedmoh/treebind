@@ -30,16 +30,23 @@ own at all. The merge was then a plain update, and it put the change back on the
 ## Decision
 
 **What a merge brings back of the agent's own branch is the agent's own work, and is not counted as a change of the repository.** The
-pull looks at what the commits that the agent pushed changed. A change of a file that the followed branch has gained is the agent's own
-when both of these hold:
+pull looks at the commits that the agent pushed. A change of a file that the followed branch has gained is the agent's own when the branch
+has the file as one of those commits has it, and when **every version that the branch had of the file, from where that commit was begun to
+the last pull, is one that the agent committed, in the same order**.
 
-- **It is the same change**, from the same content and mode to the same content and mode. To compare only what it ends at is not enough.
-  When a person changed the file on the followed branch too, a pull has put that version on the volume. If the person then takes the
-  version of the pull request in the merge, that is a choice of the person, and a change of the repository.
-- **No commit of the followed branch touched the file between where the pushed commit began and what the checkout has of the branch.** If
-  one did, the branch had the change and lost it again, or a person changed the file and changed it back. Who makes the change once more
-  is then a person. A file that took the place of a directory of the path, and a directory that took the place of the file, touch it too.
-  Merges are not looked at, because they bring what other commits did.
+- To compare only the two ends is not enough in either direction. When two pull requests are merged one right after the other, the branch
+  goes from one version of the application to its next one, which no pushed commit does as a whole. And a branch that has the pushed
+  version can have had one of a person before.
+- **A version that the agent did not commit is a person's.** A pull has put it on the volume. If the person then takes the version of the
+  pull request in the merge, that is a choice of the person, and a change of the repository. A file that took the place of a directory of
+  the path, or of the path when that is a directory, counts as one.
+- **A version that comes back is a person's too.** The branch had it and lost it again, and who sets it once more is a person. It does
+  not matter who set it the first time.
+- **Where the volume has nothing newer, the branch is followed.** A person can set the versions that the application had, one after the
+  other, as a value that is turned on and off, and that looks like the merges of two pull requests. So once the branch changed the file, a
+  version counts as the agent's own only when the volume has changed the file since the last pull.
+- Merges are not looked at, because they bring what other commits did. One that puts yet another version there is noticed, because the
+  branch then has the file otherwise than after the last commit that changed it.
 
 Such a file is compared from what was pushed. If the volume has it otherwise, that is a change that only the application made, whatever
 the policy is, and it goes on top of the merge and into the next pull request. If the volume has it so, there is nothing to do. An update
@@ -72,8 +79,10 @@ before it. The tracking ref of the own branch (`refs/remotes/origin/<branch>`) i
   policy decides.
 - What is left is counted as a change of the repository, as before this decision. If the application changed the same file since, that is a
   conflict: the policy decides, the `Conflict` check says so, and the version that lost is kept in a ref. It is so when a person merges an
-  older state of the own branch by hand, and when a second push of the agent is merged after a pull brought the first and before the agent
-  has pushed again.
+  older state of the own branch by hand. When a second pull request is merged before the next pull, it is also so for a file that the
+  volume has again as the first one brought it, for a file that the second one gives back as it was before the first, for a file that
+  became a directory between the two, and for a version that is in no commit of the agent any more, because a commit of another person
+  came to the followed branch before it was pushed.
 - A person who makes exactly the change of the pull request by hand cannot be told from one who merges it. If the application has changed
   the file since, its version stays and goes into the next pull request.
 - The push reads the file too. When the agent was killed after the repository took its commits and before it recorded that, and a pull then

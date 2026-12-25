@@ -331,7 +331,12 @@ const diffTree = "diff-tree"
 
 // eachTouch gives each file that differs between two trees as Git lists it, with the bytes that Git wrote for it, and keeps none.
 func (p *Puller) eachTouch(ctx context.Context, from, to string, each func(file touch, listed int) error) error {
-	return p.git.EachPair(ctx, func(header, path string) error {
+	return p.eachTouchOf(ctx, nil, each, from, to)
+}
+
+// eachTouchOf is eachTouch for what the arguments say to compare, and what the input does.
+func (p *Puller) eachTouchOf(ctx context.Context, input io.Reader, each func(file touch, listed int) error, what ...string) error {
+	return p.git.EachPairOf(ctx, input, func(header, path string) error {
 		// :<old mode> SP <new mode> SP <old id> SP <new id> SP <status>
 		meta := strings.Fields(strings.TrimPrefix(header, ":"))
 		if len(meta) != 5 {
@@ -339,7 +344,7 @@ func (p *Puller) eachTouch(ctx context.Context, from, to string, each func(file 
 		}
 		file := touch{path: path, oldMode: noMode(meta[0]), newMode: noMode(meta[1]), oldID: meta[2], newID: meta[3]}
 		return each(file, len(header)+len(path)+2)
-	}, diffTree, "-r", "--no-renames", "-z", "--raw", "--no-abbrev", from, to)
+	}, append([]string{diffTree, "-r", "--no-renames", "-z", "--raw", "--no-abbrev"}, what...)...)
 }
 
 // noMode turns the mode that Git gives a file that is not there into an empty one.

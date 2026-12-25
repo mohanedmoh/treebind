@@ -1073,14 +1073,14 @@ func TestEachGivesTheRecordsAsTheyComeWhateverTheyAddUpTo(t *testing.T) {
 	}
 }
 
-func TestEachOfGivesTheCommandItsInput(t *testing.T) {
+func TestEachPairOfGivesTheCommandItsInput(t *testing.T) {
 	var got []string
 
-	err := fakeGit(t, tempDir(t), "cat").EachOf(context.Background(), strings.NewReader("one\x00two\x00"),
-		func(record string) error { got = append(got, record); return nil }, "diff-tree", "--stdin", "-z")
+	err := fakeGit(t, tempDir(t), "cat").EachPairOf(context.Background(), strings.NewReader("one\x00two\x00"),
+		func(change, path string) error { got = append(got, change, path); return nil }, "diff-tree", "--stdin", "-z")
 
 	if err != nil || !slices.Equal(got, []string{"one", "two"}) {
-		t.Errorf("EachOf gave %q and %v, want what the command read", got, err)
+		t.Errorf("EachPairOf gave %q and %v, want what the command read", got, err)
 	}
 }
 

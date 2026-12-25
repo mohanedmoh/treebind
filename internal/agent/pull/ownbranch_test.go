@@ -486,6 +486,395 @@ func TestWhatTheApplicationDidWinsOverAMergeOfAPushWhoseAnswerWasLost(t *testing
 	}
 }
 
+// Two pull requests are merged one right after the other, while the application goes on and the agent pushes. The followed branch goes
+// from one version of the application to its next one then, and the pushed commit was begun before both.
+func TestWhatTheApplicationDidWinsOverASecondMergeRightAfterTheFirst(t *testing.T) {
+	for _, now := range []struct {
+		name   string
+		first  []string // the versions in the first pull request
+		pushed bool
+	}{
+		{"before the agent pushed again", []string{"1\n"}, false},
+		{"across the next push", []string{"1\n"}, true},
+		{"across the next push, with several versions in the first", []string{"0\n", "1\n"}, true},
+	} {
+		t.Run(now.name, func(t *testing.T) {
+			eachWay(t, func(t *testing.T, policy Policy, how string) {
+				w := newWorld(t, subPath, resolving(policy), proposing)
+				for _, version := range now.first {
+					w.local(t, map[string]string{fileA: version})
+				}
+				w.propose(t)
+				w.local(t, map[string]string{fileA: "2\n"})
+				w.merge(t, how)
+				w.propose(t)
+				w.local(t, map[string]string{fileB: newer})
+				w.must(t)
+				w.merge(t, how)
+				if now.pushed {
+					w.local(t, map[string]string{fileA: "3\n"})
+					w.propose(t)
+				}
+				w.local(t, map[string]string{fileA: "4\n"})
+
+				got := w.must(t)
+
+				if got.Resolution != nil && got.Resolution.Conflicted() {
+					t.Errorf("result = %+v, want no conflict", got)
+				}
+				wantFiles(t, w, map[string]string{fileA: "4\n", fileB: newer})
+			})
+		})
+	}
+}
+
+// A person who changed the file between the two merges has touched it, and the second merge is their choice.
+func TestAPersonsChangeBetweenTwoMergesIsAConflictWithTheNewerOne(t *testing.T) {
+	for _, how := range []string{asSquash, asRebase} {
+		t.Run(how, func(t *testing.T) {
+			w := newWorld(t, subPath, resolving(FollowRemote), proposing)
+			w.local(t, map[string]string{fileA: "1\n"})
+			w.propose(t)
+			w.local(t, map[string]string{fileA: "2\n"})
+			w.merge(t, how)
+			w.propose(t)
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: ofAnother})
+			w.must(t)
+			w.merge(t, how)
+			w.local(t, map[string]string{fileA: "4\n"})
+
+			if got := w.must(t); got.Resolution == nil || got.Resolution.Overridden != 1 {
+				t.Errorf("result = %+v, want one file overridden", got)
+			}
+			wantFiles(t, w, map[string]string{fileA: "2\n"})
+		})
+	}
+}
+
+// A rebase merge brings every version of the application, and a person who takes back the last one leaves the one before. It is the
+// person who makes the last one again.
+func TestAPersonWhoTakesBackOnlyTheLastCommitOfAPullRequestIsFollowed(t *testing.T) {
+	for _, policy := range []Policy{FollowRemote, FollowLocal} {
+		t.Run(string(policy), func(t *testing.T) {
+			w := newWorld(t, subPath, resolving(policy), proposing)
+			w.local(t, map[string]string{fileA: "1\n"})
+			w.local(t, map[string]string{fileA: "2\n"})
+			w.propose(t)
+			w.merge(t, asRebase)
+			for _, content := range []string{"1\n", "2\n"} {
+				w.must(t)
+				w.f.Publish(branchMain, map[string]string{fileA: content})
+				w.must(t)
+				wantFiles(t, w, map[string]string{fileA: content})
+			}
+		})
+	}
+}
+
+// The versions come back in another order than the application made them, so a person set them.
+func TestAPersonWhoTakesBackAVersionAndMergesALaterOneIsFollowed(t *testing.T) {
+	w := newWorld(t, subPath, resolving(FollowRemote), proposing)
+	w.local(t, map[string]string{fileA: "1\n"})
+	w.local(t, map[string]string{fileA: "2\n"})
+	w.propose(t)
+	w.merge(t, asRebase)
+	w.local(t, map[string]string{fileA: "3\n"})
+	w.propose(t)
+	w.must(t)
+	w.f.Publish(branchMain, map[string]string{fileA: "1\n"})
+	w.must(t)
+	wantFiles(t, w, map[string]string{fileA: "1\n"})
+	w.merge(t, asSquash)
+
+	w.must(t)
+
+	wantFiles(t, w, map[string]string{fileA: "3\n"})
+}
+
+// What was pushed last has the file as the followed branch had it, and only an older commit of the agent changed it.
+func TestAPersonWhoMakesAnOldChangeOfTheAgentAndTakesItBackIsFollowed(t *testing.T) {
+	for _, policy := range []Policy{FollowRemote, FollowLocal} {
+		t.Run(string(policy), func(t *testing.T) {
+			w := newWorld(t, subPath, resolving(policy), proposing)
+			w.local(t, map[string]string{fileA: mine})
+			w.propose(t)
+			w.local(t, map[string]string{fileC: newer})
+			w.merge(t, asSquash)
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: contentA})
+			w.must(t)
+			w.propose(t)
+			for _, content := range []string{mine, contentA} {
+				w.f.Publish(branchMain, map[string]string{fileA: content})
+				w.must(t)
+				wantFiles(t, w, map[string]string{fileA: content, fileC: newer})
+			}
+		})
+	}
+}
+
+// writeInAMerge is a person who merges a topic that changes nothing, and writes the file in the merge commit.
+func (w *world) writeInAMerge(t *testing.T, name, content string) {
+	t.Helper()
+	clone := gittest.TempDir(t)
+	w.f.Plain(clone, "clone", "-q", w.f.Bare, ".")
+	w.f.Plain(clone, "checkout", "-q", "-b", "topic")
+	w.f.Plain(clone, "commit", "-q", "--allow-empty", "-m", "a topic")
+	w.f.Plain(clone, "checkout", "-q", "main")
+	w.f.Plain(clone, "merge", "-q", "--no-ff", "--no-commit", "topic")
+	if err := os.WriteFile(filepath.Join(clone, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.f.Plain(clone, "commit", "-q", "-a", "-m", "merge the topic, and another version")
+	w.f.Plain(clone, "push", "-q", "origin", "HEAD:main")
+	w.followed(t)
+}
+
+// A merge can hold a version that no commit has, which a person wrote when they made it.
+func TestAVersionThatAPersonWroteInAMergeIsTheirs(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("after a pull request: %t", merged), func(t *testing.T) {
+			w := newWorld(t, subPath, resolving(FollowRemote), proposing)
+			w.local(t, map[string]string{fileA: "1\n"})
+			w.propose(t)
+			if merged {
+				w.merge(t, asSquash)
+				w.local(t, map[string]string{fileA: "2\n"})
+				w.propose(t)
+				w.must(t)
+			}
+			w.writeInAMerge(t, fileA, ofAnother)
+			w.must(t)
+			wantFiles(t, w, map[string]string{fileA: ofAnother})
+			want := "1\n"
+			if merged {
+				want = "2\n"
+				w.f.Publish(branchMain, map[string]string{fileA: "1\n"}) // an older one of the application
+				w.must(t)
+				wantFiles(t, w, map[string]string{fileA: "1\n"})
+			}
+			w.merge(t, asSquash)
+
+			w.must(t)
+
+			wantFiles(t, w, map[string]string{fileA: want})
+		})
+	}
+}
+
+// The versions of a person can be ones that the application had, and come in the order that it had them. What is on the volume then is what
+// they set, and nothing newer that their next one could be older than.
+func TestAPersonWhoMergesThePullRequestOverAnOlderVersionTheySetIsFollowed(t *testing.T) {
+	for _, another := range []bool{false, true} { // whether the application has changed another file since
+		eachWay(t, func(t *testing.T, policy Policy, how string) {
+			w := newWorld(t, subPath, resolving(policy), proposing)
+			w.local(t, map[string]string{fileA: "1\n"})
+			w.local(t, map[string]string{fileA: "2\n"})
+			w.propose(t)
+			w.f.Publish(branchMain, map[string]string{fileA: "1\n"})
+			w.must(t)
+			w.merge(t, how)
+			want := map[string]string{fileA: "2\n"}
+			if another {
+				w.local(t, map[string]string{fileC: newer})
+				want[fileC] = newer
+			}
+
+			w.must(t)
+
+			wantFiles(t, w, want)
+		})
+	}
+}
+
+func TestAPersonWhoGoesThroughTheVersionsOfAPullRequestIsFollowed(t *testing.T) {
+	const on, off = "on\n", "off\n"
+	for name, versions := range map[string]struct{ pushed, set []string }{
+		"on and off":                        {[]string{on, contentA}, []string{on, contentA}},
+		"on and off, which was not so":      {[]string{on, off}, []string{on, off, on, off}},
+		"on, off and on, and it is undone":  {[]string{on, contentA, on}, []string{contentA, on}},
+		"on, off and on, and undone twice":  {[]string{on, contentA, on}, []string{contentA, on, contentA, on}},
+		"on, off and on, and a later value": {[]string{on, off, on}, []string{newer, off, on}},
+	} {
+		for _, policy := range []Policy{FollowRemote, FollowLocal} {
+			t.Run(name+", "+string(policy), func(t *testing.T) {
+				w := newWorld(t, subPath, resolving(policy), proposing)
+				for i, content := range versions.pushed {
+					w.local(t, map[string]string{fileA: content, fileC: fmt.Sprint(i, "\n")})
+				}
+				w.propose(t)
+				w.merge(t, asSquash)
+				w.must(t)
+				for _, content := range versions.set {
+					w.f.Publish(branchMain, map[string]string{fileA: content})
+					w.must(t)
+					wantFiles(t, w, map[string]string{fileA: content})
+				}
+			})
+		}
+	}
+}
+
+// The application writes another version before the pull sees the last one of the person, so both changed the file.
+func TestAVersionOfThePullRequestThatAPersonChoseAgainIsAConflictWithTheNewerOne(t *testing.T) {
+	const on = "on\n"
+	for name, person := range map[string]func(t *testing.T, w *world) (theirs string){
+		"it was on, off and on in the pull request": func(t *testing.T, w *world) string {
+			for i, content := range []string{on, contentA, on} {
+				w.local(t, map[string]string{fileA: content, fileC: fmt.Sprint(i, "\n")})
+			}
+			w.propose(t)
+			w.merge(t, asSquash)
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: contentA})
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: on})
+			return on
+		},
+		"after they went back to an older one": func(t *testing.T, w *world) string {
+			w.local(t, map[string]string{fileA: "1\n"})
+			w.local(t, map[string]string{fileA: "2\n"})
+			w.propose(t)
+			w.merge(t, asRebase)
+			w.local(t, map[string]string{fileA: "3\n"})
+			w.propose(t)
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: "1\n"})
+			w.must(t)
+			w.merge(t, asSquash)
+			return "3\n"
+		},
+		"after they went back through the older ones": func(t *testing.T, w *world) string {
+			for _, version := range []string{"1\n", "2\n", "3\n"} {
+				w.local(t, map[string]string{fileA: version})
+			}
+			w.propose(t)
+			for _, version := range []string{"2\n", "1\n"} {
+				w.f.Publish(branchMain, map[string]string{fileA: version})
+				w.must(t)
+			}
+			w.merge(t, asSquash)
+			return "3\n"
+		},
+		"it was so before the pull request": func(t *testing.T, w *world) string {
+			w.local(t, map[string]string{fileA: on})
+			w.local(t, map[string]string{fileA: contentA, fileC: newer})
+			w.propose(t)
+			w.merge(t, asSquash)
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: on})
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: contentA})
+			return contentA
+		},
+		"the pull request has the one that they made themselves": func(t *testing.T, w *world) string {
+			w.local(t, map[string]string{fileA: "1\n"})
+			w.propose(t)
+			w.merge(t, asSquash)
+			w.local(t, map[string]string{fileC: newer})
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: ofAnother})
+			w.must(t)
+			w.propose(t)
+			w.merge(t, asSquash)
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: "1\n"})
+			w.must(t)
+			w.f.Publish(branchMain, map[string]string{fileA: ofAnother})
+			return ofAnother
+		},
+		"after they wrote one in a merge": func(t *testing.T, w *world) string {
+			w.local(t, map[string]string{fileA: "1\n"})
+			w.propose(t)
+			w.merge(t, asSquash)
+			w.local(t, map[string]string{fileA: "2\n"})
+			w.propose(t)
+			w.must(t)
+			w.writeInAMerge(t, fileA, ofAnother)
+			w.must(t)
+			w.merge(t, asSquash)
+			return "2\n"
+		},
+	} {
+		for _, policy := range []Policy{FollowRemote, FollowLocal} {
+			t.Run(name+", "+string(policy), func(t *testing.T) {
+				w := newWorld(t, subPath, resolving(policy), proposing)
+				want := person(t, w)
+				w.local(t, map[string]string{fileA: newer})
+
+				got := w.must(t)
+
+				if policy == FollowLocal {
+					want = newer
+				}
+				wantFiles(t, w, map[string]string{fileA: want})
+				if got.Resolution == nil || got.Resolution.Overridden != 1 {
+					t.Errorf("the pull = %+v, want the file said to be changed on both sides", got)
+				}
+			})
+		}
+	}
+}
+
+// A mode is a part of a version.
+func TestAPersonWhoTurnsAModeOfAPullRequestOnAndOffAgainIsFollowed(t *testing.T) {
+	for _, policy := range []Policy{FollowRemote, FollowLocal} {
+		t.Run(string(policy), func(t *testing.T) {
+			w := newWorld(t, subPath, resolving(policy), proposing)
+			file := filepath.Join(w.l.WorkTree, fileA)
+			for i, mode := range []os.FileMode{0o755, 0o644} {
+				if err := os.Chmod(file, mode); err != nil {
+					t.Fatal(err)
+				}
+				w.f.InCheckout(w.l, "add", fileA)
+				w.local(t, map[string]string{fileC: fmt.Sprint(i, "\n")})
+			}
+			w.propose(t)
+			w.merge(t, asSquash)
+			w.must(t)
+			for _, executable := range []bool{true, false} {
+				clone := gittest.TempDir(t)
+				w.f.Plain(clone, "clone", "-q", w.f.Bare, ".")
+				w.f.Plain(clone, "update-index", fmt.Sprintf("--chmod=%s", map[bool]string{true: "+x", false: "-x"}[executable]), fileA)
+				w.f.Plain(clone, "commit", "-q", "-m", "a mode")
+				w.f.Plain(clone, "push", "-q", "origin", "HEAD:main")
+				w.followed(t)
+				w.must(t)
+				info, err := os.Stat(file)
+				if err != nil || (info.Mode()&0o100 != 0) != executable {
+					t.Errorf("the mode is %v, %v, want it executable: %t", info.Mode(), err, executable)
+				}
+			}
+		})
+	}
+}
+
+// A directory that the application replaced by a file has no version of a person.
+func TestWhatTheApplicationDidWinsOverASecondMergeOfAFileThatWasADirectory(t *testing.T) {
+	for _, how := range []string{asSquash, asRebase} {
+		t.Run(how, func(t *testing.T) {
+			w := newWorld(t, subPath, resolving(FollowRemote), proposing)
+			w.f.Publish(branchMain, map[string]string{"x/old": asItWas})
+			w.must(t)
+			drop(t, w.l, "x/old")
+			drop(t, w.l, "x")
+			w.local(t, map[string]string{"x": "1\n"})
+			w.propose(t)
+			w.local(t, map[string]string{"x": "2\n"})
+			w.merge(t, how)
+			w.propose(t)
+			w.must(t)
+			w.merge(t, how)
+			w.local(t, map[string]string{"x": "3\n"})
+
+			w.must(t)
+
+			wantFiles(t, w, map[string]string{"x": "3\n"})
+		})
+	}
+}
+
 // mergeTopic is a person who changes a file on a branch of their own that they began at the commit, and merges it with a merge commit.
 func (w *world) mergeTopic(t *testing.T, begun, name, content string) {
 	t.Helper()

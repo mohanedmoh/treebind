@@ -539,11 +539,11 @@ const maxRecord = 64 << 10
 // memory for its list, and it has no limit as a whole; a record that is longer than maxRecord stops the command. An
 // error of each stops the command too, and is returned. What each was given before an error is not the whole list.
 func (r *Runner) Each(ctx context.Context, each func(record string) error, args ...string) error {
-	return r.EachOf(ctx, nil, each, args...)
+	return r.eachOf(ctx, nil, each, args...)
 }
 
-// EachOf is Each for a command that reads what it is asked about on its standard input.
-func (r *Runner) EachOf(ctx context.Context, input io.Reader, each func(record string) error, args ...string) error {
+// eachOf is Each for a command that reads what it is asked about on its standard input.
+func (r *Runner) eachOf(ctx context.Context, input io.Reader, each func(record string) error, args ...string) error {
 	if err := vet(args); err != nil {
 		return err
 	}
@@ -563,9 +563,14 @@ func (r *Runner) EachOf(ctx context.Context, input io.Reader, each func(record s
 // EachPair is Each for a command that writes two records for each file, as diff-tree and diff-index do with --raw -z: what
 // changed, and then the path. It calls each with the two of every file as they come.
 func (r *Runner) EachPair(ctx context.Context, each func(change, path string) error, args ...string) error {
+	return r.EachPairOf(ctx, nil, each, args...)
+}
+
+// EachPairOf is EachPair for a command that reads what it is asked about on its standard input, as diff-tree does with --stdin.
+func (r *Runner) EachPairOf(ctx context.Context, input io.Reader, each func(change, path string) error, args ...string) error {
 	var change string
 	half := false
-	err := r.Each(ctx, func(record string) error {
+	err := r.eachOf(ctx, input, func(record string) error {
 		if half = !half; half {
 			change = record
 			return nil
