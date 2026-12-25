@@ -478,6 +478,117 @@ func TestAScanWritesNothing(t *testing.T) {
 	}
 }
 
+// A walk of the volume by the kubelet, a restore or a chown gives every file another date and no other content. Git reads each of them
+// again then, at every scan, until the index has the new dates.
+func TestFilesThatOnlyGotAnotherDateAreReadOnceAndNotAtEveryScan(t *testing.T) {
+	w := newWorld(t, "app", base)
+	var lost error
+	w.scanner.o.Fence = func(context.Context) error { return lost }
+	now := time.Now()
+	w.scanner.now = func() time.Time { return now }
+	// stale are the files that Git would read again. This command does not refresh what it compares with.
+	stale := func() int {
+		return len(strings.Fields(w.f.InCheckout(w.l, "diff-files", "--name-only")))
+	}
+	touch := func(hour int) {
+		t.Helper()
+		for name := range base {
+			date := time.Date(2020, 1, 1, hour, 0, 0, 0, time.UTC)
+			if err := os.Chtimes(w.path(name), date, date); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	scan := func(step string, want int) {
+		t.Helper()
+		wantKinds(t, w.scan(), nil)
+		if got := stale(); got != want {
+			t.Errorf("%s: %d files are read again at the next scan, want %d", step, got, want)
+		}
+	}
+
+	touch(0)
+	scan("the first scan", 0)
+	for hour := range 2 * scansThatWrite {
+		scan("a scan with nothing to write", 0)
+		touch(hour + 1)
+		if stale() != len(base) {
+			t.Fatal("Git takes files of another date for the same without a look at them")
+		}
+		scan("the scan after files got another date", 0)
+	}
+
+	// A file with a date in the future has Git write the index at every scan, which wears a disk for nothing.
+	scan("a scan with nothing to write", 0)
+	for range 2 {
+		for hour := range scansThatWrite {
+			touch(hour)
+			scan("one of the scans in a row that write", 0)
+		}
+		touch(20)
+		scan("one too many", len(base))
+		now = now.Add(refreshPause)
+	}
+	lost = errors.New("the writer lock is lost")
+	scan("a scan without the writer lock", len(base))
+	lost = nil
+	scan("a scan with it", 0)
+}
+
+// Git ends with an error when it cannot write the index to its end, as on a volume that is full, and before it lists anything.
+func TestAScanGoesOnWhenTheIndexCannotBeWritten(t *testing.T) {
+	const says = "echo \"fatal: sha1 file 'index.lock' write error. Out of diskspace\" >&2; exit 128"
+	for name, tc := range map[string]struct {
+		does  string
+		wrong bool
+	}{
+		"before it lists anything":  {does: says},
+		"in the middle of the list": {does: "printf '? new.txt\\0'; " + says, wrong: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "app", base)
+			w.write("new.txt", "new\n")
+			dir := gittest.TempDir(t)
+			script := fmt.Sprintf("#!/bin/sh\nif [ \"$GIT_OPTIONAL_LOCKS\" = 1 ]; then : > '%s'/tried.$$; %s; fi\nexec '%s' \"$@\"\n",
+				dir, tc.does, gittest.Binary(t))
+			o := w.scanner.o
+			o.Git.Git, o.Fence = filepath.Join(dir, "git"), func(context.Context) error { return nil }
+			if err := os.WriteFile(o.Git.Git, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			scanner, err := New(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			scanner.now = func() time.Time { return now }
+			tries := func() int {
+				tried, _ := filepath.Glob(filepath.Join(dir, "tried.*"))
+				return len(tried)
+			}
+			w.scanner = scanner
+
+			if tc.wrong {
+				if got, err := scanner.Scan(context.Background()); err == nil {
+					t.Errorf("the scan gave %+v, and no error", got)
+				}
+				return
+			}
+			want := map[string]Kind{"new.txt": Added}
+			wantKinds(t, w.scan(), want)
+			wantKinds(t, w.scan(), want)
+			if got := tries(); got != 1 {
+				t.Errorf("%d scans tried to write the index, want one until a while has passed", got)
+			}
+			now = now.Add(refreshPause)
+			wantKinds(t, w.scan(), want)
+			if got := tries(); got != 2 {
+				t.Errorf("%d scans tried to write the index, want another one after a while", got)
+			}
+		})
+	}
+}
+
 func TestAStaleIndexLockDoesNotStopAScan(t *testing.T) {
 	w := newWorld(t, "", base)
 	if err := os.WriteFile(filepath.Join(w.l.GitDir, "index.lock"), nil, 0o600); err != nil {

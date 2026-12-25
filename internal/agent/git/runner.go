@@ -116,6 +116,10 @@ type Options struct {
 	// volume on which many looks at once make the kernel kill for memory (docs/adr/0106).
 	OneThread bool
 
+	// RefreshIndex lets a command that only reads, status above all, write the index back when it found files that only have another
+	// date than the index says (GIT_OPTIONAL_LOCKS). The caller holds the writer lock.
+	RefreshIndex bool
+
 	// TokenSource, when it is set, makes the token that the credential helper gives, before the commands that ask the
 	// repository, and again once after one that the host refused (docs/adr/0080).
 	TokenSource TokenSource
@@ -220,6 +224,7 @@ type Runner struct {
 	git          string
 	gitDir       string
 	ignoreMode   bool
+	refreshIndex bool
 	source       TokenSource
 	ignoreCase   bool
 	oneThread    bool
@@ -397,6 +402,7 @@ func New(o Options) (*Runner, error) {
 		workTree:     o.WorkTree,
 		verify:       o.VerifyGitDir,
 		ignoreMode:   o.IgnoreFileMode,
+		refreshIndex: o.RefreshIndex,
 		source:       o.TokenSource,
 		ignoreCase:   o.IgnoreCase,
 		oneThread:    o.OneThread,

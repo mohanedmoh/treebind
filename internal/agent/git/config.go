@@ -200,6 +200,10 @@ func attributesFrom(format Format) string { return "GIT_ATTR_SOURCE=" + format.E
 // inherited: a GIT_* variable, a proxy, a locale, a home directory or an
 // askpass program of the agent's own environment never reaches Git.
 func (r *Runner) environment() []string {
+	optionalLocks := "0"
+	if r.refreshIndex {
+		optionalLocks = "1"
+	}
 	env := []string{
 		// Where Git looks for programs it starts itself. The exec path of Git is
 		// added in front by Git.
@@ -228,10 +232,9 @@ func (r *Runner) environment() []string {
 		// the application can make one, in the refs or in packed-refs.
 		"GIT_NO_REPLACE_OBJECTS=1",
 		// A command that only reads, status above all, does not refresh the index and write it back
-		// under index.lock. Left on, the scan for local changes would write the repository outside the
-		// check of the writer lock, and a kill in the middle of it would leave a lock behind. The
+		// under index.lock, but for a caller that holds the writer lock and asks for it (RefreshIndex). The
 		// commands that write take the locks they need whatever this says.
-		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_OPTIONAL_LOCKS=" + optionalLocks,
 	}
 	if dir := cmp.Or(r.signing.TempDir, r.verification.TempDir); dir != "" {
 		// Where Git writes the file that is signed and the signature that is checked, which the application must not be able to

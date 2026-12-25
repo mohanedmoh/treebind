@@ -711,6 +711,9 @@ func TestTheScannerIsMadeWithTheLayoutTheGitSettingsAndAFilterOfTheSpec(t *testi
 	if got.Layout.WorkTree != workTreeOfTheTests || got.Layout.GitDir != gitDirOfTheTests {
 		t.Errorf("layout = %+v, want the one of the claim and the sub path", got.Layout)
 	}
+	if got.Fence == nil {
+		t.Error("the scanner cannot ask for the writer lock, so it reads files that only got another date again at every scan")
+	}
 	for path, want := range map[string]paths.Reason{
 		"a.json": paths.Synced, "a.txt": paths.NotIncluded, "build/a.json": paths.Excluded, ".env": paths.Secret,
 	} {
