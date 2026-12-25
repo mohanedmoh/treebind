@@ -103,8 +103,8 @@ func TestAFileThatIsWrittenBetweenTheLookAndTheAddIsNotCommittedAndTheRestIs(t *
 	if c := w.content(fileA); c != base[fileA] {
 		t.Errorf("the commit holds %q of %s, want what it held before", c, fileA)
 	}
-	if message := w.git("log", "-1", "--format=%B"); message != "treebind: sync 1 file(s)" {
-		t.Errorf("message = %q, want the count of the files that are in the commit", message)
+	if message := w.git("log", "-1", "--format=%B"); message != "treebind: sync "+fileNew {
+		t.Errorf("message = %q, want the one file that is in the commit", message)
 	}
 	w.wantNothingStaged()
 
@@ -115,6 +115,20 @@ func TestAFileThatIsWrittenBetweenTheLookAndTheAddIsNotCommittedAndTheRestIs(t *
 	}
 	if c := w.content(fileA); c != "the whole of it\n" {
 		t.Errorf("the commit holds %q", c)
+	}
+}
+
+func TestAMessageNamesTheFileThatIsLeftWhenTheOneAfterItIsTakenOut(t *testing.T) {
+	w := newWorld(t, "", base)
+	w.write(fileA, "done\n")
+	w.write(fileNew, "settled\n")
+
+	got := w.commitSeen(w.changes(), func() { w.write(fileNew, "half of what the appli") })
+
+	w.wantUnsettled(got, fileNew)
+	w.wantCommitted("M " + fileA)
+	if message := w.git("log", "-1", "--format=%B"); message != "treebind: sync "+fileA {
+		t.Errorf("message = %q, want the one file that is in the commit", message)
 	}
 }
 

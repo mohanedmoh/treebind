@@ -290,7 +290,7 @@ func New(o Options) (*Committer, error) {
 	if o.MessageTemplate == "" {
 		o.MessageTemplate = commitmsg.DefaultTemplate
 	}
-	if _, err := commitmsg.Render(o.MessageTemplate, commitmsg.Data{Count: 1}); err != nil {
+	if _, err := commitmsg.Render(o.MessageTemplate, commitmsg.DataOf(1, "a")); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
 	if o.Filter == nil {
@@ -482,7 +482,7 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 		return Result{}, err
 	}
 	// What is staged now is what was given, and each of it is held against what the file held when it settled.
-	files, unsettled, forDatabase, lost, err := c.check(ctx, against, held)
+	files, last, unsettled, forDatabase, lost, err := c.check(ctx, against, held)
 	if err != nil {
 		return Result{}, err
 	}
@@ -491,7 +491,7 @@ func (c *Committer) write(ctx context.Context, settled []scan.Change, held map[s
 	if files == 0 {
 		return Result{Outcome: NothingToCommit, Left: taken, Blocked: blocked, Unsettled: unsettled, LeftForDatabase: forDatabase}, nil
 	}
-	message, err := commitmsg.Render(c.o.MessageTemplate, commitmsg.Data{Count: files})
+	message, err := commitmsg.Render(c.o.MessageTemplate, commitmsg.DataOf(files, last))
 	if err != nil {
 		return Result{}, err
 	}

@@ -559,15 +559,15 @@ func databaseRule(root *os.Root, p string, held content) (paths.Reason, error) {
 
 // check holds what is staged against what was judged settled, and takes out of the index what is not that: a file that
 // was written while it was staged, a database that came into use, and anything that was not given, as the removals of the
-// files of a directory whose place a file took that is taken out. It returns how many files are left to commit, the settled
-// ones that were taken out because they changed, the ones taken out because of a database, and lost, the ones that were
-// as they should be and went with them: taking a file out of the index takes out what could only be there beside it, as
-// the removal of the files of a directory of its name. What Git lists is read as it comes, and not held.
+// files of a directory whose place a file took that is taken out. It returns how many files are left to commit and the last
+// of them, the settled ones that were taken out because they changed, the ones taken out because of a database, and lost,
+// the ones that were as they should be and went with them: taking a file out of the index takes out what could only be
+// there beside it, as the removal of the files of a directory of its name. What Git lists is read as it comes, and not held.
 func (c *Committer) check(ctx context.Context, against string, held map[string]content) (
-	files int, unsettled, forDatabase, lost []string, err error) {
+	files int, last string, unsettled, forDatabase, lost []string, err error) {
 	root, err := os.OpenRoot(c.o.Layout.WorkTree)
 	if err != nil {
-		return 0, nil, nil, nil, err
+		return 0, "", nil, nil, nil, err
 	}
 	defer func() { _ = root.Close() }()
 	var stray []string
@@ -586,7 +586,7 @@ func (c *Committer) check(ctx context.Context, against string, held map[string]c
 		want, listed := held[record]
 		mode, blob, status := entry[1], entry[3], entry[4]
 		entry = nil
-		files++
+		files, last = files+1, record
 		switch {
 		case !listed:
 			if status == removed && forced(record, held, strayed) {
@@ -612,20 +612,20 @@ func (c *Committer) check(ctx context.Context, against string, held map[string]c
 		return nil
 	}, "diff-index", "--cached", "--raw", "-z", "--no-renames", against)
 	if err != nil || len(stray) == 0 {
-		return files, nil, nil, nil, err
+		return files, last, nil, nil, nil, err
 	}
 	if err := c.withList(ctx, stray, "reset", "--quiet"); err != nil {
-		return 0, nil, nil, nil, err
+		return 0, "", nil, nil, nil, err
 	}
 	// A path that was taken out can have taken others with it, so what is left is listed again, and what was staying and
 	// is not there now is lost to this commit.
 	files = 0
 	err = c.git.Each(ctx, func(p string) error {
-		files++
+		files, last = files+1, p
 		delete(staying, p)
 		return nil
 	}, "diff-index", "--cached", "--name-only", "-z", "--no-renames", against)
-	return files, unsettled, forDatabase, slices.Sorted(maps.Keys(staying)), err
+	return files, last, unsettled, forDatabase, slices.Sorted(maps.Keys(staying)), err
 }
 
 // forced reports whether the removal of a path is forced by a file that is committed: a tree cannot hold the file dir and

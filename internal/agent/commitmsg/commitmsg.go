@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 	"text/template"
@@ -39,7 +40,7 @@ import (
 )
 
 // DefaultTemplate is the message of a commit when the Treebind has no template of its own.
-const DefaultTemplate = "treebind: sync {{.Count}} file(s)"
+const DefaultTemplate = "treebind: sync {{.Files}}"
 
 // DefaultAuthorName and DefaultAuthorEmail are the author of every commit when the Treebind names none. The
 // domain of the email is one that cannot exist (RFC 2606), so that no mail goes to anyone and no account of a
@@ -58,6 +59,29 @@ const MaxMessageBytes = 64 << 10
 type Data struct {
 	// Count is how many files the commit holds.
 	Count int
+	// Files says the same for a person to read: the path of the file when it is one, and "3 files" otherwise.
+	Files string
+}
+
+// Whoever writes a file in the application chooses its name, and a Git host acts on words in a message. So a file is named
+// only when its path is ordinary and does not close an issue. Any other is counted.
+var (
+	// ordinary has letters, numbers, spaces and the marks that names of files have. "[skip ci]", "fixes #12" and "@name" need
+	// another mark.
+	ordinary = regexp.MustCompile(`^[\pL\pM\pN ._/+=,()~'-]{1,100}$`)
+	// closing is a word that closes an issue, before an issue whose name needs no other mark, as in "Closes PROJECT-1".
+	closing = regexp.MustCompile(`(?i)(clos|fix|resolv|implement)[a-z]* +[a-z][a-z0-9_]*-[0-9]`)
+)
+
+// DataOf is what a template can use for a commit of so many files. The path is the one of the file when it is one.
+func DataOf(files int, path string) Data {
+	switch {
+	case files != 1:
+		return Data{Count: files, Files: fmt.Sprintf("%d files", files)}
+	case !ordinary.MatchString(path) || closing.MatchString(path):
+		return Data{Count: files, Files: "1 file"}
+	}
+	return Data{Count: files, Files: path}
 }
 
 // Render writes the message of a commit from a template. The template is the one of text/template with only its

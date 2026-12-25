@@ -51,7 +51,7 @@ const (
 	dodAppImage   = "busybox"
 	dodBranch     = "main"
 	dodAuthor     = "treebind-bot"
-	dodMessage    = "treebind: sync 1 file(s)"
+	dodMessage    = "treebind: sync from-the-app.txt"
 	dodSeedFile   = "hello.txt"
 	dodInterval   = "5s"
 	dodSettleTime = "1s"

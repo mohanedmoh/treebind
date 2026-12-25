@@ -78,7 +78,7 @@ the secret is never in a commit. When that file is the only change, no commit is
   file is left out ends with a line for it. None of them shows what was found:
 
   ```
-  treebind: sync 3 file(s)
+  treebind: sync 3 files
 
   Treebind-Left-Out: "config/app.yaml" (secret: github-pat)
   ```
@@ -121,7 +121,7 @@ See [ADR 0073](adr/0073-the-agent-leaves-out-of-its-commits-a-file-larger-than-a
   file is left out ends with a line for it. None of them is read from the file:
 
   ```
-  treebind: sync 3 file(s)
+  treebind: sync 3 files
 
   Treebind-Left-Out: "exports/dump.json" (larger than 100 MiB)
   ```
@@ -238,10 +238,14 @@ spec:
   are set together, or not at all. Git drops a newline, `<` and `>` from a name, and a space, a control character
   and any of `. , : ; " ' \` from its ends, so a name that has one of them is refused when you write the
   Treebind: the commits would say another name than yours.
-- **The message** is the template, which is a Go `text/template` with `{{.Count}}` for the number of files in the
-  commit, and `treebind: sync {{.Count}} file(s)` when the spec says none. Only the built-in functions are there,
-  so a template cannot run a program or read a file. The blank lines inside the message are kept, and the first
-  line is the subject. A template can be at most 4096 characters, and what it renders at most 64 KiB.
+- **The message** is the template, which is a Go `text/template`, and `treebind: sync {{.Files}}` when the spec says none.
+  `{{.Count}}` is the number of files in the commit. `{{.Files}}`, which comes with the release after `v0.1.0-beta.2`, is
+  the path of the file when the commit holds one, and else how many there are, as in `3 files`. Whoever uses the
+  application chooses the names, and a Git host acts on words such as `[skip ci]` and `fixes #12` in a message. So a path
+  is named only when it has at most 100 characters, all of them letters, numbers, spaces or `. _ - / + = , ( ) ~ '`, and
+  does not close an issue as `Closes PROJECT-1` does. Any other is `1 file`. Only the built-in functions of the package
+  are there, so a template cannot run a program or read a file. The blank lines inside the message are kept, and the
+  first line is the subject. A template can be at most 4096 characters, and what it renders at most 64 KiB.
 - **The most commits in an hour** is `spec.commit.maxPerHour`, from 1 to 10000, and 60 when the spec says none. It counts the
   commits of the commit step, of the resolutions of [conflicts](conflicts.md) and of the pulls that bring the two sides together
   with no conflict, and is what ends a loop that the agent cannot tell from your application's own writes

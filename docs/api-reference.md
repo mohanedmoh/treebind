@@ -370,7 +370,7 @@ maxPerHour is the most commits that the agent makes in an hour, the commits of t
 
 Type `string`, optional, from 1 to 4096 characters.
 
-messageTemplate is the commit message, as a Go text/template, with {{.Count}} for the number of files in the commit. Only the built-in functions of the package are there, so a template cannot run a program or read a file. The whitespace around the message is trimmed, and the first line is the subject.
+messageTemplate is the commit message, as a Go text/template. {{.Files}} is the path of the file when the commit holds one, and else how many there are, as in "3 files"; {{.Count}} is the number alone. It is "treebind: sync {{.Files}}" when this is not set. Only the built-in functions of the package are there, so a template cannot run a program or read a file. The whitespace around the message is trimmed, and the first line is the subject.
 
 Validation rules:
 

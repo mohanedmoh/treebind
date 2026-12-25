@@ -108,7 +108,7 @@ kubectl -n demo exec app -- sh -c 'echo "Written by the application" > /data/fro
 A few seconds later it is a commit on the branch. This is the log on the quickstart's Git server:
 
 ```
-d3de362 treebind-bot: treebind: sync 1 file(s)
+d3de362 treebind-bot: treebind: sync from-the-app.txt
 a8b732d Developer: First commit
 ```
 

@@ -51,7 +51,7 @@ func TestAFileLargerThanTheLimitIsLeftOutAndTheOthersAreCommitted(t *testing.T) 
 	if want := []LargeFile{{Path: bigFile, Size: limit + 1}}; !slices.Equal(got.Large, want) || got.LargeLimit != limit {
 		t.Errorf("Large = %+v with the limit %d, want %+v with %d", got.Large, got.LargeLimit, want, limit)
 	}
-	want := "treebind: sync 2 file(s)\n\nTreebind-Left-Out: \"big.bin\" (larger than 1 KiB)"
+	want := "treebind: sync 2 files\n\nTreebind-Left-Out: \"big.bin\" (larger than 1 KiB)"
 	if message := w.message(); message != want {
 		t.Errorf("the message is\n%s\nwant\n%s", message, want)
 	}
@@ -197,7 +197,7 @@ func TestLargeFilesAreInOrderAndTheMessageNamesEach(t *testing.T) {
 	if got.Outcome != Committed || len(got.Large) != 2 || got.Large[0].Path != "m.bin" || got.Large[1].Path != "z.bin" {
 		t.Fatalf("the commit = %+v, want m.bin and z.bin left out, in that order", got)
 	}
-	want := "treebind: sync 1 file(s)\n\nTreebind-Left-Out: \"m.bin\" (larger than 1 KiB)\nTreebind-Left-Out: \"z.bin\" (larger than 1 KiB)"
+	want := "treebind: sync b.txt\n\nTreebind-Left-Out: \"m.bin\" (larger than 1 KiB)\nTreebind-Left-Out: \"z.bin\" (larger than 1 KiB)"
 	if message := w.message(); message != want {
 		t.Errorf("the message is\n%s\nwant\n%s", message, want)
 	}
