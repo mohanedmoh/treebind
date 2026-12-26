@@ -40,6 +40,14 @@
   input when the caller has a list for it, as the names that `update-index` stages. Every other one still reads nothing
 - Superseded in part by: [0109](0109-the-checkout-has-the-object-format-of-the-repository.md), on 2026-12-25, with which a repository
   that uses SHA-256 works too: `GIT_ATTR_SOURCE` names the empty tree of the format that the Git directory has
+- Extended by: #229, on 2026-12-26, which does for https what it did for ssh, with `http.lowSpeedLimit=1` and `http.lowSpeedTime=300`
+  among the fixed settings. A host, or a proxy before it, that took a request and never answered it held the agent for the 30 minutes of
+  a fetch or a push, and nothing was pulled, committed or pushed meanwhile. Now a request on which no byte comes or goes ends after five
+  minutes. The connection and the TLS handshake have that time from curl already, which is why
+  [0058](0058-the-agent-probes-the-git-host-after-a-call-that-got-no-answer-and-says-why-in-a-condition-of-its-own.md) saw no end of
+  a handshake after 55 seconds. A transfer that is slow does not trip it, and neither does a push while Git is still packing (tried with
+  a pause of four times the limit, with Git 2.34 and 2.98). A host that works says so every five seconds, but a proxy can hold that back
+  until the answer is whole, so the time is longer than the 75 seconds of ssh
 
 ## Context
 

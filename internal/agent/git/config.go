@@ -77,6 +77,9 @@ var fixedSettings = []setting{
 	{"http.followRedirects", "initial", "a redirect is followed only for the first request, as Git does by default, and " +
 		"a config cannot make Git follow one in the middle of a fetch or a push; the token is only given to the host of " +
 		"the repository whatever the redirect (docs/adr/0049)"},
+	{"http.lowSpeedLimit", "1", "with http.lowSpeedTime, ends a request that no byte comes or goes for"},
+	{"http.lowSpeedTime", httpSilence, "Git's default is no bound, so a host that takes a request and does not answer it held a fetch or a " +
+		"push for the 30 minutes that they have (docs/adr/0013)"},
 	{"submodule.recurse", falseValue, "commands do not enter submodules"},
 	{"fetch.recurseSubmodules", falseValue, "a fetch does not fetch submodules"},
 	{"diff.ignoreSubmodules", "all", "status does not run Git inside a submodule"},
@@ -101,6 +104,11 @@ var fixedSettings = []setting{
 	{"pack.windowMemory", windowMemory, "the memory of the delta search of each thread of pack-objects, in a push and a repack: " +
 		"Git's default is no bound, for a window of up to ten blobs of up to core.bigFileThreshold each"},
 }
+
+// httpSilence is for how many seconds an https request may go without a byte in either direction, the time that curl gives the connection
+// and its handshake as well. A Git host that works says so every few seconds, also while it packs or checks (uploadpack.keepAlive and
+// receive.keepAlive), but a proxy before it can hold that back until the answer is whole. So the time is longer than the 75 seconds of ssh.
+const httpSilence = "300"
 
 // deltaCacheSize bounds the two caches of deltas, so that they take a small part of the 128 MiB of the sync container
 // (docs/adr/0043). A smaller cache makes Git compute again what it would have kept, which is slower and not wrong.

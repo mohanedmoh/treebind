@@ -149,6 +149,8 @@ var wantSettings = map[string]string{
 	"protocol.ssh.allow":        valueAlways,
 	"protocol.https.allow":      valueAlways,
 	"http.sslVerify":            wantTrue,
+	"http.lowSpeedLimit":        "1",
+	"http.lowSpeedTime":         "300",
 	"http.proxy":                "",
 	"http.extraHeader":          "",
 	"http.followRedirects":      "initial",
