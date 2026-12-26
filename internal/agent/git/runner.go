@@ -889,10 +889,9 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	}
 	// While this runs, no lock file in the Git directory is known to be stale (RemoveStaleLocks).
 	defer begin(r.gitDir)()
-	if r.verify {
-		if err := VerifyGitDir(r.gitDir, r.workTree); err != nil {
-			return Result{}, &Error{Subcommand: sub, Cause: err}
-		}
+	format, err := r.Format()
+	if err != nil && r.verify {
+		return Result{}, &Error{Subcommand: sub, Cause: err}
 	}
 
 	ctx, cancelTimeout := context.WithTimeoutCause(ctx, timeout, ErrTimeout)
@@ -912,6 +911,9 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 	stderr := &tailBuffer{max: stderrLimit}
 
 	cmd := r.command(ctx, args)
+	if format == SHA256 {
+		cmd.Env = append(slices.Clip(cmd.Env), attributesFrom(format)) // the last one counts
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	// Without one Stdin is nil, which is the null device: nothing can be asked.
@@ -919,7 +921,7 @@ func (r *Runner) runInto(ctx context.Context, timeout time.Duration, args []stri
 
 	// The kills for memory in the container so far, so that a command that one ended is told from one that failed by itself.
 	before, counted := r.cgroup.oomCounts()
-	err := cmd.Run()
+	err = cmd.Run()
 	result := Result{Stderr: Redact(stderr.String())}
 	if stdout.each == nil {
 		result.Stdout = stdout.buf.Bytes()

@@ -88,6 +88,11 @@ vet: ## Run go vet against code.
 test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
+# The packages of the agent that work on a repository, with the repositories of the tests in the other format that Git has.
+.PHONY: test-sha256
+test-sha256: ## Run the tests of the agent that use a repository, with repositories that use SHA-256.
+	GIT_DEFAULT_HASH=sha256 go test $(addprefix ./internal/agent/,app checkout commit loops maintain pull push scan subtree)
+
 # The storage conformance suite (test/conformance) runs against the cluster of the current kubeconfig and builds nothing: the operator has
 # to be installed. It has the build tag conformance, so `make test` does not build it. Its checks that fail are results in the report, and
 # the exit status says only whether the suite ran to the end. A run that is still going after CONFORMANCE_MINUTES is ended by Ginkgo, with

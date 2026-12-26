@@ -158,7 +158,7 @@ func (r *Runner) VerifyCommit(ctx context.Context, commit string) (Verdict, erro
 	if err != nil {
 		return Verdict{}, err
 	}
-	switch kind, block := signatureOf(out.Stdout); kind {
+	switch kind, block := signatureOf(out.Stdout, FormatOf(commit)); kind {
 	case sshSignature:
 		return r.verifySSH(ctx, commit)
 	case pgpSignature:
@@ -262,11 +262,16 @@ const sshSignatureStart = "-----BEGIN SSH SIGNATURE-----"
 
 // signatureOf says what signature the headers of a commit hold, and returns its block of text. A commit with two signatures,
 // or with one that is neither SSH nor OpenPGP, is another format: Git takes one of them, and which is not for the agent to
-// guess. The header gpgsig-sha256 is the signature of a repository of SHA-256, which Git does not read in a repository of SHA-1,
-// as the agent's always is: a commit that has no other, and whose header is an SSH or an OpenPGP signature, is unsigned for Git
-// and for the agent. One with a gpgsig-sha256 of another kind is another format, which is refused as well.
-func signatureOf(commit []byte) (signatureKind, []byte) {
-	found, inSignature, ofSHA1 := noSignature, false, false
+// guess. A repository of SHA-1 has its signatures in the header gpgsig, and one of SHA-256 in gpgsig-sha256. Git does not read the header of
+// the other: a commit that has only that one, with an SSH or an OpenPGP signature, is unsigned for Git and for the agent. One with
+// a signature of another kind there is another format, which is refused as well.
+func signatureOf(commit []byte, format Format) (signatureKind, []byte) {
+	const header, headerSHA256 = "gpgsig", "gpgsig-sha256"
+	read := header
+	if format == SHA256 {
+		read = headerSHA256
+	}
+	found, inSignature, isRead := noSignature, false, false
 	var block []byte
 	for line := range strings.Lines(string(commit)) {
 		line = strings.TrimRight(line, "\n")
@@ -282,10 +287,10 @@ func signatureOf(commit []byte) (signatureKind, []byte) {
 			continue
 		}
 		name, value, _ := strings.Cut(line, " ")
-		if inSignature = name == "gpgsig" || name == "gpgsig-sha256"; !inSignature {
+		if inSignature = name == header || name == headerSHA256; !inSignature {
 			continue
 		}
-		ofSHA1 = ofSHA1 || name == "gpgsig"
+		isRead = isRead || name == read
 		switch {
 		case found != noSignature:
 			return otherSignature, nil
@@ -298,7 +303,7 @@ func signatureOf(commit []byte) (signatureKind, []byte) {
 		}
 		block = append([]byte(value), '\n')
 	}
-	if !ofSHA1 {
+	if !isRead {
 		return noSignature, nil
 	}
 	return found, block

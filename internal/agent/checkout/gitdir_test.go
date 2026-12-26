@@ -301,6 +301,8 @@ func wantUnsafe(t *testing.T, err error, l layout.Layout, rel string) {
 }
 
 func TestOpenRunsNoGitAgainstAGitDirectoryWithATrapInIt(t *testing.T) {
+	// The control runs Git without the check, and the check is what finds another format than this one.
+	t.Setenv("GIT_DEFAULT_HASH", "sha1")
 	for _, tt := range traps {
 		for _, sub := range []string{subPath, ""} {
 			for _, s := range stages {
@@ -344,6 +346,8 @@ func TestOpenRunsNoGitAgainstAGitDirectoryWithATrapInIt(t *testing.T) {
 // The Runner looks again before every command, so a trap that is planted after Open looked is
 // refused too, and no Git is run after it.
 func TestOpenRefusesATrapThatIsPlantedWhileTheCheckoutRuns(t *testing.T) {
+	// The control runs Git without the check, and the check is what finds another format than this one.
+	t.Setenv("GIT_DEFAULT_HASH", "sha1")
 	for _, sub := range []string{subPath, ""} {
 		t.Run("sub path "+sub, func(t *testing.T) {
 			f := newFixture(t)

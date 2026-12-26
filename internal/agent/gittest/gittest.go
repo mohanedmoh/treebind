@@ -21,6 +21,7 @@ limitations under the License.
 package gittest
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -158,12 +159,16 @@ func (f *Fixture) Plain(dir string, args ...string) string {
 	return out
 }
 
+// defaultHash hands on the variable of Git that says how a new repository names its objects, so that the tests can run with repositories
+// that use SHA-256 (make test-sha256).
+func defaultHash() string { return "GIT_DEFAULT_HASH=" + cmp.Or(os.Getenv("GIT_DEFAULT_HASH"), "sha1") }
+
 // PlainErr is Plain with the environment added to, and the error returned.
 func (f *Fixture) PlainErr(dir string, extra []string, args ...string) (string, error) {
 	cmd := exec.Command(f.git, args...)
 	cmd.Dir = dir
 	cmd.Env = append([]string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + f.home, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"PATH=" + os.Getenv("PATH"), "HOME=" + f.home, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", defaultHash(),
 		"GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
 	}, extra...)

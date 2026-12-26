@@ -70,7 +70,7 @@ func (r *signingRepo) withSignature(commit, block string) string {
 // signatureBlockOf is the armor that signs the commit, as the header holds it.
 func (r *signingRepo) signatureBlockOf(commit string) string {
 	r.t.Helper()
-	kind, block := signatureOf([]byte(r.plain("cat-file", "commit", commit)))
+	kind, block := signatureOf([]byte(r.plain("cat-file", "commit", commit)), SHA1)
 	if kind != pgpSignature {
 		r.t.Fatalf("the commit %s has no OpenPGP signature", commit)
 	}

@@ -45,6 +45,3 @@ func IsOwnRef(ref string) bool {
 
 // TrackingRef is the ref that holds the snapshot at the tip of the branch.
 func TrackingRef(branch string) string { return trackingPrefix + branch }
-
-// emptyTree is the tree that has no entry. The agent's repositories use SHA-1.
-const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"

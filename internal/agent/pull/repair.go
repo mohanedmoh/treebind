@@ -18,12 +18,9 @@ package pull
 
 import (
 	"context"
-	"crypto/sha1" //nolint:gosec // the id of a Git object is a SHA-1 of it, and this is not used for security
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -470,13 +467,8 @@ func look(root *os.Root, path string) (found, error) {
 // it names. It compares the id that Git would give the content, so that a file of any size is compared with nothing
 // held in memory and no command run.
 func (f found) is(mode, id string) (bool, error) {
-	var sum hash.Hash
-	switch len(id) {
-	case sha1Hex:
-		sum = sha1.New() //nolint:gosec // the id of a Git object, not a protection
-	case sha256Hex:
-		sum = sha256.New()
-	default:
+	sum := git.FormatOf(id).New()
+	if len(id) != hex.EncodedLen(sum.Size()) {
 		return false, errors.New("not the id of an object")
 	}
 	switch {
@@ -498,11 +490,6 @@ func (f found) is(mode, id string) (bool, error) {
 	}
 	return hex.EncodeToString(sum.Sum(nil)) == id, nil
 }
-
-const (
-	sha1Hex   = 40
-	sha256Hex = 64
-)
 
 // what startOf can say.
 type answer int

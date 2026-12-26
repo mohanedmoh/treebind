@@ -43,8 +43,8 @@ func snapshotMessage(source, dir string) string {
 		trailerSource + ": " + source + "\n" + trailerPath + ": " + strconv.Quote(dir) + "\n"
 }
 
-// objectName is the name of a commit as Git writes it, with SHA-1.
-var objectName = regexp.MustCompile(`^[0-9a-f]{40}$`)
+// objectName is the name of a commit as Git writes it, with SHA-1 or SHA-256.
+var objectName = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
 // parseSnapshot reads what a message says of a snapshot. A message is a snapshot's only when its last paragraph, after the
 // subject, is the two trailers and nothing else, the source is the name of a commit and the path is a quoted string that is not
