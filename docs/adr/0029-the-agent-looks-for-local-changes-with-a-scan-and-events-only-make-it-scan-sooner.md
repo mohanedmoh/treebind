@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-11-16
 - Issue: #34
+- Superseded in part by: itself, on 2026-12-25: a scan does not only read any more. Git may write the index back
+  ([a scan that writes](#a-scan-that-writes))
 
 ## Context
 
@@ -47,6 +49,28 @@ a scan, which takes no lock.
 The cost is a status that cannot refresh its stat cache. On 100,000 files (Git 2.34.1, one machine) a scan took
 0.15 to 0.4 s when the index was current and 0.8 to 1.0 s when every file's stat data was stale, and ten changes
 took 0.3 s.
+
+### A scan that writes
+
+*Added on 2026-12-25.* Those files had a few bytes each. Git compares the content of a file whose date is not the one of the index, so a
+stale index makes every scan read the volume as a whole. Every file gets another date in common cases: the kubelet walks a volume for an
+`fsGroup` when a pod of the application starts, somebody restores a backup, or runs `chown -R`. With 5,000 files of 100 KB the scans took
+4.8 seconds of a processor in half a minute after a `chmod` that changed no mode, and 0.2 before it. It went on until the next commit or
+update, which is never in a directory that nobody changes.
+
+So a scan may write the index back (`GIT_OPTIONAL_LOCKS=1`) when the agent still holds the writer lock, which is asked right before. Each
+file is read once then: 3.2 seconds in the half minute after the `chmod`, and 0.2 in the next. The two reasons against it have an answer since:
+
+- Git takes `index.lock` for it, and writes only when the index is still the one that it read. So also a scan that began before the lock
+  was lost overwrites nothing of another agent.
+- A lock file that a kill leaves behind is removed before the next command that writes ([0028](0028-the-agent-stops-git-gently-and-removes-the-lock-files-that-a-stopped-git-leaves.md)),
+  and stops no scan.
+
+Git writes only when it found something to write. A file with a date in the future is that at every scan, so after five scans in a row that
+wrote, none does for ten minutes.
+
+On a volume that is full Git ends with an error for the index that it cannot write, before it lists anything (tried with Git 2.98). The scan
+then lists the changes without writing, and the next ten minutes do not try it.
 
 ### What the scan saw
 

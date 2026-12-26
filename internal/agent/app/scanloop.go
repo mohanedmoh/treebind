@@ -221,7 +221,7 @@ func (a *agent) startScans(p *progress, done checkedOut, gate breaker.Gate) *sca
 	filter, err := paths.NewFilter(a.Config.PathsInclude, a.Config.PathsExclude, l.NeverSynced(),
 		paths.Options{FoldCase: chosen.foldPatterns})
 	if err == nil {
-		s.scanner, err = a.NewScanner(scan.Options{Layout: l, Git: done.options.Git, Filter: filter})
+		s.scanner, err = a.NewScanner(scan.Options{Layout: l, Git: done.options.Git, Filter: filter, Fence: a.fence})
 	}
 	if err != nil {
 		if a.commitsFollow() {

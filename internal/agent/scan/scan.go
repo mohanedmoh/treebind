@@ -19,8 +19,8 @@ limitations under the License.
 //
 // A scan is one git status through the Runner, whose list goes through the filter of package paths.
 // It only reads: the Runner turns off the optional locks of Git (GIT_OPTIONAL_LOCKS=0), so that a
-// scan does not refresh the index and write it back, which would be a write that the writer lock does
-// not guard, and which a kill in the middle of it would leave a lock behind.
+// scan does not refresh the index and write it back. Only while the agent holds the writer lock it may:
+// files that only got another date would be read again at every scan otherwise.
 //
 // A scan is the whole truth about the directory and the events of the file system are not: an event can
 // be missed, on a network file system for another client's writes, and a scan never is. What a scan sees
@@ -39,6 +39,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/treebind/treebind/internal/agent/checkout"
 	"github.com/treebind/treebind/internal/agent/git"
@@ -137,14 +138,28 @@ type Options struct {
 	Git git.Options
 	// Filter says which files are synced. It is required.
 	Filter *paths.Filter
+	// Fence says whether the agent still holds the writer lock. With one, a scan may have Git write the index back, so that files that
+	// only got another date are not read again at every scan. Without one a scan only reads.
+	Fence func(ctx context.Context) error
 }
 
-// Scanner scans one checkout. It is safe for concurrent use as far as the Runner is, but a scan is one
-// call of Git, and the agent makes one at a time.
+// After scansThatWrite in a row that wrote the index back, none does for refreshPause. Git writes it only when it found something to write,
+// and a file with a date in the future is that at every scan.
+const (
+	scansThatWrite = 5
+	refreshPause   = 10 * time.Minute
+)
+
+// Scanner scans one checkout, one scan at a time.
 type Scanner struct {
 	o    Options
 	git  *git.Runner
 	args []string
+	// refreshing is git for a scan that may write the index back, wrote is how many in a row did, and none does before pause.
+	refreshing *git.Runner
+	wrote      int
+	pause      time.Time
+	now        func() time.Time
 	// lstat looks at a file. It is os.Lstat, and a test gives another to fail.
 	lstat func(name string) (fs.FileInfo, error)
 }
@@ -158,7 +173,41 @@ func New(o Options) (*Scanner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scan: Git cannot be set up: %w", err)
 	}
-	return &Scanner{o: o, git: runner, args: arguments(o.Layout), lstat: os.Lstat}, nil
+	writing := checkout.RunnerOptions(o.Layout, o.Git)
+	writing.RefreshIndex = true
+	refreshing, err := git.New(writing)
+	if err != nil {
+		return nil, fmt.Errorf("scan: Git cannot be set up: %w", err)
+	}
+	return &Scanner{o: o, git: runner, refreshing: refreshing, now: time.Now, args: arguments(o.Layout), lstat: os.Lstat}, nil
+}
+
+// status lists the changes, and may have Git write the index back.
+func (s *Scanner) status(ctx context.Context, each func(record string) error) error {
+	if s.o.Fence == nil || s.now().Before(s.pause) || s.o.Fence(ctx) != nil {
+		return s.git.Each(ctx, each, s.args...)
+	}
+	index := filepath.Join(s.o.Layout.GitDir, "index")
+	before, _ := os.Stat(index)
+	listed := false
+	err := s.refreshing.Each(ctx, func(record string) error {
+		listed = true
+		return each(record)
+	}, s.args...)
+	if ended := (*git.Error)(nil); errors.As(err, &ended) && ended.ExitCode > 0 && !listed {
+		// Git ends so, and before it lists anything, when it cannot write the index, as on a volume that is full.
+		s.wrote, s.pause = 0, s.now().Add(refreshPause)
+		return s.git.Each(ctx, each, s.args...)
+	}
+	after, _ := os.Stat(index)
+	// Git puts a new file in the place of the index.
+	wrote := before != nil && after != nil && !os.SameFile(before, after)
+	if !wrote {
+		s.wrote = 0
+	} else if s.wrote++; s.wrote == scansThatWrite {
+		s.wrote, s.pause = 0, s.now().Add(refreshPause)
+	}
+	return err
 }
 
 // statusArgs ask for every file that differs from the commit, one by one: --untracked-files=all lists the
@@ -199,7 +248,7 @@ func (s *Scanner) list(ctx context.Context, observer *Observer, result *Result) 
 	var unmerged int
 	var shown []string
 	var size int64
-	err := s.git.Each(ctx, func(record string) error {
+	err := s.status(ctx, func(record string) error {
 		path, kind, ok, merged := parseEntry(record)
 		if merged {
 			if unmerged++; unmerged <= maxNamed {
@@ -220,7 +269,7 @@ func (s *Scanner) list(ctx context.Context, observer *Observer, result *Result) 
 		// The record is not kept for the path in it.
 		listed = append(listed, entry{path: strings.Clone(path), kind: kind})
 		return nil
-	}, s.args...)
+	})
 	if err != nil {
 		return nil, s.fail("the changes of the directory cannot be listed: %v", err)
 	}

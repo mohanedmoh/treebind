@@ -270,6 +270,16 @@ func TestTheEnvironmentIsBuiltFromNothing(t *testing.T) {
 		t.Errorf("the environment is\n%v\nwant\n%v", got, want)
 	}
 
+	t.Run("a Runner that may refresh the index takes the lock for it", func(t *testing.T) {
+		r, err := New(Options{GitDir: stateGitDir, WorkTree: fakeWorkDir, Git: gitPath, RefreshIndex: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env := r.command(context.Background(), nil).Env; !slices.Contains(env, "GIT_OPTIONAL_LOCKS=1") || slices.Contains(env, "GIT_OPTIONAL_LOCKS=0") {
+			t.Errorf("the environment is %v, want the optional locks on", env)
+		}
+	})
+
 	t.Run("a CA bundle is passed in its own variable", func(t *testing.T) {
 		r, err := New(Options{GitDir: stateGitDir, WorkTree: fakeWorkDir, Git: gitPath, CABundle: "/ca/bundle.pem"})
 		if err != nil {
