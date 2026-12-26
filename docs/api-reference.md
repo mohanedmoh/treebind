@@ -21,6 +21,7 @@ Each field has a section of its own, named by its path from the top of the objec
 | Synced | string | `.status.conditions[?(@.type=="Synced")].status` |
 | Conflict | string | `.status.conditions[?(@.type=="Conflict")].status` |
 | Age | date | `.metadata.creationTimestamp` |
+| Status | string | `.status.conditions[?(@.type=="Ready")].message` |
 
 Treebind is the Schema for the treebinds API
 

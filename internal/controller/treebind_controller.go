@@ -437,7 +437,21 @@ func (r *TreebindReconciler) readyOfSyncObjects(
 	case volume.Status == metav1.ConditionFalse:
 		return volumeNotReadyCondition(ready, volume)
 	}
-	return r.whySyncPodNotReady(ctx, objects.statefulSet, ready)
+	why := r.whySyncPodNotReady(ctx, objects.statefulSet, ready)
+	if why.Message == ready.Message {
+		// Nothing is wrong with the pod itself. Its agent is ready after a first pull, and says in its report why there was none.
+		why.Message += notSynced(synced, treebind.Generation, "and")
+	}
+	return why
+}
+
+// notSynced names the reason of a Synced that is False for the current spec, for the end of the message of Ready. That
+// message is what kubectl get shows, so it is named whatever Ready is: a Git host that does not answer leaves Ready True.
+func notSynced(synced *metav1.Condition, generation int64, word string) string {
+	if synced == nil || synced.Status != metav1.ConditionFalse || synced.ObservedGeneration < generation {
+		return ""
+	}
+	return fmt.Sprintf(", %s Synced is False: %s", word, synced.Reason)
 }
 
 // ensureSyncObjects creates or updates the Service and then the StatefulSet. It
@@ -584,9 +598,9 @@ func readyCondition(
 	if ready < 1 {
 		return condition
 	}
+	condition.Message += notSynced(synced, generation, "but")
 	if syncFailureWaitsForPerson(synced, direction, generation) {
 		condition.Reason = treebindv1alpha1.ReasonNotSynced
-		condition.Message = fmt.Sprintf("%d of 1 sync pods ready, but Synced is False: %s", ready, synced.Reason)
 		return condition
 	}
 	condition.Status = metav1.ConditionTrue

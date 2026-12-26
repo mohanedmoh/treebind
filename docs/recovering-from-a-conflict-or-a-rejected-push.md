@@ -21,7 +21,8 @@ the cause is put right.
 kubectl get treebind <name>
 ```
 
-shows `Ready`, `Synced` and `Conflict`. To read the conditions with their reasons and messages, and the commit at which the
+shows `Ready`, `Synced` and `Conflict`, and in its last column the reason when the sync has failed, as in
+`1 of 1 sync pods ready, but Synced is False: PushRejected`. To read the conditions with their reasons and messages, and the commit at which the
 volume and the repository last agreed:
 
 <!-- tested: read-the-conditions -->

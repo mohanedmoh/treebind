@@ -36,6 +36,9 @@
   fails with a reason that waits for the repository
 - Extended by: [0094](0094-the-agent-calls-a-service-of-the-namespace-after-a-pull.md), which gives a Treebind that calls its application after a pull the
   condition `HookFailed`, written by the status poller
+- Extended by: #26, on 2026-12-26, with which `kubectl get treebind` shows the message of `Ready` in its last column. The message names the
+  reason of a `Synced` that is `False` for the current spec whatever `Ready` is: while no sync pod is ready, unless the pod itself says
+  why, and for a failure that leaves `Ready` `True`. Before, a new Treebind with a wrong token said only that no sync pod is ready
 
 ## Context
 
