@@ -112,6 +112,10 @@ type Options struct {
 	// that is known to fold case (docs/adr/0079).
 	IgnoreCase bool
 
+	// OneThread makes Git look at the files of the work tree with one thread, in place of up to 20 (core.preloadIndex=false), for a
+	// volume on which many looks at once make the kernel kill for memory (docs/adr/0106).
+	OneThread bool
+
 	// TokenSource, when it is set, makes the token that the credential helper gives, before the commands that ask the
 	// repository, and again once after one that the host refused (docs/adr/0080).
 	TokenSource TokenSource
@@ -218,6 +222,7 @@ type Runner struct {
 	ignoreMode   bool
 	source       TokenSource
 	ignoreCase   bool
+	oneThread    bool
 	ownBranch    string
 	workTree     string
 	verify       bool
@@ -394,6 +399,7 @@ func New(o Options) (*Runner, error) {
 		ignoreMode:   o.IgnoreFileMode,
 		source:       o.TokenSource,
 		ignoreCase:   o.IgnoreCase,
+		oneThread:    o.OneThread,
 		ownBranch:    o.OwnBranch,
 		path:         defaultPath,
 		ssh:          o.SSH,

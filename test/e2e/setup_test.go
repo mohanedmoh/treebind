@@ -48,8 +48,8 @@ const failureLabel = "failure"
 const nodesLabel = "nodes"
 
 // longLabel is the Ginkgo label of the specs that take minutes because they wait: for the polls of several agents over a time that
-// is long enough to count them (host_budget_test.go), and for a sync pod that stops and starts again and again
-// (suspend_test.go). `make test-e2e` leaves them out, and `make test-e2e-long` runs only them
+// is long enough to count them (host_budget_test.go), for a sync pod that stops and starts again and again (suspend_test.go), and for
+// a checkout of many files (large_directory_test.go). `make test-e2e` leaves them out, and `make test-e2e-long` runs only them
 // (-ginkgo.label-filter=long), on a kind cluster of its own, so that CI runs them beside the others and not after them.
 const longLabel = "long"
 

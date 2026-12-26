@@ -250,6 +250,8 @@ type agent struct {
 	// tidying is set while a removal of old temporary object files runs, which a volume that does not
 	// answer holds for as long as it does not, so that no second one begins beside it (clearOldTempObjects).
 	tidying atomic.Bool
+	// cushion keeps the pages that a step has beside it on a volume that needs them, and is nil on any other (onCushion).
+	cushion func() (end func())
 }
 
 // checked is the results of one run of the volume checks and when it finished.
@@ -786,6 +788,8 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 	chosen := choose(probeOf(p.volume))
 	options.FoldsCase, options.CaseUnknown = chosen.foldsCase, chosen.caseUnknown
 	options.Git.IgnoreFileMode, options.Git.IgnoreCase = chosen.ignoreFileMode, chosen.ignoreCase
+	a.cushion = cushionFor(options.Layout.StateDir, a.Cgroup)
+	options.Git.OneThread = a.cushion != nil
 	if err == nil && options.Git.Signing.KeyFile != "" {
 		a.logSigningKey(ctx, options.Git.Signing)
 	}
@@ -803,7 +807,9 @@ func (a *agent) openCheckout(ctx context.Context, p *progress) (checkedOut, bool
 		if err != nil {
 			result = failedCheckout(err)
 		} else {
+			end := a.onCushion()
 			result, made, fetched = a.runCheckout(ctx, options)
+			end()
 		}
 		if ctx.Err() != nil {
 			return checkedOut{}, false

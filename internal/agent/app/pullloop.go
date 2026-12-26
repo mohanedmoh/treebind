@@ -217,6 +217,7 @@ type pulls struct {
 func (l *pulls) once(ctx context.Context) bool {
 	// What a pull does between its Git commands, and before its first, is code with a promise of its own.
 	l.a.working()
+	defer l.a.onCushion()()
 	if l.p.pulling.Outcome == preflight.Skipped {
 		// No result yet, and a first pull can take as long as the repository does.
 		l.p.pulling = notTried(CheckPull, "running: the result of the first pull is here when it ends")

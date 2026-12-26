@@ -836,6 +836,10 @@ var _ = Describe("Manager", Ordered, func() {
 	// for sync pods that stop and start and for a writer lock to run out, so they carry the label long.
 	Context("Suspend", Label(longLabel), suspend)
 
+	// A directory of many files within a small memory limit needs the agent image as well (test/e2e/large_directory_test.go). Its
+	// checkout and its scans take a minute or two, so it carries the label long.
+	Context("Large directory", Label(longLabel), largeDirectory)
+
 	// The specs that cause a failure come after it, because they need the agent image too, and carry the label failure, so that
 	// make test-e2e leaves them out and make test-e2e-failures runs only them (test/e2e/setup_test.go).
 	Context("Failure injection", Label(failureLabel), failureInjection)

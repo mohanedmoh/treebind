@@ -110,3 +110,16 @@ func TestIgnoreFileModeHidesAChangeOfTheExecutableBit(t *testing.T) {
 		t.Errorf("status without the modes = %q, want none", got)
 	}
 }
+
+func TestGitLooksAtTheFilesWithOneThreadOnlyWhenItIsTold(t *testing.T) {
+	for _, one := range []bool{true, false} {
+		r := fakeGit(t, tempDir(t), `echo "$@"`, func(o *Options) { o.OneThread = one })
+		out, err := r.Run(context.Background(), cmdStatus)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(out.Stdout), "-c core.preloadIndex=false "); got != one {
+			t.Errorf("OneThread = %t: the setting is there: %t\n%s", one, got, out.Stdout)
+		}
+	}
+}
