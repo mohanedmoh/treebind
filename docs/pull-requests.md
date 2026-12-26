@@ -10,8 +10,8 @@ It works with GitHub, GitHub Enterprise Cloud with data residency (`*.ghe.com`) 
 
 > **Tried against GitHub on 25 December 2026**, with the sync agent and an App on a test repository: the pull request is opened and
 > updated, merged in each of the three ways while the application goes on, closed and reopened, its branch is deleted, and the
-> followed branch asks for a review. Not tried: a merge queue, auto-merge, and GitHub Enterprise Server. What the operator says of a
-> pull request in the conditions was tried on kind with a stand-in of GitHub's API.
+> followed branch asks for a review. On kind, the operator said in the conditions that a pull request was open, merged and closed, and
+> had the next one opened. Not tried: a merge queue, auto-merge, and GitHub Enterprise Server.
 
 ## Turn it on
 
@@ -70,7 +70,7 @@ delete the branch.
 | A person | What the agent does |
 | :-- | :-- |
 | Merges it | The next pull brings the merge. A merge commit moves the checkout forward, and a squash or rebase merge leaves the same files, so the checkout moves to it with no commit of its own. A change after that opens a new pull request |
-| Merges it while the application goes on | What the application did since the push stays on the volume, with either [`conflictPolicy`](conflicts.md) and with each of the three ways that GitHub merges, and goes into a new pull request. A file that the person changed as well, in the merge or after it, is a conflict that the policy decides. So is one of a second pull request that is merged within seconds of the first, before the agent has pushed again |
+| Merges it while the application goes on | What the application did since the push stays on the volume, with either [`conflictPolicy`](conflicts.md) and with each of the three ways that GitHub merges, and goes into a new pull request. A file that the person changed as well, in the merge or after it, is a conflict that the policy decides, and so are the rare cases that [ADR 0107](adr/0107-a-merged-pull-request-of-the-agent-is-no-change-of-the-repository.md#consequences) names |
 | Closes it without a merge | Opens no other for the same change, also when the followed branch moves and the commits are made again. `Synced` is `False` with `PullRequestClosed`, and `Ready` is `False`. A change of a file makes a new change and so a new pull request, which holds the closed changes too |
 | Reopens it | Notices it within ten minutes, and `Synced` is `True` with `PullRequestOpen` again. GitHub may not let you: it refuses to reopen a pull request whose branch was forced or made again since it was closed, as the agent does when the followed branch moves |
 | Takes the change out of the volume, or out of the followed branch | The next pull sees the two agree, and the check says that no pull request waits |

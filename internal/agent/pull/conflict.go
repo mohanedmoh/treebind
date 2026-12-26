@@ -299,7 +299,7 @@ func (p *Puller) compare(ctx context.Context, head, tip string) (comparison, err
 		return comparison{}, p.fail(ReasonPullFailed, unlisted, err)
 	}
 	if p.o.OwnBranch != "" && shared != "" {
-		own, any, err := p.ownWork(ctx, shared, theirs)
+		own, any, err := p.ownWork(ctx, shared, tip, ours, theirs)
 		if err != nil {
 			return comparison{}, err
 		}
