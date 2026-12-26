@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/treebind/treebind/internal/agent/githubapp"
+	"github.com/treebind/treebind/internal/agent/leak"
 )
 
 const (
@@ -217,6 +218,18 @@ func TestEachStatusIsTheReasonThatTheCheckSays(t *testing.T) {
 				t.Errorf("the error holds the token: %v", err)
 			}
 		})
+	}
+}
+
+func TestAnAnswerThatHoldsTheTokenIsLeftOut(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusUnprocessableEntity, http.StatusInternalServerError} {
+		s := &stand{status: status, body: `{"message":"no access with ` + theToken + `"}`}
+
+		_, err := client(t, s).Open(t.Context(), branch, "main", "t", "b")
+
+		if err == nil || strings.Contains(err.Error(), theToken) || !strings.Contains(err.Error(), leak.LeftOut) {
+			t.Errorf("%d: error = %v, want what GitHub said left out", status, err)
+		}
 	}
 }
 

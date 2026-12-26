@@ -25,6 +25,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/treebind/treebind/internal/agent/leak"
 )
 
 const (
@@ -46,6 +48,8 @@ type github struct {
 	seen    *http.Request
 	sent    map[string]any
 	jwt     string
+	// echo says the header of the request back in the answer.
+	echo bool
 }
 
 func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +60,9 @@ func (g *github) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(name, value)
 	}
 	w.WriteHeader(g.status)
+	if g.echo {
+		g.body = `{"message":"you sent ` + r.Header.Get("Authorization") + `"}`
+	}
 	_, _ = w.Write([]byte(g.body))
 }
 
@@ -159,6 +166,14 @@ func TestInstallationTokenSaysWhyGitHubDidNotGiveOne(t *testing.T) {
 		if strings.ContainsAny(err.Error(), "\n\x1b") {
 			t.Errorf("%s: the sentence has a control character: %q", name, err)
 		}
+	}
+}
+
+func TestAnAnswerThatHoldsTheSignedRequestOfTheAppIsLeftOut(t *testing.T) {
+	_, err := ask(t, &github{t: t, status: http.StatusUnauthorized, echo: true}, true)
+
+	if err == nil || !strings.Contains(err.Error(), leak.LeftOut) {
+		t.Errorf("error = %v, want what GitHub said left out", err)
 	}
 }
 

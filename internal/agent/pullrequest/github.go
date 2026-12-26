@@ -31,6 +31,7 @@ import (
 
 	"github.com/treebind/treebind/internal/agent/git"
 	"github.com/treebind/treebind/internal/agent/githubapp"
+	"github.com/treebind/treebind/internal/agent/leak"
 )
 
 const (
@@ -245,6 +246,9 @@ func (g *GitHub) callOnce(ctx context.Context, method, path string, body []byte)
 	answer, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer))
 	if err != nil {
 		return 0, nil, nil, unreached(caller, err)
+	}
+	if response.StatusCode >= 300 && leak.Holds(string(answer), []string{token}) {
+		answer = []byte(`{"message":"` + leak.LeftOut + `"}`)
 	}
 	return response.StatusCode, response.Header, answer, nil
 }

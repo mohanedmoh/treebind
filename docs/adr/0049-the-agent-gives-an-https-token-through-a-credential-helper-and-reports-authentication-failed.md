@@ -51,7 +51,11 @@ The Runner takes a `Token`: the file, the address of the repository and the prog
 binary (`os.Executable`), started as `<agent> git-credential <operation>`. The Runner adds `-c credential.helper=<agent>
 git-credential` after the empty `credential.helper` of the fixed settings, which drops every helper that a config names (ADR 0013),
 and puts `TREEBIND_GIT_TOKEN_FILE` and `TREEBIND_GIT_TOKEN_ORIGIN` in the environment that it builds from nothing. Neither holds the
-token. The agent process never opens the file.
+token. The agent process gives the token to nobody.
+
+It opens the file for one thing. A Git host, or a proxy before it, can say back what it was sent, in the page of an error or in the reason
+that it gives for a refused push, and what Git writes goes to the log, the status and the Events. So when a command of Git wrote
+something, the agent reads the file and leaves out each line in which a piece of the token is, or of the header that it was sent in.
 
 The helper, for `get`:
 

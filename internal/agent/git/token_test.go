@@ -25,6 +25,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -42,6 +43,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/treebind/treebind/internal/agent/leak"
 )
 
 // TestMain lets the test binary be the credential helper, as the agent's binary is in the sync pod: Git starts the
@@ -769,6 +772,72 @@ func TestTheWordsOfAnAuthenticationFailure(t *testing.T) {
 	}
 	if AuthenticationFailed(errors.New("fatal: Authentication failed for 'x'")) {
 		t.Error("an error that is not a Git command's is an authentication failure")
+	}
+}
+
+// What a host, or a proxy before it, says is in the log, the status and the events, and some say back what they were sent.
+func TestACredentialThatTheHostSaysBackIsLeftOutOfWhatGitGivesBack(t *testing.T) {
+	basic := base64.StdEncoding.EncodeToString([]byte(TokenUsername + ":" + tokenRight))
+	for name, said := range map[string]string{
+		"the token": "no access with " + tokenRight, "the header": "you sent Authorization: Basic " + basic, "half of the token": "a bad token " + tokenRight[:12],
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTokenFixture(t)
+			runner := f.runner()
+			f.server.forbidWith(func(*http.Request) string { return "this is about dashboards\n" + said })
+
+			err := f.run(runner, cmdLsRemote, "--", f.url())
+
+			wantGitFailure(t, err, "403")
+			text := err.Error()
+			if strings.Contains(text, said[len(said)-10:]) || !strings.Contains(text, leak.LeftOut) || !strings.Contains(text, "about dashboards") {
+				t.Errorf("error = %q, want what the host said without the line that has the credential", text)
+			}
+			f.wantNoToken(tokenRight, runner)
+			f.wantNoToken(basic, runner)
+		})
+	}
+}
+
+func TestARefThatIsRefusedWithTheTokenKeepsItsStatus(t *testing.T) {
+	dir := tempDir(t)
+	file := filepath.Join(dir, "token")
+	if err := os.WriteFile(file, []byte(tokenRight+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	line := "!\tHEAD:refs/heads/main\t[remote rejected] ("
+	runner := fakeGit(t, dir, "printf '"+strings.ReplaceAll(line, "\t", `\t`)+"no "+tokenRight+`)\n'; printf 'fatal: remote error: `+tokenRight+`\n' >&2; exit 1`,
+		func(o *Options) { o.Token = Token{File: file, URL: testTokenURL, Helper: testHelper} })
+
+	got, err := runner.Run(context.Background(), cmdPush, "--porcelain", "--", testTokenURL, "HEAD:refs/heads/main")
+
+	if want := "!\tHEAD:refs/heads/main\t[remote rejected] " + leak.LeftOut + "\n"; err == nil || string(got.Stdout) != want {
+		t.Errorf("Git gave back %q, %v, want %q", got.Stdout, err, want)
+	}
+	if want := "fatal: remote error: " + leak.LeftOut; strings.TrimSpace(got.Stderr) != want {
+		t.Errorf("Git said %q, want %q", got.Stderr, want)
+	}
+}
+
+// The tokens of a host can begin with its name, so that the address has characters in a row with them.
+func TestWhatGitSaysOfTheAddressIsKeptWhenTheTokenBeginsAsTheHost(t *testing.T) {
+	dir := tempDir(t)
+	file := filepath.Join(dir, "token")
+	if err := os.WriteFile(file, []byte(tokenRight+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const url = "https://tbtoken-registry.example.com:8443/r.git"
+	for _, said := range []string{
+		"fatal: Authentication failed for '" + url + "/'",
+		"fatal: unable to access '" + url + "/': Could not resolve host: tbtoken-registry.example.com",
+	} {
+		runner := fakeGit(t, dir, `echo "`+said+`" >&2; exit 128`, func(o *Options) { o.Token = Token{File: file, URL: url, Helper: testHelper} })
+
+		got, err := runner.Run(context.Background(), cmdLsRemote, "--", url)
+
+		if err == nil || strings.TrimSpace(got.Stderr) != said {
+			t.Errorf("Git said %q, %v, want %q", got.Stderr, err, said)
+		}
 	}
 }
 

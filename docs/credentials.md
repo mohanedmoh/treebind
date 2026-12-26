@@ -109,7 +109,8 @@ The name can have up to 255 characters, and no colon, space, control character o
   is only for the host of the address.
 - **It never writes it down.** The token is in no URL, argument, environment variable, file of the claim, log line, status, Event or
   error. Git asks the agent's own binary for it, which reads the file of the Secret at that moment, and the certificate of the host is
-  always verified.
+  always verified. When a host or a proxy says the token back in an error, the message has `(left out: it holds the credential that
+  the call was made with)` in the place of that line.
 
 ## A GitHub App
 

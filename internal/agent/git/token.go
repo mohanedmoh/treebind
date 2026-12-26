@@ -20,19 +20,23 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/treebind/treebind/internal/agent/leak"
 )
 
-// Token says how Git authenticates to an https:// repository with a token (docs/adr/0049). The Runner never reads the
+// Token says how Git authenticates to an https:// repository with a token (docs/adr/0049). The Runner does not give Git the
 // token: Git asks a credential helper for it, the agent's own binary started as CredentialCommand, which reads the file
 // at every question and answers only for the scheme, the host and the port of URL. So the token is in no argument, no
 // variable of the environment, no URL and no file that Git writes, and a rotated Secret is used at the next question.
@@ -104,6 +108,35 @@ func (t Token) check() (string, error) {
 		return "", errors.New("git: Token.Username has a control character, which would end the answer of the helper")
 	}
 	return tokenOrigin(t.URL)
+}
+
+// beforeTheHost is what Git writes on a line before what the host said.
+var beforeTheHost = regexp.MustCompile(`^(remote: |fatal: remote error: |.*\t(\[[a-z ]+\] )?)?`)
+
+// withoutToken leaves out of what Git wrote each line in which the host said the token back, alone or as the header that it was sent in.
+// The file is read for it when a command wrote something, and only then: the token itself goes on to nobody. The address of the repository
+// is not looked at, which can have characters in a row with a token: that of github.partner.com begins with github_pat_.
+func (r *Runner) withoutToken(wrote string) string {
+	if wrote == "" || r.token.File == "" {
+		return wrote
+	}
+	token, err := readToken(r.token.File)
+	if err != nil {
+		return wrote // Git was given none either
+	}
+	secrets := []string{token, base64.StdEncoding.EncodeToString([]byte(cmp.Or(r.token.Username, TokenUsername) + ":" + token))}
+	repository, err := url.Parse(r.token.URL)
+	if err != nil {
+		return wrote // no Runner is made with such a one
+	}
+	address := strings.NewReplacer(r.token.URL, "", repository.Hostname(), "")
+	lines := strings.Split(wrote, "\n")
+	for i, line := range lines {
+		if leak.Holds(address.Replace(line), secrets) {
+			lines[i] = beforeTheHost.FindString(line) + leak.LeftOut
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // tokenOrigin returns the origin that a token is for, from the address of the repository, which has to be https:// with

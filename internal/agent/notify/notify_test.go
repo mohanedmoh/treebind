@@ -36,6 +36,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/treebind/treebind/internal/agent/leak"
 )
 
 const (
@@ -588,8 +590,8 @@ func TestAnAnswerThatHoldsTheCredentialIsLeftOut(t *testing.T) {
 					o := options(a)
 					set(&o)
 					_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
-					if failed := failure(t, err, ReasonRefused); failed.Answer != answerLeftOut {
-						t.Errorf("got the answer %q, want %q", failed.Answer, answerLeftOut)
+					if failed := failure(t, err, ReasonRefused); failed.Answer != leak.LeftOut {
+						t.Errorf("got the answer %q, want %q", failed.Answer, leak.LeftOut)
 					}
 				}
 			})
@@ -651,8 +653,8 @@ func TestAnAnswerThatHoldsAPieceOfTheCredentialIsLeftOut(t *testing.T) {
 				o.TokenFile = file(t, test.secret)
 			}
 			_, err := caller(t, o).Call(t.Context(), Change{Commit: commit})
-			if failed := failure(t, err, ReasonRefused); failed.Answer != answerLeftOut {
-				t.Errorf("got the answer %q, want %q", failed.Answer, answerLeftOut)
+			if failed := failure(t, err, ReasonRefused); failed.Answer != leak.LeftOut {
+				t.Errorf("got the answer %q, want %q", failed.Answer, leak.LeftOut)
 			}
 		})
 	}
