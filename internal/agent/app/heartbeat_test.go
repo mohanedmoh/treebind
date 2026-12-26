@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -257,6 +258,55 @@ func TestAnAgentThatHasNothingMoreToDoIsAliveForGood(t *testing.T) {
 	clock.Advance(1000 * time.Hour)
 
 	eventually(t, "the probe to say alive", func() bool { return r.healthz(t) == http.StatusOK })
+}
+
+// The agent looks at the files too, between its Git commands, so the cushion is there for all of a step.
+func TestACushionIsKeptForAllOfEachStepWhereTheVolumeNeedsOne(t *testing.T) {
+	const cgroup = "/sys/fs/cgroup of the test"
+	previous := cushionFor
+	t.Cleanup(func() { cushionFor = previous })
+	for _, needed := range []bool{true, false} {
+		var atCheckout, now atomic.Int32
+		var askedFor [2]string
+		cushionFor = func(dir, mounted string) func() func() {
+			askedFor = [2]string{dir, mounted}
+			if !needed {
+				return nil
+			}
+			return func() func() { now.Add(1); return func() { now.Add(-1) } }
+		}
+		held := int32(0)
+		if needed {
+			held = 1
+		}
+		var asked checkout.Options
+		w := newWorld()
+		start(t, w.with(func(o *Options) {
+			o.Cgroup = cgroup
+			o.Checkout = func(ctx context.Context, options checkout.Options) (checkout.Result, error) {
+				asked = options
+				atCheckout.Store(now.Load())
+				return cloned(ctx, options)
+			}
+		}))
+		w.scanner.awaitBegun(t)
+
+		if want := [2]string{asked.Layout.StateDir, cgroup}; askedFor != want {
+			t.Errorf("the cushion was asked for %q, want %q", askedFor, want)
+		}
+		if asked.Git.OneThread != needed || atCheckout.Load() != held || now.Load() != held {
+			t.Errorf("needed %t: OneThread = %t, %d held in the checkout and %d in the scan, want %d", needed, asked.Git.OneThread, atCheckout.Load(), now.Load(), held)
+		}
+
+		f := newFakePuller()
+		change, _ := withPuller(f, &loopClock{})
+		now.Store(0)
+		start(t, change)
+		f.awaitBegun(t)
+		if now.Load() != held {
+			t.Errorf("needed %t: %d held in the pull, want %d", needed, now.Load(), held)
+		}
+	}
 }
 
 func TestTheGitRunnersOfEveryStepBeatForTheAgentWithTheTimeoutOfTheCommand(t *testing.T) {

@@ -19,6 +19,7 @@ package app
 import (
 	"time"
 
+	"github.com/treebind/treebind/internal/agent/cushion"
 	"github.com/treebind/treebind/internal/agent/heartbeat"
 )
 
@@ -48,6 +49,24 @@ func (a *agent) working() { a.beats.Beat(heartbeat.Work) }
 func (a *agent) running(timeout time.Duration) func() {
 	a.beat(timeout)
 	return a.working
+}
+
+// cushionFor makes the pages that are kept beside a step that looks at the files of a volume where a large directory needs them
+// (cushion.New), and returns nil for any other volume. A test replaces it.
+var cushionFor = func(dir, cgroup string) (begin func() (end func())) {
+	if pages := cushion.New(dir, cgroup); pages != nil {
+		return pages.Begin
+	}
+	return nil
+}
+
+// onCushion keeps the pages until the function that it returns is called. It is for a whole step, a try of the checkout, a pull or a
+// scan with the commit after it: the agent looks at the files too, between its Git commands.
+func (a *agent) onCushion() (end func()) {
+	if a.cushion == nil {
+		return func() {}
+	}
+	return a.cushion()
 }
 
 // alive is the answer of the liveness probe: the loop is within what it promised, and the grace. A loop

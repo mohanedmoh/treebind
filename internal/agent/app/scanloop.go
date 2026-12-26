@@ -369,6 +369,7 @@ func (a *agent) loopTime() time.Time {
 func (s *scans) once(ctx context.Context, now time.Time) time.Duration {
 	// The walk of the directories for the watches that they lack is code between Git commands.
 	s.a.working()
+	defer s.a.onCushion()()
 	if s.watcher != nil && (s.refreshedAt.IsZero() || now.Sub(s.refreshedAt) >= s.interval) {
 		// What a rename of a directory can do to a watch is put right once in a scan interval, which is as late
 		// as a missed event is found. A scan that an event called for does not walk every directory: that

@@ -7,6 +7,8 @@
   `git add --all` with literal pathspecs from a file
 - Extends: [ADR 0013](0013-git-runs-only-through-a-runner-with-a-fixed-configuration.md): one command of the Runner reads its
   standard input
+- Extended by: [0106](0106-the-agent-keeps-pages-that-the-kernel-may-take-beside-a-git-that-looks-at-many-files.md), which is about the files
+  that a directory has, changed or not
 - Extended by: #50, on 2026-12-25, which has the agent keep less of each file that changed. The tracker of the quiet period kept the
   names and what the scan had seen once more, until the next scan, and the commit step kept the names of the files that waited for a
   later commit, and copies of the list while it made one. With 60,000 changed files the agent held 52 MiB, which is more than the

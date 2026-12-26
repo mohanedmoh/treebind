@@ -56,8 +56,9 @@ What they show:
   most 20.3 MiB. A reading of `memory.stat` in a run apart from the 3 of the table, while the agent was idle, showed what the
   rest is: page cache that the kernel counted as active, because it was read more than once, and kernel memory that it can
   reclaim (`slab_reclaimable`), where it caches, among other things, the names and the inodes of the files. The kernel takes
-  this memory back when the container needs it, so it did not make the agent fail, but it is what `kubectl top` and the kubelet
-  count as the memory of the sync pod.
+  this memory back when the container needs it, and on ext4 the agent helps it to
+  ([0106](adr/0106-the-agent-keeps-pages-that-the-kernel-may-take-beside-a-git-that-looks-at-many-files.md)), so it did not make the agent
+  fail, but it is what `kubectl top` and the kubelet count as the memory of the sync pod.
 - **A sync takes a short burst of CPU.** The first checkout of the large repository took a little more than one processor for
   about 6 seconds. A pull of 100 edited files took 0.3 CPU-seconds with the small repository and 1.1 with the large one, and a
   commit and a push of 100 new files 0.6 and 1.5, each counting the idle work of the phase too. The sync pod has no CPU limit, so

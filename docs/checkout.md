@@ -177,24 +177,24 @@ What the agent and its Git use once the checkout is made, while nothing changes 
 ### Many files at once
 
 An application can change tens of thousands of files at once, for example when it unpacks an archive or when somebody restores a
-directory. The default limit of 128 MiB takes a directory of about 60,000 files, even when all of them change at once. For more,
-raise `spec.agent.resources.limits.memory`, as in the example above: 256 MiB takes twice as many.
+directory. The default limit of 128 MiB takes a directory of 60,000 files, even when all of them change at once, and one of 100,000
+of which 10,000 change. For more, raise `spec.agent.resources.limits.memory`, as in the example above: 256 MiB takes twice as many.
 
-Two numbers count: how many files change between two commits, and how many the directory has, because Git and the kernel hold
-something of each file that they look at. When there are too many, the sync container is killed for memory and `Ready` is `False` with
-the reason `SyncPodOOMKilled`. Nothing is lost: the files stay on the volume, and the agent commits them once it has the memory. The
-agent also refuses a list of names that is longer than 16 MiB, or than an eighth of the limit when that is more, and says so in the
-check of the step: the same setting helps.
+Two numbers count: how many files change between two commits, and how many the directory has, because Git holds something of each file.
+When there are too many, the sync container is killed for memory and `Ready` is `False` with the reason `SyncPodOOMKilled`. Nothing is
+lost: the files stay on the volume, and the agent commits them once it has the memory. The agent also refuses a list of names that is
+longer than 16 MiB, or than an eighth of the limit when that is more, and says so in the check of the step: the same setting helps.
 
 | Files at once | Memory limit | Most memory held | Until they were in the repository |
 | :-- | --: | --: | --: |
-| 40,000 new | 128 MiB | 43 MiB | 23 s |
-| 60,000 changed | 128 MiB | 98 MiB | 94 s |
-| 60,000 removed | 128 MiB | 96 MiB | 19 s |
-| 120,000 changed | 256 MiB | 200 MiB | 137 s |
-| 120,000 removed | 256 MiB | 184 MiB | 66 s |
+| 40,000 new | 128 MiB | 40 MiB | 27 s |
+| 60,000 changed | 128 MiB | 82 MiB | 62 s |
+| 54,000 of 60,000 removed | 128 MiB | 77 MiB | 16 s |
+| 10,000 of 100,000 changed | 128 MiB | 53 MiB | 27 s |
+| 120,000 changed | 256 MiB | 166 MiB | 139 s |
+| 108,000 of 120,000 removed | 256 MiB | 159 MiB | 33 s |
 
-The directory had no other files. They had a few bytes each and paths of 100 characters, 1,000 of them in a directory. The agent ran
+The directory had no other files, except where the table says so. They had a few bytes each and paths of 100 characters, 1,000 of them in a directory. The agent ran
 with Git 2.98.0 in a container without swap, on Linux 5.15 with cgroup v2 and 8 processors, with the volume on ext4. The memory is
 the one that the kernel cannot reclaim, of the agent and its Git together.
 

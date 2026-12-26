@@ -160,6 +160,9 @@ func (r *Runner) configArgs() []string {
 		// commit would hold both.
 		args = append(args, "-c", "core.ignorecase=true")
 	}
+	if r.oneThread {
+		args = append(args, "-c", "core.preloadIndex=false")
+	}
 	if r.proxy != "" {
 		// After the empty http.proxy of the fixed settings, which it beats: the only proxy that a command goes
 		// through is the one of the Treebind.

@@ -155,10 +155,11 @@ nightly workflow runs both on each Kubernetes version of [the support window](ku
 and of the nightly run on amd64. Each job installs the kubectl of the version of its cluster when the one of the runner is more than
 one minor version away.
 
-The specs that wait for minutes carry the Ginkgo label `long`: the one that counts what the agents of a Git host ask it for, and
-the ones that pause a Treebind. `make test-e2e` leaves them out, and `make test-e2e-long` runs only them, on a kind cluster that it
-creates and removes as `make test-e2e` does. CI runs them as the job `e2e-long`, beside the `e2e` job. The nightly workflow runs them on
-each Kubernetes version, and the release workflow before it publishes.
+The specs that wait for minutes carry the Ginkgo label `long`: the one that counts what the agents of a Git host ask it for, the ones
+that pause a Treebind, and the one that syncs a directory of 50,000 files within a small memory limit. `make test-e2e` leaves them
+out, and `make test-e2e-long` runs only them, on a kind cluster that it creates and removes as `make test-e2e` does. CI runs them as
+the job `e2e-long`, beside the `e2e` job. The nightly workflow runs them on each Kubernetes version, and the release workflow before it
+publishes.
 Give the label to a new Context that takes more than about five minutes because it waits: the time that `make test-e2e` has is 30
 minutes, and every pull request waits for it.
 
