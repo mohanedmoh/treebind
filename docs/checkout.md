@@ -273,7 +273,8 @@ the sync pod, whose request of 128Mi is for its log ([the resources of the sync 
 The first fetch and the checkout may each take 30 minutes, which no setting changes. A fetch that takes longer is stopped,
 and the next try starts it again from the beginning; the message says `did not finish within 30m0s`. A history that takes
 long to resolve is a large one, for which a larger memory limit gives Git more threads; a CPU limit on the sync container
-slows it whatever the number of threads.
+slows it whatever the number of threads. A connection on which nothing comes or goes any more ends sooner, after 75 seconds with ssh and
+after five minutes with https, and the agent tries again.
 
 ## Things to know
 
