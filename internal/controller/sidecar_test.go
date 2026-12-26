@@ -41,6 +41,7 @@ const (
 	testPodIP       = "10.0.0.7"
 	testFirstPodIP  = "10.0.0.1"
 	testSecondPodIP = "10.0.0.2"
+	testCommit      = "abc"
 )
 
 var testAgent = agentSettings{Image: testImage, StatusIssuer: testIssuer, StatusSubject: testSubject}
@@ -485,10 +486,10 @@ func TestAReadySidecarHasSyncedOnce(t *testing.T) {
 		{"a report that says it waits for the first pull", synced(metav1.ConditionUnknown, 3), "", treebindv1alpha1.ReasonSyncPodNotReady},
 		{"a sync of the spec before", synced(metav1.ConditionTrue, 2), "", treebindv1alpha1.ReasonSyncPodNotReady},
 		{"synced", synced(metav1.ConditionTrue, 3), "", treebindv1alpha1.ReasonSyncPodReady},
-		{"a commit that was synced, whatever Synced says now", synced(metav1.ConditionUnknown, 3), "abc", treebindv1alpha1.ReasonSyncPodReady},
+		{"a commit that was synced, whatever Synced says now", synced(metav1.ConditionUnknown, 3), testCommit, treebindv1alpha1.ReasonSyncPodReady},
 		{"a failure that waits for the repository, after a sync", &metav1.Condition{
 			Type: treebindv1alpha1.ConditionSynced, Status: metav1.ConditionFalse, Reason: treebindv1alpha1.ReasonFetchFailed, ObservedGeneration: 3,
-		}, "abc", treebindv1alpha1.ReasonSyncPodReady},
+		}, testCommit, treebindv1alpha1.ReasonSyncPodReady},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -498,6 +499,30 @@ func TestAReadySidecarHasSyncedOnce(t *testing.T) {
 
 			if got.Reason != tt.reason {
 				t.Errorf("Ready = %s %q, want %s", got.Status, got.Reason, tt.reason)
+			}
+		})
+	}
+}
+
+// The message of Ready is what kubectl get shows, so it names the reason of Synced whatever Ready is.
+func TestReadyOfASidecarNamesTheReasonOfSynced(t *testing.T) {
+	treebind := sidecarTreebind()
+	treebind.Generation = 3
+	found := sidecarPods{with: []string{testAppPod}, running: []corev1.Pod{runningPod(testAppPod, testPodIP)}}
+	for name, tt := range map[string]struct {
+		reason, lastCommit, want string
+	}{
+		"a person has to act":                        {treebindv1alpha1.ReasonAuthenticationFailed, "", "1 of 1 pods run the sync container, but Synced is False: AuthenticationFailed"},
+		"the host does not answer after a sync":      {treebindv1alpha1.ReasonFetchFailed, testCommit, "1 of 1 pods run the sync container, but Synced is False: FetchFailed"},
+		"the host has not answered, and none synced": {treebindv1alpha1.ReasonFetchFailed, "", "1 of 1 pods run the sync container, but Synced is False: FetchFailed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			treebind.Status.LastSyncedCommit = tt.lastCommit
+
+			got := sidecarReadyCondition(treebind, found, syncedCondition(metav1.ConditionFalse, tt.reason, 3))
+
+			if got.Message != tt.want {
+				t.Errorf("message = %q, want %q", got.Message, tt.want)
 			}
 		})
 	}

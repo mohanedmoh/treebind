@@ -89,6 +89,7 @@ away.
   [scale the application down](sidecar.md#pausing-the-sync).
 - **Another Treebind on the same claim runs on.** Pause that one too.
 - **Nothing reminds you of a pause.** The alerts of the documentation stay quiet during one. `kubectl get treebind` shows `False` under
-  `Ready`, and [the page on the metrics](metrics-and-events.md#alerts) has an alert for a pause that somebody forgot.
+  `Ready` and `spec.suspend is set` in its last column, and [the page on the metrics](metrics-and-events.md#alerts) has an alert for a
+  pause that somebody forgot.
 - **A new sync pod can wait for half a minute.** A copy of `.treebind` that was made while the agent ran says that the agent still has
   the volume, and the next one waits until it has seen that this is not so ([the writer lock](node-loss-and-drain.md#what-happens-next)).

@@ -133,6 +133,13 @@ func TestReadyCondition(t *testing.T) {
 			wantMessage: "1 of 1 sync pods ready, but Synced is False: NotWritable",
 		},
 		{
+			name:          "a ready pod and Synced False for a reason that waits for the repository, which is named all the same",
+			readyReplicas: 1,
+			synced:        syncedCondition(metav1.ConditionFalse, treebindv1alpha1.ReasonFetchFailed, treebindGeneration),
+			wantStatus:    metav1.ConditionTrue, wantReason: treebindv1alpha1.ReasonSyncPodReady,
+			wantMessage: "1 of 1 sync pods ready, but Synced is False: FetchFailed",
+		},
+		{
 			name:                   "a ready count from a stale StatefulSet generation counts as zero",
 			readyReplicas:          1,
 			statefulSetObservedGen: statefulSetGeneration - 1,
@@ -178,9 +185,9 @@ func TestReadyCondition(t *testing.T) {
 	}
 }
 
-// Ready follows Synced only for the failures of the spec that Synced reports, that wait for a person. The table
-// crosses what Synced says with the direction of the Treebind, whether the report is of the current generation or of
-// one before, and whether the pod is ready.
+// Ready follows Synced only for the failures of the spec that Synced reports, that wait for a person. Its message names every
+// failure of that spec, because it is what kubectl get shows. The table crosses what Synced says with the direction of the
+// Treebind, whether the report is of the current generation or of one before, and whether the pod is ready.
 func TestReadyConditionFollowsSyncedOfTheCurrentSpec(t *testing.T) {
 	const treebindGeneration = int64(7)
 
@@ -246,14 +253,18 @@ func TestReadyConditionFollowsSyncedOfTheCurrentSpec(t *testing.T) {
 
 						got := readyCondition(statefulSet, synced, direction, treebindGeneration)
 
+						ofThisSpec := generation.observed == treebindGeneration
+						message := messagePodReady
+						if ofThisSpec && c.status == metav1.ConditionFalse {
+							message += ", but Synced is False: " + c.reason
+						}
 						switch {
 						case pod.readyReplicas == 0:
 							assertReady(t, got, metav1.ConditionFalse, treebindv1alpha1.ReasonSyncPodNotReady, messageNoPodReady)
-						case generation.observed == treebindGeneration && c.makesNotReady(direction):
-							assertReady(t, got, metav1.ConditionFalse, treebindv1alpha1.ReasonNotSynced,
-								"1 of 1 sync pods ready, but Synced is False: "+c.reason)
+						case ofThisSpec && c.makesNotReady(direction):
+							assertReady(t, got, metav1.ConditionFalse, treebindv1alpha1.ReasonNotSynced, message)
 						default:
-							assertReady(t, got, metav1.ConditionTrue, treebindv1alpha1.ReasonSyncPodReady, messagePodReady)
+							assertReady(t, got, metav1.ConditionTrue, treebindv1alpha1.ReasonSyncPodReady, message)
 						}
 						if got.ObservedGeneration != treebindGeneration {
 							t.Errorf("observedGeneration = %d, want %d", got.ObservedGeneration, treebindGeneration)
@@ -739,6 +750,8 @@ func TestGeneratedCRDPrinterColumns(t *testing.T) {
 		{Name: "Synced", Type: columnTypeString, JSONPath: `.status.conditions[?(@.type=="Synced")].status`},
 		{Name: "Conflict", Type: columnTypeString, JSONPath: `.status.conditions[?(@.type=="Conflict")].status`},
 		{Name: "Age", Type: "date", JSONPath: ".metadata.creationTimestamp"},
+		// The last one, because it is a sentence.
+		{Name: "Status", Type: columnTypeString, JSONPath: `.status.conditions[?(@.type=="Ready")].message`},
 	}
 	if got := crd.Spec.Versions[0].AdditionalPrinterColumns; !reflect.DeepEqual(got, want) {
 		t.Errorf("printer columns = %+v, want %+v", got, want)

@@ -176,7 +176,7 @@ Changing the mode to `standalone` and setting `suspend: true` at once is taken, 
 
 ## What you see
 
-`kubectl get treebind` shows `Ready`, `Synced` and `Conflict` as always. The report that they come from is the one of the agent that
+`kubectl get treebind` shows `Ready`, `Synced`, `Conflict` and what is wrong, as always. The report that they come from is the one of the agent that
 holds the lock: the operator asks the running agents, 16 at once and in the order of the names of the pods, takes the report of the holder, and, when none holds it yet, the one of the first
 pod by name. The other agents say that they wait, in the check `Lock` of their report.
 

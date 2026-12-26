@@ -46,7 +46,7 @@ seconds.
 
 From the same report the operator writes six more conditions, a seventh for a Treebind that
 [calls its application](#hookfailed), and two fields of the status, in the same write as `AgentUnreachable` and only when something changed. `kubectl describe treebind <name>` shows them, and `kubectl get treebind`
-shows `Ready`, `Synced` and `Conflict`. The decisions behind them are in
+shows `Ready`, `Synced` and `Conflict`, with [what is wrong](#ready) in its last column. The decisions behind them are in
 [ADR 0037](adr/0037-the-operator-writes-synced-and-conflict-from-the-agents-report-and-ready-follows-only-a-failure-that-waits-for-a-person.md).
 Changes of `Synced`, `Conflict`, [`FilesLeftOut`](#filesleftout), [`GitHostReachable`](#githostreachable), [`VolumeRoomLow`](#volumeroomlow),
 [`PullsDelayed`](#pullsdelayed) and [`HookFailed`](#hookfailed) are also events on the
@@ -328,6 +328,18 @@ space, or is longer than 263 characters, is left out
 
 ### Ready
 
+`kubectl get treebind` shows the message of `Ready` in its last column. The message names the reason of a `Synced` that is `False` for the
+current spec, whatever `Ready` is, so you see what is wrong without a second command:
+
+```
+NAME      READY   SYNCED   CONFLICT   AGE   STATUS
+site      True    True     False      9d    1 of 1 sync pods ready
+wiki      True    False    False      9d    1 of 1 sync pods ready, but Synced is False: FetchFailed
+reports   False   False    False      2m    0 of 1 sync pods ready, and Synced is False: AuthenticationFailed
+```
+
+What the sync pod itself says of the cause comes before that, as when no node has room for it. The reasons are in [the table of `Synced`](#synced).
+
 While `VolumeReady` is `False` and no sync pod is ready, `Ready` is `False` with `VolumeNotReady`, and the message names the
 reason of `VolumeReady`: `No sync pod is made while VolumeReady is False: ReadOnlyClaim` for a claim that is refused, and
 `0 of 1 sync pods ready, and VolumeReady is False: NotWritable` for a volume that the agent refused. It says why better than
@@ -335,7 +347,7 @@ reason of `VolumeReady`: `No sync pod is made while VolumeReady is False: ReadOn
 claim that is refused now, keeps `Ready` as the rest of this section says.
 
 When the sync pod is ready, `Ready` is `False` with the reason `NotSynced` only when `Synced` is `False` for the current spec
-and its reason is one that a person puts right. The message names the reason of `Synced`. For the reasons that the sync puts
+and its reason is one that a person puts right. For the reasons that the sync puts
 right by itself `Ready` stays `True`, while `Synced` says them once they have lasted four intervals, because `Ready` is what
 `kubectl wait` and the health checks of a GitOps controller act on, and a Git host that is down should not turn every Treebind
 that uses it not ready ([ADR 0030](adr/0030-the-agent-is-ready-after-its-first-pull-and-stays-ready-while-it-runs.md)).

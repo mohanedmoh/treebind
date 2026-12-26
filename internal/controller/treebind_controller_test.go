@@ -48,6 +48,7 @@ var _ = Describe("Treebind Controller", func() {
 		const (
 			resourceName      = "test-resource"
 			resourceNamespace = "default"
+			anotherBranch     = "staging"
 		)
 
 		ctx := context.Background()
@@ -904,7 +905,7 @@ var _ = Describe("Treebind Controller", func() {
 
 			By("changing the spec, which moves the generation the reconciler writes to its own conditions")
 			resource := get()
-			resource.Spec.Repository.Branch = "staging"
+			resource.Spec.Repository.Branch = anotherBranch
 			Expect(k8sClient.Update(ctx, resource)).To(Succeed())
 			reconcileOnce()
 
@@ -984,6 +985,7 @@ var _ = Describe("Treebind Controller", func() {
 				ready := findCondition(treebindv1alpha1.ConditionReady)
 				Expect(ready.Status).To(Equal(metav1.ConditionTrue), reason)
 				Expect(ready.Reason).To(Equal(treebindv1alpha1.ReasonSyncPodReady), reason)
+				Expect(ready.Message).To(Equal("1 of 1 sync pods ready, but Synced is False: " + reason))
 			}
 
 			By("making the Treebind one that only pulls, for which a push is not the sync and a local edit has no scan")
@@ -1009,6 +1011,38 @@ var _ = Describe("Treebind Controller", func() {
 			Expect(findCondition(treebindv1alpha1.ConditionReady).Status).To(Equal(metav1.ConditionTrue))
 		})
 
+		// The first checkout of a new Treebind fails before its pod has ever been ready, and Ready is what kubectl get shows.
+		It("names the reason of Synced while no sync pod is ready, unless the pod itself says why", func() {
+			reconcileOnce()
+			reportAs(metav1.Condition{
+				Type: treebindv1alpha1.ConditionSynced, Status: metav1.ConditionFalse, Reason: treebindv1alpha1.ReasonAuthenticationFailed,
+			})
+			reconcileOnce()
+
+			ready := findCondition(treebindv1alpha1.ConditionReady)
+			Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+			Expect(ready.Reason).To(Equal(treebindv1alpha1.ReasonSyncPodNotReady))
+			Expect(ready.Message).To(Equal("0 of 1 sync pods ready, and Synced is False: AuthenticationFailed"))
+
+			By("the kernel killing its container")
+			controllerReconciler.APIReader = &podReader{pod: syncPodWith(false, waitingToStartAgain(), oomKilledAt(time.Now()))}
+			reconcileOnce()
+
+			ready = findCondition(treebindv1alpha1.ConditionReady)
+			Expect(ready.Reason).To(Equal(treebindv1alpha1.ReasonSyncPodOOMKilled))
+			Expect(ready.Message).To(HavePrefix("0 of 1 sync pods ready: "))
+			Expect(ready.Message).NotTo(ContainSubstring("Synced"))
+
+			By("changing the spec, which the report does not know yet")
+			controllerReconciler.APIReader = nil
+			resource := get()
+			resource.Spec.Repository.Branch = anotherBranch
+			Expect(k8sClient.Update(ctx, resource)).To(Succeed())
+			reconcileOnce()
+
+			Expect(findCondition(treebindv1alpha1.ConditionReady).Message).To(Equal(messageNoPodReady))
+		})
+
 		It("does not take a Synced of the spec before for a failure of this one", func() {
 			reconcileOnce()
 			makeSyncPodReady()
@@ -1021,7 +1055,7 @@ var _ = Describe("Treebind Controller", func() {
 
 			By("changing the spec, so that the status poller has not yet reported on it")
 			resource := get()
-			resource.Spec.Repository.Branch = "staging"
+			resource.Spec.Repository.Branch = anotherBranch
 			Expect(k8sClient.Update(ctx, resource)).To(Succeed())
 			reconcileOnce()
 			makeSyncPodReady()

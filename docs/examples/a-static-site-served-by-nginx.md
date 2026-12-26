@@ -150,8 +150,8 @@ kubectl -n demo get treebind site
 
 <!-- output: the-treebind -->
 ```
-NAME   READY   SYNCED   CONFLICT   AGE
-site   True    True     False      36s
+NAME   READY   SYNCED   CONFLICT   AGE   STATUS
+site   True    True     False      36s   1 of 1 sync pods ready
 ```
 
 A Treebind that pulls has no conflicts to resolve, so `Conflict` stays `False`. When the branch is force-pushed, so that the

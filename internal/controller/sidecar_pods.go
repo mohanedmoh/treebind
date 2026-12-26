@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -137,6 +138,7 @@ func sidecarReadyCondition(
 		Type: treebindv1alpha1.ConditionReady, Status: metav1.ConditionFalse, ObservedGeneration: treebind.Generation,
 	}
 	running := fmt.Sprintf("%d of %d pods run the sync container", len(found.running), len(found.with))
+	why := notSynced(synced, treebind.Generation, "but")
 	switch {
 	case len(found.without) > 0:
 		condition.Reason = treebindv1alpha1.ReasonPodsWithoutSidecar
@@ -152,14 +154,14 @@ func sidecarReadyCondition(
 		condition.Message = running
 	case syncFailureWaitsForPerson(synced, treebind.Spec.Sync.Direction, treebind.Generation):
 		condition.Reason = treebindv1alpha1.ReasonNotSynced
-		condition.Message = fmt.Sprintf("%s, but Synced is False: %s", running, synced.Reason)
+		condition.Message = running + why
 	case !hasSynced(treebind, synced):
 		condition.Reason = treebindv1alpha1.ReasonSyncPodNotReady
-		condition.Message = running + ", and none has synced yet"
+		condition.Message = running + cmp.Or(why, ", and none has synced yet")
 	default:
 		condition.Status = metav1.ConditionTrue
 		condition.Reason = treebindv1alpha1.ReasonSyncPodReady
-		condition.Message = running
+		condition.Message = running + why
 	}
 	return condition
 }
