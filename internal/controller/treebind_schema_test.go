@@ -855,6 +855,17 @@ var _ = Describe("Treebind schema", func() {
 			"auth.tokenSecretRef needs an https:// url"),
 		Entry("a token for an http repository", "schema-token-http", "http://git.example.com/example/dashboards.git",
 			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef()}, "auth.tokenSecretRef needs an https:// url"),
+		Entry("a token with a user name of its own", "schema-token-user", "https://gitlab.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef(), Username: "x-token-auth"}, ""),
+		Entry("a user name with a colon", "schema-token-user-colon", "https://gitlab.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef(), Username: "user:token"}, "username must not have a colon"),
+		Entry("a user name with a line break", "schema-token-user-line", "https://gitlab.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{TokenSecretRef: tokenRef(), Username: "user\npassword=x"}, "username must not have a colon"),
+		Entry("a user name without a token", "schema-user-alone", "https://gitlab.com/example/dashboards.git",
+			&treebindv1alpha1.AuthSpec{Username: "someone"}, "auth.username needs auth.tokenSecretRef"),
+		Entry("a user name for an ssh repository", "schema-user-ssh", sshRepositoryURL,
+			&treebindv1alpha1.AuthSpec{Username: "git", SSHKeySecretRef: sshKeyRef(), KnownHostsConfigMapRef: knownHostsRef()},
+			"auth.username needs auth.tokenSecretRef"),
 	)
 
 	DescribeTable("takes a GitHub App only alone and only for an https repository of owner and name",

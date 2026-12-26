@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -94,6 +95,9 @@ const (
 	// auth.tokenSecretRef and its key (docs/adr/0049). It is a path and never the token, and it is not set when the
 	// Treebind has no token, so that a pod template that never had it does not change.
 	EnvTokenFile = "TREEBIND_TOKEN_FILE"
+	// EnvTokenUsername is the user name that goes with that token, for a Git host that needs a particular one (docs/adr/0110). It
+	// is not set when the Treebind names none.
+	EnvTokenUsername = "TREEBIND_TOKEN_USERNAME"
 	// EnvGitHubAppID, EnvGitHubAppInstallationID and EnvGitHubAppKeyFile say which GitHub App the agent authenticates as, which
 	// installation of it, and the file, in the pod, of its private key: the mount path of the Secret of
 	// spec.repository.auth.githubApp (docs/adr/0080). They are set together or not at all.
@@ -272,8 +276,9 @@ type Config struct {
 	// PostPull is the call of the application after a pull that changed its files, or nil when the Treebind has none.
 	PostPull *notify.Options
 	// TokenFile is the file of the token for an https:// repository, or empty when there is none. The agent never reads
-	// it: Git asks the agent's binary, started as its credential helper, which reads it at every question.
-	TokenFile string
+	// it: Git asks the agent's binary, started as its credential helper, which reads it at every question. TokenUsername is the
+	// user name that goes with it, or empty for the one that most hosts take.
+	TokenFile, TokenUsername string
 	// GitHubAppID, GitHubAppInstallationID and GitHubAppKeyFile are the App, the installation and the file of the key of a
 	// GitHub App, or zero and empty when the repository does not use one. The key is read when a token is made and never held.
 	GitHubAppID, GitHubAppInstallationID int64
@@ -371,6 +376,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		CABundleFile:    get(EnvCABundleFile),
 		HTTPSProxy:      get(EnvHTTPSProxy),
 		TokenFile:       get(EnvTokenFile),
+		TokenUsername:   get(EnvTokenUsername),
 		WebhookProvider: get(EnvWebhookProvider), WebhookSecretFile: get(EnvWebhookSecretFile),
 		GitHubAppID: appID, GitHubAppInstallationID: installation, GitHubAppKeyFile: get(EnvGitHubAppKeyFile),
 		PullRequestBranch: get(EnvPullRequestBranch),
@@ -966,6 +972,15 @@ func (c Config) checkRepository() []error {
 			problems = append(problems, fmt.Errorf("%s and %s are both set, and a repository takes one of them", EnvTokenFile, EnvSSHKeyFile))
 		}
 	}
+	if c.TokenUsername != "" {
+		if c.TokenFile == "" {
+			problems = append(problems, fmt.Errorf("%s is set, and there is no token that it goes with: %s is not set", EnvTokenUsername, EnvTokenFile))
+		}
+		if !tokenUsername.MatchString(c.TokenUsername) {
+			problems = append(problems, fmt.Errorf("%s must have at most 255 characters, and no colon, space, control character or letter "+
+				"beyond ASCII", EnvTokenUsername))
+		}
+	}
 	return problems
 }
 
@@ -1000,6 +1015,9 @@ func CheckRepositoryURL(raw string) (string, error) {
 		return "", errors.New("must use ssh:// or https://")
 	}
 }
+
+// tokenUsername is the user name of a token, by the rule that the CRD puts on repository.auth.username. HTTP ends the name with a colon.
+var tokenUsername = regexp.MustCompile(`^[!-9;-~]{1,255}$`)
 
 // MaxBranchLength is the most characters that repository.branch of the CRD may have.
 const MaxBranchLength = 255

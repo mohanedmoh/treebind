@@ -889,16 +889,29 @@ func TestFromEnvTakesATokenFileOnlyForAnHTTPSRepository(t *testing.T) {
 	env[EnvRepoURL] = "https://git.example.com/team/r.git"
 	env[EnvTokenFile] = tokenFile
 	config, err := fromMap(env)
-	if err != nil || config.TokenFile != tokenFile {
+	if err != nil || config.TokenFile != tokenFile || config.TokenUsername != "" {
 		t.Fatalf("FromEnv = %+v, %v, want the token file taken", config, err)
+	}
+	for _, name := range []string{"a", "x-token-auth", "gitlab+deploy-token-7", "someone@example.com", strings.Repeat("a", 255)} {
+		env[EnvTokenUsername] = name
+		if config, err = fromMap(env); err != nil || config.TokenUsername != name {
+			t.Errorf("FromEnv = %q, %v, want the user name %q taken", config.TokenUsername, err, name)
+		}
+	}
+	for _, name := range []string{"user:b", "user b", "a\npassword=b", "a\x00", "\u00e4", strings.Repeat("a", 256)} {
+		env[EnvTokenUsername] = name
+		if _, err = fromMap(env); err == nil || !strings.Contains(err.Error(), EnvTokenUsername) {
+			t.Errorf("FromEnv = %v, want a problem that names %s for the user name %q", err, EnvTokenUsername, name)
+		}
 	}
 
 	for name, change := range map[string]func(map[string]string){
 		"an ssh repository": func(env map[string]string) {
 			env[EnvRepoURL], env[EnvSSHKeyFile], env[EnvKnownHostsFile] = sshURL, keyFile, hostFile
 		},
-		"a relative file":   func(env map[string]string) { env[EnvTokenFile] = "token" },
-		"an ssh key beside": func(env map[string]string) { env[EnvSSHKeyFile] = keyFile },
+		"a relative file":               func(env map[string]string) { env[EnvTokenFile] = "token" },
+		"an ssh key beside":             func(env map[string]string) { env[EnvSSHKeyFile] = keyFile },
+		"a user name without the token": func(env map[string]string) { env[EnvTokenUsername] = "a"; delete(env, EnvTokenFile) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := complete()

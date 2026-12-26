@@ -171,6 +171,18 @@ func TestAnAgentWithATokenOrNoAuthHasNoSourceOfTokens(t *testing.T) {
 	}
 }
 
+func TestTheUserNameOfTheTokenReachesGit(t *testing.T) {
+	app := newAnApp(t, config.DirectionPull)
+	app.a.Config.GitHubAppID, app.a.Config.GitHubAppInstallationID, app.a.Config.GitHubAppKeyFile = 0, 0, ""
+	app.a.Config.TokenFile, app.a.Config.TokenUsername = "/etc/treebind/token/token", "x-token-auth"
+
+	options, err := app.a.checkoutOptions()
+
+	if err != nil || options.Git.Token.Username != "x-token-auth" {
+		t.Errorf("Git is given the token with the user name %q (%v), want the one of the Treebind", options.Git.Token.Username, err)
+	}
+}
+
 // The call to the API goes through the proxy that the Treebind names, and trusts the authorities that it names and no others, and is
 // made again for each token, so that a ConfigMap that was changed is used.
 func TestTheCallToTheAPIOfGitHubUsesTheProxyAndTheAuthoritiesOfTheTreebind(t *testing.T) {

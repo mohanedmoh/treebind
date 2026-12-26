@@ -345,6 +345,13 @@ func TestTheAgentIsToldTheFileOfTheTokenAndNeverTheToken(t *testing.T) {
 	if want := "/etc/treebind/token/gitlab-token"; config.TokenFile != want || env[agentconfig.EnvTokenFile] != want {
 		t.Errorf("the agent reads the token from %q, want %q, the key in the mounted Secret", config.TokenFile, want)
 	}
+	if _, ok := env[agentconfig.EnvTokenUsername]; ok {
+		t.Errorf("%s is set for a token without a user name of its own, which changes the pod of every Treebind with a token", agentconfig.EnvTokenUsername)
+	}
+	treebind.Spec.Repository.Auth.Username = "gitlab+deploy-token-7"
+	if config, _, err = agentConfigOf(t, treebind); err != nil || config.TokenUsername != "gitlab+deploy-token-7" {
+		t.Errorf("the agent gives the token with the user name %q (%v), want the one of the Treebind", config.TokenUsername, err)
+	}
 	container, _ := agentContainer(t, treebind)
 	for _, variable := range container.Env {
 		if variable.ValueFrom != nil && variable.ValueFrom.SecretKeyRef != nil {

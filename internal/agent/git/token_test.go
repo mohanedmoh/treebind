@@ -413,6 +413,30 @@ func TestATokenFetchesAndPushesOverHTTPSAndIsInNothingThatGitWrites(t *testing.T
 	f.wantNoToken(tokenRight, runner)
 }
 
+func TestATokenIsGivenWithTheUserNameThatItNeeds(t *testing.T) {
+	const user = "gitlab+deploy-token-7"
+	f := newTokenFixture(t)
+	runner := f.runner(func(o *Options) { o.Token.Username = user })
+
+	if err := f.run(runner, cmdLsRemote, "--", f.url()); err != nil {
+		t.Fatal(err)
+	}
+
+	asked := 0
+	for _, l := range f.server.seen() {
+		if !l.basic {
+			continue
+		}
+		asked++
+		if l.user != user || l.password != tokenRight {
+			t.Errorf("a request carried the user %q with the token right: %t, want %q and the token", l.user, l.password == tokenRight, user)
+		}
+	}
+	if asked == 0 {
+		t.Error("no request carried a credential")
+	}
+}
+
 func TestTheRunnerDoesNotReadTheTokenFile(t *testing.T) {
 	// A Runner is made, and its commands are built, without the file: only the helper that Git starts opens it.
 	runner, err := New(Options{GitDir: stateGitDir, WorkTree: fakeWorkDir, Git: gitPath,
@@ -918,6 +942,7 @@ func TestATokenNeedsAnHTTPSAddressAndPathsThatTheRunnerTakes(t *testing.T) {
 		"no helper":             {File: testTokenFile, URL: testTokenURL},
 		"a helper for a shell":  {File: testTokenFile, URL: testTokenURL, Helper: testHelper + ";id"},
 		"a relative file":       {File: "token", URL: testTokenURL, Helper: testHelper},
+		"a user of two lines":   {File: testTokenFile, URL: testTokenURL, Helper: testHelper, Username: "a\npassword=b"},
 	} {
 		o := base
 		o.Token = token
